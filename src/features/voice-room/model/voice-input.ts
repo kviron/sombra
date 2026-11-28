@@ -58,9 +58,11 @@ function audioConstraints(preferences: MediaPreferences): MediaTrackConstraints 
 const processedTracks = new WeakMap<MediaStreamTrack, {input: MediaStreamTrack; dispose: () => void}>();
 let wasmBinary: Promise<ArrayBuffer> | undefined;
 
+export const physicalMicrophoneTrack = (track: MediaStreamTrack) => processedTracks.get(track)?.input ?? track;
+
 // Observe the physical input even when the outgoing track is produced by RNNoise.
 export function watchMicrophoneEnd(track: MediaStreamTrack, onEnd: () => void) {
- const input = processedTracks.get(track)?.input ?? track;
+ const input = physicalMicrophoneTrack(track);
  input.addEventListener('ended', onEnd, {once: true});
  if (input.readyState === 'ended') onEnd();
  return () => input.removeEventListener('ended', onEnd);

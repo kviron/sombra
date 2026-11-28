@@ -5,7 +5,7 @@ import {ProfileDecorationPicker} from '@/features/profile-decoration';
 import {ProfileMediaDialog} from '@/features/profile-media';
 import {AccountSettingsModal, accountSections} from '@/features/account-settings';
 import {AttachmentCacheSettings} from '@/features/account-storage';
-import {DiagnosticJournal} from '@/features/account-diagnostics';
+import {DiagnosticJournal, McpSettings, type McpSettingsModel} from '@/features/account-diagnostics';
 import {NotificationSettings} from '@/features/account-notifications';
 import {UpdateSettings} from '@/features/updates';
 import {StickerLibrary} from '@/entities/sticker';
@@ -22,10 +22,11 @@ type Props = {
  call: Voice;
  panelRef: RefObject<HTMLDivElement | null>;
  appearanceSettings: ReactNode;
+ mcp: McpSettingsModel;
 };
 
 /** Окно настроек аккаунта: раздел выбирается панелью, содержимое — срезами ниже. */
-export function ChatSettingsModal({chat, state, panels, call, panelRef, appearanceSettings}: Props) {
+export function ChatSettingsModal({chat, state, panels, call, panelRef, appearanceSettings, mcp}: Props) {
  if (!panels.settings) return null;
  return (
   <AccountSettingsModal
@@ -41,7 +42,10 @@ export function ChatSettingsModal({chat, state, panels, call, panelRef, appearan
    {panels.accountSection === 'appearance' ? (
     appearanceSettings
    ) : panels.accountSection === 'journal' ? (
-    <DiagnosticJournal />
+    <>
+     <McpSettings model={mcp} />
+     <DiagnosticJournal />
+    </>
    ) : panels.accountSection === 'updates' ? (
     <UpdateSettings inCall={!!call.room || call.busy} />
    ) : panels.accountSection === 'notifications' ? (

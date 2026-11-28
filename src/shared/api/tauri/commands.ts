@@ -19,12 +19,23 @@ export type AudioDeviceContext = {
  defaultOutput: boolean;
 };
 export type DownloadProgress = {received: number; total?: number};
+export type McpConnection = {url: string; token: string};
+export type McpRequest = {id: number; instance: string; name: string; arguments: Record<string, unknown>};
+export type McpReply = {kind: 'success'; data: unknown} | {kind: 'failure'; code: string};
 
 /**
  * Все команды Rust-оболочки одним объектом: компоненты не вызывают invoke напрямую,
  * поэтому набор команд и их аргументы видно в одном месте.
  */
 export const commands = {
+ mcp: {
+  subscribe: (id: string, channel: Channel<McpRequest>) => invoke<void>('mcp_subscribe', {id, channel}),
+  unsubscribe: (id: string) => invoke<void>('mcp_unsubscribe', {id}),
+  status: () => invoke<McpConnection | null>('mcp_status'),
+  setEnabled: (enabled: boolean) => invoke<McpConnection | null>('mcp_set_enabled', {enabled}),
+  claim: ({id, instance}: McpRequest) => invoke<boolean>('mcp_claim', {id, instance}),
+  reply: ({id, instance}: McpRequest, reply: McpReply) => invoke<void>('mcp_reply', {id, instance, reply})
+ },
  presentation: {
   sources: () => invoke<DesktopPresentationSource[]>('presentation_sources'),
   preview: (sourceId: string) => invoke<ArrayBuffer>('presentation_preview', {sourceId}),

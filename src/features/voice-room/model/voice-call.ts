@@ -1,4 +1,5 @@
 import {setCapturedTrackEnabled, stopCapturedTrack} from './voice-input';
+import type {StatsSource} from './voice-inspection';
 type MicrophoneGain = {
  context: AudioContext;
  source: MediaStreamAudioSourceNode;
@@ -20,6 +21,9 @@ export type Call = {
  micGain?: MicrophoneGain;
  members?: Set<string>;
  stopInputWatch?: () => void;
+ inspectTransport?: () => Promise<StatsSource[]>;
+ iceServers?: () => RTCIceServer[];
+ trace?: (event: string, data?: Record<string, unknown>) => void;
 };
 export type TrackKind = 'audio' | 'video';
 

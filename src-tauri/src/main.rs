@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio_device_context;
 mod local_diagnostics;
+mod mcp;
 use tauri::Manager;
 mod screenshot;
 mod updates;
@@ -57,7 +58,10 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(updates::UpdateStore::default())
         .manage(notifications::NotificationTargets::default())
+        .manage(mcp::McpState::default())
         .invoke_handler(tauri::generate_handler![
+            mcp::mcp_subscribe, mcp::mcp_unsubscribe, mcp::mcp_status, mcp::mcp_set_enabled,
+            mcp::mcp_claim, mcp::mcp_reply,
             #[cfg(windows)] presentation_capture::presentation_sources,
             #[cfg(windows)] presentation_capture::presentation_preview,
             #[cfg(windows)] presentation_capture::start_presentation_capture,

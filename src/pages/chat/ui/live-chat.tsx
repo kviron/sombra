@@ -15,6 +15,7 @@ import {useChatPanels} from '../model/use-chat-panels';
 import {useChatCalls} from '../model/use-chat-calls';
 import {useChatMessages} from '../model/use-chat-messages';
 import {useChatContacts} from '../model/use-chat-contacts';
+import {useMcpBridge} from '../model/use-mcp-bridge';
 import {musicRoomOf} from '../model/chat-rules';
 import {ChatSidebar, ChatServerRail, ChatProfileControls} from './chat-sidebar';
 import {ChatHeader} from './chat-header';
@@ -32,6 +33,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
  useRenderStorm('LiveChat');
  const call = useVoice();
  const chat = useChatState();
+ const mcp = useMcpBridge(chat.state, call);
  const nav = useChatNavigation({state: chat.state, voice: call});
  const panels = useChatPanels({
   state: chat.state,
@@ -282,6 +284,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
      call={call}
      panelRef={settingsMotion}
      appearanceSettings={appearanceSettings}
+     mcp={mcp}
     />
     <ChatOverlays
      chat={chat}

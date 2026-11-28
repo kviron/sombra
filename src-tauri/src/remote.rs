@@ -485,13 +485,27 @@ impl Remote {
 }
 #[tauri::command]
 pub async fn remote_api(
+    app: tauri::AppHandle,
     state: tauri::State<'_, Remote>,
     mut request: Value,
 ) -> Result<Value, String> {
+    use tauri::Manager;
     if let Some(object) = request.as_object_mut() {
         object.remove("token");
     }
-    state.request(request).await
+    let name = request["op"].as_str().unwrap_or_default();
+    let mcp = app.state::<crate::mcp::McpState>();
+    if matches!(name, "login" | "register" | "logout" | "logout_all" | "change_password") {
+        mcp.stop();
+    }
+    let name = operation(name);
+    let trace = mcp.current();
+    let started = Instant::now();
+    let result = state.request(request).await;
+    if let Some(trace) = trace {
+        trace.record_api(name, started.elapsed(), result.is_ok());
+    }
+    result
 }
 #[tauri::command]
 pub async fn attachment_cache_info(state: tauri::State<'_, Remote>) -> Result<Value, String> {

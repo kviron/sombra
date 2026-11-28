@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Sombra MCP</title>
+ <style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; color: #eee8f4; background: #151218; }
+  body { width: min(960px, calc(100% - 40px)); margin: 40px auto; }
+  h1 { margin: 0 0 28px; font-size: 28px; }
+  h2 { font-size: 18px; margin: 0 0 12px; }
+  form { display: grid; gap: 10px; }
+  textarea, select, button, pre { padding: 10px 12px; border: 1px solid #524759; border-radius: 7px; background: #241d29; color: inherit; }
+  textarea, pre { font: 14px/1.5 Consolas, monospace; }
+  textarea { resize: vertical; }
+  button { align-self: start; justify-self: start; background: #64498a; cursor: pointer; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  section { margin-top: 28px; }
+  #description, #status { color: #c3b6cf; min-height: 1.4em; margin: 0; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 80px; margin: 0; }
+ </style>
+ <h1>Тестирование Sombra</h1>
+ <form id="invoke">
+  <label for="tool">Инструмент MCP</label>
+  <select id="tool" required></select>
+  <p id="description"></p>
+  <label for="args">Аргументы JSON</label>
+  <textarea id="args" rows="5" spellcheck="false">{}</textarea>
+  <button disabled>Вызвать инструмент</button>
+  <p id="status" role="status"></p>
+ </form>
+ <section aria-label="Результат">
+  <h2>Результат</h2>
+  <pre id="result"></pre>
+ </section>
+ <script type="module" src="/panel.mjs"></script>
+</html>

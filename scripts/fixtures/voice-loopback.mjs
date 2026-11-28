@@ -73,6 +73,7 @@ if (globalThis.voiceLiveKitTest) {
 const audio = new AudioContext(),
  calls = [],
  inputs = [];
+let initialProbe;
 navigator.mediaDevices.getUserMedia = async () => {
  await audio.resume();
  const tone = audio.createOscillator(),
@@ -92,6 +93,8 @@ function Client({id}) {
  const voice = useVoice();
  calls[id] = voice;
  useEffect(() => {
+  if (id === 0 && !turnUrl && !globalThis.voiceLiveKitTest)
+   initialProbe = voice.inspection.start('next_join', 25).probeId;
   void voice.join('loopback');
  }, []);
  const stream = Object.values(voice.streams)[0];
@@ -110,6 +113,30 @@ async function until(predicate, message, tries = 100) {
   await delay(20);
  }
  throw new Error(message);
+}
+async function checkInitialVoiceProbe() {
+ const inspection = calls[0].inspection;
+ const timeline = () => inspection.read(initialProbe, 0, 100).entries;
+ await until(
+  () =>
+   timeline().some(
+    ({event, data}) =>
+     event === 'sample' &&
+     data.levels.inputRms > 0.01 &&
+     data.sources.some(
+      source =>
+       source.route &&
+       source.audio.some(audio => audio.type === 'outbound-rtp' && audio.window.packetsSent > 0) &&
+       source.audio.some(audio => audio.type === 'inbound-rtp' && audio.window.packetsReceived > 0)
+     )
+   ),
+  'The armed voice probe did not measure input level, selected route and both RTP directions',
+  200
+ );
+ const events = timeline().map(entry => entry.event);
+ if (events.indexOf('join_started') < 0 || events.indexOf('join_started') >= events.indexOf('microphone_captured'))
+  throw new Error('Voice probe missed the start of microphone capture');
+ inspection.stop(initialProbe);
 }
 async function checkDeviceMenus() {
  const media = navigator.mediaDevices;
@@ -567,6 +594,7 @@ async function check() {
      if (tracks.some(track => track.readyState !== 'ended')) throw new Error('LiveKit retained the capture on unmount');
      return {ok: true, liveKit: true, receiverHz: peaks, mediaControls: true, unmountReleased: true};
     }
+    await checkInitialVoiceProbe();
     await checkDeviceMenus();
     await checkRecovery();
     await checkLostMicrophone();
@@ -583,6 +611,7 @@ async function check() {
     return {
      ok: true,
      receiverHz: peaks,
+     voiceProbe: true,
      deviceMenus: true,
      peerRecovery: true,
      lostMicrophoneRecovered: true,

@@ -1,6 +1,7 @@
 import type {VoiceAvailability, VoicePeer, VoicePoll} from '@/shared/types';
 import {createVoicePresence} from './voice-presence';
 import type {Call} from './voice-call';
+import type {StatsSource} from './voice-inspection';
 
 type Options = {
  availability: () => VoiceAvailability;
@@ -61,6 +62,7 @@ export async function startLiveKitTransport(
   .on(RoomEvent.ParticipantDisconnected, sync)
   .on(RoomEvent.TrackSubscribed, sync)
   .on(RoomEvent.TrackUnsubscribed, sync)
+  .on(RoomEvent.ConnectionStateChanged, state => call.trace?.('livekit_connection_state', {state}))
   .on(RoomEvent.Reconnecting, () => {
    for (const id of streams.keys()) onConnection(id, 'connecting');
   })
@@ -77,6 +79,23 @@ export async function startLiveKitTransport(
  if (call.stop) return;
  await room.localParticipant.publishTrack(microphone, {source: Track.Source.Microphone, dtx: false});
  if (call.stop) return;
+ call.inspectTransport = async () => {
+  const state = {connection: room.state};
+  const inputs = [
+   {key: 'publisher', track: microphone},
+   ...[...room.remoteParticipants].slice(0, 7).flatMap(([key, participant]) => {
+    const track = participant.getTrackPublication(Track.Source.Microphone)?.track;
+    return track ? [{key, track}] : [];
+   })
+  ];
+  return Promise.all(
+   inputs.map(async ({key, track}): Promise<StatsSource> => ({
+    key,
+    state,
+    stats: await track.getRTCStatsReport().catch(() => undefined)
+   }))
+  );
+ };
  call.replaceTransportTrack = async (kind, track) => {
   if (kind !== 'audio' || !track) return;
   if (track !== microphone.mediaStreamTrack) await microphone.replaceTrack(track, {userProvidedTrack: true});

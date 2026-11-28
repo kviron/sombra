@@ -9,7 +9,15 @@ import {window} from './window';
  */
 export const tauri = {isTauri, appVersion, openExternal, window, commands, events};
 
-export type {AudioDeviceContext, DiagnosticEntryRecord, DownloadProgress, UpdateInfo} from './commands';
+export type {
+ AudioDeviceContext,
+ DiagnosticEntryRecord,
+ DownloadProgress,
+ McpConnection,
+ McpReply,
+ McpRequest,
+ UpdateInfo
+} from './commands';
 export {Channel} from './commands';
 export type {UnlistenFn} from './events';
 export type {WindowResizeDirection} from './window';

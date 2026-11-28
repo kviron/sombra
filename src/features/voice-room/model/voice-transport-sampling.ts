@@ -9,12 +9,20 @@ export function createVoiceSampling(
 ) {
  const diagnostics = desktopDiagnosticsAvailable();
  const samplers = new Map<string, (peer: Peer, time: number) => void>();
+ const connections = new Map<string, RTCPeerConnection>();
  let nextSample = 0,
   sampleOffset = 0;
  let diagnosticPeers = new Map<string, Peer>();
 
  return {
   watch(id: string, pc: RTCPeerConnection, remote: MediaStream) {
+   connections.set(id, pc);
+   pc.addEventListener('iceconnectionstatechange', () => c.trace?.('ice_state', {state: pc.iceConnectionState}));
+   pc.addEventListener('connectionstatechange', () => c.trace?.('peer_connection_state', {state: pc.connectionState}));
+   pc.addEventListener('signalingstatechange', () => c.trace?.('signaling_state', {state: pc.signalingState}));
+   pc.addEventListener('icegatheringstatechange', () =>
+    c.trace?.('ice_gathering_state', {state: pc.iceGatheringState})
+   );
    if (!diagnostics) return;
    const monitor = createVoiceTransportMonitor(category => recordDesktopDiagnostic('voice_transport', category));
    const active = () => !c.stop && pc.signalingState !== 'closed';
@@ -82,6 +90,21 @@ export function createVoiceSampling(
   },
   forget(id: string) {
    samplers.delete(id);
+   connections.delete(id);
+  },
+  async inspect() {
+   return Promise.all(
+    [...connections].slice(0, 8).map(async ([key, pc]) => ({
+     key,
+     state: {
+      connection: pc.connectionState,
+      signaling: pc.signalingState,
+      gathering: pc.iceGatheringState,
+      ice: pc.iceConnectionState
+     },
+     stats: await pc.getStats().catch(() => undefined)
+    }))
+   );
   },
   sample(peers: Peer[], time: number) {
    if (!diagnostics) return;
@@ -100,6 +123,7 @@ export function createVoiceSampling(
   },
   clear() {
    samplers.clear();
+   connections.clear();
    diagnosticPeers.clear();
   }
  };

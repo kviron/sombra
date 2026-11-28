@@ -55,6 +55,8 @@ export function startVoiceTransport(
   watch: sampling.watch,
   forget: sampling.forget
  };
+ c.inspectTransport = sampling.inspect;
+ c.iceServers = () => options.iceServers;
  let timer: ReturnType<typeof setTimeout>;
  function clearLinks() {
   for (const link of links.values()) link.close();

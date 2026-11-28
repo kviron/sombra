@@ -11,6 +11,7 @@ import {startLiveKitTransport} from './livekit-transport';
 import {createVoiceMedia} from './voice-media';
 import {selectVoiceAvailability} from './voice-selectors';
 import {createVoiceStore} from './voice-store';
+import {createVoiceProbe} from './voice-probe';
 
 export function createVoiceSession(preferences: MediaPreferences) {
  const store = createVoiceStore(preferences);
@@ -22,20 +23,23 @@ export function createVoiceSession(preferences: MediaPreferences) {
   preferredMicVolume: 100
  };
  const stateActions = store.getState().actions;
- const media = createVoiceMedia(store, runtime);
  const availability = () => selectVoiceAvailability(store.getState());
  const preferred = () => store.getState().preferences;
+ const inspection = createVoiceProbe(() => runtime.call, store);
+ const media = createVoiceMedia(store, runtime, inspection.trace);
 
  function leave() {
+  const pending = runtime.pending;
   runtime.generation++;
   runtime.pending = null;
   const c = runtime.call;
   runtime.call = null;
   if (c) {
+   inspection.left(c);
    stopCall(c);
    void voiceService.leave({room: c.room, client: c.client}).catch(() => {});
    if (c.members) void playVoiceCue('left', preferred().speaker);
-  }
+  } else if (pending) inspection.joinCancelled();
   stateActions.resetCall(runtime.preferredMicVolume);
  }
  async function join(destination: string, withVideo = false) {
@@ -45,6 +49,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
   runtime.pending = operation;
   const epoch = runtime.generation;
   stateActions.beginOperation();
+  inspection.joinStarted();
   let acquired: MediaStream | null = null;
   try {
    if (!navigator.mediaDevices) {
@@ -54,6 +59,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
    const capture = (kind: 'audio' | 'video') =>
     captureTrackForJoin(kind, preferred(), () => epoch === runtime.generation);
    acquired = new MediaStream([await capture('audio')]);
+   if (epoch === runtime.generation) inspection.trace('microphone_captured');
    if (withVideo) acquired.addTrack(await capture('video'));
    if (epoch !== runtime.generation) {
     acquired.getTracks().forEach(stopCapturedTrack);
@@ -67,6 +73,10 @@ export function createVoiceSession(preferences: MediaPreferences) {
     microphone: acquired.getAudioTracks()[0]
    };
    runtime.call = c;
+   c.trace = (event, data) => {
+    if (runtime.call === c) inspection.trace(event, data);
+   };
+   inspection.bind(c);
    setCapturedTrackEnabled(c.microphone, !availability().muted && !availability().deaf);
    media.watchInput(c, c.microphone);
    const first = await voiceService.join({room: c.room, client: c.client, ...availability()});
@@ -75,6 +85,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
     void voiceService.leave({room: c.room, client: c.client}).catch(() => {});
     return false;
    }
+   inspection.trace('room_admitted');
    if (runtime.preferredMicVolume !== 100) {
     await media.applyMicVolume(c, runtime.preferredMicVolume);
     if (c.stop) return false;
@@ -115,6 +126,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
   } catch (error) {
    acquired?.getTracks().forEach(stopCapturedTrack);
    if (epoch === runtime.generation) {
+    inspection.joinFailed();
     leave();
     stateActions.setError(mediaError(error));
    }
@@ -159,5 +171,16 @@ export function createVoiceSession(preferences: MediaPreferences) {
    recordDesktopDiagnostic('voice_output', previous.deaf ? 'output_undeafened' : 'output_deafened');
   applyAvailability(next);
  }
- return {store, actions: {join, leave, toggleMic, toggleDeaf, ...media.actions}};
+ function setVoiceAvailability(next: Partial<VoiceAvailability>) {
+  const previous = store.getState().availability;
+  const desired = {...previous, ...next};
+  if (previous.muted === desired.muted && previous.deaf === desired.deaf) return;
+  stateActions.setAvailability(desired);
+  if (previous.muted !== desired.muted)
+   recordDesktopDiagnostic('voice_output', desired.muted ? 'mic_muted' : 'mic_unmuted');
+  if (previous.deaf !== desired.deaf)
+   recordDesktopDiagnostic('voice_output', desired.deaf ? 'output_deafened' : 'output_undeafened');
+  applyAvailability(availability());
+ }
+ return {store, inspection, actions: {join, leave, toggleMic, toggleDeaf, setVoiceAvailability, ...media.actions}};
 }

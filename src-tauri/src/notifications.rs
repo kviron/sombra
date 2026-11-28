@@ -21,8 +21,18 @@ use windows::{
     Data::Xml::Dom::XmlDocument,
     UI::Notifications::{ToastNotification, ToastNotificationManager},
     Win32::{
+        Foundation::RECT,
+        Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL},
         Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT},
         System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
+        UI::{
+            Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN},
+            WindowsAndMessaging::{
+                GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowRect, IsZoomed,
+                SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SWP_NOZORDER, SWP_SHOWWINDOW,
+            },
+        },
     },
 };
 
@@ -100,7 +110,7 @@ pub fn setup_popup(app: &tauri::App) -> tauri::Result<()> {
         .inner_size(340.0, 88.0)
         .visible(false)
         .focused(false)
-        .focusable(true)
+        .focusable(false)
         .skip_taskbar(true)
         .always_on_top(true)
         .decorations(false)
@@ -137,18 +147,75 @@ pub fn resize_notification_popup(window: tauri::WebviewWindow, height: u32) -> R
     }
     #[cfg(windows)]
     {
-        if height == 0 {
-            return window.hide().map_err(|error| error.to_string());
+        let hwnd = window.hwnd().map_err(|error| error.to_string())?;
+        if height == 0 || foreground_fullscreen() {
+            return unsafe {
+                SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                )
+            }
+            .map_err(|error| error.to_string());
         }
         let monitor = window.primary_monitor().map_err(|error| error.to_string())?
             .ok_or("No display for Sombra notification")?;
         let (position, size) = popup_bounds(*monitor.work_area(), monitor.scale_factor(), height);
-        window.set_size(size)
-            .and_then(|()| window.set_position(position))
-            .and_then(|()| window.show())
-            .map_err(|error| error.to_string())?;
+        // Show and position together so displaying the WebView never activates its window.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                position.x,
+                position.y,
+                size.width as i32,
+                size.height as i32,
+                SWP_SHOWWINDOW | SWP_NOACTIVATE,
+            )
+        }
+        .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn foreground_fullscreen() -> bool {
+    unsafe {
+        if SHQueryUserNotificationState().is_ok_and(|state| state == QUNS_RUNNING_D3D_FULL_SCREEN) {
+            return true;
+        }
+
+        let window = GetForegroundWindow();
+        if window.is_invalid()
+            || window == GetShellWindow()
+            || window == GetDesktopWindow()
+            || IsZoomed(window).as_bool()
+        {
+            return false;
+        }
+
+        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONULL);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut bounds = RECT::default();
+        GetMonitorInfoW(monitor, &mut info).as_bool()
+            && GetWindowRect(window, &mut bounds).is_ok()
+            && covers_monitor(bounds, info.rcMonitor)
+    }
+}
+
+#[cfg(windows)]
+fn covers_monitor(window: RECT, monitor: RECT) -> bool {
+    window.left <= monitor.left
+        && window.top <= monitor.top
+        && window.right >= monitor.right
+        && window.bottom >= monitor.bottom
 }
 
 #[cfg(windows)]
@@ -235,6 +302,9 @@ fn show_toast(app_id: &str, xml: &str, app: tauri::AppHandle, target: Target) ->
         let document = XmlDocument::new()?;
         document.LoadXml(&HSTRING::from(xml))?;
         let notification = ToastNotification::CreateToastNotification(&document)?;
+        if foreground_fullscreen() {
+            notification.SetSuppressPopup(true)?;
+        }
         // Capture trusted typed data, never toast arguments or an externally supplied URL.
         notification.Activated(&windows::Foundation::TypedEventHandler::new(move |_, _| {
             let ui_app = app.clone();
@@ -402,6 +472,26 @@ mod tests {
         *pending.0.lock().unwrap() = Some(latest.clone());
         assert_eq!(pending.0.lock().unwrap().take(), Some(latest));
         assert_eq!(pending.0.lock().unwrap().take(), None);
+    }
+
+    #[test]
+    fn fullscreen_detection_uses_the_entire_monitor_including_its_taskbar_area() {
+        let monitor = RECT {
+            left: -1920,
+            top: -100,
+            right: 0,
+            bottom: 980,
+        };
+        let oversized = RECT {
+            left: -1928,
+            top: -108,
+            right: 8,
+            bottom: 988,
+        };
+        let work_area = RECT { bottom: 940, ..monitor };
+        assert!(covers_monitor(monitor, monitor));
+        assert!(covers_monitor(oversized, monitor));
+        assert!(!covers_monitor(work_area, monitor));
     }
 
     #[test]
