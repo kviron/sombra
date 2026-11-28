@@ -1,7 +1,7 @@
 // Чистые правила журнала диагностики: подписи категорий, экспорт и порядок записей.
 export type DiagnosticEntry = {
  time: number;
- source: 'desktop';
+ source: 'desktop' | 'server';
  operation: string;
  category: string;
  status: number | null;
@@ -9,6 +9,7 @@ export type DiagnosticEntry = {
 
 export type JournalPhase = 'loading' | 'ready' | 'failed';
 export type JournalState = {phase: JournalPhase; entries: DiagnosticEntry[] | null};
+export type JournalTab = 'all' | 'errors' | 'events';
 
 const CATEGORIES: Record<string, string> = {
  transport: 'Ошибка соединения',
@@ -22,6 +23,8 @@ const CATEGORIES: Record<string, string> = {
  render_error: 'Экран остановился из-за ошибки',
  device_error: 'Ошибка устройства',
  device_permission: 'Нет доступа к устройству',
+ camera_on: 'Камера включена',
+ camera_off: 'Камера выключена',
  ice_checking: 'Проверка голосового соединения',
  ice_connected: 'Голосовое соединение установлено',
  ice_disconnected: 'Голосовое соединение прервано',
@@ -54,8 +57,31 @@ const TITLES: Record<string, string> = {
  state: 'Не удалось загрузить состояние приложения'
 };
 
-const clock = new Intl.DateTimeFormat('ru', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
-const fullDate = new Intl.DateTimeFormat('ru', {dateStyle: 'medium', timeStyle: 'medium'});
+const timestamp = new Intl.DateTimeFormat('sv-SE', {dateStyle: 'short', timeStyle: 'medium'});
+const errorCategories = new Set([
+ 'transport',
+ 'timeout',
+ 'invalid_response',
+ 'ui_freeze',
+ 'session_storage',
+ 'http_error',
+ 'js_error',
+ 'unhandled_rejection',
+ 'render_error',
+ 'device_error',
+ 'device_permission',
+ 'ice_failed',
+ 'audio_receive_stalled',
+ 'audio_send_stalled',
+ 'playback_failed',
+ 'output_device_failed',
+ 'input_device_failed',
+ 'autoplay_blocked',
+ 'playback_error',
+ 'internal',
+ 'storage',
+ 'upstream'
+]);
 
 export function categoryLabel(category: string): string {
  return CATEGORIES[category] ?? 'Диагностическое событие';
@@ -66,22 +92,44 @@ export function entryLabel(operation: string, category: string): string {
  return TITLES[operation] ?? categoryLabel(category);
 }
 
-/** Тело записи без времени: его копируют из открытых деталей. */
+export function isDiagnosticError(entry: DiagnosticEntry): boolean {
+ return (entry.status ?? 0) >= 400 || errorCategories.has(entry.category);
+}
+
+export function filterJournal(entries: DiagnosticEntry[], tab: JournalTab, query: string): DiagnosticEntry[] {
+ const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+ return entries.filter(entry => {
+  const error = isDiagnosticError(entry);
+  if ((tab === 'errors' && !error) || (tab === 'events' && error)) return false;
+  if (!terms.length) return true;
+  const searchable = [
+   journalTimestamp(entry.time),
+   entry.source,
+   entry.operation,
+   entry.category,
+   entryLabel(entry.operation, entry.category),
+   entry.status === null ? '' : `HTTP ${entry.status}`,
+   error ? 'ERROR Ошибка' : 'INFO Событие'
+  ]
+   .join(' ')
+   .toLowerCase();
+  return terms.every(term => searchable.includes(term));
+ });
+}
+
+/** Допустимые поля для экспорта строки. */
 export function entryDetails({
  operation,
  category,
- status
-}: Pick<DiagnosticEntry, 'operation' | 'category' | 'status'>) {
- return {source: 'desktop' as const, operation, category, status};
+ status,
+ source = 'desktop'
+}: Pick<DiagnosticEntry, 'operation' | 'category' | 'status'> & Partial<Pick<DiagnosticEntry, 'source'>>) {
+ return {source, operation, category, status};
 }
 
 /** Экспорт в NDJSON: каждая запись отдельной строкой, в конце — перевод строки. */
 export function journalExportText(entries: DiagnosticEntry[]): string {
- return (
-  entries
-   .map(({time, source, operation, category, status}) => JSON.stringify({time, source, operation, category, status}))
-   .join('\n') + '\n'
- );
+ return entries.map(entry => JSON.stringify({time: entry.time, ...entryDetails(entry)})).join('\n') + '\n';
 }
 
 /** Свежие записи сверху: журнал читается как хронология от нового к старому. */
@@ -89,10 +137,7 @@ export function newestFirst(entries: DiagnosticEntry[]): DiagnosticEntry[] {
  return [...entries].reverse();
 }
 
-export function journalClock(date: Date): string {
- return clock.format(date);
-}
-
-export function journalFullDate(date: Date): string {
- return fullDate.format(date);
+export function journalTimestamp(time: number): string {
+ const date = new Date(time * 1000);
+ return Number.isFinite(date.getTime()) ? timestamp.format(date) : '—';
 }

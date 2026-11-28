@@ -5,7 +5,7 @@ import {createElement as h, useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {useVoice} from '../../src/features/voice-room/model/use-voice';
 import {createVoiceSession} from '../../src/features/voice-room/model/voice-session';
-import {defaultMedia} from '../../src/features/voice-room/model/voice-input';
+import {defaultMedia, readMedia} from '../../src/features/voice-room/model/voice-input';
 import {useMediaPlayback} from '../../src/features/voice-room/model/use-media-playback';
 import {useAudioDevices} from '../../src/features/voice-room/model/use-audio-devices';
 import {selectMicrophones, selectSpeakers, watchMediaDevices} from '@/shared/lib/media-devices';
@@ -72,9 +72,16 @@ if (globalThis.voiceLiveKitTest) {
 }
 const audio = new AudioContext(),
  calls = [],
- inputs = [];
+ inputs = [],
+ inputTracks = [];
 let initialProbe;
-navigator.mediaDevices.getUserMedia = async () => {
+navigator.mediaDevices.getUserMedia = async constraints => {
+ if (constraints?.video && !constraints.audio) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 16;
+  canvas.getContext('2d').fillRect(0, 0, 16, 16);
+  return canvas.captureStream(5);
+ }
  await audio.resume();
  const tone = audio.createOscillator(),
   out = audio.createMediaStreamDestination(),
@@ -83,11 +90,18 @@ navigator.mediaDevices.getUserMedia = async () => {
  tone.connect(gain).connect(out);
  tone.start();
  inputs.push(gain);
+ inputTracks.push(out.stream.getAudioTracks()[0]);
  return out.stream;
 };
-function Output({stream, speaker, muted}) {
+function Output({stream, speaker, muted, onPlayback}) {
  const {attach} = useMediaPlayback({stream, volume: 100, speaker, audioOnly: true});
- return h('audio', {ref: attach, autoPlay: true, muted});
+ return h('audio', {
+  ref: attach,
+  autoPlay: true,
+  muted,
+  onPlaying: event => onPlayback('playing', event.currentTarget),
+  onPause: event => onPlayback('stopped', event.currentTarget)
+ });
 }
 function Client({id}) {
  const voice = useVoice();
@@ -97,11 +111,18 @@ function Client({id}) {
    initialProbe = voice.inspection.start('next_join', 25).probeId;
   void voice.join('loopback');
  }, []);
- const stream = Object.values(voice.streams)[0];
+ const [peer, stream] = Object.entries(voice.streams)[0] ?? [];
  return h(
   'section',
   {id: 'client' + id},
-  stream?.getAudioTracks().length ? h(Output, {stream, speaker: voice.speakerOutput, muted: voice.deaf}) : null
+  stream?.getAudioTracks().length
+   ? h(Output, {
+      stream,
+      speaker: voice.speakerOutput,
+      muted: voice.deaf,
+      onPlayback: (phase, element) => voice.inspection.playback(peer, phase, element)
+     })
+   : null
  );
 }
 const root = createRoot(document.body.appendChild(document.createElement('div')));
@@ -123,6 +144,9 @@ async function checkInitialVoiceProbe() {
     ({event, data}) =>
      event === 'sample' &&
      data.levels.inputRms > 0.01 &&
+     data.processing.outgoingGainFactor === 2 &&
+     data.levels.outgoingRms / data.levels.inputRms > 1.75 &&
+     data.levels.outgoingRms / data.levels.inputRms < 2.25 &&
      data.sources.some(
       source =>
        source.route &&
@@ -133,9 +157,62 @@ async function checkInitialVoiceProbe() {
   'The armed voice probe did not measure input level, selected route and both RTP directions',
   200
  );
- const events = timeline().map(entry => entry.event);
- if (events.indexOf('join_started') < 0 || events.indexOf('join_started') >= events.indexOf('microphone_captured'))
+ const beforeCamera = calls[0].store.getState().local.getAudioTracks()[0];
+ await calls[0].toggleCamera();
+ await calls[0].toggleCamera();
+ calls[0].toggleMic();
+ calls[0].setVoiceAvailability({muted: false, deaf: true});
+ calls[0].setVoiceAvailability({muted: false, deaf: true});
+ calls[0].toggleDeaf();
+ calls[0].setMicVolume(90);
+ calls[0].savePreferences('volume', 80);
+ calls[0].savePreferences('volume', 100);
+ calls[0].setMicVolume(100);
+ if (calls[0].store.getState().local.getAudioTracks()[0] !== beforeCamera)
+  throw new Error('Toggling camera replaced the audio sender');
+ const entries = timeline();
+ const controls = entries.filter(entry => entry.event === 'voice_controls_changed').map(entry => entry.data);
+ if (
+  controls.length !== 3 ||
+  !controls[0].microphoneMuted ||
+  controls[0].outgoingAudioEnabled ||
+  controls[1].source !== 'mcp' ||
+  controls[1].microphoneMuted ||
+  !controls[1].outputDeafened ||
+  controls[1].outgoingAudioEnabled ||
+  !controls[2].outgoingAudioEnabled
+ )
+  throw new Error('Voice timeline did not report applied control changes from UI and MCP');
+ for (const name of ['microphone_volume_changed', 'output_volume_changed']) {
+  if (!entries.some(entry => entry.event === name)) throw new Error('Missing ' + name);
+ }
+ const event = name => entries.find(entry => entry.event === name);
+ const point = (name, stage) => entries.find(entry => entry.event === name && entry.data?.stage === stage);
+ if (!(
+  event('join_started')?.seq < event('microphone_opened')?.seq &&
+  event('microphone_opened')?.seq < point('audio_first_frame', 'capture')?.seq &&
+  point('audio_first_frame', 'capture')?.seq < point('audio_first_signal', 'capture')?.seq
+ ))
   throw new Error('Voice probe missed the start of microphone capture');
+ for (const stage of ['post_noise', 'outgoing']) {
+  if (!point('audio_first_signal', stage)) throw new Error('Missing level for ' + stage);
+ }
+ for (const name of [
+  'local_description_applied',
+  'remote_description_applied',
+  'ice_state',
+  'inbound_first_packets',
+  'inbound_first_audio_energy',
+  'playback_started'
+ ]) {
+  if (!event(name)?.data?.slot) throw new Error('Missing peer timeline event ' + name);
+ }
+ if (event('inbound_first_packets').data.slot !== event('playback_started').data.slot)
+  throw new Error('Playback events did not share the inbound RTP slot');
+ if (!(
+  event('audio_track_replaced')?.seq < event('camera_on')?.seq && event('camera_on')?.seq < event('camera_off')?.seq
+ ))
+  throw new Error('Camera and audio track changes were missing from the same timeline');
  inspection.stop(initialProbe);
 }
 async function checkDeviceMenus() {
@@ -197,14 +274,15 @@ async function checkDeviceMenus() {
 }
 async function checkMediaControls() {
  const original = calls[0].local.getAudioTracks()[0];
- const replaceTrack = globalThis.RTCRtpSender.prototype.replaceTrack;
+ const originalInput = inputTracks.at(-1);
+ const createSource = AudioContext.prototype.createMediaStreamSource;
  let rejected = false;
- globalThis.RTCRtpSender.prototype.replaceTrack = function (track) {
-  if (!rejected && track?.kind === 'audio') {
+ AudioContext.prototype.createMediaStreamSource = function (stream) {
+  if (!rejected && stream.getAudioTracks()[0] === inputTracks.at(-1)) {
    rejected = true;
-   return Promise.reject(new Error('Test replacement failure'));
+   throw new Error('Test replacement failure');
   }
-  return replaceTrack.call(this, track);
+  return createSource.call(this, stream);
  };
  try {
   calls[0].savePreferences('mic', 'failed-device');
@@ -215,23 +293,25 @@ async function checkMediaControls() {
    !state.error ||
    state.preferences.mic ||
    state.local.getAudioTracks()[0] !== original ||
-   original.readyState !== 'live'
+   original.readyState !== 'live' ||
+   originalInput.readyState !== 'live'
   )
    throw new Error('Failed device replacement did not restore the original microphone');
  } finally {
-  globalThis.RTCRtpSender.prototype.replaceTrack = replaceTrack;
+  AudioContext.prototype.createMediaStreamSource = createSource;
  }
  calls[0].toggleMic();
  if (original.enabled || calls[1].store.getState().availability.muted)
   throw new Error('Mute did not stay within its session');
  calls[0].setMicVolume(50);
+ if (readMedia().micVolume !== 50) throw new Error('Microphone gain was not saved');
  await until(() => !calls[0].store.getState().busy, 'Microphone gain did not settle');
  const gained = calls[0].store.getState().local.getAudioTracks()[0];
- if (gained === original || gained.enabled || calls[0].store.getState().micVolume !== 50)
+ if (gained !== original || gained.enabled || calls[0].store.getState().micVolume !== 50)
   throw new Error('Microphone gain lost the muted state');
  calls[0].savePreferences('mic', 'replacement');
  await until(() => !calls[0].store.getState().busy, 'Device change did not settle');
- if (original.readyState !== 'ended' || calls[0].store.getState().preferences.mic !== 'replacement')
+ if (originalInput.readyState !== 'ended' || calls[0].store.getState().preferences.mic !== 'replacement')
   throw new Error('Device change did not replace the microphone');
  calls[0].toggleMic();
  calls[0].toggleDeaf();
@@ -345,7 +425,7 @@ async function checkRecovery() {
 }
 async function checkLostMicrophone() {
  const call = calls[0];
- const mic = call.store.getState().local.getAudioTracks()[0];
+ const mic = inputTracks[0];
  mic.stop();
  mic.dispatchEvent(new Event('ended'));
  await until(() => calls[0].microphoneLost && calls[0].muted, 'Lost input still shown as active');
@@ -450,6 +530,28 @@ async function checkRejoinControls() {
  }
 }
 
+async function checkSuspendedGainFallback() {
+ const nativeContext = globalThis.AudioContext;
+ const session = createVoiceSession(defaultMedia);
+ const run = session.inspection.start('next_join', 5).probeId;
+ try {
+  globalThis.AudioContext = class extends nativeContext {
+   resume() {
+    return new Promise(() => {});
+   }
+  };
+  if (!(await session.actions.join('gain-fallback'))) throw new Error('Suspended gain stopped room admission');
+  if (session.store.getState().local.getAudioTracks()[0] !== inputTracks.at(-1))
+   throw new Error('Fallback published an inactive gain track');
+  const timeline = session.inspection.read(run, 0, 100).entries;
+  if (!timeline.some(({event}) => event === 'microphone_gain_unavailable'))
+   throw new Error('Gain fallback was not recorded on the voice timeline');
+ } finally {
+  session.actions.leave();
+  globalThis.AudioContext = nativeContext;
+ }
+}
+
 async function checkLateCapture() {
  const capture = navigator.mediaDevices.getUserMedia;
  const stream = audio.createMediaStreamDestination().stream;
@@ -539,7 +641,7 @@ async function check() {
   )
  )
   throw new Error('Silence disabled or replaced a microphone');
- for (const input of inputs) input.gain.value = 1;
+ for (const input of inputs) input.gain.value = 0.2;
  for (let i = 0; i < 100; i++) {
   const elements = [...document.querySelectorAll('audio')];
   if (
@@ -608,6 +710,7 @@ async function check() {
     await checkLateCapture();
     await checkPresenceRecovery();
     await checkRejoinControls();
+    await checkSuspendedGainFallback();
     return {
      ok: true,
      receiverHz: peaks,
@@ -621,6 +724,7 @@ async function check() {
      presenceReadmitted: true,
      accessDenialClosedCall: true,
      initialGainApplied: true,
+     suspendedGainFallback: true,
      lateDeviceReleased: true,
      lateCaptureReleased: true
     };

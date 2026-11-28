@@ -1,12 +1,6 @@
 // Состояние журнала диагностики: чтение, очистка, копирование и скачивание.
 import {createStore} from 'zustand/vanilla';
-import {
- entryDetails,
- journalExportText,
- newestFirst,
- type DiagnosticEntry,
- type JournalPhase
-} from './diagnostic-journal-rules';
+import {journalExportText, newestFirst, type DiagnosticEntry, type JournalPhase} from './diagnostic-journal-rules';
 
 export type DiagnosticJournalState = {
  phase: JournalPhase;
@@ -48,9 +42,8 @@ export function createDiagnosticJournalModel() {
    store.setState(state => ({...state, phase: 'loading'}));
    return loadEntries(args);
   },
-  async copy({isAlive}: AliveArgs) {
-   const {entries} = store.getState();
-   if (!entries?.length) return;
+  async copy(entries: DiagnosticEntry[], {isAlive}: AliveArgs) {
+   if (!entries.length) return;
    try {
     await navigator.clipboard.writeText(journalExportText(entries));
     if (isAlive()) store.setState({feedback: 'Журнал скопирован.'});
@@ -58,17 +51,8 @@ export function createDiagnosticJournalModel() {
     if (isAlive()) store.setState({feedback: 'Не удалось скопировать журнал. Попробуйте скачать файл.'});
    }
   },
-  async copyDetails(details: ReturnType<typeof entryDetails>, {isAlive}: AliveArgs) {
-   try {
-    await navigator.clipboard.writeText(JSON.stringify(details, null, 2));
-    if (isAlive()) store.setState({feedback: 'Детали события скопированы.'});
-   } catch {
-    if (isAlive()) store.setState({feedback: 'Не удалось скопировать детали ошибки.'});
-   }
-  },
-  download() {
-   const {entries} = store.getState();
-   if (!entries?.length) return;
+  download(entries: DiagnosticEntry[]) {
+   if (!entries.length) return;
    const url = URL.createObjectURL(new Blob([journalExportText(entries)], {type: 'application/x-ndjson'}));
    const link = document.createElement('a');
    link.href = url;

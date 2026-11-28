@@ -67,7 +67,7 @@ export function createVoiceStore(preferences: MediaPreferences) {
   preferences: {...preferences},
   presenceDelayed: false,
   availability: {muted: false, deaf: false},
-  micVolume: 100,
+  micVolume: preferences.micVolume ?? 100,
   actions: {
    beginOperation: () => set({busy: true, error: ''}),
    finishOperation: () => set({busy: false}),

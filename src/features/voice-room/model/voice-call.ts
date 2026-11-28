@@ -18,12 +18,14 @@ export type Call = {
  audioOnly?: boolean;
  presentation?: {track: MediaStreamTrack; restoreCamera: boolean};
  microphone: MediaStreamTrack;
+ outgoingReady?: boolean;
  micGain?: MicrophoneGain;
  members?: Set<string>;
  stopInputWatch?: () => void;
  inspectTransport?: () => Promise<StatsSource[]>;
  iceServers?: () => RTCIceServer[];
  trace?: (event: string, data?: Record<string, unknown>) => void;
+ tracePeer?: (peer: string, event: string, data: Record<string, unknown>) => void;
 };
 export type TrackKind = 'audio' | 'video';
 
@@ -76,6 +78,7 @@ export async function replaceLocalTrack(
   if (track) stopCapturedTrack(track);
   return false;
  }
+ if (kind === 'audio') c.trace?.('audio_track_replaced', {previous: !!previous, attached: !!track});
  onLocal(new MediaStream(c.stream.getTracks()));
  return true;
 }

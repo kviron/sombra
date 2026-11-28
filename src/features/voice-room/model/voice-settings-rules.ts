@@ -2,6 +2,8 @@
 // Сети и DOM здесь нет, поэтому правила проверяются тестами.
 import type {MediaPreferences, NoiseSuppression} from './voice-input';
 
+export const microphoneGain = (percent: number) => percent / 50;
+
 /** Поля устройств в порядке панели: микрофон и динамики в аудиоблоке, камера — в своём. */
 export const deviceKinds = ['audioinput', 'audiooutput', 'videoinput'] as const;
 export const devicePreferenceKeys = ['mic', 'speaker', 'camera'] as const;
@@ -56,7 +58,7 @@ export function deviceSelectDisabled({busy, requesting}: {busy: boolean; request
 
 /** Смена устройства или обработки звука обрывает проверку: поток нужно взять заново. */
 export function preferenceStopsPreview(key: keyof MediaPreferences) {
- return key !== 'volume' && key !== 'relay';
+ return key !== 'volume' && key !== 'micVolume' && key !== 'relay';
 }
 
 /** Выбор шумоподавления приходит строкой из списка; чужое значение не применяем. */

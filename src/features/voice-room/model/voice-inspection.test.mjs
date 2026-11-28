@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {summarizeVoiceStats, voiceStatsWindow} from './voice-inspection.ts';
+import {inboundVoiceMilestones, summarizeVoiceStats, voiceStatsWindow} from './voice-inspection.ts';
+
+test('distinguishes the first observed inbound packets from the first observed audio energy', () => {
+ const silence = {packetsReceived: 12, totalAudioEnergy: 0, audioLevel: 0};
+ assert.deepEqual(inboundVoiceMilestones(silence), {packets: true, energy: false});
+ assert.deepEqual(inboundVoiceMilestones({...silence, totalAudioEnergy: 0.02}, silence), {
+  packets: false,
+  energy: true
+ });
+ assert.deepEqual(inboundVoiceMilestones({packetsReceived: 1, audioLevel: 0.02}, silence), {
+  packets: true,
+  energy: true
+ });
+});
 
 test('selects the negotiated route and exposes only approved fields', () => {
  const records = [

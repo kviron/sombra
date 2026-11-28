@@ -1,13 +1,15 @@
 import type {Call} from './voice-call';
-import {physicalMicrophoneTrack} from './voice-input';
+import {physicalMicrophoneTrack, type MediaPreferences} from './voice-input';
 import {
  checkIceProfile,
+ inboundVoiceMilestones,
  summarizeVoiceStats,
  voiceStatsWindow,
  type IceProfile,
  type VoiceNumbers
 } from './voice-inspection';
 import type {VoiceStore} from './voice-store';
+import {createVoiceProbeMeter} from './voice-probe-meter';
 
 type ProbeEntry = {seq: number; elapsedMs: number; event: string; data?: unknown};
 type Probe = {
@@ -23,62 +25,17 @@ type Probe = {
  inFlight: boolean;
  previous: Map<string, VoiceNumbers>;
  slots: Map<string, number>;
- meter: ReturnType<typeof createMeter>;
+ meter: ReturnType<typeof createVoiceProbeMeter>;
+ inbound: Map<string, {packets: boolean; energy: boolean}>;
 };
 
 const trackState = (track?: MediaStreamTrack) =>
  track ? {readyState: track.readyState, enabled: track.enabled, muted: track.muted} : null;
 
-function createMeter() {
- let context: AudioContext | undefined;
- const nodes = new Map<MediaStreamTrack, {source: MediaStreamAudioSourceNode; analyser: AnalyserNode}>();
- function dispose() {
-  nodes.forEach(({source, analyser}) => {
-   source.disconnect();
-   analyser.disconnect();
-  });
-  nodes.clear();
-  if (context) void context.close().catch(() => {});
-  context = undefined;
- }
- function read(raw: MediaStreamTrack, outgoing?: MediaStreamTrack) {
-  for (const [track, {source, analyser}] of nodes) {
-   if (track !== raw && track !== outgoing) {
-    source.disconnect();
-    analyser.disconnect();
-    nodes.delete(track);
-   }
-  }
-  function level(track?: MediaStreamTrack) {
-   if (!track || track.readyState !== 'live') return null;
-   try {
-    context ??= new AudioContext();
-    let node = nodes.get(track);
-    if (!node) {
-     const source = context.createMediaStreamSource(new MediaStream([track]));
-     const analyser = context.createAnalyser();
-     analyser.fftSize = 512;
-     source.connect(analyser);
-     node = {source, analyser};
-     nodes.set(track, node);
-     void context.resume().catch(() => {});
-    }
-    if (context.state !== 'running') return null;
-    const samples = new Float32Array(node.analyser.fftSize);
-    node.analyser.getFloatTimeDomainData(samples);
-    return Math.sqrt(samples.reduce((energy, sample) => energy + sample * sample, 0) / samples.length);
-   } catch {
-    return null;
-   }
-  }
-  const inputRms = level(raw);
-  return {inputRms, outgoingRms: outgoing === raw ? inputRms : level(outgoing)};
- }
- return {read, dispose};
-}
-
 export function createVoiceProbe(current: () => Call | null, store: VoiceStore) {
  let probe: Probe | undefined;
+ const playing = new Map<string, HTMLMediaElement>();
+ const playbackState = (element: HTMLMediaElement) => ({muted: element.muted, volume: element.volume});
  function append(run: Probe, event: string, data?: unknown) {
   if (run.entries.length === 256) run.entries.shift();
   run.entries.push({seq: ++run.seq, elapsedMs: Math.round(performance.now() - run.started), event, data});
@@ -91,20 +48,44 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
   clearInterval(run.interval);
   run.meter.dispose();
  }
+ function slotFor(run: Probe, peer: string) {
+  if (!run.slots.has(peer)) run.slots.set(peer, run.slots.size + 1);
+  return run.slots.get(peer)!;
+ }
+ function watchStages(run: Probe, call: Call) {
+  run.meter.observe('capture', physicalMicrophoneTrack(call.microphone));
+  run.meter.observe('post_noise', call.microphone);
+  run.meter.observe('outgoing', call.outgoingReady ? call.stream.getAudioTracks()[0] : undefined);
+ }
+ function markInbound(run: Probe, series: string, slot: number, values: VoiceNumbers, previous?: VoiceNumbers) {
+  const seen = previous && values.packetsReceived < previous.packetsReceived ? undefined : run.inbound.get(series);
+  const evidence = inboundVoiceMilestones(values, previous);
+  if (evidence.packets && !seen?.packets)
+   append(run, 'inbound_first_packets', {slot, observedInStats: true, packetsReceived: values.packetsReceived});
+  if (evidence.energy && !seen?.energy)
+   append(run, 'inbound_first_audio_energy', {slot, observedInStats: true, audioLevel: values.audioLevel});
+  run.inbound.set(series, {packets: !!seen?.packets || evidence.packets, energy: !!seen?.energy || evidence.energy});
+ }
  async function snapshot(run?: Probe) {
   const call = current();
   if (!call || call.stop) return {callId: null, transport: null, sources: []};
   const {preferences, availability} = store.getState();
   const raw = physicalMicrophoneTrack(call.microphone);
-  const outgoing = call.stream.getAudioTracks()[0];
-  const levels = run?.meter.read(raw, outgoing) ?? {inputRms: null, outgoingRms: null};
+  const outgoing = call.outgoingReady ? call.stream.getAudioTracks()[0] : undefined;
+  const outputGain = outgoing && call.micGain?.track === outgoing ? call.micGain.gain.gain.value : 1;
+  if (run) watchStages(run, call);
+  const levels = run?.meter.read() ?? {
+   inputRms: null,
+   afterNoiseRms: null,
+   outgoingRms: null,
+   contextState: 'unavailable'
+  };
   const sources = (await call.inspectTransport?.()) ?? [];
   if (current() !== call || call.stop || run?.status === 'finished')
    return {callId: null, transport: null, sources: []};
   const previous = new Map<string, VoiceNumbers>();
   const data = sources.map(({key, state, stats}, index) => {
-   if (run && !run.slots.has(key)) run.slots.set(key, run.slots.size + 1);
-   const slot = run?.slots.get(key) ?? index + 1;
+   const slot = run ? slotFor(run, key) : index + 1;
    const summary = summarizeVoiceStats(stats?.values() ?? []);
    return {
     slot,
@@ -113,11 +94,13 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
     route: summary.route,
     audio: summary.audio.slice(0, 16).map(report => {
      const series = `${slot}:${report.key}`;
+     const before = run?.previous.get(series);
      previous.set(series, report.values);
+     if (run && report.type === 'inbound-rtp') markInbound(run, series, slot, report.values, before);
      return {
       type: report.type,
       values: report.values,
-      window: voiceStatsWindow(report.values, run?.previous.get(series))
+      window: voiceStatsWindow(report.values, before)
      };
     })
    };
@@ -129,6 +112,13 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
    sourceLimit: 8,
    tracks: {physical: trackState(raw), outgoing: trackState(outgoing)},
    levels,
+   processing: {
+    capturePoint: 'after_browser_processing',
+    browserEchoCancellationRequested: preferences.echo,
+    noiseMode: preferences.noise,
+    outgoingGainPercent: preferences.micVolume,
+    outgoingGainFactor: outputGain
+   },
    output: {muted: availability.deaf, volume: preferences.volume},
    sources: data
   };
@@ -151,6 +141,13 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
   clearTimeout(run.deadline);
   run.status = 'running';
   run.callId = call.client;
+  for (const [peer, element] of playing) {
+   if (!element.isConnected || element.paused || element.ended) {
+    playing.delete(peer);
+    continue;
+   }
+   append(run, 'playback_already_running', {slot: slotFor(run, peer), ...playbackState(element)});
+  }
   run.deadline = setTimeout(() => finish(run, 'completed'), run.duration * 1000);
   run.interval = setInterval(() => void sample(run), 1000);
   void sample(run);
@@ -168,6 +165,32 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
   trace(event: string, data?: Record<string, unknown>) {
    if (probe && probe.status !== 'finished') append(probe, event, data);
   },
+  traceCall(call: Call, event: string, data?: Record<string, unknown>) {
+   if (probe?.status === 'running' && probe.callId === call.client) append(probe, event, data);
+  },
+  mediaChanged(call: Call) {
+   if (probe?.status === 'running' && probe.callId === call.client) watchStages(probe, call);
+  },
+  tracePeer(peer: string, event: string, data: Record<string, unknown>) {
+   if (probe?.status === 'running') append(probe, event, {slot: slotFor(probe, peer), ...data});
+  },
+  microphoneOpened(track: MediaStreamTrack, preferences: MediaPreferences, call?: Call) {
+   if (!probe || probe.status === 'finished' || (call && probe.callId !== call.client)) return;
+   if (call && probe.status !== 'running') return;
+   append(probe, 'microphone_opened', {
+    noiseMode: preferences.noise,
+    browserEchoCancellationRequested: preferences.echo
+   });
+   if (!call) probe.meter.observe('capture', track);
+  },
+  playback(peer: string, phase: 'playing' | 'stopped', element: HTMLMediaElement) {
+   if (!current()) return;
+   if (phase === 'playing') {
+    playing.set(peer, element);
+    if (probe?.status === 'running')
+     append(probe, 'playback_started', {slot: slotFor(probe, peer), ...playbackState(element)});
+   } else if (playing.get(peer) === element) playing.delete(peer);
+  },
   bind,
   joinStarted() {
    if (!probe || probe.status !== 'waiting') return;
@@ -183,6 +206,7 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
    if (probe) finish(probe, 'join_cancelled');
   },
   left(call: Call) {
+   playing.clear();
    if (probe?.callId === call.client) finish(probe, 'call_left');
   },
   start(target: 'active_call' | 'next_join', duration = 30) {
@@ -200,7 +224,10 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
     inFlight: false,
     previous: new Map(),
     slots: new Map(),
-    meter: createMeter()
+    inbound: new Map(),
+    meter: createVoiceProbeMeter((event, data) => {
+     if (probe === run && run.status !== 'finished') append(run, event, data);
+    })
    };
    probe = run;
    append(run, 'probe_started', {target});
@@ -213,6 +240,7 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
    const entries = run.entries.filter(entry => entry.seq > cursor).slice(0, Math.min(100, Math.max(1, limit)));
    return {
     probeId: run.id,
+    startedAt: new Date(performance.timeOrigin + run.started).toISOString(),
     status: run.status,
     entries,
     nextCursor: entries.at(-1)?.seq ?? cursor,

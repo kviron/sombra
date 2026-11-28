@@ -20,13 +20,13 @@ export function createVoiceSession(preferences: MediaPreferences) {
   pending: null,
   generation: 0,
   availabilityRevision: 0,
-  preferredMicVolume: 100
+  preferredMicVolume: preferences.micVolume
  };
  const stateActions = store.getState().actions;
  const availability = () => selectVoiceAvailability(store.getState());
  const preferred = () => store.getState().preferences;
  const inspection = createVoiceProbe(() => runtime.call, store);
- const media = createVoiceMedia(store, runtime, inspection.trace);
+ const media = createVoiceMedia(store, runtime, inspection.microphoneOpened);
 
  function leave() {
   const pending = runtime.pending;
@@ -56,8 +56,15 @@ export function createVoiceSession(preferences: MediaPreferences) {
     recordDesktopDiagnostic('voice_output', 'input_device_failed');
     throw new Error('Для доступа к устройствам откройте приложение через HTTPS или localhost.');
    }
-   const capture = (kind: 'audio' | 'video') =>
-    captureTrackForJoin(kind, preferred(), () => epoch === runtime.generation);
+   const capture = (kind: 'audio' | 'video') => {
+    const preferences = preferred();
+    return captureTrackForJoin(
+     kind,
+     preferences,
+     () => epoch === runtime.generation,
+     track => inspection.microphoneOpened(track, preferences)
+    );
+   };
    acquired = new MediaStream([await capture('audio')]);
    if (epoch === runtime.generation) inspection.trace('microphone_captured');
    if (withVideo) acquired.addTrack(await capture('video'));
@@ -74,7 +81,13 @@ export function createVoiceSession(preferences: MediaPreferences) {
    };
    runtime.call = c;
    c.trace = (event, data) => {
-    if (runtime.call === c) inspection.trace(event, data);
+    if (runtime.call !== c) return;
+    if (event === 'camera_on' || event === 'camera_off') recordDesktopDiagnostic('voice_camera', event);
+    inspection.traceCall(c, event, data);
+    if (event === 'audio_track_replaced' || event === 'audio_capture_replaced') inspection.mediaChanged(c);
+   };
+   c.tracePeer = (peer, event, data) => {
+    if (runtime.call === c) inspection.tracePeer(peer, event, data);
    };
    inspection.bind(c);
    setCapturedTrackEnabled(c.microphone, !availability().muted && !availability().deaf);
@@ -86,10 +99,13 @@ export function createVoiceSession(preferences: MediaPreferences) {
     return false;
    }
    inspection.trace('room_admitted');
-   if (runtime.preferredMicVolume !== 100) {
-    await media.applyMicVolume(c, runtime.preferredMicVolume);
-    if (c.stop) return false;
-   }
+   await media.applyMicVolume(c, runtime.preferredMicVolume).catch(() => {
+    c.trace?.('microphone_gain_unavailable');
+   });
+   if (c.stop) return false;
+   c.outgoingReady = true;
+   c.trace('outgoing_audio_ready', {gainFactor: c.micGain?.gain.gain.value ?? 1});
+   inspection.mediaChanged(c);
    c.members = otherMembers(first.peers, c.client);
    const callbacks = {
     availability,
@@ -120,6 +136,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
     start();
    } else {
     stateActions.connected(destination, acquired, withVideo, first.peers, c.client);
+    if (withVideo) c.trace('camera_on');
     startVoiceTransport(c, first, callbacks);
    }
    return true;
@@ -135,12 +152,10 @@ export function createVoiceSession(preferences: MediaPreferences) {
    if (runtime.pending === operation) {
     runtime.pending = null;
     stateActions.finishOperation();
-    if (runtime.call && store.getState().room && !runtime.call.micGain && runtime.preferredMicVolume !== 100)
-     media.actions.setMicVolume(runtime.preferredMicVolume);
    }
   }
  }
- function applyAvailability(next: VoiceAvailability) {
+ function applyAvailability(next: VoiceAvailability, previous: VoiceAvailability, source: 'ui' | 'mcp') {
   runtime.availabilityRevision++;
   const c = runtime.call;
   if (!c) return;
@@ -150,6 +165,15 @@ export function createVoiceSession(preferences: MediaPreferences) {
    track.enabled = enabled;
   });
   c.setTransportMuted?.(!enabled);
+  const current = store.getState().availability;
+  if (previous.muted !== current.muted || previous.deaf !== current.deaf) {
+   c.trace?.('voice_controls_changed', {
+    source,
+    microphoneMuted: current.muted,
+    outputDeafened: current.deaf,
+    outgoingAudioEnabled: enabled
+   });
+  }
  }
  function toggleMic() {
   if (store.getState().microphoneLost) {
@@ -162,14 +186,14 @@ export function createVoiceSession(preferences: MediaPreferences) {
    if (muted !== next.muted) recordDesktopDiagnostic('voice_output', next.muted ? 'mic_muted' : 'mic_unmuted');
    if (deaf) recordDesktopDiagnostic('voice_output', 'output_undeafened');
   }
-  applyAvailability(next);
+  applyAvailability(next, {muted, deaf}, 'ui');
  }
  function toggleDeaf() {
-  const previous = availability();
-  const next = stateActions.toggleDeaf();
+  const previous = store.getState().availability;
+  stateActions.toggleDeaf();
   if (runtime.call && !runtime.call.stop)
    recordDesktopDiagnostic('voice_output', previous.deaf ? 'output_undeafened' : 'output_deafened');
-  applyAvailability(next);
+  applyAvailability(availability(), previous, 'ui');
  }
  function setVoiceAvailability(next: Partial<VoiceAvailability>) {
   const previous = store.getState().availability;
@@ -180,7 +204,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
    recordDesktopDiagnostic('voice_output', desired.muted ? 'mic_muted' : 'mic_unmuted');
   if (previous.deaf !== desired.deaf)
    recordDesktopDiagnostic('voice_output', desired.deaf ? 'output_deafened' : 'output_undeafened');
-  applyAvailability(availability());
+  applyAvailability(availability(), previous, 'mcp');
  }
  return {store, inspection, actions: {join, leave, toggleMic, toggleDeaf, setVoiceAvailability, ...media.actions}};
 }

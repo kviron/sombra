@@ -143,6 +143,10 @@ fn session_cookie(header: &str) -> Option<String> {
 #[tauri::command]
 pub fn record_desktop_diagnostic(state: tauri::State<'_, Remote>, operation: &str, category: &str) {
     if let Some(category) = desktop_runtime_category(operation, category) {
+        if matches!(category, "camera_on" | "camera_off") {
+            state.diagnostic_file.record(&Event::desktop("voice_camera", category, None));
+            return;
+        }
         state.record_failure(operation, category, None);
         state.flush_diagnostics();
     }

@@ -19,12 +19,13 @@ export async function captureTrack(
  kind: TrackKind,
  preferences: MediaPreferences,
  shouldReport = () => true,
- videoQuality?: MediaTrackConstraints
+ videoQuality?: MediaTrackConstraints,
+ onMicrophoneOpened?: (track: MediaStreamTrack) => void
 ) {
  try {
   const stream =
    kind === 'audio'
-    ? await captureVoiceStream(preferences)
+    ? await captureVoiceStream(preferences, false, onMicrophoneOpened)
     : await navigator.mediaDevices.getUserMedia({video: {...videoConstraints(preferences), ...videoQuality}});
   const track = stream.getTracks().find(t => t.kind === kind);
   if (track) {
@@ -44,7 +45,12 @@ export async function captureTrack(
 }
 
 // Dispose of tracks returned after the permission timeout or call cancellation.
-export function captureTrackForJoin(kind: TrackKind, preferences: MediaPreferences, isCurrent: () => boolean) {
+export function captureTrackForJoin(
+ kind: TrackKind,
+ preferences: MediaPreferences,
+ isCurrent: () => boolean,
+ onMicrophoneOpened?: (track: MediaStreamTrack) => void
+) {
  return new Promise<MediaStreamTrack>((resolve, reject) => {
   let settled = false;
   const timer = setTimeout(() => {
@@ -52,7 +58,10 @@ export function captureTrackForJoin(kind: TrackKind, preferences: MediaPreferenc
    if (kind === 'audio' && isCurrent()) recordDesktopDiagnostic('voice_output', 'input_device_failed');
    reject(new Error('Истекло время ожидания доступа к устройству. Повторите подключение.'));
   }, 30000);
-  void captureTrack(kind, preferences, () => !settled && isCurrent()).then(
+  const active = () => !settled && isCurrent();
+  void captureTrack(kind, preferences, active, undefined, track => {
+   if (active()) onMicrophoneOpened?.(track);
+  }).then(
    track => {
     clearTimeout(timer);
     if (settled || !isCurrent()) {

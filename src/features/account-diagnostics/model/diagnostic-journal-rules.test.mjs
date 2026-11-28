@@ -1,7 +1,34 @@
 // Правила журнала: подписи записей, тело деталей, экспорт и порядок строк.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {categoryLabel, entryDetails, entryLabel, journalExportText, newestFirst} from './diagnostic-journal-rules.ts';
+import {
+ categoryLabel,
+ entryDetails,
+ entryLabel,
+ filterJournal,
+ isDiagnosticError,
+ journalExportText,
+ newestFirst
+} from './diagnostic-journal-rules.ts';
+
+test('ошибки HTTP и сбои отделяются от событий, даже если у сбоя нет HTTP-статуса', () => {
+ const entries = [
+  entry(1, 'voice_camera', 'camera_on'),
+  entry(2, 'voice_poll', 'timeout'),
+  {...entry(3, 'message', 'request_rejected', 403), source: 'server'},
+  entry(4, 'voice_transport', 'ice_disconnected')
+ ];
+ assert.deepEqual(entries.map(isDiagnosticError), [false, true, true, false]);
+ assert.deepEqual(
+  filterJournal(entries, 'errors', 'server 403').map(record => record.time),
+  [3]
+ );
+ assert.deepEqual(
+  filterJournal(entries, 'events', 'камера').map(record => record.time),
+  [1]
+ );
+ assert.equal(filterJournal(entries, 'all', 'voice_').length, 3);
+});
 
 const entry = (time, operation, category, status = null) => ({time, source: 'desktop', operation, category, status});
 

@@ -87,6 +87,15 @@ export function voiceStatsWindow(current: VoiceNumbers, previous: VoiceNumbers |
  return delta;
 }
 
+export function inboundVoiceMilestones(current: VoiceNumbers, previous?: VoiceNumbers) {
+ const reset = previous !== undefined && current.packetsReceived < previous.packetsReceived;
+ const baseline = reset ? undefined : previous;
+ return {
+  packets: current.packetsReceived > (baseline?.packetsReceived ?? 0),
+  energy: current.audioLevel > 0 || current.totalAudioEnergy > (baseline?.totalAudioEnergy ?? 0)
+ };
+}
+
 export type IceProfile = 'stun' | 'turn_udp' | 'turn_tcp' | 'turn_tls';
 
 function serverMatchesProfile(url: string, profile: IceProfile) {

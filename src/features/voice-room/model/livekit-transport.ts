@@ -60,7 +60,10 @@ export async function startLiveKitTransport(
  room
   .on(RoomEvent.ParticipantConnected, sync)
   .on(RoomEvent.ParticipantDisconnected, sync)
-  .on(RoomEvent.TrackSubscribed, sync)
+  .on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
+   if (track.kind === Track.Kind.Audio) call.tracePeer?.(participant.identity, 'livekit_audio_subscribed', {});
+   sync();
+  })
   .on(RoomEvent.TrackUnsubscribed, sync)
   .on(RoomEvent.ConnectionStateChanged, state => call.trace?.('livekit_connection_state', {state}))
   .on(RoomEvent.Reconnecting, () => {
@@ -79,6 +82,7 @@ export async function startLiveKitTransport(
  if (call.stop) return;
  await room.localParticipant.publishTrack(microphone, {source: Track.Source.Microphone, dtx: false});
  if (call.stop) return;
+ call.trace?.('livekit_audio_published');
  call.inspectTransport = async () => {
   const state = {connection: room.state};
   const inputs = [

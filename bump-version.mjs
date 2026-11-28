@@ -2,7 +2,8 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 
 const next = (process.argv[2] || '').trim();
-const current = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const packageText = readFileSync('package.json', 'utf8');
+const current = JSON.parse(packageText).version;
 if (!/^\d+\.\d+\.\d+$/.test(next)) throw new Error('Usage: node bump-version.mjs <version>');
 if (next === current) throw new Error('Version already ' + next);
 
@@ -24,14 +25,23 @@ const lockNext = lock.replace(/\[\[package\]\]\nname = "(sombra[a-z-]*)"\nversio
 if (!names.length) throw new Error('No workspace crates found in Cargo.lock');
 writeFileSync('Cargo.lock', lockNext);
 
-const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
-pkg.version = next;
-writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-
-const pkgLock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
-pkgLock.version = next;
-pkgLock.packages[''].version = next;
-writeFileSync('package-lock.json', JSON.stringify(pkgLock, null, 2) + '\n');
+function updateJsonVersions(text, count) {
+ let updated = 0;
+ const result = text.replace(/("version":\s*")([^"]+)(")/g, (all, before, version, after) => {
+  if (updated === count) return all;
+  if (version !== current) throw new Error(`Expected JSON version ${current}, found ${version}`);
+  updated++;
+  return before + next + after;
+ });
+ if (updated !== count) throw new Error('Missing JSON version fields');
+ return result;
+}
+writeFileSync('package.json', updateJsonVersions(packageText, 1));
+const packageLock = readFileSync('package-lock.json', 'utf8');
+const lockData = JSON.parse(packageLock);
+if (lockData.version !== current || lockData.packages[''].version !== current)
+ throw new Error('package-lock.json does not match package.json');
+writeFileSync('package-lock.json', updateJsonVersions(packageLock, 2));
 
 const tauri = readFileSync('src-tauri/tauri.conf.json', 'utf8');
 const tauriNext = tauri.replace(/("version":\s*")([^"]+)(")/, (all, head, value, tail) => {

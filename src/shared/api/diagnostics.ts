@@ -14,7 +14,7 @@ export type VoiceTransportCategory =
 type Categories = {
  webview: 'js_error' | 'unhandled_rejection' | 'render_error' | 'ui_freeze';
  voice_microphone: 'device_error' | 'device_permission';
- voice_camera: 'device_error' | 'device_permission';
+ voice_camera: 'device_error' | 'device_permission' | 'camera_on' | 'camera_off';
  voice_speaker: 'device_error' | 'device_permission';
  voice_playback: 'autoplay_blocked' | 'playback_error';
  voice_transport: VoiceTransportCategory;
@@ -32,6 +32,17 @@ const lastReport = new Map<string, number>();
 
 export function recordDesktopDiagnostic<K extends keyof Categories>(operation: K, category: Categories[K]) {
  if (!tauri.isTauri()) return;
+ const userAction =
+  category === 'camera_on' ||
+  category === 'camera_off' ||
+  category === 'mic_muted' ||
+  category === 'mic_unmuted' ||
+  category === 'output_deafened' ||
+  category === 'output_undeafened';
+ if (userAction) {
+  void tauri.commands.diagnostics.record(operation, category).catch(() => {});
+  return;
+ }
  const key = `${operation}:${category}`;
  const time = performance.now();
  const previous = lastReport.get(key);

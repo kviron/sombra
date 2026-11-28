@@ -77,6 +77,7 @@ type Options = {
  retryableSignalError: (error: unknown) => boolean;
  watch: (id: string, pc: RTCPeerConnection, stream: MediaStream) => void;
  forget: (id: string) => void;
+ trace?: (id: string, event: string, data: Record<string, unknown>) => void;
 };
 
 // One link lives from the participant's arrival until departure, across connection replacements.
@@ -193,6 +194,7 @@ export function createPeerLink(client: string, id: string, options: Options) {
   const sender = outgoing;
   await connection.setLocalDescription();
   if (pc !== connection || !connection.localDescription) return;
+  options.trace?.(id, 'local_description_applied', {type: connection.localDescription.type, iceRestart: !!restartOf});
   await options.signal(id, {
    description: connection.localDescription,
    connectionId,
@@ -231,6 +233,7 @@ export function createPeerLink(client: string, id: string, options: Options) {
     beginExchange(crypto.randomUUID());
     connection.setConfiguration(configuration());
     connection.restartIce();
+    options.trace?.(id, 'ice_restart_requested', {});
    } else {
     connection = open(crypto.randomUUID());
     connection.addTransceiver(options.stream.getAudioTracks()[0], {direction: 'sendrecv'});
@@ -254,6 +257,7 @@ export function createPeerLink(client: string, id: string, options: Options) {
  async function applyDescription(connection: RTCPeerConnection, description: RTCSessionDescriptionInit) {
   await connection.setRemoteDescription(description);
   if (pc !== connection) return;
+  options.trace?.(id, 'remote_description_applied', {type: description.type});
   if (description.type === 'answer') clearTimeout(answerTimer);
   const queued = incoming;
   incoming = [];

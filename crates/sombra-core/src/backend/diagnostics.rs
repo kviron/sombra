@@ -143,6 +143,8 @@ pub fn desktop_runtime_category(operation: &str, category: &str) -> Option<&'sta
         ("voice_microphone" | "voice_camera" | "voice_speaker", "device_permission") => {
             Some("device_permission")
         }
+        ("voice_camera", "camera_on") => Some("camera_on"),
+        ("voice_camera", "camera_off") => Some("camera_off"),
         ("voice_playback", "autoplay_blocked") => Some("autoplay_blocked"),
         ("voice_playback", "playback_error") => Some("playback_error"),
         ("voice_transport", category) => [
@@ -465,6 +467,8 @@ mod client_contract {
         ("voice_microphone", "device_permission"),
         ("voice_camera", "device_error"),
         ("voice_camera", "device_permission"),
+        ("voice_camera", "camera_on"),
+        ("voice_camera", "camera_off"),
         ("voice_speaker", "device_error"),
         ("voice_speaker", "device_permission"),
         ("voice_playback", "autoplay_blocked"),

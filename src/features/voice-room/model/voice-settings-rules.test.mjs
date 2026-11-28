@@ -4,12 +4,17 @@ import assert from 'node:assert/strict';
 import {
  deviceOptions,
  deviceSelectDisabled,
+ microphoneGain,
  noiseOption,
  noiseOptions,
  preferenceStopsPreview,
  selectedDeviceLabel,
  testDisabled
 } from './voice-settings-rules.ts';
+
+test('100% uses the old 200% microphone gain and 50% restores unity gain', () => {
+ assert.deepEqual([0, 50, 100, 200].map(microphoneGain), [0, 1, 2, 4]);
+});
 
 const devices = [
  {kind: 'audioinput', deviceId: 'mic-1', label: 'Микрофон'},

@@ -53,6 +53,7 @@ export function startVoiceTransport(
   onSignalError,
   retryableSignalError: (error: unknown) => error instanceof ApiConnectionError,
   watch: sampling.watch,
+  trace: c.tracePeer,
   forget: sampling.forget
  };
  c.inspectTransport = sampling.inspect;

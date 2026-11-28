@@ -10,6 +10,7 @@ export type MediaPreferences = {
  camera: string;
  speaker: string;
  volume: number;
+ micVolume: number;
  echo: boolean;
  noise: NoiseSuppression;
  relay: boolean;
@@ -20,11 +21,23 @@ export const defaultMedia: MediaPreferences = {
  camera: '',
  speaker: '',
  volume: 100,
+ micVolume: 100,
  echo: true,
  noise: 'standard',
  relay: false,
  presentationQuality: defaultPresentationQuality
 };
+
+export const normalizeMicVolume = (value: unknown) =>
+ typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(200, value)) : 100;
+
+export function saveMediaPreferences(preferences: MediaPreferences) {
+ try {
+  localStorage.setItem('mines-media', JSON.stringify(preferences));
+ } catch {
+  // Live controls still work when settings storage is unavailable.
+ }
+}
 
 export function readMedia(): MediaPreferences {
  try {
@@ -35,6 +48,7 @@ export function readMedia(): MediaPreferences {
   return {
    ...defaultMedia,
    ...stored,
+   micVolume: normalizeMicVolume(stored.micVolume),
    noise: noise === false || noise === 'off' ? 'off' : noise === 'enhanced' ? 'enhanced' : 'standard',
    relay: stored.relay === true,
    presentationQuality: readPresentationQuality(stored.presentationQuality)
@@ -85,9 +99,14 @@ function watchCaptureEnd(track: MediaStreamTrack) {
  track.addEventListener('ended', () => recordDesktopDiagnostic('voice_microphone', 'device_error'), {once: true});
 }
 
-export async function captureVoiceStream(preferences: MediaPreferences, video: MediaTrackConstraints | false = false) {
+export async function captureVoiceStream(
+ preferences: MediaPreferences,
+ video: MediaTrackConstraints | false = false,
+ onOpened?: (track: MediaStreamTrack) => void
+) {
  const stream = await navigator.mediaDevices.getUserMedia({audio: audioConstraints(preferences), video});
  const input = stream.getAudioTracks()[0];
+ if (input) onOpened?.(input);
  if (input && preferences.noise !== 'enhanced') {
   watchCaptureEnd(input);
   return stream;

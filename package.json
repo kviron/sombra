@@ -1,6 +1,6 @@
 {
  "name": "sombra",
- "version": "0.1.40",
+ "version": "0.1.41",
  "private": true,
  "type": "module",
  "scripts": {
@@ -11,6 +11,7 @@
   "tauri": "node node_modules/@tauri-apps/cli/tauri.js",
   "tauri:dev": "node tauri-dev.mjs",
   "release:windows": "node release-build.mjs",
+  "release:ship": "node scripts/ship-release.mjs",
   "check:release": "node scripts/check-release-config.mjs",
   "check:fsd": "node scripts/check-fsd.mjs",
   "ui:add": "node scripts/ui-add.mjs",

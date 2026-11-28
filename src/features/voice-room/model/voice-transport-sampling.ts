@@ -17,12 +17,14 @@ export function createVoiceSampling(
  return {
   watch(id: string, pc: RTCPeerConnection, remote: MediaStream) {
    connections.set(id, pc);
-   pc.addEventListener('iceconnectionstatechange', () => c.trace?.('ice_state', {state: pc.iceConnectionState}));
-   pc.addEventListener('connectionstatechange', () => c.trace?.('peer_connection_state', {state: pc.connectionState}));
-   pc.addEventListener('signalingstatechange', () => c.trace?.('signaling_state', {state: pc.signalingState}));
-   pc.addEventListener('icegatheringstatechange', () =>
-    c.trace?.('ice_gathering_state', {state: pc.iceGatheringState})
-   );
+   const trace = (event: string, data: Record<string, unknown>) => {
+    if (connections.get(id) === pc) c.tracePeer?.(id, event, data);
+   };
+   pc.addEventListener('iceconnectionstatechange', () => trace('ice_state', {state: pc.iceConnectionState}));
+   pc.addEventListener('connectionstatechange', () => trace('peer_connection_state', {state: pc.connectionState}));
+   pc.addEventListener('signalingstatechange', () => trace('signaling_state', {state: pc.signalingState}));
+   pc.addEventListener('icegatheringstatechange', () => trace('ice_gathering_state', {state: pc.iceGatheringState}));
+   pc.addEventListener('negotiationneeded', () => trace('negotiation_needed', {}));
    if (!diagnostics) return;
    const monitor = createVoiceTransportMonitor(category => recordDesktopDiagnostic('voice_transport', category));
    const active = () => !c.stop && pc.signalingState !== 'closed';

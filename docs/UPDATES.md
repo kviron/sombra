@@ -28,6 +28,18 @@ https://github.com/kviron/sombra/releases/latest/download/latest.json
 
 ## Выпуск
 
+На Windows из корня проекта:
+
+```powershell
+npm run release:ship -- 0.1.41
+```
+
+Если изменения выпуска ещё находятся в рабочей копии, добавьте `--include-working-tree`. Команда поднимает версию, проверяет конфигурацию, запускает линтер, TypeScript, тесты JavaScript и Rust и двусторонний WebRTC-тест. После успешных проверок она отправляет ветку и тег, ждёт подписанную Windows-сборку GitHub Actions, публикует зеркало VPS и проверяет установщик и подпись по обоим адресам автообновления.
+
+Для запуска нужны зависимости проекта, Chrome (или путь в `SOMBRA_TEST_BROWSER`), Rust, GitHub CLI с доступом к репозиторию и Python с `paramiko` для зеркала. GitHub CLI также может взять учётные данные из менеджера Git. Заметки берутся из `docs/RELEASE-NOTES-<версия>.md`, если файл есть. При сбое после создания тега повторный запуск той же команды продолжает выпуск с существующего тега.
+
+### Ручной запуск CI
+
 ```bash
 # 1. Версия — в четырёх местах
 #    Cargo.toml ([workspace.package]), src-tauri/tauri.conf.json,

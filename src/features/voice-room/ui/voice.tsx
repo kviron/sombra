@@ -23,6 +23,7 @@ export function Media({
  muted,
  volume,
  speaker,
+ onPlayback,
  audioOnly = false,
  className
 }: {
@@ -30,6 +31,7 @@ export function Media({
  muted: boolean;
  volume: number;
  speaker?: string;
+ onPlayback?: (phase: 'playing' | 'stopped', element: HTMLMediaElement) => void;
  audioOnly?: boolean;
  className?: string;
 }) {
@@ -37,7 +39,16 @@ export function Media({
  return (
   <>
    {audioOnly ? (
-    <audio className={className} ref={playback.attach} autoPlay muted={muted} onError={playback.onError} />
+    <audio
+     className={className}
+     ref={playback.attach}
+     autoPlay
+     muted={muted}
+     onError={playback.onError}
+     onPlaying={event => onPlayback?.('playing', event.currentTarget)}
+     onPause={event => onPlayback?.('stopped', event.currentTarget)}
+     onEnded={event => onPlayback?.('stopped', event.currentTarget)}
+    />
    ) : (
     <video className={className} ref={playback.attach} autoPlay playsInline muted={muted} onError={playback.onError} />
    )}
@@ -67,6 +78,7 @@ export function VoicePlayback({voice, volumeForUser}: {voice: Voice; volumeForUs
       muted={voice.deaf}
       volume={volume}
       speaker={voice.speakerOutput}
+      onPlayback={(phase, element) => voice.inspection.playback(client, phase, element)}
       audioOnly
      />
     );
@@ -265,6 +277,17 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
      {settings.fields.slice(0, 2).map(field => (
       <DeviceField key={field.kind} field={field} />
      ))}
+     <div className="voice-field voice-volume">
+      <Label id="voice-mic-volume-label">Громкость микрофона · {v.micVolume}%</Label>
+      <Slider
+       aria-labelledby="voice-mic-volume-label"
+       min={0}
+       max={200}
+       value={[v.micVolume]}
+       onValueChange={([volume]) => v.setMicVolume(volume)}
+      />
+      <p className="settings-hint">100% усиливает сигнал микрофона в два раза. 50% оставляет исходный уровень.</p>
+     </div>
      <div className="voice-field voice-volume">
       <Label id="voice-volume-label">Громкость собеседников · {p.volume}%</Label>
       <Slider
