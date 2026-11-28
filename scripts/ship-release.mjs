@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync, writeSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 
@@ -29,8 +29,8 @@ const packageVersion = () => JSON.parse(readFileSync('package.json', 'utf8')).ve
 const updater = () => JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).plugins.updater;
 const digest = data => createHash('sha256').update(data).digest('hex');
 
-function run(file, args, env = gitEnv) {
- const result = spawnSync(file, args, {env, stdio: 'inherit', windowsHide: true});
+function run(file, args, env = gitEnv, stdio = 'inherit') {
+ const result = spawnSync(file, args, {env, stdio, windowsHide: true});
  if (result.error || result.status !== 0)
   throw new Error(`Команда завершилась с ошибкой: ${file} ${args.join(' ')}`, {cause: result.error});
 }
@@ -88,13 +88,32 @@ function checkRelease() {
  const node = process.execPath;
  const npmCli = process.env.npm_execpath;
  if (!npmCli) throw new Error(`Запустите через ${usage}`);
- run(node, ['scripts/check-release-config.mjs']);
- for (const task of ['check:code', 'test:src', 'test:updater', 'test:avatars']) run(node, [npmCli, 'run', task]);
- run(node, ['node_modules/typescript/bin/tsc', '--noEmit']);
+ const logPath = `${folder}/preflight.log`;
+ mkdirSync(folder, {recursive: true});
+ const log = openSync(logPath, 'w');
  const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
  const browser = gitEnv.SOMBRA_TEST_BROWSER || (existsSync(chrome) ? chrome : undefined);
- run(node, ['scripts/check-voice-loopback.mjs'], {...gitEnv, ...(browser && {SOMBRA_TEST_BROWSER: browser})});
- run('cargo', ['test', '--workspace', '--locked']);
+ function check(label, file, args, env = gitEnv) {
+  console.log(`Проверка ${label}`);
+  writeSync(log, `\n=== ${label} ===\n`);
+  run(file, args, env, ['ignore', log, log]);
+  console.log(`PASS ${label}`);
+ }
+ try {
+  check('конфигурации релиза', node, ['scripts/check-release-config.mjs']);
+  for (const task of ['format:check', 'check:code', 'test:src', 'test:updater', 'test:avatars'])
+   check(task, node, [npmCli, 'run', task]);
+  check('TypeScript', node, ['node_modules/typescript/bin/tsc', '--noEmit']);
+  check('WebRTC', node, ['scripts/check-voice-loopback.mjs'], {
+   ...gitEnv,
+   ...(browser && {SOMBRA_TEST_BROWSER: browser})
+  });
+  check('Rust', 'cargo', ['test', '--workspace', '--locked']);
+ } catch (error) {
+  throw new Error(`${error.message}\nЖурнал проверок: ${logPath}`, {cause: error});
+ } finally {
+  closeSync(log);
+ }
 }
 
 async function prepareTag() {
