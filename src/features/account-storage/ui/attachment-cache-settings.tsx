@@ -1,5 +1,5 @@
 import {TooltipLabel} from '@/shared/ui/tooltip';
-import {HardDrive, RefreshCw, Trash2, LoaderCircle} from 'lucide-react';
+import {RefreshCw, Trash2, LoaderCircle} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
 import {OptionsSelect} from '@/shared/ui/select';
 import {useAttachmentCache} from '../model/use-attachment-cache';
@@ -13,14 +13,14 @@ export function AttachmentCacheSettings({ready, onChanged}: {ready: boolean; onC
    aria-labelledby="cache-settings-heading"
    aria-busy={model.busy}
   >
-   <h2 id="cache-settings-heading" className="flex items-center gap-2.5">
-    <HardDrive size={22} />
-    Данные и память
-   </h2>
-   <p>Уже загруженные вложения сохраняются на этом устройстве, чтобы не скачивать их повторно.</p>
    <div className="approved-cache-ledger">
-    <h3>Локальное хранение</h3>
-    <div className="cache-usage">
+    <h2 id="cache-settings-heading" className="text-sm font-semibold">
+     Локальное хранение
+    </h2>
+    <p className="text-muted-foreground my-2">
+     Уже загруженные вложения сохраняются на этом устройстве, чтобы не скачивать их повторно.
+    </p>
+    <div className="settings-field cache-usage">
      <div className="grid min-w-0 flex-1 gap-1">
       <span className="text-muted-foreground text-[13px] leading-[1.5]">Кэш текущего аккаунта</span>
       <small className="text-muted-foreground text-xs leading-[1.5]">{model.summary}</small>
@@ -41,7 +41,7 @@ export function AttachmentCacheSettings({ready, onChanged}: {ready: boolean; onC
       </TooltipLabel>
      </div>
     </div>
-    <div className="approved-cache-row">
+    <div className="settings-field approved-cache-row">
      <div>
       <h3>Ограничение места</h3>{' '}
       <p className="cache-hint text-xs leading-[1.5]">
@@ -50,7 +50,6 @@ export function AttachmentCacheSettings({ready, onChanged}: {ready: boolean; onC
       </p>
      </div>{' '}
      <div className="cache-limit">
-      <label htmlFor="attachment-cache-limit">Лимит кэша</label>
       <OptionsSelect
        id="attachment-cache-limit"
        label="Лимит кэша вложений"
@@ -61,12 +60,12 @@ export function AttachmentCacheSettings({ready, onChanged}: {ready: boolean; onC
       />
      </div>
     </div>
-    <div className="approved-cache-row">
+    <div className="settings-field approved-cache-row">
      <div>
       <h3>Очистка копий</h3>
       <p>Сообщения и файлы в «Загрузках» останутся на месте.</p>
      </div>{' '}
-     <div className="cache-clear my-4 mb-6">
+     <div className="cache-clear grid justify-items-start gap-2">
       {model.confirm ? (
        <>
         <p>

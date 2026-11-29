@@ -46,12 +46,12 @@ const avatarClass = cn(
 /** Точка присутствия: размер и отступ по краю зависят от размера аватара (group-data). */
 const presenceClass = cn(
  'user-presence',
- 'absolute -right-px -bottom-px box-content size-[10px] rounded-[50%] border-2',
+ 'absolute -right-px -bottom-px box-content size-2 rounded-[50%] border',
  'border-border bg-muted [transition:background-color_180ms_ease,box-shadow_180ms_ease]',
- 'data-[online=true]:bg-emerald-500 data-[online=true]:[box-shadow:0_0_9px_#3ecf8e66]',
- 'group-data-[size=xs]:size-[7px] group-data-[size=sm]:size-[8px]',
- 'group-data-[size=xl]:right-[4px] group-data-[size=xl]:bottom-[4px] group-data-[size=xl]:size-[13px]',
- 'group-data-[size=xl]:border-[3px]'
+ 'data-[online=true]:bg-emerald-500 data-[online=true]:[box-shadow:0_0_5px_#3ecf8e55]',
+ 'group-data-[size=xs]:size-1.5 group-data-[size=sm]:size-[7px] group-data-[size=lg]:size-[9px]',
+ 'group-data-[size=xl]:right-1 group-data-[size=xl]:bottom-1 group-data-[size=xl]:size-[11px]',
+ 'group-data-[size=xl]:border-2'
 );
 
 export function UserAvatar({

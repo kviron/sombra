@@ -24,18 +24,22 @@ export function createStickerPackPreviewModel() {
    id,
    refresh,
    onClose,
-   isAlive
+   isAlive,
+   keepOpen
   }: {
    id: string;
    refresh: () => Promise<unknown>;
    onClose: () => void;
    isAlive: () => boolean;
+   keepOpen?: boolean;
   }) {
    store.setState({busy: true, error: ''});
    try {
     await stickerService.installPublicPack({packId: id});
     await refresh();
-    onClose();
+    if (!isAlive()) return;
+    if (keepOpen) store.setState(state => ({pack: state.pack && {...state.pack, installed: true}}));
+    else onClose();
    } catch (reason) {
     if (isAlive()) store.setState({error: (reason as Error).message});
    } finally {

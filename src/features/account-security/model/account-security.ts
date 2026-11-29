@@ -145,6 +145,25 @@ export function createAccountSecurityModel(initial: {name: string; bio: string; 
    });
   },
 
+  async saveBirthday({
+   birthday,
+   refresh,
+   begin
+  }: {
+   birthday: string | null;
+   refresh: () => Promise<unknown>;
+   begin: () => OperationGuards;
+  }) {
+   return run(begin, async guards => {
+    await userService.setBirthday(birthday);
+    if (!guards.isCurrentOperation()) return;
+    await refresh();
+    if (guards.isCurrentOperation()) {
+     store.setState({notice: birthday ? 'Дата рождения сохранена' : 'Дата рождения удалена'});
+    }
+   });
+  },
+
   async changePassword({
    current,
    password,

@@ -23,6 +23,7 @@ mod group_roles;
 mod human_typing;
 mod mentions;
 mod message_pages;
+mod profile_birthday;
 mod message_reads;
 mod message_references;
 mod music;
@@ -118,12 +119,31 @@ fn validate_sticker(data: &str) -> Result<(), String> {
     }
     Ok(())
 }
+fn parse_sticker_keywords(value: &Value) -> Result<Vec<&str>, String> {
+    let values = value
+        .as_array()
+        .filter(|values| values.len() <= 24)
+        .ok_or("Укажите до 24 ключевых слов")?;
+    let mut keywords = Vec::new();
+    for value in values {
+        let keyword = value.as_str().ok_or("Некорректное ключевое слово")?.trim();
+        if keyword.is_empty() || keyword.chars().count() > 48 {
+            return Err("Ключевое слово: 1–48 символов".into());
+        }
+        if !keywords.contains(&keyword) {
+            keywords.push(keyword);
+        }
+    }
+    Ok(keywords)
+}
 #[derive(Serialize, Deserialize)]
 struct UserDto {
     #[serde(rename = "coverSupported", default)]
     cover_supported: bool,
     #[serde(rename = "decorationSupported", default)]
     decoration_supported: bool,
+    #[serde(rename = "avatarFramesV2", default)]
+    avatar_frames_v2: bool,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     cover: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -427,6 +447,7 @@ impl Backend {
         serde_json::to_value(UserDto {
             cover_supported: true,
             decoration_supported: true,
+            avatar_frames_v2: true,
             cover: profile_covers::public_metadata(&u["profile_cover"]),
             decorations,
             decoration_refs,
@@ -836,7 +857,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"avatarAssets":true,"stickerThumbnails":true,"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -917,6 +938,16 @@ impl Backend {
         }
         Ok(group.to_owned())
     }
+    fn write_sticker_asset(&self, image: &str, digest: &str) -> Result<(), String> {
+        let path = self.sticker_asset_path(digest);
+        if !path.exists() {
+            std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+            let temporary = path.with_extension("tmp");
+            std::fs::write(&temporary, image).map_err(|e| e.to_string())?;
+            std::fs::rename(temporary, path).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
     fn import_sticker_pack(&mut self, v: &Value, uid: &str) -> Result<Value, String> {
         let group = self.editable_sticker_scope(v, uid)?;
         let pack = s(v, "pack").trim();
@@ -936,30 +967,11 @@ impl Backend {
                 }
                 let image = s(entry, "image");
                 validate_sticker(image)?;
-                let keywords = entry
-                    .get("keywords")
-                    .map(|value| {
-                        let values = value
-                            .as_array()
-                            .filter(|values| values.len() <= 24)
-                            .ok_or("Укажите до 24 ключевых слов")?;
-                        let mut keywords = Vec::new();
-                        for value in values {
-                            let keyword =
-                                value.as_str().ok_or("Некорректное ключевое слово")?.trim();
-                            if keyword.is_empty() || keyword.chars().count() > 48 {
-                                return Err("Ключевое слово: 1–48 символов");
-                            }
-                            if !keywords.contains(&keyword) {
-                                keywords.push(keyword)
-                            }
-                        }
-                        Ok(keywords)
-                    })
-                    .transpose()?;
+                let keywords = entry.get("keywords").map(parse_sticker_keywords).transpose()?;
                 Ok::<_, String>((name, image, token_hash(image), keywords))
             })
             .collect::<Result<_, _>>()?;
+        let personal_pack_id = group.is_empty().then(|| self.personal_import_pack_id(uid, pack));
         let mut metadata = Vec::new();
         for (name, image, digest, keywords) in assets {
             let stickers = self.db["stickers"].as_array_mut().unwrap();
@@ -988,22 +1000,17 @@ impl Backend {
             }
             let mut sticker =
                 json!({"id":id(),"owner":uid,"group":group,"pack":pack,"name":name,"asset":digest});
+            if let Some(ref pack_id) = personal_pack_id {
+                sticker["packId"] = json!(pack_id);
+            }
             if let Some(keywords) = keywords {
                 sticker["keywords"] = json!(keywords);
             }
             stickers.push(sticker);
             metadata.push((image, digest));
         }
-        let directory = self.path.with_file_name("sticker-assets");
-        std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
         for (image, digest) in metadata {
-            let path = directory.join(digest);
-            if path.exists() {
-                continue;
-            }
-            let temporary = path.with_extension("tmp");
-            std::fs::write(&temporary, image).map_err(|e| e.to_string())?;
-            std::fs::rename(temporary, path).map_err(|e| e.to_string())?;
+            self.write_sticker_asset(image, &digest)?;
         }
         self.save()?;
         Ok(json!({"ok":true}))
@@ -1216,6 +1223,9 @@ impl Backend {
         if ["set_notification_preferences", "set_dialog_preferences"].contains(&op) {
             return self.set_chat_preferences(&v, &u);
         }
+        if op == "set_profile_birthday" {
+            return self.set_profile_birthday(&v, uid);
+        }
         if [
             "save_group_role",
             "delete_group_role",
@@ -1230,7 +1240,7 @@ impl Backend {
             return self.group_management(&v, uid);
         }
         match op{
-   "me"=>return Ok(json!({"user":self.public_for(&u,uid),"email":u["email"]})),
+   "me"=>return Ok(json!({"user":self.public_for(&u,uid),"email":u["email"],"birthday":u["birthday"]})),
    "sessions"=>return Ok(json!(arr(&self.db["sessions"]).iter().filter(|x|x["user_id"]==uid&&session_active(x,now())).map(|x|json!({"id":x["id"],"device":x["device"],"created_at":x["created_at"],"last_seen":x["last_seen"],"expires_at":x["expires_at"],"current":x["token_hash"]==current})).collect::<Vec<_>>())),
    "revoke_session"=>{let sessions=self.db["sessions"].as_array_mut().unwrap();if !sessions.iter().any(|x|x["user_id"]==uid&&x["id"]==v["session_id"]){return Err("Сессия не найдена".into())}sessions.retain(|x|!(x["user_id"]==uid&&x["id"]==v["session_id"]));},
    "logout_all"=>self.db["sessions"].as_array_mut().unwrap().retain(|x|x["user_id"]!=uid),
@@ -1317,7 +1327,7 @@ impl Backend {
     if op=="friend_accept" {if rows[i]["to"]!=uid{return Err("Заявку принимает получатель".into())}rows[i]["accepted"]=json!(true);}else{rows.remove(i);}
    },
    "import_sticker_pack"=>return self.import_sticker_pack(&v,uid),
-   "list_public_sticker_packs" | "set_sticker_pack_public" | "install_public_sticker_pack" | "remove_installed_sticker_pack" => return self.sticker_catalog_request(&v, uid),
+   "list_public_sticker_packs" | "set_sticker_pack_public" | "install_public_sticker_pack" | "remove_installed_sticker_pack" | "rename_sticker_pack" | "save_sticker_item" | "remove_sticker_items" => return self.sticker_catalog_request(&v, uid),
    "remove_sticker"|"remove_sticker_pack"=>{
     let group=self.editable_sticker_scope(&v,uid)?;
     let mut changed=false;
@@ -1387,6 +1397,59 @@ impl Backend {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn profile_birthday_is_optional_validated_private_and_persisted() {
+        let path = std::env::temp_dir().join(id()).join("db.json");
+        let mut backend = Backend::open(path.clone()).unwrap();
+        let owner = backend.db["users"][0].clone();
+        let other = backend.new_user("Other", "other@example.test", "password123");
+        backend.db["users"]
+            .as_array_mut()
+            .unwrap()
+            .push(other.clone());
+        let token = backend.token(&owner, "owner-test", false).unwrap();
+        let other_token = backend.token(&other, "other-test", false).unwrap();
+        let request = |date| json!({"op":"set_profile_birthday","token":token,"birthday":date});
+        assert_eq!(
+            backend.request(request(json!("2000-02-29"))).unwrap()["birthday"],
+            "2000-02-29"
+        );
+        for value in [
+            json!("1900-02-29"),
+            json!("2000-2-01"),
+            json!("9999-01-01"),
+            json!(0),
+        ] {
+            assert!(backend.request(request(value)).is_err());
+        }
+        assert!(
+            backend
+                .request(json!({"op":"set_profile_birthday","birthday":"2000-02-29"}))
+                .is_err()
+        );
+        let me = backend.request(json!({"op":"me","token":token})).unwrap();
+        assert_eq!(me["birthday"], "2000-02-29");
+        assert!(me["user"].get("birthday").is_none());
+        let other_view = backend
+            .request(json!({"op":"state","token":other_token}))
+            .unwrap();
+        assert!(other_view["birthday"].is_null());
+        assert!(
+            arr(&other_view["users"])
+                .iter()
+                .all(|user| user.get("birthday").is_none())
+        );
+        let mut reopened = Backend::open(path).unwrap();
+        assert_eq!(
+            reopened
+                .request(json!({"op":"state","token":token}))
+                .unwrap()["birthday"],
+            "2000-02-29"
+        );
+        assert!(reopened.request(request(Value::Null)).unwrap()["birthday"].is_null());
+        assert!(reopened.request(json!({"op":"me","token":token})).unwrap()["birthday"].is_null());
+    }
+
     #[test]
     fn authenticated_turn_uses_expiring_credentials_and_keeps_static_ice() {
         let configured = json!([{"urls":"stun:example.test:3478"}]);

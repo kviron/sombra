@@ -41,14 +41,14 @@ export function AccountSidebar<T extends string>({
   item.label.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru'))
  );
  return (
-  <Sidebar className="settings-sidebar">
-   <SidebarHeader>
+  <Sidebar className="settings-sidebar border-r p-3">
+   <SidebarHeader className="px-0 pt-0">
     <SidebarMenu>
      <SidebarMenuItem>
       <SidebarMenuButton
-       className="settings-identity"
+       className="settings-identity h-11 w-full"
        aria-label="Редактировать профиль"
-       aria-controls="account-panel"
+       aria-haspopup="dialog"
        onClick={onEditProfile}
       >
        <UserAvatar
@@ -58,11 +58,11 @@ export function AccountSidebar<T extends string>({
         decorative
         decoration={me?.decorations?.avatar}
        />
-       <span className="settings-identity-text">
+       <span className="grid min-w-0 flex-1">
         <TooltipLabel content={name}>
-         <strong>{name}</strong>
+         <strong className="truncate">{name}</strong>
         </TooltipLabel>
-        <span className="settings-edit-profile">Редактировать профиль</span>
+        <span className="text-muted-foreground truncate text-xs">Редактировать профиль</span>
        </span>
        <Pencil aria-hidden="true" className="ml-auto" />
       </SidebarMenuButton>
@@ -109,7 +109,7 @@ export function AccountSidebar<T extends string>({
      </SidebarMenu>
     </nav>
    </SidebarContent>
-   <SidebarFooter>
+   <SidebarFooter className="px-0 pb-0">
     <Separator />
     <SidebarMenu>
      <SidebarMenuItem>

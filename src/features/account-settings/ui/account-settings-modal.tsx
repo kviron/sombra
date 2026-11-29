@@ -1,6 +1,6 @@
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import type {ReactNode, Ref} from 'react';
-import {LogOut, X} from 'lucide-react';
+import {LogOut, Pencil, X} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
 import {OptionsSelect} from '@/shared/ui/select';
 import type {User} from '@/shared/types';
@@ -39,7 +39,7 @@ export function AccountSettingsModal({
     role="dialog"
     aria-modal="true"
     aria-labelledby="account-settings-title"
-    className="account-modal settings-mira bg-background border"
+    className="account-modal bg-background text-foreground rounded-xl border text-sm"
     data-section={section}
     onClick={e => e.stopPropagation()}
    >
@@ -54,8 +54,10 @@ export function AccountSettingsModal({
      onLogout={onLogout}
     />
     <article>
-     <header>
-      <h1 id="account-settings-title">{sections.find(item => item.id === section)?.label}</h1>
+     <header className="border-b">
+      <h1 id="account-settings-title" className="text-sm font-semibold">
+       {sections.find(item => item.id === section)?.label}
+      </h1>
       <TooltipLabel content="Закрыть настройки">
        <Button variant="ghost" size="icon-sm" aria-label="Закрыть настройки" onClick={onClose}>
         <X />
@@ -72,12 +74,22 @@ export function AccountSettingsModal({
         if (item) onSection(item.id);
        }}
       />
+      <Button
+       type="button"
+       variant="ghost"
+       size="icon"
+       aria-label="Редактировать профиль"
+       aria-haspopup="dialog"
+       onClick={onEditProfile}
+      >
+       <Pencil />
+      </Button>
       <Button type="button" variant="ghost" size="icon" aria-label="Выйти из аккаунта" onClick={onLogout}>
        <LogOut />
       </Button>
      </nav>
      <div id="account-panel" ref={panelRef}>
-      {children}
+      <div className="account-panel-content">{children}</div>
      </div>
     </article>
    </section>

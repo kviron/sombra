@@ -20,7 +20,13 @@ export type DecorationTarget = 'avatar' | 'cover';
  */
 export type DecorationMode = 'frame' | 'scene';
 export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
-export type EffectId = 'holy/divine-shield' | 'critters/slime' | 'weather/aurora' | 'sombra/runner';
+export type EffectId =
+ | 'holy/divine-shield'
+ | 'critters/slime'
+ | 'weather/aurora'
+ | 'sombra/runner'
+ | 'sombra/blue-roses'
+ | 'sombra/flame-ring';
 export type Anchor = 'ring' | 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'fill' | 'runner';
 
 /** The wire form: a versioned JSON document. Unknown keys are ignored, never interpreted. */

@@ -148,6 +148,7 @@ export function ChatOverlays({
      user={profile}
      me={state.me}
      groups={state.groups}
+     birthday={profile.id === state.me.id ? state.birthday : undefined}
      onApplyEffect={state.effectCatalogSupported ? chat.actions.equipProfileEffect : undefined}
      restoreFocusRef={panels.headerProfile ? infoTrigger : undefined}
      conversationMaterials={

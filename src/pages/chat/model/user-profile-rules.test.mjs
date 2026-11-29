@@ -1,4 +1,4 @@
-// Правила профиля человека: даты, общие группы, дружба, украшения и заметка.
+// Правила профиля человека: даты, общие группы, дружба и украшения.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -7,10 +7,9 @@ import {
  effectFeedbackText,
  effectOffers,
  formatDay,
+ formatBirthday,
  friendNote,
  isSelf,
- noteKey,
- noteSavedLabel,
  participantWord,
  sharedGroups
 } from './user-profile-rules.ts';
@@ -24,12 +23,6 @@ const decorated = {
  decorations: {avatar: {v: 1}, cover: {v: 1}},
  decorationRefs: {avatar: 'fx-avatar', cover: 'fx-cover'}
 };
-
-test('заметка адресуется парой «аккаунт + человек»', () => {
- assert.equal(noteKey('me', 'u1'), 'sombra-profile-note:me:u1');
- assert.notEqual(noteKey('me', 'u1'), noteKey('me', 'u2'));
- assert.notEqual(noteKey('me', 'u1'), noteKey('other', 'u1'));
-});
 
 test('свой профиль отличается от чужого', () => {
  assert.equal(isSelf(me, me), true);
@@ -84,13 +77,15 @@ test('уже применённое украшение отмечается', ()
  assert.equal(offers[1].applied, false);
 });
 
-test('тексты обратной связи и заметки', () => {
+test('тексты обратной связи', () => {
  assert.equal(effectFeedbackText('avatar'), 'Рамка применена');
  assert.equal(effectFeedbackText('cover'), 'Эффект обложки применён');
  assert.equal(effectErrorMessage(new Error('Сеть недоступна')), 'Сеть недоступна');
  assert.equal(effectErrorMessage('что-то'), 'Не удалось применить эффект');
- assert.equal(noteSavedLabel(true), 'Сохранено');
- assert.equal(noteSavedLabel(false), 'Видна только вам');
+});
+
+test('дата рождения не смещается из-за часового пояса', () => {
+ assert.equal(formatBirthday('2000-02-29'), '29 февраля 2000 г.');
 });
 
 test('дата регистрации и последняя активность по-русски', () => {

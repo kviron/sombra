@@ -6,6 +6,7 @@ import {createDecorationRenderers, planLayerCanvas} from '../engine.ts';
 import {planSceneCanvas, SCENE_HEIGHT, SCENE_WIDTH, SceneRenderer} from '../scene.ts';
 import {normalizeDecoration} from '../normalize.ts';
 import {DECORATION_PRESETS} from '../presets.ts';
+import {isCanvasFrame} from '../canvas-frames.ts';
 
 function decoration(input) {
  const result = normalizeDecoration(input);
@@ -85,9 +86,10 @@ test('cover geometry: the upper 3:1 band of the aurora sky, screen-blended', () 
  assert.equal(planLayerCanvas({...layer, scale: 1.5}, 'cover', 'md').cssWidth, '150%');
 });
 
-test('every preset renders visible pixels and keeps drawing over time', () => {
+test('pixel renderer presets render visible pixels and keep drawing over time', () => {
  for (const preset of Object.values(DECORATION_PRESETS)) {
   const document = decoration(preset.decoration);
+  if (document.layers.some(layer => isCanvasFrame(layer.effect))) continue;
   if (document.mode === 'scene') {
    const result = renderScene(document, 20);
    assert.equal(countVisible(result.data), SCENE_WIDTH * SCENE_HEIGHT, `${preset.id} scene is opaque`);
@@ -113,6 +115,7 @@ test('the same document and seed draw the same frames', () => {
 test('a different seed changes the picture', () => {
  for (const preset of Object.values(DECORATION_PRESETS)) {
   const base = decoration({...preset.decoration, seed: 1});
+  if (base.layers.some(layer => isCanvasFrame(layer.effect))) continue;
   const other = decoration({...preset.decoration, seed: 987654});
   const a = base.mode === 'scene' ? renderScene(base, 10) : render(base, 'md', 10);
   const b = other.mode === 'scene' ? renderScene(other, 10) : render(other, 'md', 10);

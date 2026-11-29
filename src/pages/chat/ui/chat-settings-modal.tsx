@@ -1,5 +1,4 @@
-import type {ReactNode, RefObject} from 'react';
-// Порядок импортов задаёт порядок каскада: стили разделов грузятся до стилей окна.
+import {useLayoutEffect, type ReactNode, type RefObject} from 'react';
 import {AccountSecurity} from '@/features/account-security';
 import {ProfileDecorationPicker} from '@/features/profile-decoration';
 import {ProfileMediaDialog} from '@/features/profile-media';
@@ -12,6 +11,7 @@ import {StickerLibrary} from '@/entities/sticker';
 import {VoiceSettings} from '@/features/voice-room';
 import type {Voice} from '@/features/voice-room';
 import type {ChatState} from '@/shared/types';
+import {Button} from '@/shared/ui/button';
 import type {ChatPanelsModel} from '../model/use-chat-panels';
 import type {ChatStateModel} from '../model/use-chat-state';
 
@@ -27,14 +27,21 @@ type Props = {
 
 /** Окно настроек аккаунта: раздел выбирается панелью, содержимое — срезами ниже. */
 export function ChatSettingsModal({chat, state, panels, call, panelRef, appearanceSettings, mcp}: Props) {
+ const accountSection = panels.accountSection;
+ useLayoutEffect(() => {
+  if (panelRef.current) panelRef.current.scrollTop = 0;
+ }, [accountSection, panelRef]);
+
  if (!panels.settings) return null;
+ const showAccountSettings =
+  accountSection === 'profile' || accountSection === 'security' || accountSection === 'sessions';
  return (
   <AccountSettingsModal
    me={state?.me}
    sections={accountSections}
    section={panels.accountSection}
    onSection={panels.actions.setAccountSection}
-   onEditProfile={() => panels.actions.setAccountSection('profile')}
+   onEditProfile={panels.actions.openOwnProfile}
    onLogout={panels.actions.logout}
    onClose={panels.actions.closeSettings}
    panelRef={panelRef}
@@ -66,17 +73,39 @@ export function ChatSettingsModal({chat, state, panels, call, panelRef, appearan
      stickers={state.stickers}
      user={state.me.id}
      catalog={state.stickerCatalogSupported}
+     editingSupported={state.features?.stickerPackEditing}
+     settingsLayout
      refresh={chat.actions.refresh}
     />
-   ) : (
+   ) : null}
+   {(showAccountSettings || panels.profileEditor) && (
     <AccountSecurity
      state={state}
      refresh={chat.actions.refresh}
-     section={panels.accountSection}
+     section={accountSection}
+     profileOpen={panels.profileEditor}
+     onProfileOpenChange={open => {
+      if (!open) panels.actions.closeOwnProfile();
+     }}
      onMediaSaved={chat.actions.mediaSaved}
      mediaDialog={ProfileMediaDialog}
      decorationPicker={ProfileDecorationPicker}
     />
+   )}
+   {accountSection === 'profile' && (
+    <section aria-labelledby="account-access-heading" className="mt-6 grid gap-3 border-t pt-6">
+     <h2 id="account-access-heading" className="text-sm font-semibold">
+      Вход и безопасность
+     </h2>
+     <div className="flex flex-wrap gap-2">
+      <Button variant="outline" onClick={() => panels.actions.setAccountSection('security')}>
+       Пароль и безопасность
+      </Button>
+      <Button variant="outline" onClick={() => panels.actions.setAccountSection('sessions')}>
+       Активные сеансы
+      </Button>
+     </div>
+    </section>
    )}
   </AccountSettingsModal>
  );

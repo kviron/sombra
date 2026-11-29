@@ -148,3 +148,12 @@ test('browsers without IntersectionObserver still paint visible jobs', t => {
  env.frame();
  assert.equal(job.paints, 1);
 });
+
+test('a visible frame preview paints on every refresh at 60 Hz', t => {
+ const env = environment(t);
+ const job = env.add('picker');
+ env.visible([job]);
+ for (let i = 0; i < 60; i++) env.frame(1000 / 60);
+ assert.equal(job.paints, 60);
+ assert.equal(job.advances.length, 59);
+});

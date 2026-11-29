@@ -38,8 +38,12 @@ const OPTIONS = {
 } as const;
 
 /** Готовые пресеты цели: их документы приходят из движка украшений. */
-export function presetsFor(target: MediaTarget): DecorationChoice[] {
- return OPTIONS[target].map(([key, title]) => ({
+export function presetsFor(target: MediaTarget, newFrames?: boolean): DecorationChoice[] {
+ const options =
+  target === 'avatar' && newFrames
+   ? ([['flame-ring', 'Огненная рамка'], ['blue-roses', 'Синие розы'], OPTIONS.avatar[1]] as const)
+   : OPTIONS[target];
+ return options.map(([key, title]) => ({
   key,
   title,
   decoration: DECORATION_PRESETS[key].decoration as ProfileDecorationDoc

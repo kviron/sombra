@@ -44,7 +44,7 @@ const SCENE_EFFECT: &str = "sombra/runner";
 /// silently degraded by the renderer, so a stored document always means what it says.
 fn effect_anchors(effect: &str, target: &str) -> Option<&'static [&'static str]> {
     match (effect, target) {
-        ("holy/divine-shield", "avatar") => Some(&["ring"]),
+        ("holy/divine-shield" | "sombra/blue-roses" | "sombra/flame-ring", "avatar") => Some(&["ring"]),
         ("critters/slime", "avatar") => {
             Some(&["bottom-right", "bottom-left", "top-right", "top-left"])
         }

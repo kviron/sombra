@@ -1,13 +1,15 @@
-import {useEffect, useState, type ReactNode} from 'react';
+import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {
+ BACKGROUND_STORAGE_KEY,
  THEME_STORAGE_KEY,
  ThemeContext,
  applyTheme,
  getStoredTheme,
  getSystemTheme,
- type ThemeMode
+ type ThemeMode,
+ type AppBackgroundId
 } from '../lib/theme-context';
-import {ACCENT_STORAGE_KEY, getStoredAccent, type Accent} from '../lib/accent';
+import {ACCENT_STORAGE_KEY, applyAccentColor, getAccentColor, getStoredAccent, type Accent} from '../lib/accent';
 import {
  APPEARANCES,
  APPEARANCE_STORAGE_KEY,
@@ -28,7 +30,12 @@ export function ThemeProvider({children}: Props) {
  const [systemTheme, setSystemTheme] = useState(getSystemTheme);
  const [appearance, setAppearanceState] = useState<AppearanceId>(getStoredAppearance);
  const [accent, setAccentState] = useState(getStoredAccent);
+ const [background, setBackgroundState] = useState<AppBackgroundId>(() =>
+  localStorage.getItem(BACKGROUND_STORAGE_KEY) === 'light-beams' ? 'light-beams' : 'mesh'
+ );
+ const accentTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
  const theme = themeMode === 'system' ? systemTheme : themeMode;
+ const accentColor = getAccentColor(accent, theme);
 
  useEffect(() => {
   applyTheme(theme);
@@ -39,8 +46,10 @@ export function ThemeProvider({children}: Props) {
  }, [appearance]);
 
  useEffect(() => {
-  document.documentElement.dataset.accent = accent;
- }, [accent]);
+  applyAccentColor(accentColor);
+ }, [accentColor]);
+
+ useEffect(() => () => clearTimeout(accentTimer.current), []);
 
  useEffect(() => {
   const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -65,8 +74,19 @@ export function ThemeProvider({children}: Props) {
  }
 
  function setAccent(next: Accent) {
-  localStorage.setItem(ACCENT_STORAGE_KEY, next);
-  setAccentState(next);
+  clearTimeout(accentTimer.current);
+  if (next === accent) return;
+  function apply() {
+   localStorage.setItem(ACCENT_STORAGE_KEY, next);
+   setAccentState(next);
+  }
+  if (next === 'default') apply();
+  else accentTimer.current = setTimeout(apply, 1000);
+ }
+
+ function setBackground(next: AppBackgroundId) {
+  localStorage.setItem(BACKGROUND_STORAGE_KEY, next);
+  setBackgroundState(next);
  }
 
  return (
@@ -80,7 +100,9 @@ export function ThemeProvider({children}: Props) {
     appearances: APPEARANCES,
     setAppearance,
     accent,
-    setAccent
+    setAccent,
+    background,
+    setBackground
    }}
   >
    {children}

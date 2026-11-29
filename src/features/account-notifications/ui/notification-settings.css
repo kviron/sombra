@@ -1,12 +1,7 @@
 /* Настройки уведомлений живут в #account-panel: settings.css и chat.css задают
    там p, h2, label вне слоёв, поэтому абзацы, подписи строк и состояния остаются
-   в CSS. Утилитами собраны только безопасные блоки — ширина, строка переключателя,
+   в CSS. Утилитами собраны только безопасные блоки — строка переключателя,
    заголовок справки. */
-
-.notification-settings {
- width: 100%;
- max-width: 800px;
-}
 
 /* Абзацы: цвет перебивает глобальный `.account-modal p`. */
 .notification-settings > p,
@@ -48,14 +43,6 @@
 .notification-option label span {
  font-size: 13px;
  line-height: 1.5;
-}
-
-/* Переключатель — shared/ui, переопределение размеров вне слоя. */
-.notification-settings .notification-option [role='switch'] {
- justify-content: flex-start;
- gap: 0;
- padding: 0;
- flex-shrink: 0;
 }
 
 .notification-help p {

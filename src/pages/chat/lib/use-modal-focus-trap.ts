@@ -23,7 +23,9 @@ export function useModalFocusTrap({active, busy, onEscape}: Options) {
   const handle = (event: KeyboardEvent) => {
    if (
     event.defaultPrevented ||
-    document.querySelector('[data-image-crop-dialog],.sticker-collection-modal,.sticker-preview-dialog')
+    document.querySelector(
+     '[data-profile-editor-dialog],[data-image-crop-dialog],[data-sticker-settings-dialog],.sticker-collection-modal,.sticker-preview-dialog'
+    )
    )
     return;
    if (event.key === 'Escape' && !busy) escape.current();

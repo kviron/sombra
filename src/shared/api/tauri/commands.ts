@@ -77,7 +77,8 @@ export const commands = {
 
  files: {
   saveAttachment: <T = void>(payload: {message: string; attachmentId?: string}) =>
-   invoke<T>('save_message_attachment', payload)
+   invoke<T>('save_message_attachment', payload),
+  openSavedAttachment: (path: string, reveal: boolean) => invoke<void>('open_saved_attachment', {path, reveal})
  },
 
  audio: {

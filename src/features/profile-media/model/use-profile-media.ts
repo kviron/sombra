@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useStore} from 'zustand';
 import type {ProfileDecorationDoc, ProfileEffectTarget, User} from '@/shared/types';
-import {createProfileMediaModel, isDecorationSelected, mediaOptions} from './profile-media';
+import {createProfileMediaModel, isDecorationSelected, mediaOptions, type ProfileMediaOption} from './profile-media';
 import {mediaDescription, mediaFrame, mediaHasImage, mediaTitle} from './profile-media-rules';
 
 type Options = {
@@ -35,6 +35,13 @@ export function useProfileMedia({user, target, busy, onApply, onRemove}: Options
  }, []);
 
  const frame = mediaFrame(user, target);
+ const options = mediaOptions(target, user.avatarFramesV2);
+ const current: ProfileMediaOption = {
+  key: 'current',
+  title: target === 'avatar' ? 'Текущая рамка' : 'Текущая анимация',
+  doc: frame
+ };
+ const selected = (doc: ProfileDecorationDoc | null) => isDecorationSelected(doc, frame, target);
 
  const apply = useCallback(
   (doc: ProfileDecorationDoc | null) => model.actions.apply(doc, {busy, isAlive: () => alive.current, onApply}),
@@ -51,8 +58,8 @@ export function useProfileMedia({user, target, busy, onApply, onRemove}: Options
   description: mediaDescription(target),
   hasImage: mediaHasImage(user, target),
   frame,
-  options: mediaOptions(target),
-  isSelected: (doc: ProfileDecorationDoc | null) => isDecorationSelected(doc, frame, target),
+  options: frame && !options.some(option => selected(option.doc)) ? [...options, current] : options,
+  isSelected: selected,
   saving,
   busy: saving || busy,
   error,

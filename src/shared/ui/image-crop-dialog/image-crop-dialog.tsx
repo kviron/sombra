@@ -41,12 +41,12 @@ export function ImageCropDialog({file, kind, onConfirm, onClose}: ImageCropDialo
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="image-crop-overlay bg-muted fixed inset-0 z-[1100]" />
+    <Dialog.Overlay className="image-crop-overlay fixed inset-0 z-[1500]" />
     <Dialog.Content
      className={cn(
       'image-crop-dialog',
-      'fixed top-1/2 left-1/2 z-[1101] box-border max-h-[calc(100dvh_-_32px)] w-[min(720px,calc(100vw_-_32px))]',
-      'border-border bg-background overflow-auto rounded-[16px] border p-6',
+      'fixed top-1/2 left-1/2 z-[1501] box-border max-h-[calc(100dvh_-_32px)] w-[min(720px,calc(100vw_-_32px))]',
+      'border-border bg-background/90 overflow-auto rounded-[16px] border p-6',
       'text-foreground [transform:translate(-50%,-50%)] [font-family:inherit]'
      )}
      data-image-crop-dialog

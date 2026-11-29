@@ -17,7 +17,6 @@ export {VoiceInviteDialog} from './ui/voice-invite-dialog';
 export {readVoiceInvitation} from './model/voice-invitation-rules';
 export * from './ui/voice-quick-settings';
 export * from './ui/voice';
-export {VoiceStageGradient} from './ui/voice-stage-gradient';
 export {VoiceConnectionPanel} from './ui/voice-connection-panel';
 
 export * from './model/voice-selectors';

@@ -1,12 +1,13 @@
 // Предпросмотр вложений: общий кэш, область аккаунта и единственный путь сохранения файла.
-import {toast} from 'sonner';
 import {sessionService, tauri} from '@/shared/api';
 import {attachmentCacheGeneration, attachmentCacheWriteEpoch} from '@/shared/api/attachment-cache';
 import {attachmentDownloadFailure} from '@/shared/lib/attachment-errors';
 import type {AttachmentFile} from '@/shared/types';
+import {showSavedFileToast} from '@/shared/ui/saved-file-actions';
 import {AttachmentPreviewCache} from './attachment-preview-cache';
 import {attachmentBlob, previewScopeId, safeAttachmentName} from './message-attachment-rules';
 import {messageService} from './services/message-service';
+import {forgetSavedAttachment, setSavedAttachment} from './saved-attachments';
 
 /** Декодированные предпросмотры: base64 не хранится, кэш живёт до смены аккаунта или кэша. */
 export const attachmentPreviews = new AttachmentPreviewCache();
@@ -85,7 +86,10 @@ export async function downloadAttachment({messageId, attachmentId, isAlive, onBu
  onBusy(true);
  try {
   const path = await saveAttachment(messageId, attachmentId, isAlive);
-  if (isAlive() && path) toast.success('Файл сохранён в Загрузки', {description: path});
+  if (path) {
+   setSavedAttachment(messageId, attachmentId, path);
+   if (isAlive()) showSavedFileToast({path, onMissing: () => forgetSavedAttachment(messageId, attachmentId, path)});
+  }
  } catch (reason) {
   const failure = attachmentDownloadFailure(reason, 'Не удалось скачать файл.');
   if (failure.authRequired && isAlive()) sessionService.clear();

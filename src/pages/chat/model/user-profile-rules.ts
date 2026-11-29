@@ -3,9 +3,6 @@
 import type {ProfileEffectTarget, Group, User} from '@/shared/types';
 import type {FriendStatus} from '@/shared/lib/user-actions';
 
-/** Заметка хранится локально; ключ привязан к паре «аккаунт + человек». */
-export const noteKey = (me: string, user: string) => `sombra-profile-note:${me}:${user}`;
-
 export const isSelf = (user: User, me: User) => user.id === me.id;
 
 /** Общие группы: те, где состоят оба человека. */
@@ -28,8 +25,10 @@ export function participantWord(count: number) {
 }
 
 const dayFormat = new Intl.DateTimeFormat('ru', {day: 'numeric', month: 'long', year: 'numeric'});
+const birthdayFormat = new Intl.DateTimeFormat('ru', {dateStyle: 'long', timeZone: 'UTC'});
 
 export const formatDay = (timestamp: number) => dayFormat.format(timestamp * 1000);
+export const formatBirthday = (birthday: string) => birthdayFormat.format(new Date(`${birthday}T00:00:00Z`));
 
 /** «сегодня» важнее даты: так видно, когда человек был в сети в последний раз. */
 export function formatMoment(timestamp: number) {
@@ -67,5 +66,3 @@ export const effectFeedbackText = (target: ProfileEffectTarget) =>
 
 export const effectErrorMessage = (reason: unknown) =>
  reason instanceof Error ? reason.message : 'Не удалось применить эффект';
-
-export const noteSavedLabel = (saved: boolean) => (saved ? 'Сохранено' : 'Видна только вам');

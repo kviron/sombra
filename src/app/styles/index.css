@@ -40,6 +40,7 @@
  --color-secondary: var(--secondary);
  --color-primary-foreground: var(--primary-foreground);
  --color-primary: var(--primary);
+ --color-primary-hover: var(--sombra-primary-hover, color-mix(in oklab, var(--primary) 80%, transparent));
  --color-popover-foreground: var(--popover-foreground);
  --color-popover: var(--popover);
  --color-card-foreground: var(--card-foreground);
@@ -174,7 +175,7 @@
  ) {
   background-color: oklch(0 0 0 / 0.5);
  }
- .modal-backdrop {
+ :is(.modal-backdrop, .image-crop-overlay) {
   backdrop-filter: blur(6px);
  }
  :where([role='dialog'], [role='alertdialog']) {

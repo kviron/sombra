@@ -1,13 +1,128 @@
-/* Settings uses the shared shadcn tokens; geometry follows reference/picture-3. */
-/* Окно наследует шрифт не от чата, а от общей темы: .chat-shell задаёт свою пару шрифтов. */
-.app-surface .account-modal {
+/* Blur lives on the backdrop. Surfaces tint it without adding more filter passes. */
+:is(.account-modal, [data-profile-editor-dialog], [data-sticker-settings-dialog]) {
+ --settings-surface-opacity: 94%;
+ --settings-control-fill: color-mix(in oklab, var(--muted) 56%, transparent);
+ --settings-card-fill: color-mix(in oklab, var(--card) 65%, transparent);
+ background-color: color-mix(in oklab, var(--background) var(--settings-surface-opacity), transparent);
+}
+
+.dark :is(.account-modal, [data-profile-editor-dialog], [data-sticker-settings-dialog]) {
+ --settings-surface-opacity: 88%;
+}
+
+:is(.account-modal, [data-profile-editor-dialog], [data-sticker-settings-dialog])
+ :is(.journal-console, .settings-sticker-card) {
+ background-color: var(--settings-card-fill);
+}
+
+.account-modal > .settings-sidebar {
+ background-color: color-mix(in oklab, var(--sidebar) 65%, transparent);
+}
+
+:is(.account-modal, [data-profile-editor-dialog], [data-sticker-settings-dialog])
+ :is(
+  [data-slot='input']:not([type='color'], [type='file']),
+  [data-slot='select-trigger'],
+  [data-slot='button'][data-variant='outline']:not([aria-expanded='true'])
+ ) {
+ background-color: var(--settings-control-fill);
+}
+
+:is(.account-modal, [data-profile-editor-dialog], [data-sticker-settings-dialog])
+ :is([data-slot='select-trigger'], [data-slot='button'][data-variant='outline']):hover:not(:disabled) {
+ background-color: color-mix(in oklab, var(--muted) 80%, transparent);
+}
+
+.modal-backdrop.settings-backdrop {
+ padding: 20px;
+}
+
+.account-modal {
+ --settings-control-width: 220px;
+ --s1: 4px;
+ --s2: 8px;
+ --s3: 12px;
+ --s4: 16px;
+ --s5: 24px;
+ --row: 44px;
+ display: grid;
+ grid-template-columns: 248px minmax(0, 1fr);
+ width: min(1048px, 100%);
+ height: min(720px, 100%);
+ overflow: hidden;
  font-family: var(--font-sans);
 }
 
-.account-modal > aside.settings-sidebar {
+.account-modal > .settings-sidebar {
  display: flex;
- padding: 8px;
- border-color: var(--border);
+ min-height: 0;
+ width: auto;
+}
+
+.account-modal > article {
+ display: flex;
+ flex-direction: column;
+ min-height: 0;
+ min-width: 0;
+ overflow: hidden;
+}
+
+.account-modal > article > header {
+ display: flex;
+ min-height: 56px;
+ flex: none;
+ align-items: center;
+ justify-content: space-between;
+ padding-inline: 16px;
+}
+
+.account-modal #account-panel {
+ flex: 1;
+ min-height: 0;
+ overflow: auto;
+ overscroll-behavior: contain;
+ scrollbar-gutter: stable;
+ padding: 24px clamp(16px, calc((100% - 656px) / 2), 72px) 32px;
+}
+
+.account-panel-content {
+ max-width: 656px;
+ margin-inline: auto;
+ container: settings-panel / inline-size;
+}
+
+.account-modal .settings-form {
+ display: grid;
+ gap: 12px;
+}
+
+.account-modal .settings-field {
+ display: grid;
+ grid-template-columns: minmax(0, 1fr) minmax(0, var(--settings-control-width));
+ align-items: center;
+ gap: 16px;
+ min-height: 44px;
+}
+
+.account-modal .settings-field > * {
+ min-width: 0;
+}
+
+.account-modal .settings-actions {
+ display: flex;
+ justify-content: flex-end;
+ gap: 8px;
+}
+
+.account-modal .settings-hint {
+ color: var(--muted-foreground);
+ font-size: 0.8125rem;
+}
+
+.account-modal .update-version-panel {
+ background: transparent;
+ border: 0;
+ padding: 0;
 }
 
 .account-settings-compact {
@@ -15,179 +130,40 @@
 }
 
 @media (max-width: 760px) {
- .account-modal > aside.settings-sidebar {
+ .modal-backdrop.settings-backdrop {
+  padding: 12px;
+ }
+
+ .account-modal {
+  grid-template-columns: minmax(0, 1fr);
+ }
+
+ .account-modal > .settings-sidebar {
   display: none;
  }
 
  .account-settings-compact {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   flex-shrink: 0;
   gap: 8px;
-  padding: 0 12px 8px;
+  padding: 8px 12px;
+ }
+
+ .account-modal #account-panel {
+  padding-block-start: 16px;
  }
 }
 
-.account-modal [data-sidebar='header'] {
- flex-shrink: 0;
- padding: 0 0 8px;
-}
-
-.chat-shell .account-modal aside [data-sidebar='menu-button'].settings-identity {
- display: flex;
- align-items: center;
- justify-content: flex-start;
- gap: 8px;
- min-width: 0;
- width: 100%;
- padding: 8px;
- text-align: left;
- border-radius: var(--radius-md);
-}
-
-.chat-shell .account-modal button.settings-identity:is(:hover, :focus-visible) {
- color: var(--sidebar-accent-foreground);
-}
-
-.account-modal .settings-identity-text {
- display: flex;
- flex-direction: column;
- gap: 0;
- flex: 1;
- min-width: 0;
-}
-
-.account-modal .settings-edit-profile {
- overflow: hidden;
- text-overflow: ellipsis;
- color: var(--muted-foreground);
- font-size: 11px;
- line-height: 16px;
- white-space: nowrap;
-}
-
-.account-modal .settings-identity strong {
- overflow: hidden;
- text-overflow: ellipsis;
- white-space: nowrap;
- font-size: 13px;
-}
-
-.account-modal [data-sidebar='footer'] {
- gap: 8px;
- padding: 8px 0 0;
-}
-
-.account-modal article {
- display: flex;
- flex-direction: column;
- overflow: hidden;
-}
-
-.account-modal article header {
- flex-shrink: 0;
- align-items: center;
- justify-content: space-between;
- padding: 8px 12px;
- border-color: var(--border);
- font-size: 13px;
- font-weight: 500;
-}
-
-.account-modal article > div {
- width: 100%;
- max-width: none;
- margin: 0;
- overflow: auto;
- overscroll-behavior: contain;
-}
-
-.account-modal h2 {
- font-weight: 600;
-}
-
-.account-modal .settings-form {
- display: grid;
-}
-
-.account-modal .settings-actions {
- display: flex;
-}
-
-.account-modal .settings-field {
- display: grid;
- align-items: center;
-}
-
-.account-modal [data-slot='button']:not([data-size='icon-xs']) {
- min-height: 32px;
- font-size: 13px;
-}
-
-.account-modal [data-slot='button'][data-variant='secondary'] {
- color: var(--secondary-foreground);
-}
-
-.account-modal [role='alert'] {
- color: var(--destructive);
- font-size: 13px;
-}
-
-.account-modal [role='status'] {
- color: var(--foreground);
- font-size: 13px;
-}
-
-@media (max-width: 480px) {
- .app-surface .account-modal {
-  flex-direction: column;
+@container settings-panel (max-width: 460px) {
+ .account-modal .settings-field {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
  }
- .account-modal > aside.settings-sidebar {
-  height: auto;
-  border-bottom: 1px solid var(--border);
- }
- .account-modal [data-sidebar='header'] {
-  padding: 0 0 4px;
- }
- .account-modal [data-sidebar='content'] {
-  overflow: visible;
- }
- .account-modal [data-sidebar='content'] [data-sidebar='menu'] {
-  flex-direction: row;
- }
- .account-modal [data-sidebar='content'] [data-sidebar='menu-item'] {
-  flex: 1;
- }
- .chat-shell .account-modal aside [data-sidebar='menu-button'] {
-  font-size: 11px;
-  line-height: 14px;
-  height: 100%;
- }
- .account-modal [data-sidebar='footer'] {
-  padding: 4px 0 0;
- }
- .account-modal [data-sidebar='footer'] [data-slot='separator'] {
-  display: none;
- }
-}
 
-.account-modal article {
- min-width: 0;
- min-height: 0;
-}
-
-/* Голос: раскладка целиком задаётся блоком «Голос и уведомления» в конце файла. */
-.account-modal .voice-test-actions {
- margin-bottom: 12px;
-}
-
-@media (max-width: 480px) {
- .account-modal [data-sidebar='content'] [data-sidebar='menu'] {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
- }
- .account-modal [data-sidebar='content'] [data-sidebar='menu-item'] {
-  min-width: 0;
+ .account-modal .settings-actions {
+  justify-content: flex-start;
  }
 }
 
@@ -197,158 +173,6 @@
  height: 100%;
  object-fit: cover;
  border-radius: inherit;
-}
-
-.account-modal .email-form {
- border-top: 1px solid var(--border);
-}
-
-/* Responsive layout around the shared shadcn controls. */
-.account-modal .voice-settings [data-slot='label'] {
- margin: 0;
- font-size: 13px;
- line-height: 20px;
-}
-
-.account-modal .voice-settings [data-slot='select-trigger'] {
- justify-content: space-between;
-}
-
-.account-modal .voice-settings [data-slot='switch'] {
- min-height: 0;
-}
-
-.account-modal .voice-settings [data-slot='switch'] {
- justify-content: flex-start;
- padding: 0;
-}
-
-/* Одна шкала: расстояния и радиусы берутся отсюда, а не подбираются на глаз по файлам.
-   Это словарь токенов, а не стиль элемента — утилитами не выражается. */
-.account-modal {
- --s1: 4px;
- --s2: 8px;
- --s3: 12px;
- --s4: 16px;
- --s5: 24px;
- --s6: 32px;
- --r-section: 14px;
- --r-control: 10px;
- --r-pill: 999px;
- --row: 44px;
- --label-col: 220px;
-}
-
-/* Compact settings geometry. Explicit scopes isolate forms from legacy chat labels. */
-.app-surface .account-modal {
- font-size: 14px;
-}
-
-.app-surface .account-modal article > #account-panel {
- min-height: 0;
-}
-
-.account-modal #account-panel > section:not([hidden]) {
- display: block;
- min-width: 0;
- max-width: 880px;
- margin: 0;
- padding: 0;
-}
-
-.account-modal #account-panel > section[hidden] {
- display: none;
-}
-
-.account-modal #account-panel label {
- margin: 0;
- padding: 0;
- min-width: 0;
- font-size: 14px;
- line-height: 20px;
-}
-
-.account-modal #account-panel h2 {
- font-size: 18px;
- line-height: 24px;
- margin: 0 0 16px;
-}
-
-.account-modal #account-panel p {
- margin: 8px 0 16px;
-}
-
-.account-modal #account-panel .settings-form {
- gap: 8px;
- max-width: 800px;
-}
-
-.account-modal #account-panel .settings-field {
- grid-template-columns: 160px minmax(0, 1fr);
- gap: 16px;
- min-height: 44px;
-}
-
-.account-modal #account-panel .settings-field > label {
- display: block;
-}
-
-.account-modal #account-panel [data-slot='input'],
-.account-modal #account-panel [data-slot='select-trigger'] {
- width: 100%;
- min-width: 0;
- height: 36px;
- min-height: 36px;
- padding: 0 12px;
- font-size: 14px;
-}
-
-.account-modal #account-panel [data-slot='input'][type='file'] {
- padding: 6px 8px;
- height: auto;
- min-height: 36px;
-}
-
-.account-modal #account-panel .settings-actions {
- min-height: 44px;
- align-items: center;
- margin: 0;
- padding-left: 176px;
-}
-
-.account-modal #account-panel [data-slot='button']:not([data-size^='icon']) {
- min-height: 36px;
- font-size: 14px;
-}
-
-.account-modal #account-panel .email-form {
- margin-top: 24px;
- padding-top: 24px;
-}
-
-.account-modal #account-panel .settings-hint {
- font-size: 12px;
- line-height: 18px;
- margin: 4px 0 8px;
-}
-
-.account-modal #account-panel .sticker-library > label {
- display: grid;
- grid-template-columns: minmax(0, 1fr);
- gap: 8px;
- margin: 16px 0;
-}
-
-.account-modal #account-panel [data-slot='switch'] {
- padding: 0;
- justify-content: flex-start;
-}
-
-.account-modal #account-panel .sticker-library input {
- height: 36px;
- min-height: 36px;
- padding: 6px 8px;
- font-size: 14px;
 }
 
 .app-surface .group-modal:has(.bot-settings),
@@ -386,182 +210,4 @@
 .group-modal .bot-settings p {
  line-height: 1.5;
  margin: 8px 0 16px;
-}
-
-@media (max-width: 760px) {
- .account-modal #account-panel .settings-field {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
- }
- .account-modal #account-panel .settings-actions {
-  padding-left: 0;
- }
-}
-
-/* ── Голос и уведомления: разделы на общей поверхности, подпись слева, управление справа.
-   Правила собраны здесь, потому что app/styles подключается последним; дубли выше удалены. ── */
-.account-modal #account-panel .account-media-voice,
-.account-modal #account-panel .notification-settings.account-media-notifications {
- display: grid;
- gap: 0;
- align-content: start;
-}
-
-.account-modal #account-panel .account-media-voice > .media-settings-panel {
- display: grid;
- gap: var(--s3);
- min-width: 0;
- padding: var(--s5) 0;
- border: 0;
- border-radius: 0;
- background: none;
-}
-
-.account-modal #account-panel .account-media-voice > .media-settings-panel:first-of-type {
- padding-top: var(--s1);
-}
-
-.account-modal #account-panel .account-media-voice > .media-settings-panel + .media-settings-panel {
- border-top: 1px solid var(--border);
-}
-
-.account-modal #account-panel .account-media-voice .media-settings-panel h2 {
- font-size: 15px;
- line-height: 22px;
- font-weight: 600;
- letter-spacing: 0.01em;
- margin: 0;
-}
-
-.account-modal #account-panel .account-media-voice .voice-field {
- display: grid;
- grid-template-columns: minmax(0, var(--label-col)) minmax(0, 1fr);
- align-items: center;
- gap: var(--s4);
- min-height: var(--row);
- margin: 0;
-}
-
-.account-modal #account-panel .account-media-voice .voice-field > label {
- display: block;
- margin: 0;
- font-size: 13px;
- line-height: 20px;
- color: var(--muted-foreground);
-}
-
-.account-modal #account-panel .account-media-voice .voice-field > .audio-device-missing {
- grid-column: 1 / -1;
- margin: 0 0 var(--s2);
-}
-
-.account-modal #account-panel .account-media-voice .voice-volume {
- grid-column: 1 / -1;
- align-items: start;
-}
-
-.account-modal #account-panel .account-media-voice .voice-volume > label {
- color: var(--foreground);
- margin-bottom: var(--s2);
-}
-
-.account-modal #account-panel .account-media-voice .voice-processing {
- display: grid;
- grid-template-columns: minmax(0, 1fr);
- gap: var(--s2);
-}
-
-.account-modal #account-panel .account-media-voice .voice-switch {
- display: grid;
- grid-template-columns: minmax(0, var(--label-col)) minmax(0, 1fr);
- align-items: center;
- gap: var(--s4);
- min-height: var(--row);
- margin: 0;
-}
-
-.account-modal #account-panel .account-media-voice .voice-switch > [data-slot='switch'] {
- justify-self: start;
-}
-
-.account-modal #account-panel .account-media-voice .voice-switch > label {
- font-size: 13px;
- line-height: 20px;
- color: var(--foreground);
-}
-
-.account-modal #account-panel .account-media-voice .voice-processing .settings-hint {
- grid-column: 1 / -1;
- margin: 0 0 var(--s1);
-}
-
-.account-modal #account-panel .account-media-voice .voice-device-fields {
- display: grid;
- grid-template-columns: minmax(0, 1fr);
- gap: var(--s2);
- align-items: stretch;
- margin-top: var(--s1);
-}
-
-.account-modal #account-panel .account-media-voice .voice-test-actions {
- display: flex;
- flex-wrap: wrap;
- gap: var(--s2);
- align-items: center;
-}
-
-.account-modal #account-panel .account-media-voice .voice-test-actions [role='progressbar'] {
- flex: 1 1 160px;
- min-width: 0;
-}
-
-.account-modal #account-panel .account-media-voice > .audio-device-access {
- margin: 0 0 var(--s3);
- padding: var(--s3);
- border: 1px solid var(--border);
- border-radius: var(--r-control);
-}
-
-.account-modal #account-panel .account-media-voice > .audio-device-access p {
- margin: 0 0 var(--s2);
-}
-
-.account-modal #account-panel .account-media-notifications .notification-option {
- display: flex;
- align-items: center;
- justify-content: space-between;
- gap: var(--s4);
- min-height: var(--row);
- padding: var(--s3) 0;
- border: 0;
- border-bottom: 1px solid var(--border);
- border-radius: 0;
-}
-
-.account-modal #account-panel .account-media-notifications .notification-option label {
- display: grid;
- gap: var(--s1);
- min-width: 0;
- cursor: pointer;
-}
-
-.account-modal #account-panel .account-media-notifications .notification-option label span,
-.account-modal #account-panel .account-media-notifications .notification-help p {
- color: var(--muted-foreground);
-}
-
-.account-modal #account-panel .account-media-notifications .notification-help {
- display: grid;
- gap: var(--s2);
- padding: 0;
- border: 0;
- background: transparent;
-}
-
-@container (max-width: 560px) {
- .account-modal #account-panel .account-media-voice .voice-field,
- .account-modal #account-panel .account-media-voice .voice-switch {
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--s2);
- }
 }

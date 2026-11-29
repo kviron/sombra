@@ -11,7 +11,9 @@ type MainLayoutProps = {
 
 /** Раскладка окна без логики: страницы и провайдеры приходят слотами сверху. */
 export const MainLayout = memo(({className = '', titleBar, content, ambient, resizeHandles}: MainLayoutProps) => (
- <div className={`app-surface bg-background text-foreground relative flex h-svh flex-col overflow-hidden ${className}`}>
+ <div
+  className={`app-surface bg-background text-foreground relative isolate flex h-svh flex-col overflow-hidden ${className}`}
+ >
   {ambient}
   {titleBar}
   {content}

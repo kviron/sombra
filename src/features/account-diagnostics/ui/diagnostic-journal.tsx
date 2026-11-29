@@ -69,7 +69,10 @@ export function DiagnosticJournal({
         ? 'По выбранным фильтрам записей нет.'
         : 'За последние 48 часов записей нет.';
  return (
-  <section className="diagnostic-journal" aria-label="Журнал диагностики">
+  <section className="diagnostic-journal" aria-labelledby="diagnostic-journal-heading">
+   <h2 id="diagnostic-journal-heading" className="mb-3 text-sm font-semibold">
+    Журнал диагностики
+   </h2>
    <Tabs.Root value={model.tab} onValueChange={value => model.setTab(value as JournalTab)}>
     <div className="journal-console border-border bg-card rounded-xl border">
      <div className="journal-toolbar border-border flex flex-wrap items-center justify-between gap-2 border-b px-2 py-2">

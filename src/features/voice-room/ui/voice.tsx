@@ -270,9 +270,12 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
  const p = v.preferences;
  return (
   <section className="voice-settings account-media-voice @container">
-   <p>{v.room ? 'Устройства можно менять прямо во время звонка.' : 'Выберите устройства для звонков.'}</p>
+   <p className="text-muted-foreground">
+    {v.room ? 'Устройства можно менять прямо во время звонка.' : 'Выберите устройства для звонков.'}
+   </p>
    <AudioDeviceAccess devices={settings.devices} disabled={settings.devicesDisabled} />
-   <section className="media-settings-panel" aria-label="Аудиоустройства">
+   <section className="media-settings-panel" aria-labelledby="voice-devices-heading">
+    <h2 id="voice-devices-heading">Аудиоустройства</h2>
     <div className="voice-device-fields">
      {settings.fields.slice(0, 2).map(field => (
       <DeviceField key={field.kind} field={field} />
@@ -286,7 +289,9 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
        value={[v.micVolume]}
        onValueChange={([volume]) => v.setMicVolume(volume)}
       />
-      <p className="settings-hint">100% усиливает сигнал микрофона в два раза. 50% оставляет исходный уровень.</p>
+      <p className="settings-hint col-span-full">
+       100% усиливает сигнал микрофона в два раза. 50% оставляет исходный уровень.
+      </p>
      </div>
      <div className="voice-field voice-volume">
       <Label id="voice-volume-label">Громкость собеседников · {p.volume}%</Label>
@@ -348,7 +353,12 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
     <h2>Камера</h2>
     <div className="voice-device-fields">
      <DeviceField field={settings.fields[2]} />
-     <Button variant="secondary" disabled={settings.testDisabled} onClick={() => void settings.testCamera()}>
+     <Button
+      className="justify-self-start"
+      variant="secondary"
+      disabled={settings.testDisabled}
+      onClick={() => void settings.testCamera()}
+     >
       Проверить камеру
      </Button>
     </div>

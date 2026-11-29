@@ -1,10 +1,4 @@
-/* Голос и уведомления: разделы на общей поверхности, подпись слева, управление справа.
-   Никаких карточек в карточке — блоки разделены волосяной линией.
-
-   Файл целиком остаётся в CSS (группа C): все селекторы цепляются за разметку чужих
-   срезов — .account-media-voice из features/voice-room, .notification-settings из
-   features/account-notifications, .voice-field/.voice-switch из voice.css. Утилиты в
-   чужой JSX не положить, а перенос правил в эти срезы запрещён границами задачи. */
+/* Shared layout for voice and notification settings. */
 .account-media-voice,
 .notification-settings.account-media-notifications {
  display: grid;
@@ -43,7 +37,7 @@
 /* Поле — строка: подпись и управление в общей сетке, одинаковой для всех полей. */
 .account-media-voice .voice-field {
  display: grid;
- grid-template-columns: minmax(0, var(--label-col)) minmax(0, 1fr);
+ grid-template-columns: minmax(0, 1fr) minmax(0, var(--settings-control-width));
  align-items: center;
  gap: var(--s4);
  min-height: var(--row);
@@ -78,7 +72,7 @@
 
 .account-media-voice .voice-switch {
  display: grid;
- grid-template-columns: minmax(0, var(--label-col)) minmax(0, 1fr);
+ grid-template-columns: minmax(0, 1fr) minmax(0, var(--settings-control-width));
  align-items: center;
  gap: var(--s4);
  min-height: var(--row);
@@ -160,7 +154,7 @@
 }
 
 /* Узкая панель: подпись уходит над управлением, сетка остаётся той же. */
-@media (max-width: 640px) {
+@container settings-panel (max-width: 460px) {
  .account-media-voice .voice-field,
  .account-media-voice .voice-switch {
   grid-template-columns: minmax(0, 1fr);

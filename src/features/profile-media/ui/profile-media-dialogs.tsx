@@ -1,6 +1,6 @@
 import {useRef} from 'react';
 import {Dialog} from 'radix-ui';
-import {Sparkles, Upload, X} from 'lucide-react';
+import {Check, Sparkles, Upload, X} from 'lucide-react';
 import type {ProfileDecorationDoc, ProfileEffectTarget, User} from '@/shared/types';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import {ProfileCover} from '@/shared/ui/profile-cover';
@@ -27,7 +27,7 @@ export function ProfileMediaDialog({
  busy: boolean;
  disabled: boolean;
  pickHint: string;
- onPickImage: () => void;
+ onPickImage: (trigger: HTMLButtonElement) => void;
  onRemove: () => Promise<void>;
  onApply: (doc: ProfileDecorationDoc | null) => Promise<void>;
  onCatalog: () => void;
@@ -83,36 +83,62 @@ export function ProfileMediaDialog({
      </header>
      <section className={cn('profile-media-section', 'border-border grid gap-2 border-t pt-4')}>
       <h3 className="text-muted-foreground m-0 text-xs leading-[1.5] font-medium">Изображение</h3>
-      <div className="profile-media-picture grid place-items-start" data-kind={target}>
-       {target === 'avatar' ? (
-        <UserAvatar user={user} size="xl" presence={false} decorative effectAsset={null} decoration={model.frame} />
-       ) : (
-        <ProfileCover
-         user={user}
-         accountId={user.id}
-         className="profile-media-cover"
-         decoration={model.frame}
-         effectAsset={null}
-        />
-       )}
-      </div>
-      <div className="profile-media-picture-actions flex flex-wrap items-center gap-2">
-       <Button type="button" variant="outline" size="sm" disabled={disabled || model.busy} onClick={onPickImage}>
-        <Upload />
-        Загрузить
-       </Button>
-       {model.hasImage && (
+      <div
+       className={cn('grid gap-3', target === 'avatar' && 'items-center min-[420px]:grid-cols-[auto_minmax(0,1fr)]')}
+      >
+       <div
+        className="profile-media-picture grid place-items-start"
+        data-kind={target}
+        data-avatar-fx-priority="profile"
+       >
+        {target === 'avatar' ? (
+         <UserAvatar user={user} size="xl" presence={false} decorative effectAsset={null} decoration={model.frame} />
+        ) : (
+         <ProfileCover
+          user={user}
+          accountId={user.id}
+          className="profile-media-cover"
+          decoration={model.frame}
+          effectAsset={null}
+         />
+        )}
+       </div>
+       <div
+        className={cn(
+         'profile-media-picture-actions flex flex-wrap items-center gap-2',
+         target === 'avatar' && 'min-w-0'
+        )}
+       >
         <Button
          type="button"
-         variant="ghost"
+         variant="outline"
          size="sm"
          disabled={disabled || model.busy}
-         onClick={() => void model.remove()}
+         onClick={event => onPickImage(event.currentTarget)}
         >
-         Удалить
+         <Upload />
+         Загрузить
         </Button>
-       )}
-       <span className="profile-media-hint text-muted-foreground text-xs leading-[1.5]">{pickHint}</span>
+        {model.hasImage && (
+         <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={disabled || model.busy}
+          onClick={() => void model.remove()}
+         >
+          Удалить
+         </Button>
+        )}
+        <span
+         className={cn(
+          'profile-media-hint text-muted-foreground text-xs leading-[1.5]',
+          target === 'avatar' && 'basis-full'
+         )}
+        >
+         {pickHint}
+        </span>
+       </div>
       </div>
      </section>
      <section className={cn('profile-media-section', 'border-border grid gap-2 border-t pt-4')}>
@@ -121,6 +147,8 @@ export function ProfileMediaDialog({
       </h3>
       <div
        className="profile-media-options grid grid-cols-3 gap-3"
+       data-target={target}
+       data-avatar-fx-priority="picker"
        role="group"
        aria-label={target === 'avatar' ? 'Рамки аватара' : 'Анимации обложки'}
       >
@@ -130,11 +158,13 @@ export function ProfileMediaDialog({
          <button
           key={option.key}
           type="button"
-          className="profile-media-option"
+          className="profile-media-option relative"
           aria-pressed={pressed}
-          disabled={model.busy}
+          aria-describedby={option.previewOnly ? 'avatar-frame-preview-hint' : undefined}
+          disabled={model.busy || option.previewOnly}
           onClick={() => void model.apply(option.doc)}
          >
+          {pressed && <Check aria-hidden="true" className="text-primary absolute end-2 top-2 size-3.5" />}
           <span className="profile-media-option-sample grid w-full place-items-center" data-target={target}>
            {target === 'avatar' ? (
             <UserAvatar
@@ -160,6 +190,11 @@ export function ProfileMediaDialog({
         );
        })}
       </div>
+      {model.options.some(option => option.previewOnly) && (
+       <p id="avatar-frame-preview-hint" className="text-muted-foreground text-xs">
+        Синие розы и новый обод доступны для просмотра. Их можно будет установить после обновления сервера.
+       </p>
+      )}
       <Button
        type="button"
        variant="ghost"

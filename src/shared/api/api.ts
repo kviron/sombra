@@ -25,6 +25,7 @@ export const api = {
  },
  user: {
   updateProfile: method('update_profile'),
+  setBirthday: method('set_profile_birthday'),
   setCover: method('set_profile_cover'),
   setDecoration: method('set_profile_decoration'),
   sessions: method('sessions'),
@@ -78,6 +79,9 @@ export const api = {
   importPack: method('import_sticker_pack'),
   removeInstalledPack: method('remove_installed_sticker_pack'),
   removeSticker: method('remove_sticker'),
+  renamePack: method('rename_sticker_pack'),
+  saveItem: method('save_sticker_item'),
+  removeItems: method('remove_sticker_items'),
   removePack: method('remove_sticker_pack'),
   setPackPublic: method('set_sticker_pack_public')
  },

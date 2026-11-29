@@ -7,8 +7,7 @@ import type {Anchor, DecorationInput, DecorationTarget, EffectId} from './types.
 
 export interface EffectSpec {
  id: EffectId;
- /** `pixelfx` effects come from the vendor tree; `builtin` effects are Sombra's own scene code. */
- kind: 'pixelfx' | 'builtin';
+ kind: 'pixelfx' | 'builtin' | 'canvas';
  module?: FxEffectModule;
  targets: readonly DecorationTarget[];
  /** Allowed anchors per target; the first entry of `defaultAnchor[target]` is used when a document is vague. */
@@ -19,6 +18,24 @@ export interface EffectSpec {
 }
 
 export const EFFECT_SPECS: Readonly<Record<EffectId, EffectSpec>> = {
+ 'sombra/blue-roses': {
+  id: 'sombra/blue-roses',
+  kind: 'canvas',
+  targets: ['avatar'],
+  anchors: {avatar: ['ring']},
+  defaultAnchor: {avatar: 'ring'},
+  defaultPalette: 'ice',
+  palettes: ['ice']
+ },
+ 'sombra/flame-ring': {
+  id: 'sombra/flame-ring',
+  kind: 'canvas',
+  targets: ['avatar'],
+  anchors: {avatar: ['ring']},
+  defaultAnchor: {avatar: 'ring'},
+  defaultPalette: 'ember',
+  palettes: ['ember']
+ },
  'holy/divine-shield': {
   id: 'holy/divine-shield',
   kind: 'pixelfx',
@@ -77,7 +94,7 @@ export function isSceneEffect(value: EffectId): boolean {
  return SCENE_EFFECTS.includes(value);
 }
 
-export type PresetId = 'ember-crown' | 'slime-pet' | 'aurora-cover' | 'runner-cover';
+export type PresetId = 'ember-crown' | 'flame-ring' | 'blue-roses' | 'slime-pet' | 'aurora-cover' | 'runner-cover';
 
 export interface DecorationPreset {
  id: PresetId;
@@ -91,6 +108,18 @@ export interface DecorationPreset {
  * the preset id — so a preset can be edited later without a data migration.
  */
 export const DECORATION_PRESETS: Readonly<Record<PresetId, DecorationPreset>> = {
+ 'flame-ring': {
+  id: 'flame-ring',
+  title: 'Пламенный обод',
+  description: 'Языки пламени и искры движутся по краю аватара.',
+  decoration: {v: 1, target: 'avatar', layers: [{effect: 'sombra/flame-ring', anchor: 'ring', intensity: 1}]}
+ },
+ 'blue-roses': {
+  id: 'blue-roses',
+  title: 'Синие розы',
+  description: 'Бутоны раскрываются, а цветы и листья мягко колышутся.',
+  decoration: {v: 1, target: 'avatar', layers: [{effect: 'sombra/blue-roses', anchor: 'ring', intensity: 1}]}
+ },
  'ember-crown': {
   id: 'ember-crown',
   title: 'Пламенный обод',

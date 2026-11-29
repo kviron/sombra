@@ -584,6 +584,10 @@ fn strict_document_validation_refuses_every_unsafe_shape() {
         ),
         (
             "avatar",
+            json!({"v":1,"target":"avatar","layers":[{"effect":"sombra/blue-roses","anchor":"ring"},{"effect":"sombra/flame-ring","anchor":"ring"}]}),
+        ),
+        (
+            "avatar",
             json!({"v":1,"target":"avatar","mode":"frame","loop":false,"seed":0,"layers":[{"effect":"holy/divine-shield","palette":["#fff","#000","#ABC"],"anchor":"ring","intensity":0,"scale":0.5,"flip":true}]}),
         ),
         (

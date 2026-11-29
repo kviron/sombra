@@ -1,0 +1,62 @@
+[data-app-background='mesh'] {
+ background: radial-gradient(
+  ellipse at bottom,
+  color-mix(in srgb, var(--primary) 22%, var(--background)),
+  var(--background) 75%
+ );
+}
+
+[data-app-background='mesh'] .app-background-mesh {
+ mask-image: linear-gradient(to top, black, transparent);
+}
+
+[data-app-background='light-beams'] {
+ --app-background-violet: color-mix(in oklab, #8263db 26%, var(--background));
+ --app-background-indigo: color-mix(in oklab, #546de1 18%, var(--background));
+ --app-background-cyan: color-mix(in oklab, #4197a6 15%, var(--background));
+ background:
+  radial-gradient(ellipse at 12% 20%, var(--app-background-violet), transparent 58%),
+  radial-gradient(ellipse at 86% 86%, var(--app-background-cyan), transparent 54%), var(--background);
+}
+
+.dark [data-app-background='light-beams'] {
+ --app-background-violet: color-mix(in oklab, #8263db 45%, var(--background));
+ --app-background-indigo: color-mix(in oklab, #546de1 34%, var(--background));
+ --app-background-cyan: color-mix(in oklab, #4197a6 27%, var(--background));
+}
+
+[data-app-background='light-beams'] .app-background-mesh {
+ mask-image: linear-gradient(122deg, black 5%, rgb(0 0 0 / 70%) 53%, transparent 96%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+ [data-app-background='light-beams']:not([data-shader])::before {
+  position: absolute;
+  inset: -16%;
+  content: '';
+  background:
+   radial-gradient(ellipse 34% 70% at 25% 35%, var(--app-background-indigo), transparent 76%),
+   radial-gradient(ellipse 48% 25% at 70% 70%, var(--app-background-cyan), transparent 80%);
+  animation: app-light-beams-drift 20s ease-in-out infinite alternate;
+ }
+}
+
+@keyframes app-light-beams-drift {
+ from {
+  transform: translate(-5%, -4%) rotate(-9deg);
+ }
+ to {
+  transform: translate(8%, 6%) rotate(12deg);
+ }
+}
+
+[data-app-background='light-beams']::after {
+ position: absolute;
+ inset: 0;
+ content: '';
+ background-image:
+  linear-gradient(to right, color-mix(in oklab, var(--foreground) 5%, transparent) 1px, transparent 1px),
+  linear-gradient(to bottom, color-mix(in oklab, var(--foreground) 5%, transparent) 1px, transparent 1px);
+ background-size: 48px 48px;
+ mask-image: linear-gradient(125deg, black 12%, transparent 87%);
+}

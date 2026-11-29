@@ -37,7 +37,7 @@ export function useStickerLibrary({stickers, user, group, refresh}: Options) {
    backToPacks: model.actions.backToPacks,
    askRemove: model.actions.askRemove,
    cancelRemove: model.actions.cancelRemove,
-   upload: (files: File[]) => void model.actions.upload({...context, files}),
+   upload: (files: File[]) => model.actions.upload({...context, files}),
    remove: (pack: string, sticker?: Sticker) => void model.actions.remove(pack, sticker, context),
    changePack: (sticker: Sticker) => void model.actions.changePack(sticker, context)
   }

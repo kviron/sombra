@@ -7,7 +7,7 @@ import {isTauri} from '@/shared/api';
 import {Toaster} from '@/shared/ui';
 import {MainLayout, TitleBar, WindowResizeHandles} from '@/shared/layouts';
 import {AppRouter, type AuthState} from '@/app/providers/router';
-import {AppearanceSettings, useTheme, withTheme} from '@/app/providers/ThemeProvider';
+import {AppBackground, AppearanceSettings, useTheme, withTheme} from '@/app/providers/ThemeProvider';
 import {useWindowMaximized} from '@/app/lib/use-window-maximized';
 
 import './styles/settings.css';
@@ -64,6 +64,7 @@ function AppContent() {
   <>
    <MainLayout
     className={`${auth === 'ready' ? 'chat-window' : 'auth-window'}`}
+    ambient={<AppBackground />}
     titleBar={
      <TitleBar
       inTauri={inTauri}

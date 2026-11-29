@@ -118,7 +118,7 @@ export function FileDownload({filename, busy = false, onDownload, className, chi
     disabled={busy}
     aria-label={`Скачать ${filename || 'файл'}`}
     className={cn(
-     'text-muted-foreground hover:bg-accent hover:text-accent-foreground shrink-0 rounded-md p-1 transition-colors disabled:opacity-50',
+     'text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-grid shrink-0 place-items-center rounded-md p-1 transition-colors disabled:opacity-50',
      className
     )}
     onClick={event => {

@@ -1,7 +1,7 @@
 import {AssistantRuntimeProvider, ComposerPrimitive} from '@assistant-ui/react';
 import '@/shared/ui/menu-material.css';
 import {cn, useRenderStorm} from '@/shared/lib';
-import {ComposerToolbar, ComposerActions, paper, composerInputClass} from '@/shared/ui/elements-composer';
+import {ComposerToolbar, ComposerActions, composerInputClass} from '@/shared/ui/elements-composer';
 import './assistant-composer.css';
 import {useAssistantComposer, type AssistantComposerProps} from '../model/use-assistant-composer';
 
@@ -36,7 +36,7 @@ export function AssistantComposer(props: AssistantComposerProps) {
     <ComposerPrimitive.Root
      onKeyDownCapture={handlers.keyDownCapture}
      data-slot="composer"
-     className={cn(paper, 'sombra-assistant-composer relative flex w-full flex-col rounded-xl px-2 transition-colors')}
+     className="sombra-assistant-composer border-border/60 bg-background/65 relative flex w-full flex-col rounded-xl border px-2 backdrop-blur-md transition-colors"
      onSubmit={props.onSubmit}
     >
      {props.attachments}

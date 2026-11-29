@@ -136,14 +136,20 @@
  overflow-wrap: anywhere;
 }
 
+.message-text .message-code-block {
+ margin-block: 0.65em;
+}
+
 .message-text pre {
  max-width: 100%;
  min-width: 0;
  overflow-x: auto;
- margin: 0.65em 0;
+ margin: 0;
  padding: 8px 12px;
- /* Use the bubble's text color so the tint works on both light and dark bubbles. */
- background: color-mix(in oklab, currentColor 10%, transparent);
+ padding-inline-end: 2.25rem;
+ background: color-mix(in oklab, color-mix(in oklab, var(--background) 86%, black) 88%, transparent);
+ backdrop-filter: blur(6px);
+ color: var(--foreground);
  border-radius: 8px;
  line-height: 1.5;
  white-space: pre;

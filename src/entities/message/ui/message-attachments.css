@@ -23,6 +23,7 @@
  min-width: 0;
  max-width: 100%;
  margin: var(--chat-bottom-gutter, 8px);
+ margin-inline-end: calc(var(--chat-bottom-gutter, 8px) + 8px);
  display: flex;
  flex-direction: column;
  gap: 8px;

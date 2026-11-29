@@ -5,20 +5,21 @@ import {Check, Clock3, MessageCircle, Sparkles, UserMinus, UserPlus, X} from 'lu
 import type {Group, ProfileEffectTarget, User} from '@/shared/types';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import {Button} from '@/shared/ui/button';
-import {Textarea} from '@/shared/ui/textarea';
 import {ProfileCover} from '@/shared/ui/profile-cover';
 import {cn} from '@/shared/lib';
 import {useUserProfile} from '../model/use-user-profile';
+import {formatBirthday} from '../model/user-profile-rules';
 import './user-profile.css';
 
 /**
- * Компонент только показывает: заметка, украшения, фокус в окне и вычисленные строки
+ * Компонент только показывает: украшения, фокус в окне и вычисленные строки
  * приходят из модели страницы, поэтому здесь нет ни эффектов, ни localStorage.
  */
 export function UserProfile({
  user,
  me,
  groups,
+ birthday,
  onClose,
  onOpenGroup,
  conversationMaterials,
@@ -28,6 +29,7 @@ export function UserProfile({
  user: User;
  me: User;
  groups: Group[];
+ birthday?: string | null;
  onClose: () => void;
  onOpenGroup?: (id: string) => void;
  conversationMaterials?: ProfileConversationMaterials;
@@ -35,20 +37,7 @@ export function UserProfile({
  onApplyEffect?: (id: string, target: ProfileEffectTarget) => Promise<void>;
 }) {
  const model = useUserProfile({user, me, groups, onClose, onOpenGroup, onApplyEffect, restoreFocusRef});
- const {
-  isSelf,
-  status,
-  statusText,
-  lastSeen,
-  friendNote,
-  shared,
-  effects,
-  note,
-  noteLabel,
-  applying,
-  feedback,
-  actions
- } = model;
+ const {isSelf, status, statusText, lastSeen, friendNote, shared, effects, applying, feedback, actions} = model;
 
  return (
   <div
@@ -102,7 +91,10 @@ export function UserProfile({
         className="user-profile-status text-muted-foreground m-0 flex flex-wrap items-center gap-[7px] text-[13px] leading-[1.4]"
         data-online={user.online ? 'true' : 'false'}
        >
-        <span className="user-profile-status-dot bg-muted size-2 rounded-[50%]" aria-hidden="true" />
+        <span
+         className={cn('user-profile-status-dot size-2 rounded-[50%]', user.online ? 'bg-emerald-500' : 'bg-muted')}
+         aria-hidden="true"
+        />
         {statusText}
         {lastSeen ? <span className="user-profile-last text-muted-foreground">· {lastSeen}</span> : null}
         {isSelf && (
@@ -286,21 +278,12 @@ export function UserProfile({
       )}
      </section>
 
-     <section className="user-profile-note border-border bg-card/75 mt-[22px] rounded-[12px] border px-4 pt-3.5 pb-4">
-      <div className="user-profile-note-head flex items-baseline justify-between gap-3">
-       <h3 className="text-muted-foreground m-0 text-[11px] font-semibold tracking-[0.08em] uppercase">Заметка</h3>
-       <span className="text-muted-foreground text-[11px]">{noteLabel}</span>
-      </div>
-      <Textarea
-       className="mt-2.5 resize-y"
-       aria-label={`Заметка о ${user.name}`}
-       maxLength={280}
-       rows={3}
-       placeholder="Например: часовой пояс, чем занимается, о чём поговорить"
-       value={note}
-       onChange={event => actions.setNote(event.target.value)}
-      />
-     </section>
+     {isSelf && birthday && (
+      <section className="border-border mt-5 grid gap-1 border-t pt-4 text-sm">
+       <h3 className="text-muted-foreground m-0 text-xs font-medium">Дата рождения</h3>
+       <time dateTime={birthday}>{formatBirthday(birthday)}</time>
+      </section>
+     )}
     </div>
    </section>
   </div>

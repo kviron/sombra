@@ -1,16 +1,28 @@
 import {MeshGradient} from '@paper-design/shaders-react';
 import {useEffect, useRef, useState} from 'react';
+import {useTheme} from '../lib/useTheme';
+import './app-background.css';
 
-const stops = [
- 'var(--background)',
- 'color-mix(in srgb, var(--primary) 22%, var(--background))',
- 'color-mix(in srgb, var(--primary) 44%, var(--background))',
- 'color-mix(in srgb, var(--primary) 30%, var(--background))'
-];
+const palettes = {
+ mesh: [
+  'var(--background)',
+  'color-mix(in srgb, var(--primary) 22%, var(--background))',
+  'color-mix(in srgb, var(--primary) 44%, var(--background))',
+  'color-mix(in srgb, var(--primary) 30%, var(--background))'
+ ],
+ 'light-beams': [
+  'var(--background)',
+  'var(--app-background-violet)',
+  'var(--app-background-indigo)',
+  'var(--app-background-cyan)'
+ ]
+};
+const noColors: string[] = [];
 
-export function VoiceStageGradient() {
+export function AppBackground() {
+ const {background} = useTheme();
  const layer = useRef<HTMLDivElement>(null);
- const [colors, setColors] = useState<string[]>([]);
+ const [colors, setColors] = useState(noColors);
 
  useEffect(() => {
   const element = layer.current;
@@ -26,21 +38,24 @@ export function VoiceStageGradient() {
 
   function sync() {
    if (!element || !context || motion.matches) {
-    setColors([]);
+    setColors(noColors);
     return;
    }
    // Resolve the active theme's CSS colors to sRGB for Paper.
    const probe = document.createElement('span');
    element.appendChild(probe);
-   const palette = stops.map(color => {
+   const palette = palettes[background].map(color => {
     probe.style.color = color;
     context.fillStyle = getComputedStyle(probe).color;
+    context.clearRect(0, 0, 1, 1);
     context.fillRect(0, 0, 1, 1);
     const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
     return `rgb(${r}, ${g}, ${b})`;
    });
    probe.remove();
-   setColors(palette);
+   setColors(current =>
+    current.length === palette.length && current.every((color, index) => color === palette[index]) ? current : palette
+   );
   }
 
   const theme = new MutationObserver(sync);
@@ -54,14 +69,15 @@ export function VoiceStageGradient() {
    theme.disconnect();
    motion.removeEventListener('change', sync);
   };
- }, []);
+ }, [background]);
 
  return (
   <div
    ref={layer}
    aria-hidden="true"
+   data-app-background={background}
+   data-shader={colors.length > 0 || undefined}
    className="pointer-events-none absolute inset-0 -z-10"
-   style={{background: `radial-gradient(ellipse at bottom, ${stops[1]}, var(--background) 75%)`}}
   >
    {colors.length > 0 && (
     <MeshGradient
@@ -74,7 +90,7 @@ export function VoiceStageGradient() {
      grainMixer={0}
      grainOverlay={0}
      maxPixelCount={700_000}
-     className="mask-[linear-gradient(to_top,black,transparent)]"
+     className="app-background-mesh"
     />
    )}
   </div>

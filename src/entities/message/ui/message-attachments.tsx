@@ -1,5 +1,5 @@
 import {TooltipLabel} from '@/shared/ui/tooltip';
-import {type CSSProperties, useRef, useState} from 'react';
+import {type CSSProperties, type ReactNode, useRef, useState} from 'react';
 import {Download, FileWarning, ImageOff, RotateCw} from 'lucide-react';
 import {Dialog} from 'radix-ui';
 import {type MessageAttachmentMetadata} from '@/shared/types';
@@ -7,6 +7,7 @@ import {attachmentAlbumRows} from '../model/attachment-album';
 import {type AttachmentActionId, attachmentMenuItems, cacheNote} from '../model/message-attachment-rules';
 import {useMessageAttachment} from '../model/use-message-attachment';
 import {useAttachmentAudio} from '../model/use-attachment-audio';
+import {forgetSavedAttachment, useSavedAttachment} from '../model/saved-attachments';
 import {AttachmentImageViewer} from './attachment-image-viewer';
 import {AttachmentContextMenu} from './attachment-context-menu';
 import {
@@ -19,6 +20,7 @@ import {
  fileLabel
 } from '@/shared/ui/elements-media';
 import {cn} from '@/shared/lib';
+import {SavedFileActions} from '@/shared/ui/saved-file-actions';
 import './message-attachments.css';
 
 /** Оболочка карточки: ширина, отступ, рамка и фон приходят из токенов темы. */
@@ -92,6 +94,10 @@ function AttachmentView({messageId, attachment, authorName, sentAt}: MessageAtta
    attachment,
    root
   });
+ const savedPath = useSavedAttachment(messageId, attachment.id);
+ const savedActions = savedPath && (
+  <SavedFileActions path={savedPath} onMissing={() => forgetSavedAttachment(messageId, attachment.id, savedPath)} />
+ );
  const menuItems = attachmentMenuItems({
   available,
   mime: attachment.mime,
@@ -192,7 +198,11 @@ function AttachmentView({messageId, attachment, authorName, sentAt}: MessageAtta
       </button>
      </TooltipLabel>
     </div>
-    {attachment.cached && attachment.expired && <p className="attachment-cache-status">{cacheNote(attachment)}</p>}
+    {savedActions ? (
+     <div className="flex justify-end">{savedActions}</div>
+    ) : (
+     attachment.cached && attachment.expired && <p className="attachment-cache-status">{cacheNote(attachment)}</p>
+    )}
     {copyError && (
      <p className="attachment-copy-status" role="status">
       {copyError}
@@ -251,7 +261,7 @@ function AttachmentView({messageId, attachment, authorName, sentAt}: MessageAtta
  if (isAudio && available)
   return (
    <div ref={root} className={cn('message-attachment message-attachment-card', cardAttachmentShell)} aria-label="Аудио">
-    <AttachmentAudio messageId={messageId} attachment={attachment} />
+    <AttachmentAudio messageId={messageId} attachment={attachment} savedActions={savedActions} />
    </div>
   );
  return (
@@ -264,14 +274,17 @@ function AttachmentView({messageId, attachment, authorName, sentAt}: MessageAtta
     mime={attachment.mime}
     name={attachment.name}
     size={attachment.size}
-    available={available}
-    note={!available ? 'Файл больше недоступен' : undefined}
+    available={available || !!savedPath}
+    note={!available && !savedPath ? 'Файл больше недоступен' : undefined}
     busy={busy}
     onDownload={() => {
      actions.download();
     }}
+    savedActions={savedActions}
    />
-   {attachment.cached && <p className="attachment-cache-status">{cacheNote(attachment)}</p>}
+   {!savedPath && attachment.cached && attachment.expired && (
+    <p className="attachment-cache-status">{cacheNote(attachment)}</p>
+   )}
    {error && available && (
     <p className="attachment-error" role="status">
      {error}
@@ -289,11 +302,17 @@ type FileCardProps = {
  note?: string;
  busy?: boolean;
  onDownload?: () => void;
+ savedActions?: ReactNode;
 };
 /** assistant-ui Elements File surface; Sombra supplies size/name and its own safe download. */
-function FileCard({mime, name, size, available, note, busy, onDownload}: FileCardProps) {
+function FileCard({mime, name, size, available, note, busy, onDownload, savedActions}: FileCardProps) {
  return (
-  <FileRoot className={cn('attachment-file-card', 'bg-background w-full min-w-0')}>
+  <FileRoot
+   className={cn(
+    'attachment-file-card',
+    'bg-background/85 text-foreground hover:bg-background/90 w-full min-w-0 backdrop-blur-md dark:bg-black/85 dark:hover:bg-black/90'
+   )}
+  >
    {available ? (
     <FileIconDisplay mimeType={mime} />
    ) : (
@@ -310,13 +329,16 @@ function FileCard({mime, name, size, available, note, busy, onDownload}: FileCar
      {note && <span className="text-muted-foreground text-xs">{note}</span>}
     </span>
    </div>
-   {available && onDownload && <FileDownload filename={name} busy={busy} onDownload={onDownload} className="size-8" />}
+   {savedActions ||
+    (available && onDownload && (
+     <FileDownload filename={name} busy={busy} onDownload={onDownload} className="size-8" />
+    ))}
   </FileRoot>
  );
 }
 
 /** Аудио: байты декодируются один раз через общий кэш и делятся между карточками. */
-function AttachmentAudio({messageId, attachment}: MessageAttachmentProps) {
+function AttachmentAudio({messageId, attachment, savedActions}: MessageAttachmentProps & {savedActions?: ReactNode}) {
  const root = useRef<HTMLDivElement>(null);
  const {url, error, failed, busy, visible, actions} = useAttachmentAudio({messageId, attachment, root});
  // Плеер показывается только для подтверждённого URL; здесь это чистое представление.
@@ -333,20 +355,22 @@ function AttachmentAudio({messageId, attachment}: MessageAttachmentProps) {
        onPlaybackStateChange={actions.setPlaying}
        onPlaybackError={actions.playbackFailed}
       />
-      <TooltipLabel content="Скачать аудиофайл">
-       <button
-        type="button"
-        className={audioDownloadButton}
-        disabled={busy}
-        aria-label={`Скачать ${attachment.name}`}
-        onClick={event => {
-         event.stopPropagation();
-         actions.download();
-        }}
-       >
-        <Download size={16} />
-       </button>
-      </TooltipLabel>
+      {!savedActions && (
+       <TooltipLabel content="Скачать аудиофайл">
+        <button
+         type="button"
+         className={audioDownloadButton}
+         disabled={busy}
+         aria-label={`Скачать ${attachment.name}`}
+         onClick={event => {
+          event.stopPropagation();
+          actions.download();
+         }}
+        >
+         <Download size={16} />
+        </button>
+       </TooltipLabel>
+      )}
      </div>
      <div
       className={cn(
@@ -355,7 +379,11 @@ function AttachmentAudio({messageId, attachment}: MessageAttachmentProps) {
       )}
      >
       <FileSize bytes={attachment.size} />
-      {attachment.cached ? <span>· {cacheNote(attachment)}</span> : null}
+      {savedActions ? (
+       <span className="ml-auto">{savedActions}</span>
+      ) : (
+       attachment.cached && attachment.expired && <span>· {cacheNote(attachment)}</span>
+      )}
      </div>
     </>
    ) : (
@@ -366,6 +394,7 @@ function AttachmentAudio({messageId, attachment}: MessageAttachmentProps) {
      available
      note={!error && visible ? 'Загрузка аудио…' : undefined}
      busy={busy}
+     savedActions={savedActions}
      onDownload={() => {
       actions.download();
      }}

@@ -23,6 +23,7 @@ export type User = {
  /** Content hash of the avatar when the server withholds the inline picture. */ avatarHash?: string;
  coverSupported?: boolean;
  decorationSupported?: boolean;
+ avatarFramesV2?: boolean;
  cover?: ProfileCoverMetadata;
  decorations?: ProfileDecorations;
  decorationRefs?: ProfileEffectRefs;

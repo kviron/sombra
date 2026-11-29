@@ -21,7 +21,7 @@ export function NotificationSettings({
    aria-label="Настройки уведомлений"
    aria-busy={model.busy}
   >
-   <p>Выберите, откуда получать новые сообщения. Настройки сохраняются в вашем аккаунте.</p>
+   <h2 className="text-sm font-semibold">Новые сообщения</h2>
    <div className="notification-option [&>svg]:text-muted-foreground [&>svg]:shrink-0">
     <label htmlFor="notify-direct">
      <strong className="text-foreground text-[15px] leading-[1.5] font-semibold">Личные сообщения</strong>
@@ -67,7 +67,7 @@ export function NotificationSettings({
     </p>
    )}
    {model.error && (
-    <p className="notification-settings-error" role="alert">
+    <p className="notification-settings-error text-destructive" role="alert">
      {model.error}
     </p>
    )}

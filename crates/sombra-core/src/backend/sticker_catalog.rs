@@ -1,5 +1,5 @@
-use super::{s, token_hash, Backend};
-use serde_json::{json, Value};
+use super::{Backend, id as new_id, s, token_hash, validate_sticker};
+use serde_json::{Value, json};
 
 fn pack_id(owner: &str, pack: &str) -> String {
     token_hash(&format!("personal-sticker-pack:{owner}:{pack}"))
@@ -7,11 +7,40 @@ fn pack_id(owner: &str, pack: &str) -> String {
 fn sticker_pack_id(sticker: &Value) -> Option<String> {
     let pack = s(sticker, "pack");
     let owner = s(sticker, "owner");
-    (!pack.is_empty() && !owner.is_empty() && s(sticker, "group").is_empty())
-        .then(|| pack_id(owner, pack))
+    (!pack.is_empty() && !owner.is_empty() && s(sticker, "group").is_empty()).then(|| {
+        sticker["packId"]
+            .as_str()
+            .map_or_else(|| pack_id(owner, pack), str::to_owned)
+    })
 }
 
 impl Backend {
+    pub(super) fn personal_pack_id(&self, owner: &str, name: &str) -> Option<String> {
+        self.db["stickers"]
+            .as_array()?
+            .iter()
+            .find(|item| {
+                item["owner"] == owner && item["pack"] == name && s(item, "group").is_empty()
+            })
+            .and_then(sticker_pack_id)
+    }
+
+    pub(super) fn personal_import_pack_id(&self, owner: &str, name: &str) -> String {
+        self.personal_pack_id(owner, name).unwrap_or_else(|| {
+            let candidate = pack_id(owner, name);
+            if self.db["stickers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| s(item, "packId") == candidate)
+            {
+                new_id()
+            } else {
+                candidate
+            }
+        })
+    }
+
     pub(super) fn sticker_pack_is_public(&self, sticker: &Value) -> bool {
         sticker["archived"] != true
             && sticker_pack_id(sticker)
@@ -97,7 +126,7 @@ impl Backend {
                         if items.is_empty() { return None; }
                         let count = items.len();
                         let stickers: Vec<_> = items.into_iter().take(if id.is_empty() { 4 } else { 200 }).map(|item| {
-                            json!({"id":item["id"],"name":item["name"],"owner":item["owner"],"pack":item["pack"]})
+                            json!({"id":item["id"],"name":item["name"],"owner":item["owner"],"pack":item["pack"],"keywords":item["keywords"].as_array().cloned().unwrap_or_default()})
                         }).collect();
                         Some(json!({"id":key,"name":row["pack"],"owner":row["owner"],"count":count,
                             "installed":self.db["installed_sticker_packs"][uid][key].is_array(), "stickers":stickers}))
@@ -109,8 +138,10 @@ impl Backend {
             "set_sticker_pack_public" => {
                 let pack = s(v, "pack");
                 let public = v["public"].as_bool().ok_or("Укажите видимость набора")?;
-                let key = pack_id(uid, pack);
-                if pack.is_empty() || pack.chars().count() > 60 || (!id.is_empty() && id != key) {
+                let key = self
+                    .personal_pack_id(uid, pack)
+                    .ok_or("Личный набор не найден")?;
+                if !id.is_empty() && id != key {
                     return Err("Личный набор не найден".into());
                 }
                 let row = json!({"owner":uid,"pack":pack});
@@ -156,7 +187,144 @@ impl Backend {
                     packs.remove(id);
                 }
             }
+            "rename_sticker_pack" | "save_sticker_item" | "remove_sticker_items" => {
+                return self.edit_personal_sticker_pack(v, uid, id);
+            }
             _ => return Err("UNKNOWN_OPERATION".into()),
+        }
+        self.save()?;
+        Ok(json!({"ok":true}))
+    }
+
+    fn edit_personal_sticker_pack(
+        &mut self,
+        v: &Value,
+        uid: &str,
+        id: &str,
+    ) -> Result<Value, String> {
+        let pack = s(v, "pack");
+        if self.personal_pack_id(uid, pack).as_deref() != Some(id) {
+            return Err("Личный набор не найден".into());
+        }
+        let owned = |item: &Value| {
+            item["owner"] == uid && item["pack"] == pack && s(item, "group").is_empty()
+        };
+        let items = self.db["stickers"].as_array().unwrap();
+        let active = items
+            .iter()
+            .filter(|item| owned(item) && item["archived"] != true)
+            .count();
+        if active == 0 {
+            return Err("Личный набор не найден".into());
+        }
+        match s(v, "op") {
+            "rename_sticker_pack" => {
+                let name = s(v, "name").trim();
+                if name.is_empty() || name.chars().count() > 60 {
+                    return Err("Название набора: 1–60 символов".into());
+                }
+                if pack == name {
+                    return Ok(json!({"ok":true}));
+                }
+                // Reserve names with archived entries too, so installed snapshots stay separate.
+                if self.personal_pack_id(uid, name).is_some() {
+                    return Err("Набор с таким названием уже существует".into());
+                }
+                for item in self.db["stickers"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .filter(|item| owned(item))
+                {
+                    item["pack"] = json!(name);
+                    item["packId"] = json!(id);
+                }
+                if self.db["public_sticker_packs"][id]["owner"] == uid {
+                    self.db["public_sticker_packs"][id]["pack"] = json!(name);
+                }
+            }
+            "remove_sticker_items" => {
+                let ids = v["stickers"]
+                    .as_array()
+                    .filter(|ids| !ids.is_empty() && ids.len() < active)
+                    .ok_or("Чтобы удалить все эмоции, удалите набор")?;
+                let selected: std::collections::HashSet<_> = ids
+                    .iter()
+                    .map(|value| value.as_str().ok_or("Некорректный стикер"))
+                    .collect::<Result<_, _>>()?;
+                let selected_item = |item: &Value| {
+                    owned(item) && item["archived"] != true && selected.contains(s(item, "id"))
+                };
+                if items.iter().filter(|item| selected_item(item)).count() != ids.len() {
+                    return Err("В наборе нет одного из выбранных стикеров".into());
+                }
+                for item in self.db["stickers"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .filter(|item| selected_item(item))
+                {
+                    item["archived"] = json!(true);
+                }
+            }
+            "save_sticker_item" => {
+                let name = s(v, "name").trim();
+                if name.is_empty() || name.chars().count() > 40 {
+                    return Err("Название стикера: 1–40 символов".into());
+                }
+                let keywords = super::parse_sticker_keywords(&v["keywords"])?;
+                if keywords.is_empty() {
+                    return Err("Добавьте хотя бы одно ключевое слово".into());
+                }
+                if v.get("sticker").is_none() {
+                    return self.import_sticker_pack(&json!({"pack":pack,"stickers":[{"name":name,"keywords":keywords,"image":v["image"]}]}), uid);
+                }
+                let index = items
+                    .iter()
+                    .position(|item| {
+                        owned(item) && item["archived"] != true && item["id"] == v["sticker"]
+                    })
+                    .ok_or("Стикер не найден")?;
+                let mut sticker = items[index].clone();
+                let mut archive = None;
+                if let Some(image) = v.get("image") {
+                    let image = image.as_str().ok_or("Некорректное изображение")?;
+                    validate_sticker(image)?;
+                    let digest = token_hash(image);
+                    if sticker["asset"] != digest && sticker["image"] != image {
+                        let previous_id = &sticker["id"];
+                        let in_history = self.db["messages"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|message| &message["sticker"] == previous_id);
+                        let installed = self.db["installed_sticker_packs"]
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                            .any(|(_, packs)| {
+                                packs[id]
+                                    .as_array()
+                                    .is_some_and(|ids| ids.contains(previous_id))
+                            });
+                        if in_history || installed {
+                            let mut previous = sticker.clone();
+                            previous["archived"] = json!(true);
+                            archive = Some(previous);
+                        }
+                        self.write_sticker_asset(image, &digest)?;
+                        sticker["id"] = json!(new_id());
+                        sticker["asset"] = json!(digest);
+                        sticker.as_object_mut().unwrap().remove("image");
+                    }
+                }
+                sticker["name"] = json!(name);
+                sticker["keywords"] = json!(keywords);
+                let items = self.db["stickers"].as_array_mut().unwrap();
+                items[index] = sticker;
+                items.extend(archive);
+            }
+            _ => unreachable!(),
         }
         self.save()?;
         Ok(json!({"ok":true}))
@@ -167,6 +335,108 @@ impl Backend {
 mod tests {
     use super::*;
     use crate::backend::id;
+
+    #[test]
+    fn manage_personal_pack_without_breaking_catalog_snapshots() {
+        let dir = std::env::temp_dir().join(id());
+        let path = dir.join("db.json");
+        let mut backend = Backend::open(path.clone()).unwrap();
+        let owner = backend.db["users"][0].clone();
+        let guest = backend.new_user("Guest", "guest@example.test", "password123");
+        backend.db["users"]
+            .as_array_mut()
+            .unwrap()
+            .push(guest.clone());
+        let owner_token = backend.token(&owner, "owner-test", false).unwrap();
+        let guest_token = backend.token(&guest, "guest-test", false).unwrap();
+        let image = "data:image/png;base64,iVBORw0KGgo=";
+        let replacement = "data:image/png;base64,iVBORw0KGgoA";
+        backend.request(json!({"op":"import_sticker_pack","token":owner_token,"pack":"Original","stickers":[
+            {"name":"First","image":image},{"name":"Second","image":image},{"name":"Third","image":image}
+        ]})).unwrap();
+        let state = backend
+            .request(json!({"op":"state","token":owner_token,"sticker_assets":true}))
+            .unwrap();
+        let items = state["stickers"].as_array().unwrap();
+        let pack_id = &items[0]["packId"];
+        let first = &items[0]["id"];
+        let second = &items[1]["id"];
+        let third = &items[2]["id"];
+        backend.request(json!({"op":"set_sticker_pack_public","token":owner_token,"pack":"Original","packId":pack_id,"public":true})).unwrap();
+        backend
+            .request(
+                json!({"op":"install_public_sticker_pack","token":guest_token,"packId":pack_id}),
+            )
+            .unwrap();
+        let rename = |token: &str| json!({"op":"rename_sticker_pack","token":token,"pack":"Original","packId":pack_id,"name":"Renamed"});
+        assert!(backend.request(rename(&guest_token)).is_err());
+        backend.request(rename(&owner_token)).unwrap();
+        assert!(backend.request(json!({"op":"save_sticker_item","token":owner_token,"pack":"Renamed","packId":pack_id,"name":"Bad","keywords":[""],"image":image})).is_err());
+        backend.request(json!({"op":"save_sticker_item","token":owner_token,"pack":"Renamed","packId":pack_id,"name":"Fourth","keywords":["new"],"image":image})).unwrap();
+        let fourth = backend.db["stickers"][3]["id"].clone();
+        let group = backend
+            .request(json!({"op":"create_group","token":owner_token,"name":"Sticker history"}))
+            .unwrap();
+        backend.request(json!({"op":"message","token":owner_token,"channel":group["channels"][0]["id"],"sticker":fourth})).unwrap();
+        backend.request(json!({"op":"save_sticker_item","token":owner_token,"pack":"Renamed","packId":pack_id,"sticker":fourth,"name":"Fourth","keywords":["new"],"image":replacement})).unwrap();
+        backend.request(json!({"op":"save_sticker_item","token":owner_token,"pack":"Renamed","packId":pack_id,"sticker":first,"name":"Updated","keywords":[" hello ","hello"]})).unwrap();
+        let matching = backend
+            .request(json!({"op":"list_public_sticker_packs","token":guest_token,"packId":pack_id}))
+            .unwrap();
+        assert_eq!(matching["packs"][0]["stickers"][0]["id"], *first);
+        assert_eq!(
+            matching["packs"][0]["stickers"][0]["keywords"],
+            json!(["hello"])
+        );
+        backend.request(json!({"op":"save_sticker_item","token":owner_token,"pack":"Renamed","packId":pack_id,"sticker":first,"name":"Updated","keywords":["hello"],"image":replacement})).unwrap();
+        let remove = |ids| json!({"op":"remove_sticker_items","token":owner_token,"pack":"Renamed","packId":pack_id,"stickers":ids});
+        assert!(backend.request(remove(json!([second, "wrong"]))).is_err());
+        backend.request(remove(json!([second, third]))).unwrap();
+        backend.request(json!({"op":"import_sticker_pack","token":owner_token,"pack":"Original","stickers":[{"name":"New pack","image":image}]})).unwrap();
+        let mut backend = Backend::open(path).unwrap();
+        let listing = backend
+            .request(json!({"op":"list_public_sticker_packs","token":guest_token,"packId":pack_id}))
+            .unwrap();
+        let pack = &listing["packs"][0];
+        assert_eq!(pack["id"], *pack_id);
+        assert_eq!(pack["name"], "Renamed");
+        assert_eq!(pack["installed"], true);
+        assert_eq!(pack["count"], 2);
+        assert_ne!(pack["stickers"][1]["id"], fourth);
+        assert_eq!(
+            backend
+                .request(json!({"op":"sticker_image","token":owner_token,"sticker":fourth}))
+                .unwrap()["image"],
+            image
+        );
+        let updated = &pack["stickers"][0];
+        assert_ne!(updated["id"], *first);
+        assert_eq!(updated["name"], "Updated");
+        assert_eq!(
+            backend
+                .request(json!({"op":"sticker_image","token":guest_token,"sticker":first}))
+                .unwrap()["image"],
+            image
+        );
+        assert_eq!(
+            backend
+                .request(json!({"op":"sticker_image","token":owner_token,"sticker":updated["id"]}))
+                .unwrap()["image"],
+            replacement
+        );
+        let state = backend
+            .request(json!({"op":"state","token":owner_token,"sticker_assets":true}))
+            .unwrap();
+        assert!(
+            state["stickers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["pack"] == "Original" && item["packId"] != *pack_id)
+        );
+        drop(backend);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn public_sticker_catalog_preserves_installed_snapshot_and_privacy() {

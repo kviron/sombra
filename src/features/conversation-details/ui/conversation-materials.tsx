@@ -90,7 +90,12 @@ export function ConversationMaterials({
   onJump(item.message.id);
  }
  return (
-  <aside ref={panel} id="conversation-materials" className="conversation-materials" aria-label="Материалы переписки">
+  <aside
+   ref={panel}
+   id="conversation-materials"
+   className="conversation-materials bg-background/65 backdrop-blur-md"
+   aria-label="Материалы переписки"
+  >
    <header className="materials-heading">
     {category !== 'all' && (
      <button

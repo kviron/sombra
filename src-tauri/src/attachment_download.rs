@@ -70,6 +70,54 @@ pub async fn save_message_attachment(app: tauri::AppHandle, state: tauri::State<
     }).await.map_err(|_| "Не удалось сохранить вложение.".to_owned())?
 }
 
+fn saved_download(downloads: &Path, requested: &Path) -> Result<PathBuf, String> {
+    let unavailable = "SAVED_ATTACHMENT_MISSING";
+    let root = downloads.canonicalize().map_err(|_| unavailable)?;
+    let metadata = requested.symlink_metadata().map_err(|_| unavailable)?;
+    let actual = requested.canonicalize().map_err(|_| unavailable)?;
+    if !metadata.is_file() || actual.parent() != Some(root.as_path()) {
+        return Err(unavailable.into());
+    }
+    Ok(actual)
+}
+
+fn viewable_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| matches!(
+            value.to_ascii_lowercase().as_str(),
+            "txt" | "log" | "md" | "csv" | "json" | "jsonl" | "pdf" | "docx" | "xlsx" | "pptx"
+            | "odt" | "ods" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg"
+            | "mp3" | "wav" | "ogg" | "flac" | "m4a" | "mp4" | "webm" | "mov" | "mkv"
+            | "zip" | "7z" | "rar"
+        ))
+}
+
+#[tauri::command]
+pub async fn open_saved_attachment(window: tauri::WebviewWindow, app: tauri::AppHandle, path: PathBuf, reveal: bool) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Это действие доступно в главном окне Sombra.".into());
+    }
+    let directory = app.path().download_dir().map_err(|_| "Не удалось найти папку Загрузки.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let actual = saved_download(&directory, &path)?;
+        if reveal {
+            return tauri_plugin_opener::reveal_item_in_dir(&actual)
+                .map_err(|_| "Не удалось показать файл в папке «Загрузки».".into());
+        }
+        if !viewable_extension(&actual) {
+            return Err("Этот тип файла можно показать в папке «Загрузки».".into());
+        }
+        #[cfg(windows)]
+        if actual.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("jsonl")) {
+            return tauri_plugin_opener::open_path(&path, Some("notepad.exe"))
+                .map_err(|_| "Не удалось открыть файл в Блокноте.".into());
+        }
+        tauri_plugin_opener::open_path(&path, None::<&str>)
+            .map_err(|_| "Не удалось открыть файл. Проверьте приложение для этого формата.".into())
+    }).await.map_err(|_| "Не удалось выполнить действие с файлом.".to_owned())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,8 +138,19 @@ mod tests {
         let first = save_unique(&directory, "test.txt", b"first").unwrap();
         let second = save_unique(&directory, "test.txt", b"second").unwrap();
         assert_ne!(first, second);
-        assert_eq!(std::fs::read(first).unwrap(), b"first");
-        assert_eq!(std::fs::read(second).unwrap(), b"second");
+        assert_eq!(std::fs::read(&first).unwrap(), b"first");
+        assert_eq!(std::fs::read(&second).unwrap(), b"second");
+        assert_eq!(saved_download(&directory, &second).unwrap(), second.canonicalize().unwrap());
+        assert!(saved_download(&directory, &directory).is_err());
+        assert!(saved_download(&directory, directory.parent().unwrap()).is_err());
+        assert!(saved_download(&directory, &directory.join("missing.txt")).is_err());
+        let subdirectory = directory.join("nested");
+        std::fs::create_dir(&subdirectory).unwrap();
+        let nested = save_unique(&subdirectory, "test.pdf", b"nested").unwrap();
+        assert!(saved_download(&directory, &nested).is_err());
+        assert!(viewable_extension(Path::new("sombra-diagnostics (1).JSONL")));
+        assert!(!viewable_extension(Path::new("photo.png.exe")));
+        assert!(!viewable_extension(Path::new("shortcut.lnk")));
         assert!(save_unique(&directory, "large", &vec![0; MAX_BYTES + 1]).is_err());
         std::fs::remove_dir_all(&directory).unwrap();
     }

@@ -69,7 +69,10 @@ export function useChatPanels({state, home, channel, peer, group, voice}: Option
     chatPanelsActions.openSettings(section);
    },
    openOwnProfile() {
-    chatPanelsActions.openSettings('profile');
+    chatPanelsActions.openProfileEditor();
+   },
+   closeOwnProfile() {
+    chatPanelsActions.closeProfileEditor();
    },
    /** Шестерёнка в профиле открывает последний раздел настроек. */
    openSettingsModal() {

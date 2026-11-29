@@ -134,7 +134,7 @@ export function UpdateSettings({inCall}: {inCall: boolean}) {
   <section className="update-settings grid min-w-0 gap-6" aria-label="Обновления Sombra">
    <div className="update-version-panel border-border bg-secondary flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border p-4">
     <div>
-     <h2>Sombra {version && <Badge variant="secondary">{version}</Badge>}</h2>
+     <h2 className="text-sm font-semibold">Sombra {version && <Badge variant="secondary">{version}</Badge>}</h2>
      <p role="status">
       {enabled && state.phase === 'current' && <Check size={14} aria-hidden="true" />}
       {enabled === null

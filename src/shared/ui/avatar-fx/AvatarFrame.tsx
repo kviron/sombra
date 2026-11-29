@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useRef, type CSSProperties} from 'react';
 import {cn} from '@/shared/lib/utils';
 import {DecorationLayerRenderer, planLayerCanvas} from './engine.ts';
+import {canvasFrames, isCanvasFrame} from './canvas-frames.ts';
 import {layerKey, normalizeDecoration, sceneKey} from './normalize.ts';
 import {planSceneCanvas, SceneRenderer} from './scene.ts';
 import {registerFxJob} from './scheduler.ts';
@@ -75,6 +76,45 @@ function observeCanvas(
  return handle.dispose;
 }
 
+function observeDrawnFrame(canvas: HTMLCanvasElement, effect: keyof typeof canvasFrames, seed: number, flip: boolean) {
+ const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+ const {paint: draw} = canvasFrames[effect];
+ let elapsed = (seed % 120) / 60;
+ let handle: ReturnType<typeof registerFxJob> | undefined;
+ let context: CanvasRenderingContext2D | null | undefined;
+ const paint = () => {
+  if (context === undefined) context = canvas.getContext('2d');
+  if (!context) return;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.save();
+  if (flip) {
+   context.translate(canvas.width, 0);
+   context.scale(-1, 1);
+  }
+  draw(context, elapsed);
+  context.restore();
+ };
+ function sync() {
+  handle?.dispose();
+  handle = undefined;
+  if (motion.matches) paint();
+  else
+   handle = registerFxJob({
+    canvas,
+    advance: dt => {
+     elapsed += dt;
+    },
+    paint
+   });
+ }
+ sync();
+ motion.addEventListener('change', sync);
+ return () => {
+  handle?.dispose();
+  motion.removeEventListener('change', sync);
+ };
+}
+
 /** A whole-cover pixel scene: one opaque canvas for the backdrop, sky effect and the running character. */
 function AvatarScene({decoration, className}: {decoration: AvatarDecoration; className?: string}) {
  const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -141,6 +181,7 @@ function AvatarFxLayer({
  useEffect(() => {
   const canvas = canvasRef.current;
   if (!canvas) return;
+  if (isCanvasFrame(layer.effect)) return observeDrawnFrame(canvas, layer.effect, seed, layer.flip);
   return observeCanvas(canvas, () => new DecorationLayerRenderer(layer, target, size, seed));
   // `key` already covers every field of the layer; `layer` is only the current instance.
   // eslint-disable-next-line react-hooks/exhaustive-deps

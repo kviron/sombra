@@ -32,6 +32,39 @@ export type StickerLibraryArgs = {
 
 export type StickerUploadArgs = StickerLibraryArgs & {files: File[]};
 
+export type StickerPackEdit =
+ | {type: 'rename'; name: string}
+ | {type: 'save'; sticker?: string; name: string; keywords: string[]; file?: File}
+ | {type: 'remove'; stickers: string[]};
+
+export async function changeLibraryPack(sticker: Sticker) {
+ if (sticker.packInstalled) await stickerService.removeInstalledPack({packId: sticker.packId});
+ else await stickerService.setPackPublic({packId: sticker.packId, pack: sticker.pack, public: !sticker.packPublic});
+}
+
+export async function removeLibraryPack(pack: string) {
+ await stickerService.remove({pack});
+}
+
+export async function editStickerPack(source: Sticker, edit: StickerPackEdit, refresh: () => Promise<unknown>) {
+ const {pack, packId} = source;
+ if (!pack || !packId) throw new Error('Набор недоступен.');
+ const target = {pack, packId};
+ switch (edit.type) {
+  case 'rename':
+   await stickerService.renamePack({...target, name: edit.name});
+   break;
+  case 'save': {
+   const {sticker, name, keywords, file} = edit;
+   await stickerService.saveItem({...target, sticker, name, keywords, image: file && (await encodeSticker(file))});
+   break;
+  }
+  case 'remove':
+   await stickerService.removeItems({...target, stickers: edit.stickers});
+ }
+ await refresh();
+}
+
 /** Хранилище одного открытого окна библиотеки: черновик набора, прогресс, подтверждение удаления. */
 export function createStickerLibraryModel() {
  const store = createStore<StickerLibraryState>(() => initialState);
@@ -78,6 +111,7 @@ export function createStickerLibraryModel() {
     }
     await refresh();
     if (isAlive()) store.setState({name: '', progress: `Набор «${pack}» загружен · ${items.length} стикеров`});
+    return pack;
    } catch (reason) {
     if (isAlive()) store.setState({progress: '', error: (reason as Error).message});
     await refresh().catch(() => {});
@@ -104,13 +138,7 @@ export function createStickerLibraryModel() {
   async changePack(sticker: Sticker, {refresh, isAlive}: StickerLibraryArgs) {
    store.setState({busy: true, error: '', progress: ''});
    try {
-    if (sticker.packInstalled) await stickerService.removeInstalledPack({packId: sticker.packId});
-    else
-     await stickerService.setPackPublic({
-      packId: sticker.packId,
-      pack: sticker.pack,
-      public: !sticker.packPublic
-     });
+    await changeLibraryPack(sticker);
     await refresh();
    } catch (reason) {
     if (isAlive()) store.setState({error: (reason as Error).message});

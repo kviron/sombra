@@ -10,7 +10,6 @@ import {
  formatMoment,
  friendNote,
  isSelf,
- noteSavedLabel,
  participantWord,
  sharedGroups
 } from './user-profile-rules';
@@ -27,11 +26,11 @@ type Options = {
 };
 
 /**
- * Единственное место, где живёт логика профиля: заметка, применение украшения,
+ * Единственное место, где живёт логика профиля: применение украшения,
  * фокус в окне и вычисленные строки. Компонент получает данные и колбэки.
  */
 export function useUserProfile({user, me, groups, onClose, onOpenGroup, onApplyEffect, restoreFocusRef}: Options) {
- const [model] = useState(() => createUserProfileModel(me.id, user.id));
+ const [model] = useState(createUserProfileModel);
  const state = useStore(model.store);
  const actions = useUserActions();
  const alive = useRef(true);
@@ -88,13 +87,6 @@ export function useUserProfile({user, me, groups, onClose, onOpenGroup, onApplyE
   };
  }, []);
 
- // Отметка «Сохранено» гаснет сама: заметка пишется при каждом изменении.
- useEffect(() => {
-  if (!state.saved) return;
-  const timer = window.setTimeout(() => model.actions.clearSaved(), 1800);
-  return () => window.clearTimeout(timer);
- }, [model.actions, state.saved]);
-
  function applyEffect(id: string, target: ProfileEffectTarget) {
   void model.actions.applyEffect({id, target, apply: onApplyEffect, isAlive: () => alive.current});
  }
@@ -110,15 +102,12 @@ export function useUserProfile({user, me, groups, onClose, onOpenGroup, onApplyE
    memberLabel: `${group.members.length} ${participantWord(group.members.length)}`
   })),
   effects,
-  note: state.note,
-  noteLabel: noteSavedLabel(state.saved),
   applying: state.applying,
   feedback: state.feedback,
   activityText: activityText(user),
   joinedText: formatDay(user.created_at),
   closeButton,
   actions: {
-   setNote: model.actions.setNote,
    applyEffect,
    openGroup(id: string) {
     onOpenGroup?.(id);

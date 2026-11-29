@@ -1,10 +1,3 @@
-/* Плотность окна настроек: роли shadcn, поверхность — токены темы. */
-
-/* Фон, рамку и тень поля задаёт settings-mira (#account-panel), здесь только радиус. */
-.app-surface .account-modal [data-slot='input'] {
- border-radius: 10px;
-}
-
 .chat-shell .channel {
  height: 40px;
  padding: 0 12px;

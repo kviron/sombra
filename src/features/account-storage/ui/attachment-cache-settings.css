@@ -1,123 +1,27 @@
-/* Данные и память. Раздел живёт в #account-panel, где settings.css и chat.css
-   задают p, h2, label вне слоёв. Поэтому абзацы, подпись лимита, подсказки и
-   состояния остаются в CSS, а плитки, полоса и строки собраны утилитами.
-   Блок .approved-cache* — общие «утверждённые» правила раздела, они перебивают
-   базовые утилиты плиток и остаются нелейерными. */
-
-/* Подсказки и заметки: цвет задан литералом. */
-.attachment-cache-settings > p,
-.cache-notes li {
- font-size: 13px;
- line-height: 1.6;
-}
-
-/* Плитка использования: рамка и фон на литералах. */
-.cache-usage {
- display: flex;
- align-items: center;
- gap: 16px;
- padding: 16px;
- border: 1px solid var(--border);
- border-radius: 10px;
-}
-
-.cache-limit {
- display: grid;
- grid-template-columns: 160px minmax(0, 280px);
- align-items: center;
- gap: 16px;
- min-height: 44px;
-}
-
-/* Select и подпись лимита — переопределения компонентов вне слоя. */
-.account-modal #account-panel .cache-limit [data-slot='select-trigger'] {
- justify-content: space-between;
-}
-
-.account-modal #account-panel .cache-limit > label {
- display: block;
- font-size: 14px;
-}
-
-/* Очистка: текст-предупреждение и кнопки. */
-.cache-clear > p {
- font-size: 13px;
- line-height: 1.6;
-}
-
-/* Заметки: отбивка линией. */
-.cache-notes {
- padding-top: 16px;
- border-top: 1px solid var(--border);
-}
-
-.cache-notes ul {
- margin: 0;
- padding-left: 18px;
-}
-
-.attachment-cache-settings .cache-error {
- overflow-wrap: anywhere;
-}
-
-@media (max-width: 760px) {
- .cache-limit {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
- }
-}
-
-/* Общие «утверждённые» правила раздела: перенесены из account-approved.css. */
-.approved-cache-ledger h3 {
- margin: 0;
- font-size: 16px;
- font-weight: 600;
-}
-
-.approved-cache .approved-cache-ledger > h3 {
- padding-block: 12px;
- border-top: 1px solid var(--border);
-}
-
+/* Storage controls share the settings column; this file handles wrapping within it. */
 .approved-cache .approved-cache-row,
 .approved-cache .cache-usage {
- display: grid;
- grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
- align-items: center;
- gap: 16px;
- padding: 16px 0;
- border: 0;
- border-top: 1px solid var(--border);
- border-radius: 0;
- background: transparent;
+ padding-block: 12px;
+ border-bottom: 1px solid var(--border);
 }
 
-.approved-cache .approved-cache-actions {
+.approved-cache-actions {
  display: flex;
- align-items: center;
- justify-content: flex-end;
  flex-wrap: wrap;
+ align-items: center;
  gap: 8px;
 }
 
-.approved-cache .cache-clear {
- justify-self: end;
+.cache-notes {
+ padding-block-start: 16px;
 }
 
-.approved-cache .cache-limit {
- min-width: 0;
- width: 100%;
+.cache-notes ul {
+ padding-inline-start: 18px;
+ list-style: disc;
 }
 
-@media (max-width: 740px) {
- .approved-cache .approved-cache-row,
- .approved-cache .cache-usage {
-  grid-template-columns: 1fr;
- }
- .approved-cache .cache-clear {
-  justify-self: start;
- }
- .approved-cache .approved-cache-actions {
-  justify-content: flex-start;
- }
+.cache-error {
+ color: var(--destructive);
+ overflow-wrap: anywhere;
 }

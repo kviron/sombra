@@ -67,6 +67,7 @@ fn main() {
             #[cfg(windows)] presentation_capture::start_presentation_capture,
             #[cfg(windows)] presentation_capture::read_presentation_frame,
             #[cfg(windows)] presentation_capture::stop_presentation_capture,
+            attachment_download::open_saved_attachment,
             audio_device_context::audio_device_context, screenshot::capture, remote::remote_api, remote::attachment_cache_info, remote::set_attachment_cache_limit, remote::clear_attachment_cache, attachment_download::save_message_attachment, remote::record_desktop_diagnostic, local_diagnostics::read_local_diagnostics, local_diagnostics::clear_local_diagnostics, notifications::notify_direct_message, notifications::notification_popup_ready, notifications::resize_notification_popup, notifications::activate_message_notification, notifications::take_notification_target, updater_configured, updates::check_update, updates::download_update, updates::install_update, updates::restart_app])
         .setup(move |app| {
             #[cfg(windows)]

@@ -123,6 +123,11 @@ export function useAccountSecurity({state, refresh, section, onMediaSaved}: Opti
   [actions, operationGuards, refresh]
  );
 
+ const saveBirthday = useCallback(
+  (birthday: string | null) => actions.saveBirthday({birthday, refresh, begin: operationGuards}),
+  [actions, operationGuards, refresh]
+ );
+
  const revokeSession = useCallback(
   (session: SessionDto) =>
    void actions.revokeSession({id: session.id, current: session.current, begin: operationGuards}),
@@ -140,6 +145,7 @@ export function useAccountSecurity({state, refresh, section, onMediaSaved}: Opti
    setEmail: actions.setEmail,
    resetFields,
    saveIdentity,
+   saveBirthday,
    saveImage,
    cancelCrop,
    setCrop: actions.setCrop,

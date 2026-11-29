@@ -11,6 +11,7 @@ import type {Channel, Group} from '@/shared/types';
 
 export type ChatPanelsState = {
  settings: boolean;
+ profileEditor: boolean;
  accountSection: AccountSection;
  modal: string;
  name: string;
@@ -32,6 +33,7 @@ export type ChatPanelsState = {
 
 const initialState: ChatPanelsState = {
  settings: false,
+ profileEditor: false,
  accountSection: 'profile',
  modal: '',
  name: '',
@@ -58,10 +60,16 @@ export const chatPanelsActions = {
   chatPanelsStore.setState(initialState, true);
  },
  openSettings(section: AccountSection) {
-  chatPanelsStore.setState({accountSection: section, settings: true});
+  chatPanelsStore.setState({accountSection: section, settings: true, profileEditor: false});
+ },
+ openProfileEditor() {
+  chatPanelsStore.setState({settings: true, profileEditor: true});
+ },
+ closeProfileEditor() {
+  chatPanelsStore.setState({profileEditor: false});
  },
  closeSettings() {
-  chatPanelsStore.setState({settings: false});
+  chatPanelsStore.setState({settings: false, profileEditor: false});
  },
  setAccountSection(accountSection: AccountSection) {
   chatPanelsStore.setState({accountSection});
@@ -170,6 +178,7 @@ export const chatPanelsActions = {
  closeOverlays() {
   chatPanelsStore.setState({
    settings: false,
+   profileEditor: false,
    modal: '',
    profileId: '',
    headerProfile: false,

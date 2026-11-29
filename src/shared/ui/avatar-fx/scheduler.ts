@@ -1,6 +1,6 @@
 // One observer and one requestAnimationFrame loop for all avatar/cover canvases.
 export const MAX_ANIMATED_FX = 4;
-export const FX_FPS = 30;
+export const FX_FPS = 60;
 const FRAME_MS = 1000 / FX_FPS;
 const STATIC_PAINTS_PER_FRAME = 4;
 

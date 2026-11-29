@@ -4,6 +4,7 @@ import {clearFrame, composite, createFx, createFrame} from './vendor/pixelfx/bri
 import type {FxFrame, FxInstance, FxOptions} from './vendor/pixelfx/bridge.js';
 import {paletteRamp} from './palettes.ts';
 import {EFFECT_SPECS} from './presets.ts';
+import {canvasFrames, isCanvasFrame} from './canvas-frames.ts';
 import type {AvatarSize, AvatarDecoration, DecorationTarget, NormalizedLayer} from './types.ts';
 
 /** Mirrors the `.user-avatar[data-size]` sizes in ui/app/user.css. Keep the two in step. */
@@ -56,6 +57,23 @@ function clampGrid(value: number): number {
  */
 export function planLayerCanvas(layer: NormalizedLayer, target: DecorationTarget, size: AvatarSize): LayerCanvasPlan {
  const opacity = 0.72 + 0.28 * layer.intensity;
+
+ if (isCanvasFrame(layer.effect)) {
+  const frame = canvasFrames[layer.effect];
+  const side = `${frame.span * layer.scale}%`;
+  return {
+   gridWidth: frame.grid,
+   gridHeight: frame.grid,
+   cssWidth: side,
+   cssHeight: side,
+   left: '50%',
+   top: '50%',
+   transform: 'translate(-50%, -50%)',
+   kind: 'ring',
+   blend: 'normal',
+   opacity
+  };
+ }
 
  if (layer.effect === 'weather/aurora' && target === 'cover') {
   const zoom = 100 * layer.scale;

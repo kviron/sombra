@@ -147,7 +147,7 @@ export function useProfileDecorationPicker({
  const localOptions = localChoices({
   view: state.view,
   target,
-  presets: presetsFor(target),
+  presets: presetsFor(target, user.avatarFramesV2),
   currentDoc,
   currentRef,
   same

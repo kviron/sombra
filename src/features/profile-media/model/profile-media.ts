@@ -4,14 +4,14 @@ import type {ProfileDecorationDoc, ProfileEffectTarget} from '@/shared/types';
 import {DECORATION_PRESETS, normalizeDecoration} from '@/shared/ui/avatar-fx';
 import {decorationNotice, mediaError, removeNotice} from './profile-media-rules';
 
-export type ProfileMediaOption = {key: string; title: string; doc: ProfileDecorationDoc | null};
+export type ProfileMediaOption = {key: string; title: string; doc: ProfileDecorationDoc | null; previewOnly?: boolean};
 
 const OPTIONS: Record<ProfileEffectTarget, ProfileMediaOption[]> = {
  avatar: [
   {key: 'none', title: 'Без рамки', doc: null},
   {
    key: 'ember-crown',
-   title: 'Пламенный обод',
+   title: 'Прежний обод',
    doc: DECORATION_PRESETS['ember-crown'].decoration as ProfileDecorationDoc
   },
   {key: 'slime-pet', title: 'Слайм-питомец', doc: DECORATION_PRESETS['slime-pet'].decoration as ProfileDecorationDoc}
@@ -24,7 +24,20 @@ const OPTIONS: Record<ProfileEffectTarget, ProfileMediaOption[]> = {
 };
 
 /** Варианты одной цели: пресет сравнивается с текущим украшением через движок. */
-export function mediaOptions(target: ProfileEffectTarget): ProfileMediaOption[] {
+export function mediaOptions(target: ProfileEffectTarget, newFrames?: boolean): ProfileMediaOption[] {
+ if (target === 'avatar') {
+  return [
+   OPTIONS.avatar[0],
+   ...(['flame-ring', 'blue-roses'] as const).map(key => ({
+    key,
+    title: DECORATION_PRESETS[key].title,
+    doc: DECORATION_PRESETS[key].decoration as ProfileDecorationDoc,
+    previewOnly: !newFrames
+   })),
+   OPTIONS.avatar[2],
+   ...(!newFrames ? [OPTIONS.avatar[1]] : [])
+  ];
+ }
  return OPTIONS[target];
 }
 

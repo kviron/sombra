@@ -4,6 +4,7 @@ import type {Accent} from './accent';
 
 export type Theme = 'light' | 'dark';
 export type ThemeMode = Theme | 'system';
+export type AppBackgroundId = 'mesh' | 'light-beams';
 
 export type ThemeContextValue = {
  theme: Theme;
@@ -16,9 +17,12 @@ export type ThemeContextValue = {
  setAppearance: (appearance: AppearanceId) => void;
  accent: Accent;
  setAccent: (accent: Accent) => void;
+ background: AppBackgroundId;
+ setBackground: (background: AppBackgroundId) => void;
 };
 
 export const THEME_STORAGE_KEY = 'mines-theme';
+export const BACKGROUND_STORAGE_KEY = 'sombra-background';
 
 export const ThemeContext = createContext<ThemeContextValue | null>(null);
 

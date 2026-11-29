@@ -83,6 +83,7 @@ export type ChatState = {
  features?: {
   messageReferences?: boolean;
   stickerThumbnails?: boolean;
+  stickerPackEditing?: boolean;
   attachmentMetadata?: boolean;
   messageAttachments?: boolean;
   /** Snapshot carries avatar hashes instead of inline pictures. */ avatarAssets?: boolean;
@@ -101,6 +102,8 @@ export type ChatState = {
  chatPreferences?: ChatPreferences;
  me: User;
  email: string;
+ /** Полная дата рождения доступна только владельцу. undefined — сервер ещё не поддерживает поле. */
+ birthday?: string | null;
  users: User[];
  groups: Group[];
  dialogs: Dialog[];

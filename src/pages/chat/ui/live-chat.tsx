@@ -2,7 +2,7 @@ import {ResizableHandle, ResizablePanel, ResizablePanelGroup} from '@/shared/ui/
 import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {AttachmentDropZone} from '@/features/message-composer';
 import {useDirectMessageNotifications, useNotificationActivation} from '@/features/notifications';
-import {useRoomMusic, useVoice, VoicePlayback, VoiceStageGradient} from '@/features/voice-room';
+import {useRoomMusic, useVoice, VoicePlayback} from '@/features/voice-room';
 import type {ForwardDestination} from '@/features/message-actions';
 import type {MaterialCategory} from '@/entities/message';
 import {useRenderStorm} from '@/shared/lib';
@@ -195,7 +195,6 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
     className="chat-shell text-foreground relative isolate flex min-h-0 flex-1 bg-transparent [font-family:var(--font-sans),Arial,sans-serif] text-[14px] leading-[normal]"
     data-voice-expanded={expandedVoice || undefined}
    >
-    {messages.voiceLayout && (calls.voiceRoom || nav.channel?.id) && <VoiceStageGradient />}
     {/* Playback belongs to the joined session, never Home/DM/channel navigation. */}
     <VoicePlayback voice={call} volumeForUser={calls.volumeForUser} />
     <audio ref={roomMusic.engine} src={roomMusic.playbackUrl} preload="metadata" onError={roomMusic.onAudioError} />
@@ -208,12 +207,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
       maxSize="552px"
       groupResizeBehavior="preserve-pixel-size"
      >
-      <div
-       className={
-        'flex h-full min-h-0 flex-col overflow-hidden' +
-        (messages.voiceLayout ? ' bg-background/75 backdrop-blur-sm' : '')
-       }
-      >
+      <div className="bg-background/65 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md">
        <div className="flex min-h-0 flex-1">
         <ChatServerRail state={chat.state} nav={nav} panels={panels} />
         <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
@@ -225,7 +219,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
      <ResizablePanel id="conversation" minSize="55%" className="flex min-h-0 flex-col" style={{overflow: 'hidden'}}>
       <AttachmentDropZone
        channel={nav.channel?.id}
-       className={messages.voiceLayout ? 'bg-transparent' : undefined}
+       className={messages.voiceLayout ? 'bg-transparent' : 'bg-card/35'}
        disabled={
         !!messages.forwardDraft ||
         !!messages.picker ||
