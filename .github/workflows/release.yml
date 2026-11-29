@@ -136,6 +136,33 @@ jobs:
           ls -l target/release/bundle/nsis/
           test -n "$(ls target/release/bundle/nsis/*.exe.sig)"
 
+  server-build:
+    name: Build Linux server and Hermes kit
+    needs: [config, create-release]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VERSION: ${{ needs.config.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: "${{ env.TAG }}"
+      - name: Build server bundle
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/server-export"
+          docker build --platform linux/amd64 --target server-export --output "type=local,dest=$package" .
+          test -x "$package/mines-server"
+          test -s "$package/hermes-platform/sombra-platform/plugin.yaml"
+          mkdir -p "$package/docs"
+          cp docs/DEPLOY.md docs/SELF-HOSTING.md "$package/docs/"
+          asset="Sombra_${VERSION}_linux_x86_64.tar.gz"
+          tar -C "$package" -czf "$asset" .
+          sha256sum "$asset" > "$asset.sha256"
+          gh release upload "$TAG" "$asset" "$asset.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+
   updater-manifest:
     name: Updater manifest
     needs: [config, create-release, build]
@@ -175,7 +202,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [create-release, updater-manifest]
+    needs: [create-release, server-build, updater-manifest]
     permissions:
       contents: write
     runs-on: ubuntu-latest

@@ -8,6 +8,7 @@ import {useEffect, useId, useRef, useState} from 'react';
 import {ListMusic, Music2, Pause, Play, Plus, Shuffle, SkipForward, Square, Volume2} from 'lucide-react';
 import type {MusicTrack} from '@/shared/types';
 import type {RoomMusicModel} from '../model/use-room-music';
+import './room-music.css';
 
 function TrackDetails({track, description}: {track?: MusicTrack | null; description?: string}) {
  return (
@@ -70,6 +71,8 @@ export function RoomMusicControl({music, joined}: {music: RoomMusicModel; joined
  const root = useRef<HTMLDivElement>(null);
  const trigger = useRef<HTMLButtonElement>(null);
  const resetDraft = music.resetDraft;
+ const playing = joined && music.playing;
+ const label = playing ? 'Музыка в комнате · играет' : 'Музыка в комнате';
  useEffect(() => resetDraft(), [resetDraft]);
 
  useEffect(() => {
@@ -96,13 +99,14 @@ export function RoomMusicControl({music, joined}: {music: RoomMusicModel; joined
    data-music-open={open || undefined}
    onPointerLeave={() => setOpen(current => (current === 'hover' ? null : current))}
   >
-   <TooltipLabel content="Музыка в комнате">
+   <TooltipLabel content={label}>
     <Button
      ref={trigger}
      type="button"
      variant="ghost"
      size="icon-lg"
-     aria-label="Музыка в комнате"
+     className="relative isolate overflow-hidden"
+     aria-label={label}
      aria-expanded={open !== null}
      aria-controls={panelId}
      onPointerEnter={event => {
@@ -110,6 +114,15 @@ export function RoomMusicControl({music, joined}: {music: RoomMusicModel; joined
      }}
      onClick={() => setOpen(current => (current === 'pinned' ? null : 'pinned'))}
     >
+     {playing && (
+      <span className="room-music-meter" aria-hidden="true">
+       <span />
+       <span />
+       <span />
+       <span />
+       <span />
+      </span>
+     )}
      <MotionIcon icon={Music2} />
     </Button>
    </TooltipLabel>

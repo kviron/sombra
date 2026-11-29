@@ -1,0 +1,55 @@
+.room-music-meter {
+ position: absolute;
+ inset: 5px 6px;
+ display: flex;
+ align-items: end;
+ justify-content: center;
+ gap: 2px;
+ pointer-events: none;
+ color: var(--primary);
+ opacity: 0.32;
+}
+
+.room-music-meter > span {
+ flex: 1;
+ height: 100%;
+ border-radius: 2px;
+ background: currentColor;
+ transform: scaleY(0.5);
+ transform-origin: bottom;
+}
+
+.room-music-meter > span:nth-child(odd) {
+ transform: scaleY(0.3);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+ .room-music-meter > span {
+  animation: room-music-bar 760ms ease-in-out infinite alternate both;
+ }
+
+ .room-music-meter > span:nth-child(2n) {
+  animation-duration: 570ms;
+  animation-delay: -310ms;
+ }
+
+ .room-music-meter > span:nth-child(3n) {
+  animation-duration: 910ms;
+  animation-delay: -640ms;
+ }
+
+ .room-music-meter > span:nth-child(5n) {
+  animation-duration: 680ms;
+  animation-delay: -410ms;
+ }
+}
+
+@keyframes room-music-bar {
+ from {
+  transform: scaleY(0.16);
+ }
+
+ to {
+  transform: scaleY(0.88);
+ }
+}

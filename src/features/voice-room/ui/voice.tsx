@@ -182,70 +182,75 @@ export function VoiceStage({
      aria-label="Управление звонком"
     >
      <div
-      className="border-border bg-card/70 flex flex-wrap items-center justify-center gap-1 rounded-xl border p-1.5 shadow-sm backdrop-blur-md"
+      className="before:border-border before:bg-card/70 grid before:pointer-events-none before:col-start-1 before:row-start-1 before:rounded-xl before:border before:shadow-sm before:backdrop-blur-md"
       role="group"
       aria-label="Устройства и настройки"
      >
-      {diagnostics && (
-       <TooltipLabel content={diagnosticStatus}>
-        <Button
-         type="button"
-         variant="ghost"
-         size="icon-lg"
-         aria-label={diagnostics.status === 'stopped' ? 'Возобновить отправку данных' : 'Остановить отправку данных'}
-         aria-pressed={diagnostics.status !== 'stopped'}
-         className={diagnostics.status === 'stopped' ? 'text-muted-foreground' : 'text-primary'}
-         onClick={diagnostics.toggle}
-        >
-         <Activity aria-hidden="true" />
+      <div className="z-0 col-start-1 row-start-1 flex flex-wrap items-center justify-center gap-1 p-[7px]">
+       {diagnostics && (
+        <TooltipLabel content={diagnosticStatus}>
+         <Button
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          aria-label={diagnostics.status === 'stopped' ? 'Возобновить отправку данных' : 'Остановить отправку данных'}
+          aria-pressed={diagnostics.status !== 'stopped'}
+          className={diagnostics.status === 'stopped' ? 'text-muted-foreground' : 'text-primary'}
+          onClick={diagnostics.toggle}
+         >
+          <Activity aria-hidden="true" />
+         </Button>
+        </TooltipLabel>
+       )}
+       <span className="sr-only" role="status">
+        {diagnosticStatus}
+       </span>
+       <TooltipLabel content={microphoneOff ? 'Включить микрофон' : 'Выключить микрофон'}>
+        <Button variant="ghost" size="icon-lg" aria-label="Микрофон" aria-pressed={microphoneOff} onClick={v.toggleMic}>
+         {microphoneOff ? <MotionIcon icon={MicOff} kind="device" /> : <MotionIcon icon={Mic} kind="device" />}
         </Button>
        </TooltipLabel>
-      )}
-      <span className="sr-only" role="status">
-       {diagnosticStatus}
-      </span>
-      <TooltipLabel content={microphoneOff ? 'Включить микрофон' : 'Выключить микрофон'}>
-       <Button variant="ghost" size="icon-lg" aria-label="Микрофон" aria-pressed={microphoneOff} onClick={v.toggleMic}>
-        {microphoneOff ? <MotionIcon icon={MicOff} kind="device" /> : <MotionIcon icon={Mic} kind="device" />}
-       </Button>
-      </TooltipLabel>
-      <TooltipLabel content={v.deaf ? 'Включить звук' : 'Отключить звук'}>
-       <Button variant="ghost" size="icon-lg" aria-label="Наушники" aria-pressed={v.deaf} onClick={v.toggleDeaf}>
-        {v.deaf ? <MotionIcon icon={HeadphoneOff} kind="device" /> : <MotionIcon icon={Headphones} kind="device" />}
-       </Button>
-      </TooltipLabel>
-      <TooltipLabel
-       content={
-        v.audioOnly
-         ? 'Пилотная комната LiveKit поддерживает только звук'
-         : v.camera
-           ? 'Выключить камеру'
-           : 'Включить камеру'
-       }
-      >
-       <Button
-        variant="ghost"
-        size="icon-lg"
-        disabled={v.busy || v.audioOnly || v.presenting}
-        aria-label={v.camera ? 'Выключить камеру' : 'Включить камеру'}
-        onClick={() => void v.toggleCamera()}
+       {music ? (
+        <RoomMusicControl key={id} music={music} joined />
+       ) : (
+        <TooltipLabel content={v.deaf ? 'Включить звук' : 'Отключить звук'}>
+         <Button variant="ghost" size="icon-lg" aria-label="Наушники" aria-pressed={v.deaf} onClick={v.toggleDeaf}>
+          {v.deaf ? <MotionIcon icon={HeadphoneOff} kind="device" /> : <MotionIcon icon={Headphones} kind="device" />}
+         </Button>
+        </TooltipLabel>
+       )}
+       <TooltipLabel
+        content={
+         v.audioOnly
+          ? 'Пилотная комната LiveKit поддерживает только звук'
+          : v.camera
+            ? 'Выключить камеру'
+            : 'Включить камеру'
+        }
        >
-        <MotionIcon icon={v.camera ? Video : VideoOff} />
-       </Button>
-      </TooltipLabel>
-      <TooltipLabel content="Настройки голоса и видео">
-       <Button variant="ghost" size="icon-lg" aria-label="Настройки голоса и видео" onClick={onSettings}>
-        <MotionIcon icon={Settings} kind="settings" />
-       </Button>
-      </TooltipLabel>
+        <Button
+         variant="ghost"
+         size="icon-lg"
+         disabled={v.busy || v.audioOnly || v.presenting}
+         aria-label={v.camera ? 'Выключить камеру' : 'Включить камеру'}
+         onClick={() => void v.toggleCamera()}
+        >
+         <MotionIcon icon={v.camera ? Video : VideoOff} />
+        </Button>
+       </TooltipLabel>
+       <TooltipLabel content="Настройки голоса и видео">
+        <Button variant="ghost" size="icon-lg" aria-label="Настройки голоса и видео" onClick={onSettings}>
+         <MotionIcon icon={Settings} kind="settings" />
+        </Button>
+       </TooltipLabel>
+      </div>
      </div>
      <div
       role="group"
-      aria-label="Музыка и демонстрация экрана"
+      aria-label="Демонстрация экрана"
       className="before:border-border before:bg-card/70 grid before:pointer-events-none before:col-start-1 before:row-start-1 before:rounded-xl before:border before:shadow-sm before:backdrop-blur-md"
      >
       <div className="z-0 col-start-1 row-start-1 flex items-center gap-1 p-[7px]">
-       {music && <RoomMusicControl key={id} music={music} joined />}
        <PresentationControl key={id} voice={v} />
       </div>
      </div>

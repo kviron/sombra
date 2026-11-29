@@ -12,7 +12,10 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-const API: &str = "https://sombra.mi-nerva.ru/api";
+const API: &str = match option_env!("SOMBRA_API_URL") {
+    Some(url) => url,
+    None => "https://sombra.mi-nerva.ru/api",
+};
 const SESSION_CHANGED: &str = "Сессия изменилась. Повторите запрос.";
 
 #[derive(Default)]
