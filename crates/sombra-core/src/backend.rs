@@ -557,7 +557,7 @@ impl Backend {
                     row["id"] == group && arr(&row["channels"]).iter().any(|c| c["id"] == channel)
                 })
             };
-            if !sendable {
+            if !sendable || sticker_catalog::is_builtin_sticker(row) {
                 return Err("Стикер не найден".into());
             }
         }

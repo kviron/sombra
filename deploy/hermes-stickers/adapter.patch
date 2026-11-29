@@ -1,0 +1,120 @@
+--- a/adapter.py
++++ b/adapter.py
+@@ -667,7 +667,7 @@
+             raise SafetyError("Response reference belongs to another source invocation")
+         return key
+ 
+-    def _prepare_part(self, text, attachment=None):
++    def _prepare_part(self, text, attachment=None, *, sticker=None):
+         current = self.current
+         if current["parts"] >= 32:
+             raise SafetyError("Sombra 32-part output limit exceeded")
+@@ -678,6 +678,8 @@
+         payload = {"update_id": current["id"], "response_key": key, "text": text}
+         if attachment:
+             payload["attachment"] = attachment
++        if sticker:
++            payload["sticker"] = sticker
+         # Full attachment bytes cached in durable manifest before first network send.
+         self.journal.part(current["id"], key, payload)
+         current["parts"] += 1
+@@ -692,9 +694,9 @@
+         self.journal.delivered(payload["update_id"], payload["response_key"])
+         return payload["response_key"], result
+ 
+-    async def _part(self, text, attachment=None):
++    async def _part(self, text, attachment=None, *, sticker=None):
+         await self._authorize()
+-        return await self._deliver_part(self._prepare_part(text, attachment))
++        return await self._deliver_part(self._prepare_part(text, attachment, sticker=sticker))
+ 
+     async def send(self, chat_id, content, reply_to=None, metadata=None):
+         try:
+--- a/shared_host.py
++++ b/shared_host.py
+@@ -29,6 +29,7 @@
+ from gateway.config import Platform
+ from gateway.platforms.base import BasePlatformAdapter
+ from . import decorations
++from .sticker_reactions import Reactions, STICKER_PREFIX
+ from .adapter import (Broker, BrokerRejected, Journal, HINT, MAX_FILE, SafetyError, SombraAdapter, SendResult,
+                       digest, ident, packed, safe_file, sniff, tool_typing_hint, typing_status)
+ 
+@@ -327,6 +328,7 @@
+         self._locks = []
+         self._semaphore = asyncio.Semaphore(1)  # Bound Sombra work only; never alter Telegram's global concurrency.
+         self.public_runner = public_runner
++        self._reactions = Reactions.from_bundle()
+         self._public_profile_home = None
+         self._public_prepared_secrets = None
+         self._public_provider_snapshot = {"image": None, "video": None}
+@@ -440,7 +442,12 @@
+         return None  # Normal dynamic hermes-sombra core; never hardcoded tool names.
+ 
+     def classify_text(self, update):
+-        return SombraAdapter.classify_text(update, self.bot_handle)
++        kind, text = SombraAdapter.classify_text(update, self.bot_handle)
++        if kind == "text":
++            note = self._reactions.describe(update.get("message", {}).get("sticker"))
++            if note:
++                text = (text + "\n" + note).strip()
++        return kind, text
+ 
+     def _is_control_text(self, update):
+         return self.classify_text(update)[0] == "control"
+@@ -625,6 +632,12 @@
+             self.journal.db.commit()
+         return result
+ 
++    async def _send_sticker_reaction(self, slug, *, explicit):
++        if (not slug or self.current["failed"] or self.current["parts"] >= 32
++                or not self._reactions.reserve(self.channel, explicit=explicit, now=time.monotonic())):
++            return
++        await self._part("", sticker=STICKER_PREFIX + slug)
++
+     async def _deliver_generated_outputs(self, event):
+         if not self.current or getattr(event, "platform_update_id", None) != self.current["id"]:
+             return
+@@ -640,6 +653,8 @@
+             self.current["failed"] = True
+         elif self.current.get("generated_artifacts"):
+             self.current["attachments_complete"] = True
++        if self.current["final"] and not self.current.get("media_sent"):
++            await self._send_sticker_reaction(self._scope().get("sticker_reaction"), explicit=False)
+ 
+     async def send_slash_confirm(self, chat_id, title, message, session_key, confirm_id, metadata=None):
+         from gateway.run import _async_profile_runtime_scope
+@@ -1239,7 +1254,16 @@
+             async with self._semaphore:
+                 scope["trusted"] = canonical.get("access", {}).get("trusted") is True
+                 scope["model_request"] = None
+-                if self._is_frame_update(update):
++                source = update.get("message", {}).get("text", "")
++                slug, explicit = self._reactions.select(source)
++                scope["sticker_reaction"] = slug
++                if explicit:
++                    async def sticker_response(adapter, request):
++                        if slug:
++                            return {"sticker": slug, "media": []}
++                        return {"text": "Не нашла такой стикер в наборе «Сомбра на связи». Попробуй «пришли стикер Ура».", "media": []}
++                    await self._public_ingest(update, canonical, local_response=sticker_response)
++                elif self._is_frame_update(update):
+                     # Any normal user may decorate their OWN profile; the backend applies the
+                     # document to this update's sender. No cookie, no model, one-shot nonce.
+                     await self._public_ingest(update, canonical, local_response=self._frame_local_response)
+@@ -1387,10 +1411,14 @@
+                     scope["artifact_roots"] = old_roots
+                 if not sent.success:
+                     raise SafetyError("Public media delivery failed")
++            if local_response is not None:
++                await self._send_sticker_reaction(result.get("sticker"), explicit=True)
++            elif kind == "text" and output and not media:
++                await self._send_sticker_reaction(self._scope().get("sticker_reaction"), explicit=False)
+             count, delivered = self.journal.all_delivered(update_id)
+             if not count or count != delivered or self.current["failed"]:
+                 raise SafetyError("Public invocation lacks complete durable output")
+-            if kind == "text" and self.public_runner is not None:
++            if kind == "text" and self.public_runner is not None and local_response is None:
+                 self.journal.db.executemany("INSERT INTO public_history(update_id,role,text) VALUES(?,?,?)",
+                                            [(str(update_id), "user", text), (str(update_id), "assistant", output)])
+                 self.journal.db.execute("DELETE FROM public_history WHERE seq NOT IN (SELECT seq FROM public_history ORDER BY seq DESC LIMIT 12)")

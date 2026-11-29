@@ -762,6 +762,53 @@ mod bot_tests {
         drop(b);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
+
+    #[test]
+    fn bot_can_send_one_bundled_native_sticker_for_an_authorized_update() {
+        let path = std::env::temp_dir().join(id()).join("db.json");
+        let mut b = Backend::open(path.clone()).unwrap();
+        let owner = s(&b.db["users"][0], "id").to_owned();
+        let group = b.db["groups"][0]["id"].clone();
+        let channel = b.db["groups"][0]["channels"][0]["id"].clone();
+        let bot = b.bot_management(
+            &json!({"op":"create_bot","group":group,"name":"Scoped","username":"scoped"}),
+            &owner,
+        ).unwrap();
+        b.enable_builtin_stickers(s(&bot["bot"], "id")).unwrap();
+        let other = b.bot_management(
+            &json!({"op":"create_bot","group":group,"name":"Other","username":"other"}),
+            &owner,
+        ).unwrap();
+        let message = json!({"id":id(),"channel":channel,"user":owner,"text":"/ask hello","time":now()});
+        b.db["messages"].as_array_mut().unwrap().push(message.clone());
+        b.enqueue_bots(&message).unwrap();
+        let mut reply = json!({"op":"bot_reply","bot_token":bot["token"],"update_id":1,
+            "response_key":"sticker","sticker":"sombra-sticker-v1-hello"});
+        let mut other_reply = reply.clone();
+        other_reply["bot_token"] = other["token"].clone();
+        assert_eq!(b.request(other_reply).unwrap_err(), "BOT_OUTPUT_INVALID");
+        let sent = b.request(reply.clone()).unwrap();
+        assert_eq!(sent["sticker"], reply["sticker"]);
+        assert_eq!(sent["channel"], channel);
+        assert_eq!(sent["user"], bot["bot"]["id"]);
+        assert!(sent["attachment"].is_null());
+        assert_eq!(b.request(reply.clone()).unwrap(), sent);
+        let owner_record = b.db["users"][0].clone();
+        let owner_token = b.token(&owner_record, "sticker-bot-test", false).unwrap();
+        let image = b.request(json!({"op":"sticker_image","token":owner_token,"sticker":sent["sticker"]})).unwrap();
+        assert!(image["image"].as_str().unwrap().starts_with("data:image/webp;base64,"));
+        assert!(b.request(json!({"op":"message","token":owner_token,"channel":channel,"sticker":sent["sticker"]})).is_err());
+
+        reply["response_key"] = json!("other");
+        assert!(b.request(reply.clone()).is_err());
+        reply["sticker"] = json!("private-id");
+        assert!(b.request(reply.clone()).is_err());
+        reply["update_id"] = json!(9);
+        assert!(b.request(reply).is_err());
+        drop(b);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     #[test]
     fn scoped_policy_authority_outputs_and_typing() {
         let path = std::env::temp_dir().join(id()).join("db.json");

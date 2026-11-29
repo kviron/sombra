@@ -142,7 +142,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Err(std::io::Error::other("Unknown server argument").into());
     }
-    let store =
+    let mut store =
         sombra_core::backend::Backend::open(directory.join("mines-db.json")).map_err(std::io::Error::other)?;
+    if let Ok(bot_id) = std::env::var("SOMBRA_STICKER_BOT_ID") {
+        store.enable_builtin_stickers(bot_id.trim()).map_err(std::io::Error::other)?;
+    }
     sombra_core::backend::serve(store).await
 }

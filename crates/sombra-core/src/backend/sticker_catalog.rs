@@ -1,6 +1,34 @@
 use super::{Backend, id as new_id, s, token_hash, validate_sticker};
 use serde_json::{Value, json};
 
+use base64::{engine::general_purpose::STANDARD, Engine};
+
+const BUILTIN_PACK: &str = "sombra-reactions-v1";
+const BUILTIN_MANIFEST: &str = include_str!("sombra-stickers/manifest.json");
+
+macro_rules! bundled_images {
+    ($($file:literal),+ $(,)?) => {
+        &[$(($file, include_bytes!(concat!("sombra-stickers/", $file))),)+]
+    };
+}
+
+const BUNDLED_IMAGES: &[(&str, &[u8])] = bundled_images![
+    "stickers/01-hello.webp", "stickers/02-bye.webp", "stickers/03-thanks.webp",
+    "stickers/04-like.webp", "stickers/05-agree.webp", "stickers/06-disagree.webp",
+    "stickers/07-love.webp", "stickers/08-hug.webp", "stickers/09-laugh.webp",
+    "stickers/10-mischief.webp", "stickers/11-wink.webp", "stickers/12-shy.webp",
+    "stickers/13-wow.webp", "stickers/14-shock.webp", "stickers/15-confused.webp",
+    "stickers/16-think.webp", "stickers/17-suspicious.webp", "stickers/18-bored.webp",
+    "stickers/19-annoyed.webp", "stickers/20-angry.webp", "stickers/21-sad.webp",
+    "stickers/22-cry.webp", "stickers/23-sorry.webp", "stickers/24-oops.webp",
+    "stickers/25-facepalm.webp", "stickers/26-sleep.webp", "stickers/27-tired.webp",
+    "stickers/28-celebrate.webp", "stickers/29-waiting.webp", "stickers/30-check.webp",
+];
+
+pub(super) fn is_builtin_sticker(sticker: &Value) -> bool {
+    sticker["packId"] == BUILTIN_PACK
+}
+
 fn pack_id(owner: &str, pack: &str) -> String {
     token_hash(&format!("personal-sticker-pack:{owner}:{pack}"))
 }
@@ -15,6 +43,56 @@ fn sticker_pack_id(sticker: &Value) -> Option<String> {
 }
 
 impl Backend {
+    /// Install private bundled assets for the configured bot on server startup.
+    pub fn enable_builtin_stickers(&mut self, bot_id: &str) -> Result<(), String> {
+        if bot_id.is_empty() || !super::arr(&self.db["bots"]).iter().any(|bot| bot["id"] == bot_id) {
+            return Err("SOMBRA_STICKER_BOT_ID does not identify a bot".into());
+        }
+        let manifest: Value = serde_json::from_str(BUILTIN_MANIFEST).map_err(|e| e.to_string())?;
+        let name = s(&manifest, "name");
+        let items = manifest["stickers"].as_array().ok_or("Invalid bundled sticker manifest")?;
+        if items.len() != BUNDLED_IMAGES.len() {
+            return Err("Bundled sticker manifest does not match the assets".into());
+        }
+        let mut changed = false;
+        for (entry, (file, bytes)) in items.iter().zip(BUNDLED_IMAGES) {
+            if entry["file"] != *file || s(entry, "id").is_empty() {
+                return Err("Bundled sticker manifest does not match the assets".into());
+            }
+            let sticker_id = format!("sombra-sticker-v1-{}", s(entry, "id"));
+            let image = format!("data:image/webp;base64,{}", STANDARD.encode(bytes));
+            let asset = token_hash(&image);
+            self.write_sticker_asset(&image, &asset)?;
+            let metadata = json!({
+                "id":sticker_id, "owner":bot_id, "group":"", "pack":name, "packId":BUILTIN_PACK,
+                "name":entry["name"], "keywords":entry["keywords"], "asset":asset
+            });
+            let stickers = self.db["stickers"].as_array_mut().unwrap();
+            if let Some(row) = stickers.iter_mut().find(|row| row["id"] == sticker_id) {
+                if !is_builtin_sticker(row) {
+                    return Err("Bundled sticker id already in use".into());
+                }
+                if *row != metadata {
+                    *row = metadata;
+                    changed = true;
+                }
+            } else {
+                stickers.push(metadata);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn builtin_sticker_sendable(&self, sticker_id: &str, bot_id: &str) -> bool {
+        self.db["stickers"].as_array().into_iter().flatten().any(|row| {
+            row["id"] == sticker_id && row["owner"] == bot_id && row["archived"] != true && is_builtin_sticker(row)
+        })
+    }
+
     pub(super) fn personal_pack_id(&self, owner: &str, name: &str) -> Option<String> {
         self.db["stickers"]
             .as_array()?
@@ -335,6 +413,44 @@ impl Backend {
 mod tests {
     use super::*;
     use crate::backend::id;
+
+
+    #[test]
+    fn bundled_stickers_are_private_and_keep_stable_ids() {
+        let path = std::env::temp_dir().join(id()).join("db.json");
+        let mut backend = Backend::open(path.clone()).unwrap();
+        let owner = backend.db["users"][0].clone();
+        let owner_id = s(&owner, "id");
+        let group = backend.db["groups"][0]["id"].clone();
+        let bot = backend.bot_management(
+            &json!({"op":"create_bot","group":group,"name":"Sombra","username":"sombra"}),
+            owner_id,
+        ).unwrap();
+        let bot_id = s(&bot["bot"], "id");
+        backend.enable_builtin_stickers(bot_id).unwrap();
+        backend.enable_builtin_stickers(bot_id).unwrap();
+        let items = backend.db["stickers"].as_array().unwrap().clone();
+        assert_eq!(items.len(), 30);
+        let hello = &items[0];
+        assert_eq!(hello["id"], "sombra-sticker-v1-hello");
+        assert_eq!(hello["owner"], bot_id);
+        assert!(hello["keywords"].as_array().unwrap().contains(&json!("приветик")));
+        let token = backend.token(&owner, "builtin-sticker-test", false).unwrap();
+        for op in ["state", "list_public_sticker_packs"] {
+            let result = backend.request(json!({"op":op,"token":token,"sticker_assets":true})).unwrap();
+            let key = if op == "state" { "stickers" } else { "packs" };
+            assert!(result[key].as_array().unwrap().is_empty());
+        }
+        assert!(backend.request(json!({
+            "op":"sticker_image","token":token,"sticker":hello["id"]
+        })).is_err());
+        drop(backend);
+        let mut reopened = Backend::open(path.clone()).unwrap();
+        reopened.enable_builtin_stickers(bot_id).unwrap();
+        assert_eq!(reopened.db["stickers"], json!(items));
+        drop(reopened);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
 
     #[test]
     fn manage_personal_pack_without_breaking_catalog_snapshots() {

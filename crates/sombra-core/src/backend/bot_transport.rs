@@ -260,10 +260,20 @@ impl Backend {
                     None => "",
                     Some(t) => t.as_str().ok_or("BOT_OUTPUT_INVALID")?,
                 };
-                if text.chars().count() > 2000 || (text.is_empty() && v["attachment"].is_null()) {
+                let sticker = match v.get("sticker") {
+                    None => None,
+                    Some(value) => Some(value.as_str().ok_or("BOT_OUTPUT_INVALID")?),
+                };
+                if sticker.is_some() && !v["attachment"].is_null() {
+                    return Err("BOT_OUTPUT_INVALID".into());
+                }
+                if text.chars().count() > 2000 || (text.is_empty() && v["attachment"].is_null() && sticker.is_none()) {
                     return Err("BOT_OUTPUT_LIMIT".into());
                 }
-                let payload = json!({"text":text,"attachment":v["attachment"]});
+                let mut payload = json!({"text":text,"attachment":v["attachment"]});
+                if let Some(sticker_id) = sticker {
+                    payload["sticker"] = json!(sticker_id);
+                }
                 let payload_hash = token_hash(&payload.to_string());
                 if let Some(ref old) = existing {
                     if old["payload_hash"] != payload_hash && old["payload"] != payload {
@@ -273,6 +283,14 @@ impl Backend {
                 }
                 if entries.len() >= 32 {
                     return Err("BOT_OUTPUT_LIMIT".into());
+                }
+                if let Some(sticker_id) = sticker {
+                    if !self.builtin_sticker_sendable(sticker_id, s(b, "id")) {
+                        return Err("BOT_OUTPUT_INVALID".into());
+                    }
+                    if entries.values().any(|entry| entry["message"]["sticker"].is_string()) {
+                        return Err("BOT_OUTPUT_LIMIT".into());
+                    }
                 }
                 if !v["attachment"].is_null() {
                     attachment = self.store_attachment(&v["attachment"]).map_err(|e| {
@@ -292,6 +310,9 @@ impl Backend {
                 }
                 let mut m = json!({"id":id(),"channel":update["channel"],"user":b["id"],"bot_name":b["name"],"text":text,"time":now(),"revision":0});
                 m["mentions"] = self.canonical_mentions(s(&update, "channel"), text, None)?;
+                if let Some(sticker_id) = sticker {
+                    m["sticker"] = json!(sticker_id);
+                }
                 if attachment.is_object() {
                     m["attachment"] = attachment.clone()
                 }
@@ -319,7 +340,7 @@ impl Backend {
                     self.db["messages"].as_array_mut().unwrap().remove(mi);
                     old["deleted"] = json!(true);
                 } else if op == "bot_edit" {
-                    if v.get("attachment").is_some() {
+                    if v.get("attachment").is_some() || v.get("sticker").is_some() {
                         return Err("BOT_OUTPUT_INVALID".into());
                     }
                     if old["deleted"] == true {
@@ -327,7 +348,7 @@ impl Backend {
                     }
                     let text = v["text"].as_str().ok_or("BOT_OUTPUT_INVALID")?;
                     if text.chars().count() > 2000
-                        || (text.is_empty() && old["message"]["attachment"].is_null())
+                        || (text.is_empty() && old["message"]["attachment"].is_null() && old["message"]["sticker"].is_null())
                     {
                         return Err("BOT_OUTPUT_LIMIT".into());
                     }
