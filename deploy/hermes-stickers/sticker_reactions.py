@@ -4,10 +4,51 @@ import re
 from pathlib import Path
 
 STICKER_PREFIX = "sombra-sticker-v1-"
+STICKER_REPLY = (
+    "Да, могу отвечать готовыми стикерами из набора «Сомбра на связи». "
+    "Например, напиши «отправь стикер Привет» или «пришли стикер Ура»."
+)
+STICKER_CONTEXT = (
+    "In this Sombra conversation you can send real, ready-made stickers from the built-in "
+    "«Сомбра на связи» pack. The adapter handles direct requests such as «отправь стикер Привет» "
+    "and can attach an occasional reaction in this chat. Answer truthfully about this ability "
+    "even if earlier replies or platform notices deny it. Stickers in this pack are ready-made. "
+    "Do not claim that a sticker was delivered unless the adapter actually sent it."
+)
+
+_STICKER_ACTION = (
+    r"(?:отправлять|отправить|присылать|прислать|кидать|кинуть|скидывать|скинуть|"
+    r"показывать|показать|отвечать|ответить|общаться) "
+    r"(?:мне |со мной )?(?:(?:простыми|готовыми|обычными) )?стикер(?:ы|ами|ом|ов)?"
+)
+_ABILITY = re.compile(
+    r"(?:(?:ну|а|дак|так) )*(?:ты )?(?:же |правда |реально )?(?:не )?"
+    r"(?:умеешь|можешь) (?:ли )?(?:ты )?" + _STICKER_ACTION
+    + r"(?: в (?:сомбре|этом чате|личке))?(?: да| да я про это| я про это)?"
+)
+_DENIAL = re.compile(
+    r"(?:а )?почему (?:ты )?(?:говоришь|пишешь|сказала|написала|ответила) "
+    r"что (?:ты )?не (?:умеешь|можешь) " + _STICKER_ACTION
+)
+_CONFIRM_SENT = re.compile(
+    r"(?:(?:ну|а|дак|так) )*(?:ты )?(?:же )?(?:только что|уже) (?:мне )?"
+    r"(?:отправил[а]?|прислал[а]?|скинул[а]?) (?:мне )?стикер(?: (.+))?"
+)
+_PRONOUN = re.compile(
+    r"(?:(?:о|ага|отлично|ну|вот|значит|щзначит) )+(?:ты )?(?:умеешь|можешь) "
+    r"(?:ими (?:общаться|общатся|отвечать)|(?:общаться|общатся|отвечать) ими)"
+)
 
 
 def words(text):
     return " ".join(re.findall(r"[^\W_]+", text.casefold().replace("ё", "е")))
+
+
+def request_words(text):
+    normalized = words(text)
+    normalized = re.sub(r"^(?:ask|ai)(?: hermes)?\b *", "", normalized)
+    normalized = re.sub(r"^(?:сомбра|sombra|hermes)\b *", "", normalized)
+    return re.sub(r" +(?:сомбра|sombra|hermes)$", "", normalized)
 
 
 class Reactions:
@@ -26,10 +67,7 @@ class Reactions:
         return cls(json.loads(manifest.read_text(encoding="utf-8")))
 
     def select(self, text):
-        normalized = words(text)
-        normalized = re.sub(r"^(?:ask|ai)(?: hermes)?\b *", "", normalized)
-        normalized = re.sub(r"^(?:сомбра|sombra|hermes)\b *", "", normalized)
-        normalized = re.sub(r" +(?:сомбра|sombra|hermes)$", "", normalized)
+        normalized = request_words(text)
         explicit = re.fullmatch(
             r"(?:(?:пожалуйста )?(?:пришли|отправь|покажи|дай|кинь|скинь|можно) )"
             r"стикер(?: (.+?))?(?: пожалуйста)?",
@@ -41,6 +79,15 @@ class Reactions:
             return "celebrate", False
         slug = self.names.get(normalized)
         return (slug if slug in {"hello", "bye", "thanks", "celebrate"} else None), False
+
+    def capability_question(self, text, *, recent_sticker=False):
+        normalized = request_words(text)
+        if _ABILITY.fullmatch(normalized) or _DENIAL.fullmatch(normalized):
+            return True
+        sent = _CONFIRM_SENT.fullmatch(normalized)
+        if sent and (sent[1] is None or sent[1] in self.names):
+            return True
+        return recent_sticker and _PRONOUN.fullmatch(normalized) is not None
 
     def reserve(self, channel, *, explicit, now):
         self.recent = {key: stamp for key, stamp in self.recent.items() if now - stamp < 90}

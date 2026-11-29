@@ -1,0 +1,41 @@
+--- a/adapter.py
++++ b/adapter.py
+@@ -55,3 +55,3 @@
+         "Only local generated artifacts within approved roots can be delivered. Remote media URLs "
+-        "are unsupported. Never claim a file was sent on an error. Native buttons, stickers, "
++        "are unsupported. Never claim a file was sent on an error. Native buttons, "
+         "calendar/account links and live calls are not provided. Tool/browser availability depends on "
+--- a/shared_host.py
++++ b/shared_host.py
+@@ -31,3 +31,3 @@
+ from . import decorations
+-from .sticker_reactions import Reactions, STICKER_PREFIX
++from .sticker_reactions import Reactions, STICKER_CONTEXT, STICKER_PREFIX, STICKER_REPLY
+ from .adapter import (Broker, BrokerRejected, Journal, HINT, MAX_FILE, SafetyError, SombraAdapter, SendResult,
+@@ -639,2 +639,3 @@
+         await self._part("", sticker=STICKER_PREFIX + slug)
++        self._scope()["last_sticker_at"] = time.monotonic()
+
+@@ -817,4 +818,6 @@
+     async def handle_message(self, event):
+-        """Backend model/reasoning is applied to the exact Sombra session before SDK dispatch."""
++        """Bind Sombra context and model settings to this turn before SDK dispatch."""
+         if self.current and getattr(event, "platform_update_id", None) == self.current["id"]:
++            if not event.allow_gateway_control:
++                event.channel_prompt = "\n\n".join(filter(None, (event.channel_prompt, STICKER_CONTEXT)))
+             try:
+@@ -1209,3 +1212,4 @@
+                                                            get_persona=lambda: protected_persona(self.env.get("SOMBRA_SOUL_FILE"), self.profile),
+-                                                           provider_snapshot=self._public_provider_snapshot, platform_context=HINT,
++                                                           provider_snapshot=self._public_provider_snapshot,
++                                                           platform_context=HINT + "\n\n" + STICKER_CONTEXT,
+                                                            model_settings=self._public_model_settings)
+@@ -1265,2 +1269,8 @@
+                     await self._public_ingest(update, canonical, local_response=sticker_response)
++                elif self._reactions.capability_question(
++                    source, recent_sticker=time.monotonic() - scope.get("last_sticker_at", float("-inf")) < 120
++                ):
++                    async def sticker_capability_response(adapter, request):
++                        return {"text": STICKER_REPLY, "media": []}
++                    await self._public_ingest(update, canonical, local_response=sticker_capability_response)
+                 elif self._is_frame_update(update):

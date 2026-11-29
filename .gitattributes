@@ -1,1 +1,2 @@
-deploy/hermes-stickers/adapter.patch whitespace=-blank-at-eol
+deploy/hermes-stickers/*.patch text eol=lf whitespace=-blank-at-eol
+deploy/hermes-voice-diagnostics/*.patch text eol=lf whitespace=-blank-at-eol

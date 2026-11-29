@@ -2,7 +2,7 @@ import json
 import unittest
 from pathlib import Path
 
-from sticker_reactions import Reactions
+from sticker_reactions import STICKER_CONTEXT, Reactions
 
 
 class ReactionsTest(unittest.TestCase):
@@ -15,6 +15,8 @@ class ReactionsTest(unittest.TestCase):
         self.assertEqual(self.reactions.select('@hermes пришли стикер "Бесит"'), ("annoyed", True))
         self.assertEqual(self.reactions.select('отправь стикер которого нет'), (None, True))
         self.assertEqual(self.reactions.select('как отправить стикер?'), (None, False))
+        self.assertEqual(self.reactions.select('/ask@sombra отправь стикер привет'), ("hello", True))
+        self.assertEqual(self.reactions.select('/ai@sombra отправь стикер ура'), ("celebrate", True))
 
     def test_contextual_reactions_require_unambiguous_social_intent(self):
         self.assertEqual(self.reactions.select('Приветик, Сомбра!'), ("hello", False))
@@ -36,6 +38,34 @@ class ReactionsTest(unittest.TestCase):
         self.assertIn("дружелюбно машет ладонью", self.reactions.describe("sombra-sticker-v1-hello"))
         self.assertEqual(self.reactions.describe("unrelated-sticker"), "")
         self.assertEqual(self.reactions.describe(None), "")
+
+    def test_follows_the_screenshot_conversation_without_denying_stickers(self):
+        self.assertEqual(self.reactions.select("ОТПРАВЬ стикер привет"), ("hello", True))
+        for message in (
+            "ну ты же можешь отвечать мне простыми стикерами да я про это",
+            "Дак ты только что мне отправила стикер привет))",
+            "Сомбра, умеешь отправлять стикеры в Сомбре?",
+            "/ask@sombra ты можешь отвечать стикерами?",
+            "Почему ты говоришь, что не можешь отправлять стикеры?",
+        ):
+            with self.subTest(message=message):
+                self.assertTrue(self.reactions.capability_question(message))
+        followup = "о отлично щзначит ты умеешь ими общатся))"
+        self.assertTrue(self.reactions.capability_question(followup, recent_sticker=True))
+        self.assertFalse(self.reactions.capability_question(followup))
+
+    def test_leaves_unrelated_and_mixed_requests_to_the_agent(self):
+        for message in (
+            "как отправить стикер?",
+            "можешь отправлять стикеры в телеграм?",
+            "объясни как ты можешь отправлять стикеры через api",
+            "можешь отвечать стикерами и расскажи как работает поиск",
+            "пришли стикер привет",
+        ):
+            with self.subTest(message=message):
+                self.assertFalse(self.reactions.capability_question(message, recent_sticker=True))
+        self.assertIn("Сомбра на связи", STICKER_CONTEXT)
+        self.assertIn("отправь стикер Привет", STICKER_CONTEXT)
 
 
 if __name__ == "__main__":
