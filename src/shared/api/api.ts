@@ -103,6 +103,11 @@ export const api = {
   leave: method('voice_leave'),
   signal: method('voice_signal')
  },
+ voiceDiagnostics: {
+  join: method('voice_diag_join'),
+  submit: method('voice_diag_submit'),
+  cancel: method('voice_diag_cancel')
+ },
  call: {
   start: method('dialog_call_start'),
   cancel: method('dialog_call_cancel'),

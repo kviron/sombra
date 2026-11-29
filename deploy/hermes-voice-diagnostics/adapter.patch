@@ -1,0 +1,36 @@
+--- a/shared_host.py
++++ b/shared_host.py
+@@ -30,2 +30,3 @@
+ from gateway.platforms.base import BasePlatformAdapter
++from . import voice_diagnostics
+ from . import decorations
+@@ -326,2 +327,4 @@
+         self._poll_task = None
++        self._voice_diag_task = None
++        self.voice_diag_supported = False
+         self._locks = []
+@@ -1161,2 +1164,4 @@
+         requested = ["model", "sombra_confirm", "sombra_answer"]
++        if self.voice_diag_supported:
++            requested.append("diag")
+         try:
+@@ -1186,2 +1191,3 @@
+         await self._refresh_model_settings(me=me, force=True)
++        self.voice_diag_supported = me.get("voiceDiagnosticsSupported") is True
+         await self._register_supported_commands(me)
+@@ -1201,2 +1207,4 @@
+         self._poll_task = asyncio.create_task(self._poll())
++        if self.voice_diag_supported:
++            self._voice_diag_task = asyncio.create_task(voice_diagnostics.run_delivery(self.broker))
+         return True
+@@ -1208,2 +1216,4 @@
+         tasks = [*self._tasks.values(), *getattr(self, "_session_tasks", {}).values()]
++        if self._voice_diag_task:
++            tasks.append(self._voice_diag_task)
+         if self._poll_task:
+@@ -1240,2 +1250,5 @@
+                 scope["trusted"] = canonical.get("access", {}).get("trusted") is True
++                if voice_diagnostics.command_matches(update.get("message", {}).get("text"), self.bot_handle):
++                    await self._public_ingest(update, canonical, local_response=voice_diagnostics.invite_response)
++                    return
+                 scope["model_request"] = None

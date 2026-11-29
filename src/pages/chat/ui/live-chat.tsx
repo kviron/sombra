@@ -3,6 +3,7 @@ import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'reac
 import {AttachmentDropZone} from '@/features/message-composer';
 import {useDirectMessageNotifications, useNotificationActivation} from '@/features/notifications';
 import {useRoomMusic, useVoice, VoicePlayback} from '@/features/voice-room';
+import {useVoiceDiagnostic, VoiceDiagnosticIndicator} from '@/features/account-diagnostics';
 import type {ForwardDestination} from '@/features/message-actions';
 import type {MaterialCategory} from '@/entities/message';
 import {useRenderStorm} from '@/shared/lib';
@@ -34,6 +35,10 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
  const call = useVoice();
  const chat = useChatState();
  const mcp = useMcpBridge(chat.state, call);
+ const voiceDiagnostic = useVoiceDiagnostic(
+  chat.state?.features?.voiceDiagnostics ? chat.state.me.id : undefined,
+  call.inspection
+ );
  const nav = useChatNavigation({state: chat.state, voice: call});
  const panels = useChatPanels({
   state: chat.state,
@@ -197,6 +202,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
    >
     {/* Playback belongs to the joined session, never Home/DM/channel navigation. */}
     <VoicePlayback voice={call} volumeForUser={calls.volumeForUser} />
+    {!panels.settings && <VoiceDiagnosticIndicator model={voiceDiagnostic} />}
     <audio ref={roomMusic.engine} src={roomMusic.playbackUrl} preload="metadata" onError={roomMusic.onAudioError} />
     <ResizablePanelGroup orientation="horizontal" className="min-h-0 min-w-0 flex-1" style={{height: 'auto'}}>
      <ResizablePanel
@@ -279,6 +285,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
      panelRef={settingsMotion}
      appearanceSettings={appearanceSettings}
      mcp={mcp}
+     voiceDiagnostic={voiceDiagnostic}
     />
     <ChatOverlays
      chat={chat}

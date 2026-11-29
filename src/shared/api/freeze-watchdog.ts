@@ -13,6 +13,12 @@ import {recordDesktopDiagnostic} from './diagnostics';
 const TICK_MS = 1000;
 const FREEZE_THRESHOLD_MS = 2000;
 const LONG_TASK_MS = 1000;
+export const webviewFreezeEvent = 'sombra-webview-freeze';
+
+function recordFreeze() {
+ window.dispatchEvent(new Event(webviewFreezeEvent));
+ recordDesktopDiagnostic('webview', 'ui_freeze');
+}
 
 export function startFreezeWatchdog() {
  if (typeof window === 'undefined') return;
@@ -21,14 +27,14 @@ export function startFreezeWatchdog() {
   const now = performance.now();
   const lag = now - expected;
   expected = now + TICK_MS;
-  if (lag >= FREEZE_THRESHOLD_MS) recordDesktopDiagnostic('webview', 'ui_freeze');
+  if (lag >= FREEZE_THRESHOLD_MS) recordFreeze();
  }, TICK_MS);
 
  if (typeof PerformanceObserver !== 'function') return;
  try {
   const observer = new PerformanceObserver(list => {
    for (const entry of list.getEntries()) {
-    if (entry.duration >= LONG_TASK_MS) recordDesktopDiagnostic('webview', 'ui_freeze');
+    if (entry.duration >= LONG_TASK_MS) recordFreeze();
    }
   });
   observer.observe({type: 'longtask', buffered: true});

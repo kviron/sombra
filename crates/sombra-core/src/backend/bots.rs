@@ -514,9 +514,12 @@ impl Backend {
                 .into_iter()
                 .find(|u| u["id"] == b["id"])
                 .ok_or("AUTH_REQUIRED")?;
-            return Ok(
-                json!({"commandRegistrationSupported":b["legacy"]!=true,"user":self.public(&u),"bot":self.bot_public(&b),"installs":b["groups"],"toolPolicy":self.bot_policy(&b)}),
-            );
+            let mut capabilities =
+                json!({"commandRegistrationSupported":b["legacy"]!=true,"user":self.public(&u),"bot":self.bot_public(&b),"installs":b["groups"],"toolPolicy":self.bot_policy(&b)});
+            if b["legacy"] != true && self.voice_diagnostics.accepts(s(&b, "id")) {
+                capabilities["voiceDiagnosticsSupported"] = json!(true);
+            }
+            return Ok(capabilities);
         }
         if op == "bot_poll" || op == "bot_message" {
             if b["legacy"] != true || !self.bot_target_allowed(&b, s(&b, "channel")) {
@@ -544,6 +547,9 @@ impl Backend {
         }
         if b["legacy"] == true {
             return Err("Legacy tokens are room-only".into());
+        }
+        if super::voice_diagnostics::BOT_OPS.contains(&op) {
+            return self.bot_voice_diagnostics(v, &b);
         }
         if op == super::bot_decorations::OP {
             return self.bot_set_user_decoration(v, &b);

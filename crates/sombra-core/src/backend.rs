@@ -32,6 +32,9 @@ mod profile_decorations;
 mod profile_effect_drafts;
 mod sticker_catalog;
 mod sticker_thumbnails;
+mod voice_diagnostics;
+#[cfg(test)]
+mod voice_diagnostics_tests;
 fn id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
@@ -274,6 +277,7 @@ pub struct Backend {
     bot_typing: Vec<Value>,
     human_typing: std::collections::HashMap<String, (String, u64)>,
     profile_effect_draft_bot_id: Option<String>,
+    voice_diagnostics: voice_diagnostics::Sessions,
 }
 impl Backend {
     pub fn open(path: PathBuf) -> Result<Self, String> {
@@ -308,6 +312,7 @@ impl Backend {
             bot_typing: Vec::new(),
             human_typing: Default::default(),
             profile_effect_draft_bot_id: profile_effect_drafts::configured_bot(),
+            voice_diagnostics: voice_diagnostics::Sessions::configured(),
         };
         if b.db["sessions"].is_null() {
             b.db["sessions"] = json!([]);
@@ -857,7 +862,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -1142,6 +1147,9 @@ impl Backend {
             "bot_delete",
             "bot_typing",
             bot_decorations::OP,
+            voice_diagnostics::BOT_CREATE,
+            voice_diagnostics::BOT_READY,
+            voice_diagnostics::BOT_DELIVERED,
             profile_effect_drafts::CLAIM,
             profile_effect_drafts::FINISH,
             bot_model_settings::OWNER_OP,
@@ -1161,6 +1169,9 @@ impl Backend {
         }
         let u = self.authenticate(s(&v, "token"))?;
         let uid = s(&u, "id");
+        if voice_diagnostics::HUMAN_OPS.contains(&op) {
+            return self.human_voice_diagnostics(&v, uid);
+        }
         if [
             "create_bot",
             "delete_bot",
@@ -2369,6 +2380,8 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 | "BOT_SETTINGS_FORBIDDEN"
                 | "BOT_POLICY_FORBIDDEN"
                 | "BOT_DECORATION_FORBIDDEN"
+                | voice_diagnostics::FORBIDDEN
+                | voice_diagnostics::BOT_FORBIDDEN
                 | "PROFILE_EFFECT_FORBIDDEN" => (StatusCode::FORBIDDEN, "authorization", error),
                 "PROFILE_EFFECT_NOT_FOUND" => (StatusCode::NOT_FOUND, "authorization", error),
                 "DIAGNOSTICS_FORBIDDEN" => (
@@ -2426,6 +2439,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 if let Ok(mut backend) = backend.lock() {
                     let timestamp = now();
                     backend.cleanup_calls(timestamp);
+                    backend.voice_diagnostics.prune(timestamp);
                     if timestamp >= next_attachment_cleanup {
                         next_attachment_cleanup = timestamp + 60;
                         if backend.cleanup_staged_attachments(timestamp).is_err() {

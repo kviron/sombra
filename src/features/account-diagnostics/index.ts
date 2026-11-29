@@ -1,3 +1,5 @@
 // Public API of the `features/account-diagnostics` slice.
 export {DiagnosticJournal} from './ui/diagnostic-journal';
 export {McpSettings, type McpSettingsModel} from './ui/mcp-settings';
+export {VoiceDiagnosticIndicator, VoiceDiagnosticSettings} from './ui/voice-diagnostic-settings';
+export {useVoiceDiagnostic, type VoiceDiagnosticModel} from './model/use-voice-diagnostic';

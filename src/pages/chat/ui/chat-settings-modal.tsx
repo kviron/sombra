@@ -4,7 +4,13 @@ import {ProfileDecorationPicker} from '@/features/profile-decoration';
 import {ProfileMediaDialog} from '@/features/profile-media';
 import {AccountSettingsModal, accountSections} from '@/features/account-settings';
 import {AttachmentCacheSettings} from '@/features/account-storage';
-import {DiagnosticJournal, McpSettings, type McpSettingsModel} from '@/features/account-diagnostics';
+import {
+ DiagnosticJournal,
+ McpSettings,
+ VoiceDiagnosticSettings,
+ type McpSettingsModel,
+ type VoiceDiagnosticModel
+} from '@/features/account-diagnostics';
 import {NotificationSettings} from '@/features/account-notifications';
 import {UpdateSettings} from '@/features/updates';
 import {StickerLibrary} from '@/entities/sticker';
@@ -23,10 +29,20 @@ type Props = {
  panelRef: RefObject<HTMLDivElement | null>;
  appearanceSettings: ReactNode;
  mcp: McpSettingsModel;
+ voiceDiagnostic: VoiceDiagnosticModel;
 };
 
 /** Окно настроек аккаунта: раздел выбирается панелью, содержимое — срезами ниже. */
-export function ChatSettingsModal({chat, state, panels, call, panelRef, appearanceSettings, mcp}: Props) {
+export function ChatSettingsModal({
+ chat,
+ state,
+ panels,
+ call,
+ panelRef,
+ appearanceSettings,
+ mcp,
+ voiceDiagnostic
+}: Props) {
  const accountSection = panels.accountSection;
  useLayoutEffect(() => {
   if (panelRef.current) panelRef.current.scrollTop = 0;
@@ -50,6 +66,7 @@ export function ChatSettingsModal({chat, state, panels, call, panelRef, appearan
     appearanceSettings
    ) : panels.accountSection === 'journal' ? (
     <>
+     {state?.features?.voiceDiagnostics && <VoiceDiagnosticSettings model={voiceDiagnostic} inCall={!!call.room} />}
      <McpSettings model={mcp} />
      <DiagnosticJournal />
     </>

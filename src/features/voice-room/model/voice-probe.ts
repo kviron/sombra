@@ -18,6 +18,7 @@ type Probe = {
  duration: number;
  status: 'waiting' | 'running' | 'finished';
  callId?: string;
+ roomId?: string;
  entries: ProbeEntry[];
  seq: number;
  deadline?: ReturnType<typeof setTimeout>;
@@ -141,6 +142,7 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
   clearTimeout(run.deadline);
   run.status = 'running';
   run.callId = call.client;
+  run.roomId = call.room;
   for (const [peer, element] of playing) {
    if (!element.isConnected || element.paused || element.ended) {
     playing.delete(peer);
@@ -158,6 +160,7 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
  }
  return {
   callId: () => current()?.client ?? null,
+  capturedRoom: (probeId: string) => find(probeId).roomId,
   snapshot,
   ice(profile: IceProfile, signal: AbortSignal) {
    return checkIceProfile(current()?.iceServers?.() ?? [], profile, signal);
@@ -189,7 +192,10 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
     playing.set(peer, element);
     if (probe?.status === 'running')
      append(probe, 'playback_started', {slot: slotFor(probe, peer), ...playbackState(element)});
-   } else if (playing.get(peer) === element) playing.delete(peer);
+   } else if (playing.get(peer) === element) {
+    playing.delete(peer);
+    if (probe?.status === 'running') append(probe, 'playback_stopped', {slot: slotFor(probe, peer)});
+   }
   },
   bind,
   joinStarted() {

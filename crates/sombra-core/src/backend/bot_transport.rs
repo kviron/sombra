@@ -281,6 +281,9 @@ impl Backend {
                     }
                     return Ok(old["message"].clone());
                 }
+                if key == super::voice_diagnostics::RESULT_KEY {
+                    self.require_voice_diagnostic_result(b, &update)?;
+                }
                 if entries.len() >= 32 {
                     return Err("BOT_OUTPUT_LIMIT".into());
                 }
