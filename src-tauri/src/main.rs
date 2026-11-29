@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio_device_context;
 mod local_diagnostics;
+mod network_journal;
 mod mcp;
 use tauri::Manager;
 mod screenshot;
@@ -62,6 +63,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             mcp::mcp_subscribe, mcp::mcp_unsubscribe, mcp::mcp_status, mcp::mcp_set_enabled,
             mcp::mcp_claim, mcp::mcp_reply,
+            remote::read_network_journal, remote::clear_network_journal,
             #[cfg(windows)] presentation_capture::presentation_sources,
             #[cfg(windows)] presentation_capture::presentation_preview,
             #[cfg(windows)] presentation_capture::start_presentation_capture,

@@ -1,6 +1,6 @@
 import {
  Bell,
- BookOpen,
+ Activity,
  HardDrive,
  Mic,
  Monitor,
@@ -26,7 +26,7 @@ export type AccountSection =
  | 'stickers'
  | 'notifications'
  | 'storage'
- | 'journal'
+ | 'diagnostics'
  | 'appearance';
 
 /** Пункт меню настроек: id, подпись и иконка. */
@@ -43,5 +43,5 @@ export const accountSections: readonly AccountMenuItem<AccountSection>[] = [
  {id: 'security', label: 'Пароль и безопасность', icon: ShieldCheck},
  {id: 'sessions', label: 'Активные сеансы', icon: Monitor},
  {id: 'stickers', label: 'Стикеры', icon: Sticker},
- {id: 'journal', label: 'Журнал', icon: BookOpen}
+ {id: 'diagnostics', label: 'Диагностика', icon: Activity}
 ];

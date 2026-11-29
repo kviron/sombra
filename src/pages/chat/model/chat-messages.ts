@@ -186,7 +186,7 @@ export const chatMessagesActions = {
       attachment = message.attachments?.[0] || message.attachment;
      if (file && (attachment?.name !== file.name || attachment?.size !== file.size)) return false;
      if (!file && attachment) return false;
-     return matchesServerMessage({...draft, text: outgoingText(draft.text, file?.name)}, message);
+     return matchesServerMessage(draft, message);
     });
     if (message) matched.add(message.id);
     return !message;

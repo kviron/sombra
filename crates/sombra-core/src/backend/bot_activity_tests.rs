@@ -64,6 +64,36 @@ fn active(b: &mut Backend, token: &str) -> Vec<Value> {
     arr(&b.request(json!({"op":"state","token":token})).unwrap()["botTyping"])
 }
 
+#[test]
+fn response_keeps_only_reported_activity_codes_after_typing_stops() {
+    let mut f = fixture();
+    for activity in ["thinking", "thinking", "search", "tool"] {
+        f.b.request(typing(
+            &f.bot_token,
+            1,
+            json!({"typing":true,"activity":activity,"status":"private-label"}),
+        ))
+        .unwrap();
+    }
+    let queued = f.b.request(json!({"op":"bot_get_updates","bot_token":f.bot_token})).unwrap();
+    assert!(queued["updates"][0].get("activity_trace").is_none());
+    f.b.request(typing(&f.bot_token, 1, json!({"typing":false}))).unwrap();
+    assert!(active(&mut f.b, &f.owner_token).is_empty());
+    let response = json!({"op":"bot_reply","bot_token":f.bot_token,"update_id":1,"text":"Ответ"});
+    let sent = f.b.request(response.clone()).unwrap();
+    assert_eq!(sent["botActivity"], json!(["thinking", "search", "tool"]));
+    assert_eq!(f.b.request(response).unwrap(), sent);
+    let second = f.b.request(json!({"op":"bot_reply","bot_token":f.bot_token,"update_id":1,"response_key":"more","text":"Продолжение"})).unwrap();
+    assert!(second.get("botActivity").is_none());
+    f.b.request(json!({"op":"bot_ack","bot_token":f.bot_token,"update_id":1})).unwrap();
+    let state = f.b.request(json!({"op":"state","token":f.owner_token})).unwrap();
+    let message = arr(&state["messages"]).into_iter().find(|message| message["id"] == sent["id"]).unwrap();
+    assert_eq!(message["botActivity"], sent["botActivity"]);
+    assert!(!message.to_string().contains("private-label"));
+    drop(f.b);
+    let _ = std::fs::remove_dir_all(f.path.parent().unwrap());
+}
+
 fn sorted_keys(value: &Value) -> Vec<String> {
     let mut keys = value
         .as_object()

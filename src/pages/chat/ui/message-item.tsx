@@ -15,6 +15,7 @@ import {MessageQuote} from '@/features/message-actions';
 import {SentSticker} from '@/entities/sticker';
 import {MessageAttachment, MessageAttachments, MessageText} from '@/entities/message';
 import {readVoiceInvitation} from '@/features/voice-room';
+import {BotActivityTrace} from '@/features/bots';
 import {chatNavigationActions} from '../model/chat-navigation';
 import type {MessageRowState} from '../model/message-item';
 import {useMessageItem} from '../model/use-message-item';
@@ -88,7 +89,7 @@ export const MessageItem = memo(function MessageItem({
  const soloAttachment = attachments.length === 1 && (
   <MessageAttachment messageId={m.id} attachment={attachments[0]} authorName={model.name} sentAt={m.time} />
  );
- const header = !grouped && (
+ const authorHeader = !grouped && (
   <MessageHeader className="message-meta px-0">
    <strong>
     {model.canOpenProfile ? (
@@ -103,6 +104,12 @@ export const MessageItem = memo(function MessageItem({
    </strong>
    {(m.bot_name || model.identity?.bot) && <small className="bot-badge rounded px-1 text-[9px]">БОТ</small>}
   </MessageHeader>
+ );
+ const header = (
+  <>
+   {authorHeader}
+   {m.botActivity && <BotActivityTrace activities={m.botActivity} />}
+  </>
  );
  const deliveryMeta = pending !== 'failed' && (
   <span className="message-delivery-meta">

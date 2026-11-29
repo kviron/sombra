@@ -2,45 +2,22 @@ import type {ChatState} from '@/shared/types';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import {Message, MessageAvatar, MessageContent, MessageHeader} from '@/shared/ui/message';
 import {Bubble, BubbleContent} from '@/shared/ui/sombra-bubble';
-import {ImageGeneration, JobProgress, TypingIndicator} from '@/shared/ui/elements-progress';
+import {ImageGeneration, JobProgress} from '@/shared/ui/elements-progress';
 import {useBotImageActivity, useBotTyping} from '../model/use-bot-typing';
 import './bot-typing.css';
 
-/**
- * A single pinned activity row above the composer:
- *  * the official Elements TypingIndicator plus the bot avatar (item 3),
- *  * the compact Elements JobProgress line with the bot's `status` (or the label mapped
- *    from its `activity` code) when present, otherwise the neutral "работает…" and the
- *    elapsed time measured from `started_at` (item 4).
- * The row is keyed to its bot and channel, so foreign messages never move it and it
- * disappears as soon as the typing window expires, the bot replies, an error drops the
- * entry, or the conversation changes. Parse and expiry live in the model of the slice.
- */
+/** Текущий этап и время над полем ввода. */
 export function BotTyping({state, channel}: {state: ChatState; channel: string}) {
  const typing = useBotTyping({state, channel});
  if (!typing) return null;
  return (
   <div
-   className="bot-typing flex max-w-full min-w-0 flex-none flex-col items-start gap-1.5 px-0.5 max-[760px]:gap-1"
+   className="bot-typing flex max-w-full min-w-0 flex-none items-start px-0.5"
    role="status"
    aria-live="polite"
    aria-atomic="false"
   >
-   {/* Скрытая подпись: sr-only плюс border-current вместо прежнего border: 0. */}
-   <span className="sr-only border-current">{typing.announcement}</span>
-   <JobProgress
-    title={typing.name}
-    stage={typing.stage}
-    detail={typing.detail || undefined}
-    startedAt={typing.startedAt}
-   />
-   {/* The live region above owns the announcement; the animated dots stay decorative. */}
-   <span className="flex max-w-full min-w-0 items-end gap-2" aria-hidden="true">
-    {typing.user ? (
-     <UserAvatar user={typing.user} size="sm" presence={false} decorative className="mb-px shrink-0" />
-    ) : null}
-    <TypingIndicator variant="bubble" label={typing.announcement} />
-   </span>
+   <JobProgress title={typing.name} stage={typing.stage} startedAt={typing.startedAt} />
   </div>
  );
 }

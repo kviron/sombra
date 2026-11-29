@@ -55,3 +55,39 @@
 .journal-log-line[data-severity='error'] :is(.journal-log-level, .journal-log-status) {
  color: var(--destructive);
 }
+
+.journal-network-table {
+ inline-size: 100%;
+ min-inline-size: 35rem;
+ border-collapse: separate;
+ border-spacing: 0;
+ font-family: var(--font-mono);
+ font-size: 0.75rem;
+ text-align: start;
+}
+
+.journal-network-table :is(th, td) {
+ padding: 0.45rem 0.75rem;
+ text-align: start;
+ white-space: nowrap;
+ border-block-end: 1px solid var(--border);
+}
+
+.journal-network-table th {
+ position: sticky;
+ inset-block-start: 0;
+ background: var(--card);
+ color: var(--muted-foreground);
+}
+
+.journal-network-table tbody tr:hover {
+ background: var(--muted);
+}
+
+.journal-network-table tr[data-outcome='failed'] td:nth-child(4) {
+ color: var(--destructive);
+}
+
+.journal-network-table tr:is([data-outcome='pending'], [data-outcome='cancelled']) td:nth-child(4) {
+ color: var(--muted-foreground);
+}

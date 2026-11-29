@@ -6,6 +6,7 @@ const BOT_ACTIVITIES: &[&str] = &["thinking", "tool", "image", "search", "code",
 const BOT_STATUS_MAX: usize = 80;
 /// One typing window. A series keeps the first `started_at` while it is refreshed.
 const BOT_TYPING_TTL: u64 = 8;
+const BOT_TRACE_LIMIT: usize = 12;
 /// Every key `bot_typing` may carry. The HTTP layer injects `token`/`bot_token`.
 const BOT_TYPING_KEYS: &[&str] = &[
     "op",
@@ -198,6 +199,14 @@ impl Backend {
                 let mut entry = json!({"bot":b["id"],"channel":update["channel"],"update_id":update["update_id"],"until":timestamp+BOT_TYPING_TTL,"started_at":started_at.unwrap_or(timestamp)});
                 if let Some(activity) = activity {
                     entry["activity"] = json!(activity);
+                    let stored = &mut self.db["bot_updates"][ui]["activity_trace"];
+                    if !stored.is_array() {
+                        *stored = json!([]);
+                    }
+                    let steps = stored.as_array_mut().unwrap();
+                    if steps.len() < BOT_TRACE_LIMIT && steps.last().and_then(Value::as_str) != Some(activity) {
+                        steps.push(json!(activity));
+                    }
                 }
                 if let Some(status) = status {
                     entry["status"] = json!(status);
@@ -312,6 +321,11 @@ impl Backend {
                     return Err("BOT_OUTPUT_LIMIT".into());
                 }
                 let mut m = json!({"id":id(),"channel":update["channel"],"user":b["id"],"bot_name":b["name"],"text":text,"time":now(),"revision":0});
+                if !entries.values().any(|entry| entry["message"]["botActivity"].is_array()) {
+                    if let Some(steps) = update["activity_trace"].as_array().filter(|steps| !steps.is_empty()) {
+                        m["botActivity"] = json!(steps);
+                    }
+                }
                 m["mentions"] = self.canonical_mentions(s(&update, "channel"), text, None)?;
                 if let Some(sticker_id) = sticker {
                     m["sticker"] = json!(sticker_id);

@@ -582,6 +582,7 @@ impl Backend {
                         "responses",
                         "attachment_digest",
                         "attachment_digests",
+                        "activity_trace",
                         super::bot_model_settings::OWNER_APPLIED,
                         super::bot_decorations::APPLIED,
                     ] {
@@ -606,6 +607,9 @@ impl Backend {
             self.bot_typing
                 .retain(|t| !(t["bot"] == b["id"] && t["update_id"] == v["update_id"]));
             self.db["bot_updates"][ui]["done"] = json!(true);
+            if let Some(update) = self.db["bot_updates"][ui].as_object_mut() {
+                update.remove("activity_trace");
+            }
             let ack = arr(&self.db["bot_updates"])
                 .iter()
                 .filter(|u| u["bot"] == b["id"] && u["done"] != true)

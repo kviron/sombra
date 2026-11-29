@@ -16,6 +16,7 @@ export type {
  McpConnection,
  McpReply,
  McpRequest,
+ NetworkEntry,
  UpdateInfo
 } from './commands';
 export {Channel} from './commands';

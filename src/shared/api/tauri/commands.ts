@@ -11,6 +11,14 @@ export type DiagnosticEntryRecord = {
  category: string;
  status: number | null;
 };
+export type NetworkEntry = {
+ id: number;
+ time: number;
+ operation: string;
+ status: number | null;
+ durationMs: number | null;
+ outcome: 'pending' | 'success' | 'failed' | 'cancelled';
+};
 export type AudioDeviceContext = {
  remoteSession: boolean;
  inputs: number;
@@ -50,7 +58,9 @@ export const commands = {
  diagnostics: {
   record: (operation: string, category: string) => invoke<void>('record_desktop_diagnostic', {operation, category}),
   read: <T>() => invoke<T[]>('read_local_diagnostics'),
-  clear: () => invoke<void>('clear_local_diagnostics')
+  clear: () => invoke<void>('clear_local_diagnostics'),
+  readNetwork: () => invoke<NetworkEntry[]>('read_network_journal'),
+  clearNetwork: () => invoke<void>('clear_network_journal')
  },
 
  cache: {

@@ -418,8 +418,15 @@ type MessageLike = {channel: string; user: string; text: string; time: number};
 
 /** Одно и то же сообщение: канал, автор, текст и близкое время (а не точное совпадение часов). */
 export function matchesServerMessage(draft: MessageLike, message: MessageLike) {
- if (draft.channel !== message.channel || draft.user !== message.user || draft.text !== message.text) return false;
+ if (draft.channel !== message.channel || draft.user !== message.user || draft.text.trim() !== message.text)
+  return false;
  return Math.abs(message.time - draft.time) <= OUTGOING_MATCH_SECONDS;
+}
+
+/** Обычное сообщение подтверждается без id, а альбом возвращает id для точного сопоставления. */
+export function outgoingAcknowledgementId(receipt: {ok?: boolean; id?: string} | null | undefined) {
+ if (receipt?.ok !== true) throw new Error('Сервер не подтвердил отправку сообщения.');
+ return receipt.id || undefined;
 }
 
 /** Что показать в оптимистичном пузыре: текст черновика, а для файла без текста — имя файла. */

@@ -1,9 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">    <path d="M23 5h20l13 15v11M53 41l-9 12H22L10 39V23L23 8" stroke="#a657ff" stroke-width="2"/>
-    <path d="M25 13h14l10 11v15l-9 8v9h-5V45h-6v11h-5v-9l-9-8V24Z" fill="#b06aff" fill-opacity=".09" stroke="#d5a2ff" stroke-width="2" stroke-linejoin="bevel"/>
-    <path d="m18 27 11 4-3 6h-6Zm28 0-11 4 3 6h6Z" fill="#6ffff3"/>
-    <path d="m32 36-3 6h6Z" fill="#d5a2ff"/>
-    <path d="M22 21h20M17 25h30M18 40h9m11 0h8M23 44h4m11 0h3" stroke="#c581ff" stroke-opacity=".4"/>
-    <path d="M2 23h10m40 12h10M7 42h10M45 10h12" stroke="#63f5ed" stroke-width="2"/>
-    <path d="M5 30h5m44-5h8M15 56h7m23-7h12" stroke="#ed6bdf" stroke-width="2"/>
-    <path d="M2 10V3h10m40 0h9v8M3 53v8h9m40 0h9v-8" stroke="#a657ff" stroke-opacity=".6"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="name">
+  <title id="name">Sombra — маска киберзайца</title>
+  <rect width="512" height="512" fill="#1B1023"/>
+  <g fill="#CC89F6" fill-rule="evenodd">
+    <path d="M136 60
+      C149 60 190 104 206 143
+      C217 169 223 195 227 216
+      C244 213 259 211 274 214
+      L227 309 259 307 216 425
+      C192 408 155 381 138 362
+      C129 352 128 346 130 326
+      C133 295 146 269 166 247
+      C152 221 134 188 126 170
+      C116 145 119 100 128 73
+      C131 63 133 60 136 60Z
+      M145 99
+      C144 120 149 146 166 173
+      C163 152 158 123 145 99Z
+      M158 309 214 332 224 348 174 334Z"/>
+    <path d="M300 157H390
+      C386 183 365 223 346 247
+      C367 268 379 293 382 326
+      C384 344 382 351 372 363
+      C345 391 303 423 269 445
+      Q256 455 245 446
+      L225 431 303 277 265 281Z
+      M372 173
+      C360 184 352 199 346 216
+      C359 204 368 189 372 173Z
+      M353 309 338 334 288 348 298 332Z"/>
+    <path d="M315 120
+             C333 95 359 73 373 63
+             C383 56 386 63 389 81
+             Q392 101 392 120Z"/>
+  </g>
+  <g fill="#D599FA">
+    <path d="M322 125H404Q404 138 401 151H311Q316 136 322 125Z"/>
+    <rect x="412" y="133" width="7" height="6"/>
+  </g>
 </svg>

@@ -4,13 +4,7 @@ import {ProfileDecorationPicker} from '@/features/profile-decoration';
 import {ProfileMediaDialog} from '@/features/profile-media';
 import {AccountSettingsModal, accountSections} from '@/features/account-settings';
 import {AttachmentCacheSettings} from '@/features/account-storage';
-import {
- DiagnosticJournal,
- McpSettings,
- VoiceDiagnosticSettings,
- type McpSettingsModel,
- type VoiceDiagnosticModel
-} from '@/features/account-diagnostics';
+import {DiagnosticsSettings, type McpSettingsModel, type VoiceDiagnosticModel} from '@/features/account-diagnostics';
 import {NotificationSettings} from '@/features/account-notifications';
 import {UpdateSettings} from '@/features/updates';
 import {StickerLibrary} from '@/entities/sticker';
@@ -64,12 +58,12 @@ export function ChatSettingsModal({
   >
    {panels.accountSection === 'appearance' ? (
     appearanceSettings
-   ) : panels.accountSection === 'journal' ? (
-    <>
-     {state?.features?.voiceDiagnostics && <VoiceDiagnosticSettings model={voiceDiagnostic} inCall={!!call.room} />}
-     <McpSettings model={mcp} />
-     <DiagnosticJournal />
-    </>
+   ) : panels.accountSection === 'diagnostics' ? (
+    <DiagnosticsSettings
+     mcp={mcp}
+     voice={state?.features?.voiceDiagnostics ? voiceDiagnostic : undefined}
+     inCall={!!call.room}
+    />
    ) : panels.accountSection === 'updates' ? (
     <UpdateSettings inCall={!!call.room || call.busy} />
    ) : panels.accountSection === 'notifications' ? (

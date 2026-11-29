@@ -30,6 +30,7 @@ import {
  isVoiceView,
  localMessageId,
  musicRoomOf,
+ outgoingAcknowledgementId,
  readsBlocked,
  referenceDraftKey,
  referencesSupported,
@@ -233,11 +234,13 @@ export function useChatMessages({
     media = {attachment_ids: ids};
    }
    requireCurrent();
-   const result = await messageService.send<{id: string}>({...payload, ...media});
-   if (!result?.id) throw new Error('Сервер не подтвердил отправку сообщения.');
-   chatMessagesActions.updateOutgoing(id, {publishedId: result.id});
-   if (chatSnapshotStore.getState().snapshot?.messages.some(message => message.id === result.id))
-    chatMessagesActions.discardOutgoing(id);
+   const result = await messageService.send<{ok: boolean; id?: string}>({...payload, ...media});
+   const publishedId = outgoingAcknowledgementId(result);
+   if (publishedId) {
+    chatMessagesActions.updateOutgoing(id, {publishedId});
+    if (chatSnapshotStore.getState().snapshot?.messages.some(message => message.id === publishedId))
+     chatMessagesActions.discardOutgoing(id);
+   }
   } catch (error) {
    let reason = (error as Error).message;
    if (reason.includes('MESSAGE_ATTACHMENTS_UNAVAILABLE')) {

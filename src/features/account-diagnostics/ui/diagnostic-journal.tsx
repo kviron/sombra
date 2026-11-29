@@ -4,6 +4,7 @@ import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {useDiagnosticJournal} from '../model/use-diagnostic-journal';
+import {NetworkJournal} from './network-journal';
 import {
  entryLabel,
  isDiagnosticError,
@@ -18,7 +19,8 @@ export type {DiagnosticEntry} from '../model/diagnostic-journal-rules';
 const tabs = [
  {id: 'all', label: 'Все'},
  {id: 'errors', label: 'Ошибки'},
- {id: 'events', label: 'События'}
+ {id: 'events', label: 'События'},
+ {id: 'requests', label: 'Запросы'}
 ] as const;
 
 function LogLine({entry}: {entry: DiagnosticEntry}) {
@@ -58,6 +60,7 @@ export function DiagnosticJournal({
  available?: boolean;
 }) {
  const model = useDiagnosticJournal({read, clear, available});
+ const network = model.tab === 'requests';
  const {phase, entries, visibleEntries, feedback, loading} = model;
  const emptyText = !model.available
   ? 'Журнал доступен в настольной Sombra.'
@@ -70,13 +73,13 @@ export function DiagnosticJournal({
         : 'За последние 48 часов записей нет.';
  return (
   <section className="diagnostic-journal" aria-labelledby="diagnostic-journal-heading">
-   <h2 id="diagnostic-journal-heading" className="mb-3 text-sm font-semibold">
-    Журнал диагностики
+   <h2 id="diagnostic-journal-heading" className="sr-only">
+    Журнал логирования
    </h2>
    <Tabs.Root value={model.tab} onValueChange={value => model.setTab(value as JournalTab)}>
     <div className="journal-console border-border bg-card rounded-xl border">
      <div className="journal-toolbar border-border flex flex-wrap items-center justify-between gap-2 border-b px-2 py-2">
-      <Tabs.List className="bg-muted flex gap-0.5 rounded-lg p-0.5" aria-label="Категория записей">
+      <Tabs.List className="bg-muted flex flex-wrap gap-0.5 rounded-lg p-0.5" aria-label="Категория записей">
        {tabs.map(tab => (
         <Tabs.Trigger
          key={tab.id}
@@ -87,100 +90,110 @@ export function DiagnosticJournal({
         </Tabs.Trigger>
        ))}
       </Tabs.List>
-      <div className="flex items-center gap-0.5">
-       <TooltipLabel content="Обновить журнал">
-        <Button
-         type="button"
-         variant="ghost"
-         size="icon"
-         aria-label="Обновить журнал"
-         disabled={!model.available || loading}
-         onClick={model.refresh}
-        >
-         <RefreshCw />
-        </Button>
-       </TooltipLabel>
-       <TooltipLabel content="Копировать видимые записи">
-        <Button
-         type="button"
-         variant="ghost"
-         size="icon"
-         aria-label="Копировать видимые записи"
-         disabled={!visibleEntries.length}
-         onClick={model.copy}
-        >
-         <Copy />
-        </Button>
-       </TooltipLabel>
-       <TooltipLabel content="Скачать видимые записи">
-        <Button
-         type="button"
-         variant="ghost"
-         size="icon"
-         aria-label="Скачать видимые записи"
-         disabled={!visibleEntries.length}
-         onClick={model.download}
-        >
-         <Download />
-        </Button>
-       </TooltipLabel>
-       <TooltipLabel content="Очистить весь журнал">
-        <Button
-         type="button"
-         variant="ghost"
-         size="icon"
-         aria-label="Очистить весь журнал"
-         disabled={!model.available || !entries?.length || loading}
-         onClick={model.clearJournal}
-        >
-         <Trash2 />
-        </Button>
-       </TooltipLabel>
-      </div>
+      {!network && (
+       <div className="flex items-center gap-0.5">
+        <TooltipLabel content="Обновить журнал">
+         <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Обновить журнал"
+          disabled={!model.available || loading}
+          onClick={model.refresh}
+         >
+          <RefreshCw />
+         </Button>
+        </TooltipLabel>
+        <TooltipLabel content="Копировать видимые записи">
+         <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Копировать видимые записи"
+          disabled={!visibleEntries.length}
+          onClick={model.copy}
+         >
+          <Copy />
+         </Button>
+        </TooltipLabel>
+        <TooltipLabel content="Скачать видимые записи">
+         <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Скачать видимые записи"
+          disabled={!visibleEntries.length}
+          onClick={model.download}
+         >
+          <Download />
+         </Button>
+        </TooltipLabel>
+        <TooltipLabel content="Очистить весь журнал">
+         <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label="Очистить весь журнал"
+          disabled={!model.available || !entries?.length || loading}
+          onClick={model.clearJournal}
+         >
+          <Trash2 />
+         </Button>
+        </TooltipLabel>
+       </div>
+      )}
      </div>
-     <div className="border-border flex items-center gap-2 border-b px-3 py-2">
-      <Search className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-      <Input
-       type="search"
-       aria-label="Поиск по журналу"
-       placeholder="Поиск по журналу"
-       value={model.query}
-       onChange={event => model.setQuery(event.currentTarget.value)}
-       disabled={!model.available}
-      />
-     </div>
-     <Tabs.Content value={model.tab} className="outline-none" tabIndex={-1}>
-      <div className="journal-log-scroll bg-background" role="region" aria-label="Строки журнала" tabIndex={0}>
-       {visibleEntries.length ? (
-        <pre className="journal-log-text">
-         <code>
-          {visibleEntries.map((entry, index) => (
-           <LogLine key={`${entry.time}-${entry.operation}-${index}`} entry={entry} />
-          ))}
-         </code>
-        </pre>
-       ) : (
-        <div
-         className="text-muted-foreground px-3 py-4 text-sm"
-         role={phase === 'failed' && !entries ? 'alert' : 'status'}
-        >
-         {emptyText}
+     {network ? (
+      <Tabs.Content value="requests" className="outline-none" tabIndex={-1}>
+       <NetworkJournal available={model.available} />
+      </Tabs.Content>
+     ) : (
+      <>
+       <div className="border-border flex items-center gap-2 border-b px-3 py-2">
+        <Search className="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+        <Input
+         type="search"
+         aria-label="Поиск по журналу"
+         placeholder="Поиск по журналу"
+         value={model.query}
+         onChange={event => model.setQuery(event.currentTarget.value)}
+         disabled={!model.available}
+        />
+       </div>
+       <Tabs.Content value={model.tab} className="outline-none" tabIndex={-1}>
+        <div className="journal-log-scroll bg-background" role="region" aria-label="Строки журнала" tabIndex={0}>
+         {visibleEntries.length ? (
+          <pre className="journal-log-text">
+           <code>
+            {visibleEntries.map((entry, index) => (
+             <LogLine key={`${entry.time}-${entry.operation}-${index}`} entry={entry} />
+            ))}
+           </code>
+          </pre>
+         ) : (
+          <div
+           className="text-muted-foreground px-3 py-4 text-sm"
+           role={phase === 'failed' && !entries ? 'alert' : 'status'}
+          >
+           {emptyText}
+          </div>
+         )}
         </div>
-       )}
-      </div>
-     </Tabs.Content>
-     <div className="border-border text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs">
-      <span>{entries ? `${visibleEntries.length} из ${entries.length} записей` : 'Журнал диагностики'}</span>
-      <span>Последние 48 часов</span>
-     </div>
+       </Tabs.Content>
+       <div className="border-border text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs">
+        <span>{entries ? `${visibleEntries.length} из ${entries.length} записей` : 'Журнал диагностики'}</span>
+        <span>Последние 48 часов</span>
+       </div>
+      </>
+     )}
     </div>
    </Tabs.Root>
-   {phase === 'failed' && entries && (
+   {!network && phase === 'failed' && entries && (
     <p className="mt-2 text-sm" role="alert">
      Не удалось обновить журнал. Показаны ранее загруженные записи.
     </p>
    )}
-   {feedback && (
+   {!network && feedback && (
     <p className="text-muted-foreground mt-2 text-sm" role="status">
      {feedback}
     </p>

@@ -1,6 +1,7 @@
 use sombra_core::backend::diagnostics::{
     desktop_runtime_category, operation, Event, MAX_EVENTS, REPORT_BATCH,
 };
+use crate::network_journal::{NetworkEntry, NetworkJournal, RequestTrace};
 use sombra_core::diagnostic_file::Sink;
 use serde_json::{json, Value};
 #[cfg(test)]
@@ -29,6 +30,7 @@ pub struct Remote {
     path: PathBuf,
     diagnostics: Arc<Mutex<DesktopDiagnostics>>,
     diagnostic_file: Sink,
+    network: Arc<NetworkJournal>,
     cache: Mutex<crate::attachment_cache::Cache>,
     requests: tokio::sync::Mutex<()>,
     generation: std::sync::atomic::AtomicU64,
@@ -57,6 +59,7 @@ impl Remote {
             diagnostic_file: Sink::start(path.parent().unwrap_or(Path::new(".")).to_path_buf()),
             path,
             diagnostics: Arc::default(),
+            network: Arc::default(),
         })
     }
 
@@ -103,11 +106,13 @@ impl Remote {
         let events: Vec<_> = diagnostics.pending.drain(..count).collect();
         let pending = Arc::clone(&self.diagnostics);
         let client = self.client.clone();
+        let network = Arc::clone(&self.network);
         #[cfg(test)]
         let endpoint = self.endpoint.clone();
         #[cfg(not(test))]
         let endpoint = API;
         tauri::async_runtime::spawn(async move {
+            let mut trace = network.start("diagnostics_report");
             let response = client
                 .post(endpoint)
                 .timeout(Duration::from_secs(5))
@@ -115,6 +120,8 @@ impl Remote {
                 .json(&json!({"op": "diagnostics_report", "events": events}))
                 .send()
                 .await;
+            trace.status = response.as_ref().ok().map(|response| response.status().as_u16());
+            trace.finish(response.as_ref().is_ok_and(|response| response.status().is_success()));
             if let Ok(mut diagnostics) = pending.lock() {
                 diagnostics.uploading = false;
                 let retry_in = match response {
@@ -140,6 +147,29 @@ fn session_cookie(header: &str) -> Option<String> {
     let pair = header.split(';').next()?.trim();
     pair.strip_prefix("mines_session=").map(|_| pair.to_owned())
 }
+
+#[tauri::command]
+pub fn read_network_journal(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Remote>,
+) -> Result<Vec<NetworkEntry>, &'static str> {
+    if window.label() != "main" {
+        return Err("LOCAL_DIAGNOSTICS_UNAVAILABLE");
+    }
+    Ok(state.network.entries())
+}
+
+#[tauri::command]
+pub fn clear_network_journal(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Remote>,
+) -> Result<(), &'static str> {
+    if window.label() != "main" {
+        return Err("LOCAL_DIAGNOSTICS_UNAVAILABLE");
+    }
+    state.network.clear();
+    Ok(())
+}
 #[tauri::command]
 pub fn record_desktop_diagnostic(state: tauri::State<'_, Remote>, operation: &str, category: &str) {
     if let Some(category) = desktop_runtime_category(operation, category) {
@@ -153,12 +183,24 @@ pub fn record_desktop_diagnostic(state: tauri::State<'_, Remote>, operation: &st
 }
 
 impl Remote {
-    async fn http(&self, mut request: Value) -> Result<Value, String> {
+    async fn http(&self, request: Value) -> Result<Value, String> {
+        let op = operation(request["op"].as_str().unwrap_or_default());
+        let mut trace = self.network.start(op);
+        let result = self.send_http(request, op, &mut trace).await;
+        trace.finish(result.is_ok());
+        result
+    }
+
+    async fn send_http(
+        &self,
+        mut request: Value,
+        op: &str,
+        trace: &mut RequestTrace<'_>,
+    ) -> Result<Value, String> {
         if let Some(object) = request.as_object_mut() {
             object.remove("token");
         }
         let generation = self.generation.load(std::sync::atomic::Ordering::SeqCst);
-        let op = operation(request["op"].as_str().unwrap_or_default());
         let cookie = self
             .cookie
             .lock()
@@ -189,10 +231,11 @@ impl Remote {
         self.record_failure(op, if error.is_timeout() { "timeout" } else { "transport" }, None);
         "REMOTE_UNAVAILABLE:Не удалось связаться с сервером Sombra. Проверьте подключение и повторите попытку."
     })?;
+        let status = response.status();
+        trace.status = Some(status.as_u16());
         if generation != self.generation.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(SESSION_CHANGED.into());
         }
-        let status = response.status();
         let record_failure = |category| self.record_failure(op, category, Some(status.as_u16()));
         if !status.is_success() {
             record_failure("http_error");
@@ -542,6 +585,47 @@ pub async fn clear_attachment_cache(state: tauri::State<'_, Remote>) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn network_log_shows_pending_http_result_and_failure_without_request_data() {
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (s, r) = (started.clone(), release.clone());
+        let app = axum::Router::new().route("/api", axum::routing::post(move || {
+            let (s, r) = (s.clone(), r.clone());
+            async move {
+                s.notify_one();
+                r.notified().await;
+                (axum::http::StatusCode::BAD_REQUEST, axum::Json(json!({"error":"private-response"})))
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/api", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut remote = Remote::new(root.join("session.dpapi")).unwrap();
+        remote.endpoint = endpoint;
+        let pending = remote.http(json!({"op":"message","text":"private-request"}));
+        tokio::pin!(pending);
+        tokio::select! {
+            _ = &mut pending => panic!("request completed before the server released it"),
+            _ = started.notified() => {}
+        }
+        let rows = serde_json::to_value(remote.network.entries()).unwrap();
+        assert_eq!(rows[0]["operation"], "message");
+        assert_eq!(rows[0]["outcome"], "pending");
+        assert!(rows[0]["status"].is_null());
+        release.notify_one();
+        assert!(pending.await.is_err());
+        let rows = serde_json::to_value(remote.network.entries()).unwrap();
+        assert_eq!(rows[0]["outcome"], "failed");
+        assert_eq!(rows[0]["status"], 400);
+        assert!(rows[0]["durationMs"].is_u64());
+        assert!(!rows.to_string().contains("private-"));
+        server.abort();
+        let _ = server.await;
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[tokio::test]
     #[cfg(windows)]

@@ -2,33 +2,15 @@
    Раскладка, отступы и скрытая подпись собраны утилитами в className. Здесь
    осталось невыразимое:
    - слоты Elements (JobProgress, TypingIndicator, ImageGeneration): их цвета
-     включаются dark:-вариантом и побеждают утилиту слоя по специфичности, а точки
-     и подписи размечены внутри компонента;
-   - размер аватара бота: переменную --avatar-size задаёт data-[size] из shared/ui,
-     поэтому 28px перебивает только правило с той же переменной;
-   - :has() у раскрытой строки прогресса;
+     включаются dark:-вариантом и побеждают утилиту слоя по специфичности;
    - отступ карточки: .chat-message[data-slot='message'] задаёт margin нелейерным
      правилом из pages/chat, утилита слоя ему проигрывает;
    - .message-meta — чужой слот shared/ui/message;
    - @media reduced-motion / reduced-transparency и узкий экран. */
 
-.bot-typing .user-avatar {
- --avatar-size: 28px;
-}
-
-/* Раскрытая строка прогресса растягивает скругление под панель подробностей. */
-.bot-typing [data-slot='job-progress']:has(button[aria-expanded='true']) {
- border-radius: 14px;
-}
-
 .bot-typing [data-slot='job-progress'] {
  margin-inline-start: 36px;
  max-width: calc(100% - 36px);
-}
-
-.bot-typing [data-slot='typing-indicator'] {
- padding: 9px 13px;
- border-radius: 16px 16px 16px 5px;
 }
 
 /* Служебная строка прогресса: её внутренние узлы размечены Elements, не срезом. */
@@ -37,27 +19,9 @@
  font-variant-numeric: tabular-nums;
 }
 
-.bot-typing [data-slot='job-progress'] p {
- font-size: 11.5px;
- line-height: 1.4;
- overflow-wrap: anywhere;
-}
-
-.bot-typing [data-slot='job-progress'] button:focus-visible {
- outline: 2px solid var(--ring);
- outline-offset: 1px;
-}
-
 @media (prefers-reduced-motion: reduce) {
- .bot-typing [data-slot='typing-indicator'] span,
  .bot-typing [data-slot='job-progress'] svg {
   animation: none;
- }
-}
-
-@media (max-width: 760px) {
- .bot-typing [data-slot='job-progress'] p {
-  max-width: min(60vw, 240px);
  }
 }
 

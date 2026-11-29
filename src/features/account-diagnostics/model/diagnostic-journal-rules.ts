@@ -9,7 +9,7 @@ export type DiagnosticEntry = {
 
 export type JournalPhase = 'loading' | 'ready' | 'failed';
 export type JournalState = {phase: JournalPhase; entries: DiagnosticEntry[] | null};
-export type JournalTab = 'all' | 'errors' | 'events';
+export type JournalTab = 'all' | 'errors' | 'events' | 'requests';
 
 const CATEGORIES: Record<string, string> = {
  transport: 'Ошибка соединения',
@@ -97,6 +97,7 @@ export function isDiagnosticError(entry: DiagnosticEntry): boolean {
 }
 
 export function filterJournal(entries: DiagnosticEntry[], tab: JournalTab, query: string): DiagnosticEntry[] {
+ if (tab === 'requests') return [];
  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
  return entries.filter(entry => {
   const error = isDiagnosticError(entry);

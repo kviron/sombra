@@ -58,6 +58,7 @@ export type ChatMessage = {
  attachment?: MessageAttachmentMetadata;
  attachments?: MessageAttachmentMetadata[];
  bot_name?: string;
+ botActivity?: string[];
  reactions?: {user: string; emoji: string}[];
 };
 export type Sticker = {

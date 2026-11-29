@@ -38,6 +38,7 @@ import {
  modalTitle,
  musicRoomOf,
  OUTGOING_MATCH_SECONDS,
+ outgoingAcknowledgementId,
  outgoingText,
  onlineText,
  ownerDmBot,
@@ -396,6 +397,19 @@ test('серверное сообщение склеивается с черно
  assert.equal(matchesServerMessage(draft, {...draft, text: 'Привет!'}), false, 'другой текст — другое сообщение');
  assert.equal(matchesServerMessage(draft, {...draft, channel: 'c1'}), false);
  assert.equal(matchesServerMessage(draft, {...draft, user: 'u2'}), false);
+});
+
+test('обычная отправка подтверждается без id, вложения с id сохраняют точное сопоставление', () => {
+ assert.equal(outgoingAcknowledgementId({ok: true}), undefined);
+ assert.equal(outgoingAcknowledgementId({ok: true, id: 'published'}), 'published');
+ assert.throws(() => outgoingAcknowledgementId({ok: false}), /не подтвердил/);
+ assert.throws(() => outgoingAcknowledgementId(undefined), /не подтвердил/);
+});
+
+test('при сопоставлении с сервером пробелы без подписи превращаются в пустой текст', () => {
+ const draft = {channel: 'd1', user: 'me', text: '  ', time: 1_700_000_000};
+ assert.equal(matchesServerMessage(draft, {...draft, text: ''}), true);
+ assert.equal(matchesServerMessage(draft, {...draft, text: 'photo.png'}), false);
 });
 
 test('одинаковые сообщения одного автора не считаются дубликатами, если время далеко', () => {
