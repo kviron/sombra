@@ -37,7 +37,12 @@ export const GROUP_PERMISSION_CATALOG: {
   items: [
    {key: 'messages.delete_any', label: 'Чужие сообщения', description: 'Удалять сообщения других участников.'},
    {key: 'stickers.manage', label: 'Стикеры группы', description: 'Управлять набором стикеров группы.'},
-   {key: 'bots.manage', label: 'Боты группы', description: 'Добавлять и удалять ботов группы.'}
+   {key: 'bots.manage', label: 'Боты группы', description: 'Добавлять и удалять ботов группы.'},
+   {
+    key: 'voice.diagnostics.manage',
+    label: 'Диагностика голосовых комнат',
+    description: 'Включать диагностику и просматривать замеры.'
+   }
   ]
  }
 ];

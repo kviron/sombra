@@ -113,6 +113,9 @@ impl Backend {
     pub(super) fn bot_public(&self, b: &Value) -> Value {
         let mut out = b.clone();
         out["commands"] = self.bot_commands(b);
+        if self.voice_diagnostics.accepts(s(b, "id")) {
+            out["builtInSombra"] = json!(true);
+        }
         out["transportVersion"] = json!(if b["legacy"] == true { 0 } else { 2 });
         out["managementVersion"] = json!(if b["legacy"] == true { 0 } else { 1 });
         out["conversation"] = self.bot_conversation(b);
@@ -317,6 +320,11 @@ impl Backend {
                     .as_array_mut()
                     .unwrap()
                     .retain(|u| *u != bot["id"]);
+                if self.voice_diagnostics.accepts(s(&bot, "id")) {
+                    for channel in self.db["groups"][gi]["channels"].as_array_mut().unwrap() {
+                        channel["sombraFreeResponses"] = json!(false);
+                    }
+                }
                 let channels = arr(&self.db["groups"][gi]["channels"]);
                 self.bot_typing.retain(|t| {
                     !(t["bot"] == bot["id"] && channels.iter().any(|c| c["id"] == t["channel"]))
@@ -392,6 +400,62 @@ impl Backend {
         self.save()?;
         Ok(json!({"ok":true}))
     }
+    pub(super) fn sombra_group_action(&mut self, v: &Value, uid: &str) -> Result<Value, String> {
+        let group = s(v, "group");
+        let index = self.require_group_permission(group, uid, "bots.manage")?;
+        let enabled = v["enabled"].as_bool().ok_or("BOT_SETTINGS_INVALID")?;
+        let bot = arr(&self.db["bots"])
+            .into_iter()
+            .find(|bot| {
+                self.voice_diagnostics.accepts(s(bot, "id"))
+                    && bot["enabled"] != false
+                    && bot["legacy"] != true
+            })
+            .ok_or("Бот недоступен")?;
+        if v["op"] == "sombra_group_access" {
+            let installed = arr(&bot["groups"]).contains(&v["group"]);
+            if enabled == installed {
+                return Ok(json!({"ok":true}));
+            }
+            let op = if enabled {
+                "add_bot_to_group"
+            } else {
+                "remove_bot_from_group"
+            };
+            return self.bot_management(&json!({"op":op,"group":group,"bot":bot["id"]}), uid);
+        }
+        let channels = self.db["groups"][index]["channels"]
+            .as_array_mut()
+            .ok_or("BOT_SCOPE_FORBIDDEN")?;
+        let channel = channels
+            .iter_mut()
+            .find(|channel| channel["id"] == v["channel"])
+            .ok_or("BOT_SCOPE_FORBIDDEN")?;
+        if !arr(&bot["groups"]).contains(&v["group"]) {
+            return Err("BOT_NOT_INSTALLED".into());
+        }
+        let previous = std::mem::replace(&mut channel["sombraFreeResponses"], json!(enabled));
+        if let Err(error) = self.save() {
+            let channels = self.db["groups"][index]["channels"].as_array_mut().unwrap();
+            if let Some(channel) = channels
+                .iter_mut()
+                .find(|channel| channel["id"] == v["channel"])
+            {
+                channel["sombraFreeResponses"] = previous;
+            }
+            return Err(error);
+        }
+        Ok(json!({"ok":true}))
+    }
+
+    pub(super) fn sombra_free_response(&self, channel: &str) -> bool {
+        arr(&self.db["groups"]).iter().any(|group| {
+            arr(&group["channels"]).iter().any(|candidate| {
+                candidate["id"] == channel && candidate["sombraFreeResponses"] == true
+            })
+        })
+    }
+
     pub(super) fn enqueue_bots(&mut self, message: &Value) -> Result<(), String> {
         let sender = arr(&self.db["users"])
             .into_iter()
@@ -407,9 +471,10 @@ impl Backend {
         let group = arr(&self.db["groups"])
             .into_iter()
             .find(|g| arr(&g["channels"]).iter().any(|c| c["id"] == channel));
+        let bots = arr(&self.db["bots"]);
         let mut pending = Vec::new();
         let mut attachment_digests = None;
-        for (index, b) in arr(&self.db["bots"]).iter().enumerate() {
+        for (index, b) in bots.iter().enumerate() {
             if b["legacy"] == true || !self.bot_target_allowed(b, channel) {
                 continue;
             }
@@ -428,7 +493,47 @@ impl Backend {
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '@'))
                 .any(|word| word.eq_ignore_ascii_case(&format!("@{}", s(b, "username"))));
             let natural = self.bot_natural_reason(index, b, message);
-            if group.is_some() && command.is_null() && !mention && natural.is_none() {
+            let mut group_reason = None;
+            if group.is_some() && self.voice_diagnostics.accepts(s(b, "id")) {
+                let explicit_other_bot = text
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '@'))
+                    .filter_map(|word| word.strip_prefix('@'))
+                    .any(|handle| {
+                        bots.iter().any(|other| {
+                            other["id"] != b["id"]
+                                && other["enabled"] != false
+                                && handle.eq_ignore_ascii_case(s(other, "username"))
+                        })
+                    });
+                if !mention && explicit_other_bot {
+                    continue;
+                }
+                if command.is_null() && !mention && natural.is_none() && !text.starts_with('/') {
+                    let reply = message["reply_to"].as_str().is_some_and(|id| {
+                        self.db["messages"].as_array().is_some_and(|messages| {
+                            messages.iter().any(|source| {
+                                source["id"] == id
+                                    && source["channel"] == channel
+                                    && source["user"] == b["id"]
+                            })
+                        })
+                    });
+                    if reply {
+                        group_reason = Some("reply");
+                    } else if self.sombra_free_response(channel) {
+                        group_reason = Some("free_response");
+                    }
+                }
+                if command["name"] == "diag" {
+                    continue;
+                }
+            }
+            if group.is_some()
+                && command.is_null()
+                && !mention
+                && natural.is_none()
+                && group_reason.is_none()
+            {
                 continue;
             }
             if arr(&self.db["bot_updates"])
@@ -451,7 +556,7 @@ impl Backend {
             } else if mention {
                 "mention"
             } else {
-                natural.unwrap_or("direct")
+                natural.or(group_reason).unwrap_or("direct")
             });
             let items = attachments::message_attachments(message);
             if !items.is_empty() {
@@ -514,10 +619,10 @@ impl Backend {
                 .into_iter()
                 .find(|u| u["id"] == b["id"])
                 .ok_or("AUTH_REQUIRED")?;
-            let mut capabilities =
-                json!({"commandRegistrationSupported":b["legacy"]!=true,"user":self.public(&u),"bot":self.bot_public(&b),"installs":b["groups"],"toolPolicy":self.bot_policy(&b)});
+            let mut capabilities = json!({"commandRegistrationSupported":b["legacy"]!=true,"user":self.public(&u),"bot":self.bot_public(&b),"installs":b["groups"],"toolPolicy":self.bot_policy(&b)});
             if b["legacy"] != true && self.voice_diagnostics.accepts(s(&b, "id")) {
                 capabilities["voiceDiagnosticsSupported"] = json!(true);
+                capabilities["roomDiagnosticsSupported"] = json!(true);
             }
             return Ok(capabilities);
         }
@@ -547,6 +652,12 @@ impl Backend {
         }
         if b["legacy"] == true {
             return Err("Legacy tokens are room-only".into());
+        }
+        if matches!(
+            op,
+            super::room_diagnostics_analysis::PENDING | super::room_diagnostics_analysis::COMPLETE
+        ) {
+            return self.room_diagnostic_bot_action(v, &b);
         }
         if super::voice_diagnostics::BOT_OPS.contains(&op) {
             return self.bot_voice_diagnostics(v, &b);

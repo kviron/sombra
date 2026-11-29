@@ -1,4 +1,13 @@
-export type Channel = {id: string; name: string; kind: string; unreadCount?: number; unreadMentionCount?: number};
+export type Channel = {
+ id: string;
+ name: string;
+ kind: string;
+ unreadCount?: number;
+ unreadMentionCount?: number;
+ diagnosticsRun?: string | null;
+ diagnosticsAllowSombra?: boolean;
+ sombraFreeResponses?: boolean;
+};
 export type GroupPermission =
  | 'group.rename'
  | 'group.avatar'
@@ -11,7 +20,8 @@ export type GroupPermission =
  | 'members.kick'
  | 'messages.delete_any'
  | 'stickers.manage'
- | 'bots.manage';
+ | 'bots.manage'
+ | 'voice.diagnostics.manage';
 export type GroupRole = {id: string; name: string; permissions: GroupPermission[]};
 export type Group = {
  id: string;

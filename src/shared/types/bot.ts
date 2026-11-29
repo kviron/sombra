@@ -22,6 +22,7 @@ export type Bot = {
  privacy?: string | boolean;
  last_seen?: number;
  enabled?: boolean;
+ builtInSombra?: boolean;
  transportVersion?: number;
  managementVersion?: number;
  modelSettings?: BotModelSettings;

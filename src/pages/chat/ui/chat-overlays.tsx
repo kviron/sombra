@@ -1,3 +1,4 @@
+import {RoomDiagnosticSettings, SombraGroupSettings} from '@/features/account-diagnostics';
 import type {ReactNode, RefObject} from 'react';
 import {toast} from 'sonner';
 import {NewDialogDialog} from '@/features/conversation-list';
@@ -95,6 +96,20 @@ export function ChatOverlays({
      onClose={panels.actions.closeRoles}
      refresh={chat.actions.refresh}
      onError={message => toast.error(message)}
+     diagnostics={
+      <>
+       {state.features?.sombraBuiltIn && panels.permissions(rolesGroup, 'bots.manage') && (
+        <SombraGroupSettings
+         group={rolesGroup}
+         installed={state.bots.some(bot => bot.builtInSombra && bot.groups?.includes(rolesGroup.id))}
+         refresh={chat.actions.refresh}
+        />
+       )}
+       {state.features?.voiceRoomDiagnostics && panels.permissions(rolesGroup, 'voice.diagnostics.manage') && (
+        <RoomDiagnosticSettings group={rolesGroup} refresh={chat.actions.refresh} />
+       )}
+      </>
+     }
      onManageStickers={id => {
       const target = state.groups.find(item => item.id === id);
       if (!target || !panels.permissions(target, 'stickers.manage')) return;

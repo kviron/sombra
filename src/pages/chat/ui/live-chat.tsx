@@ -3,7 +3,7 @@ import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'reac
 import {AttachmentDropZone} from '@/features/message-composer';
 import {useDirectMessageNotifications, useNotificationActivation} from '@/features/notifications';
 import {useRoomMusic, useVoice, VoicePlayback} from '@/features/voice-room';
-import {useVoiceDiagnostic, VoiceDiagnosticIndicator} from '@/features/account-diagnostics';
+import {useRoomVoiceDiagnostics, useVoiceDiagnostic, VoiceDiagnosticIndicator} from '@/features/account-diagnostics';
 import type {ForwardDestination} from '@/features/message-actions';
 import type {MaterialCategory} from '@/entities/message';
 import {useRenderStorm} from '@/shared/lib';
@@ -38,6 +38,15 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
  const voiceDiagnostic = useVoiceDiagnostic(
   chat.state?.features?.voiceDiagnostics ? chat.state.me.id : undefined,
   call.inspection
+ );
+ const activeDiagnosticRoom = chat.state?.groups
+  .flatMap(group => group.channels)
+  .find(channel => channel.id === call.room);
+ const roomDiagnostic = useRoomVoiceDiagnostics(
+  chat.state?.me.id,
+  call.room,
+  activeDiagnosticRoom?.diagnosticsRun,
+  call.roomInspection
  );
  const nav = useChatNavigation({state: chat.state, voice: call});
  const panels = useChatPanels({
@@ -258,6 +267,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
         panels={panels}
         messages={messages}
         call={call}
+        roomDiagnostic={roomDiagnostic}
         music={!nav.home ? roomMusic : undefined}
         stageRoom={stageRoom}
         expandedVoice={expandedVoice}

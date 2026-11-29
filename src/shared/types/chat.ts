@@ -83,6 +83,8 @@ export type MessagesPage = {messages: ChatMessage[]; hasMore: boolean; nextBefor
 export type ChatState = {
  features?: {
   voiceDiagnostics?: boolean;
+  voiceRoomDiagnostics?: boolean;
+  sombraBuiltIn?: boolean;
   messageReferences?: boolean;
   stickerThumbnails?: boolean;
   stickerPackEditing?: boolean;

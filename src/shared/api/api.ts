@@ -95,6 +95,8 @@ export const api = {
   create: method('create_bot'),
   remove: method('delete_bot'),
   removeFromGroup: method('remove_bot_from_group'),
+  sombraGroupAccess: method('sombra_group_access'),
+  sombraChannelMode: method('sombra_channel_mode'),
   rotateToken: method('bot_rotate_token')
  },
  voice: {
@@ -106,7 +108,12 @@ export const api = {
  voiceDiagnostics: {
   join: method('voice_diag_join'),
   submit: method('voice_diag_submit'),
-  cancel: method('voice_diag_cancel')
+  cancel: method('voice_diag_cancel'),
+  roomConfig: method('voice_room_diag_config'),
+  roomHistory: method('voice_room_diag_history'),
+  roomAnalyze: method('voice_room_diag_analyze'),
+  roomSharing: method('voice_room_diag_sharing'),
+  roomSubmit: method('voice_room_diag_submit')
  },
  call: {
   start: method('dialog_call_start'),

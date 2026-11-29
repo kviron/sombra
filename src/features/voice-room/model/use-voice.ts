@@ -11,6 +11,13 @@ export function useVoice() {
  const state = useStore(session.store, useShallow(selectVoiceView));
  const speakerOutput = useStore(mediaDevicesStore, devices => selectSpeakerOutput(devices, state.preferences.speaker));
  useEffect(() => () => session.actions.leave(), [session]);
- return {...state, ...session.actions, store: session.store, inspection: session.inspection, speakerOutput};
+ return {
+  ...state,
+  ...session.actions,
+  store: session.store,
+  inspection: session.inspection,
+  roomInspection: session.roomInspection,
+  speakerOutput
+ };
 }
 export type Voice = ReturnType<typeof useVoice>;

@@ -6,6 +6,7 @@ import {MotionIcon} from '@/shared/ui/motion-icon';
 import {Maximize, MessageCircle, Minimize, Volume2} from 'lucide-react';
 import {ConversationMaterials} from '@/features/conversation-details';
 import {VoiceStage, type RoomMusicModel, type Voice} from '@/features/voice-room';
+import type {useRoomVoiceDiagnostics} from '@/features/account-diagnostics';
 import type {useScreenGlitch} from '@/shared/ui/use-screen-glitch';
 import type {ChatState} from '@/shared/types';
 import {MemberList} from './member-list';
@@ -42,6 +43,7 @@ type Props = {
  panels: ChatPanelsModel;
  messages: ChatMessagesModel;
  call: Voice;
+ roomDiagnostic: ReturnType<typeof useRoomVoiceDiagnostics>;
  music: RoomMusicModel | undefined;
  stageRoom: string | undefined;
  expandedVoice: boolean;
@@ -64,6 +66,7 @@ export function ChatWorkspace({
  panels,
  messages,
  call,
+ roomDiagnostic,
  music,
  stageRoom,
  expandedVoice,
@@ -121,6 +124,8 @@ export function ChatWorkspace({
         <VoiceStage
          music={music}
          voice={call}
+         diagnosticsEnabled={Boolean(nav.group?.channels.some(item => item.id === stageRoom && item.diagnosticsRun))}
+         diagnostics={roomDiagnostic}
          id={stageRoom}
          presence={state?.voicePresence?.[stageRoom]}
          title={nav.title}

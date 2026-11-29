@@ -44,11 +44,16 @@ const EVENTS: &[&str] = &[
     "ice_checking",
     "ice_disconnected",
     "ice_failed",
+    "audio_track_replaced",
+    "microphone_track_muted",
+    "microphone_track_unmuted",
+    "microphone_ended",
+    "voice_controls_changed",
 ];
 
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Report {
+pub(super) struct Report {
     started_at: u64,
     samples: Vec<Sample>,
     events: Vec<Event>,
@@ -65,6 +70,8 @@ struct Sample {
     sent: u32,
     received: u32,
     playback_muted: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    peers: Vec<PeerSample>,
 }
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -76,8 +83,17 @@ struct Event {
     slot: Option<u8>,
 }
 
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct PeerSample {
+    slot: u8,
+    inbound: Option<f64>,
+    sent: u32,
+    received: u32,
+}
+
 impl Report {
-    fn validate(value: &Value) -> Result<Self, String> {
+    pub(super) fn validate(value: &Value) -> Result<Self, String> {
         let report: Self = serde_json::from_value(value.clone()).map_err(|_| INVALID)?;
         if report.started_at == 0
             || report.started_at > 8_640_000_000_000_000
@@ -87,6 +103,14 @@ impl Report {
             || !report.events.iter().map(|event| event.ms).is_sorted()
             || report.samples.iter().any(|sample| {
                 sample.ms > 130_000
+                    || sample.peers.len() > 8
+                    || sample.peers.iter().enumerate().any(|(index, peer)| {
+                        !(1..=32).contains(&peer.slot)
+                            || sample.peers[..index]
+                                .iter()
+                                .any(|previous| previous.slot == peer.slot)
+                            || peer.inbound.is_some_and(|rms| !(0.0..=4.0).contains(&rms))
+                    })
                     || [
                         sample.input,
                         sample.filtered,

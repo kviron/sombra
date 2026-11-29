@@ -75,7 +75,9 @@ impl Backend {
         Ok(self.bot_policy(&self.db["bots"][i]))
     }
     pub(super) fn invocation_authority(&self, b: &Value, u: &Value) -> Result<Value, String> {
-        if u["source_cancelled"] == true {
+        if u["source_cancelled"] == true
+            || (u["reason"] == "free_response" && !self.sombra_free_response(s(u, "channel")))
+        {
             return Err("BOT_SOURCE_UNAVAILABLE".into());
         }
         let sender = s(&u["sender"], "id");

@@ -23,7 +23,12 @@ const reportEvents = new Set([
  'ice_connected',
  'ice_checking',
  'ice_disconnected',
- 'ice_failed'
+ 'ice_failed',
+ 'audio_track_replaced',
+ 'microphone_track_muted',
+ 'microphone_track_unmuted',
+ 'microphone_ended',
+ 'voice_controls_changed'
 ]);
 const markers = new Set(['speech_started', 'heard', 'not_heard']);
 const signalStages = new Map([
@@ -47,22 +52,34 @@ const level = (value: unknown) =>
 const packets = (value: unknown) =>
  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 
-function sample(ms: number, data: Record<string, unknown>, includePeerStats: boolean): VoiceDiagnosticSample {
+function sample(
+ ms: number,
+ data: Record<string, unknown>,
+ includePeerStats: boolean,
+ includeSlots: boolean
+): VoiceDiagnosticSample {
  const levels = object(data.levels);
  let inbound: number | null = null;
  let sent = 0;
  let received = 0;
+ const peers: NonNullable<VoiceDiagnosticSample['peers']> = [];
  for (const source of includePeerStats ? list(data.sources) : []) {
+  const slot = packets(object(source).slot);
+  const peer = {slot, inbound: null as number | null, sent: 0, received: 0};
   for (const row of list(object(source).audio)) {
    const audio = object(row);
    const window = object(audio.window);
-   if (audio.type === 'outbound-rtp') sent += packets(window.packetsSent);
+   if (audio.type === 'outbound-rtp') peer.sent += packets(window.packetsSent);
    if (audio.type === 'inbound-rtp') {
     const rms = level(window.rms) ?? level(object(audio.values).audioLevel);
     if (rms !== null) inbound = Math.max(inbound ?? 0, rms);
-    received += packets(window.packetsReceived);
+    if (rms !== null) peer.inbound = Math.max(peer.inbound ?? 0, rms);
+    peer.received += packets(window.packetsReceived);
    }
   }
+  sent += peer.sent;
+  received += peer.received;
+  if (includeSlots && slot > 0 && slot <= 32) peers.push(peer);
  }
  return {
   ms,
@@ -72,27 +89,33 @@ function sample(ms: number, data: Record<string, unknown>, includePeerStats: boo
   inbound,
   sent,
   received,
-  playbackMuted: object(data.output).muted === true
+  playbackMuted: object(data.output).muted === true,
+  ...(includeSlots && {peers})
  };
 }
 
-export function makeVoiceDiagnosticReport(probe: {startedAt: string; entries: ProbeEntry[]}): VoiceDiagnosticReport {
+export function makeVoiceDiagnosticReport(
+ probe: {startedAt: string; entries: ProbeEntry[]},
+ includeMultiplePeers = false
+): VoiceDiagnosticReport {
  const samples: VoiceDiagnosticSample[] = [];
  const events: VoiceDiagnosticEvent[] = [];
  const entries = probe.entries
   .filter(({elapsedMs}) => Number.isInteger(elapsedMs) && elapsedMs >= 0 && elapsedMs <= 130_000)
   .sort((left, right) => left.elapsedMs - right.elapsedMs);
- const multiplePeers = entries.find(entry => {
-  if (entry.event !== 'sample') return false;
-  const data = object(entry.data);
-  // LiveKit includes the local publisher as an extra source.
-  return list(data.sources).length > (data.transport === 'livekit' ? 2 : 1);
- });
+ const multiplePeers =
+  !includeMultiplePeers &&
+  entries.find(entry => {
+   if (entry.event !== 'sample') return false;
+   const data = object(entry.data);
+   // LiveKit includes the local publisher as an extra source.
+   return list(data.sources).length > (data.transport === 'livekit' ? 2 : 1);
+  });
  for (const entry of entries) {
   const ms = entry.elapsedMs;
   const data = object(entry.data);
   if (entry.event === 'sample') {
-   if (samples.length < 100) samples.push(sample(ms, data, !multiplePeers));
+   if (samples.length < 100) samples.push(sample(ms, data, !multiplePeers, includeMultiplePeers));
    continue;
   }
   let kind: string | undefined;

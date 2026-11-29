@@ -75,15 +75,17 @@ export function commandCandidates(state: ChatState, channel: string, group?: str
   dialog?.members.length === 2 &&
   dialog.members.some(id => id !== state.me.id && state.users.some(u => u.id === id && u.bot));
  return scopedBots(state, channel, group).flatMap(bot =>
-  (bot.commands || []).map(command => {
-   const value = `/${command.command.replace(/^\//, '')}${!directBot && bot.username ? '@' + bot.username : ''}`;
-   return {
-    id: `${bot.id}:${command.command}`,
-    type: 'command',
-    label: value,
-    description: `${command.description} · ${bot.name}`,
-    metadata: {insert: value, avatar: '', search: value.slice(1)}
-   };
-  })
+  (bot.commands || [])
+   .filter(command => !bot.builtInSombra || !group || command.command.replace(/^\//, '') !== 'diag')
+   .map(command => {
+    const value = `/${command.command.replace(/^\//, '')}${!directBot && bot.username ? '@' + bot.username : ''}`;
+    return {
+     id: `${bot.id}:${command.command}`,
+     type: 'command',
+     label: value,
+     description: `${command.description} · ${bot.name}`,
+     metadata: {insert: value, avatar: '', search: value.slice(1)}
+    };
+   })
  );
 }

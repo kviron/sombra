@@ -1,0 +1,151 @@
+--- a/shared_host.py
++++ b/shared_host.py
+@@ -27,9 +27,10 @@
+ from urllib.parse import urlsplit
+ 
+ from gateway.config import Platform
+ from gateway.platforms.base import BasePlatformAdapter
+-from . import voice_diagnostics
++from . import room_diagnostics, voice_diagnostics
++from hermes_cli.commands import is_gateway_known_command
+ from . import decorations
+ from .sticker_reactions import Reactions, STICKER_CONTEXT, STICKER_PREFIX, STICKER_REPLY
+ from .adapter import (Broker, BrokerRejected, Journal, HINT, MAX_FILE, SafetyError, SombraAdapter, SendResult,
+                       digest, ident, packed, safe_file, sniff, tool_typing_hint, typing_status)
+@@ -326,8 +327,11 @@
+         self._scopes, self._tasks = {}, {}
+         self._connected = False
+         self._poll_task = None
+         self._voice_diag_task = None
++        self._room_diag_task = None
++        self._poll_healthy = False
++        self._task_channels = {}
+         self.voice_diag_supported = False
+         self._locks = []
+         self._semaphore = asyncio.Semaphore(1)  # Bound Sombra work only; never alter Telegram's global concurrency.
+         self.public_runner = public_runner
+@@ -1178,9 +1182,12 @@
+         self._registered_commands = False
+         self._command_registration_supported = isinstance(me, dict) and me.get("commandRegistrationSupported") is True
+         if not self._command_registration_supported:
+             return False  # Existing server has no worker command-registration operation.
+-        requested = ["model", "sombra_confirm", "sombra_answer"]
++        # Shared Hermes registry supplies the names which the public Sombra runner supports.
++        names = ("help", "reset", "new", "clear", "model")
++        requested = [name for name in names if is_gateway_known_command(name)]
++        requested.extend(("sombra_confirm", "sombra_answer"))
+         if self.voice_diag_supported:
+             requested.append("diag")
+         try:
+             response = await self.broker.acall("bot_register_commands", commands=requested)
+@@ -1208,8 +1215,14 @@
+             raise SafetyError("Current privacy-mode Sombra bot identity required")
+         await self._refresh_model_settings(me=me, force=True)
+         self.voice_diag_supported = me.get("voiceDiagnosticsSupported") is True
+         await self._register_supported_commands(me)
++        try:
++            await self.broker.acall("bot_get_updates", limit=1)
++        except Exception:
++            await self.disconnect()
++            raise
++        self._poll_healthy = True
+         if self.public_runner is None:
+             try:
+                 from .public_runner import create_public_callback
+                 await self._prepare_public_runtime()
+@@ -1225,8 +1238,10 @@
+         log.warning("Sombra SHARED HOST enabled by explicit operator acknowledgement: trusted tools can access host/Telegram-readable files; logical profile separation is NOT a sandbox")
+         self._poll_task = asyncio.create_task(self._poll())
+         if self.voice_diag_supported:
+             self._voice_diag_task = asyncio.create_task(voice_diagnostics.run_delivery(self.broker))
++        if me.get("roomDiagnosticsSupported") is True:
++            self._room_diag_task = asyncio.create_task(room_diagnostics.run_delivery(self.broker))
+         return True
+ 
+     async def disconnect(self):
+         self._connected = False
+@@ -1234,8 +1249,10 @@
+             self._poll_task.cancel()
+         tasks = [*self._tasks.values(), *getattr(self, "_session_tasks", {}).values()]
+         if self._voice_diag_task:
+             tasks.append(self._voice_diag_task)
++        if self._room_diag_task:
++            tasks.append(self._room_diag_task)
+         if self._poll_task:
+             tasks.append(self._poll_task)
+         for task in tasks:
+             task.cancel()
+@@ -1255,8 +1272,14 @@
+     def _public_model_settings(self):
+         """Snapshot handed to the restricted public runner's provider construction."""
+         settings = self._model_settings if isinstance(self._model_settings, dict) else {}
+         return {"model": settings.get("model") or "", "reasoning": settings.get("reasoning") or ""}
++
++    def classify_text(self, update, bot_handle=None):
++        return super().classify_text(update, bot_handle or self.bot_handle)
++
++    def _is_control_text(self, update):
++        return self.classify_text(update)[0] == "control"
+ 
+     def _is_settings_update(self, update):
+         handles = "(?:hermes|" + re.escape(self.bot_handle) + ")"
+         text = str(update.get("message", {}).get("text", ""))
+@@ -1321,20 +1344,29 @@
+                             task.result()
+                         except Exception:
+                             log.error("Sombra scope halted/failed; manual check may be required")
+                         del self._tasks[key]
++                        self._task_channels.pop(key, None)
+                 args = {"limit": 50}
+                 if cursor:
+                     args["after"] = cursor
+                 response = await self.broker.acall("bot_get_updates", **args)
++                if not self._poll_healthy:
++                    self._poll_healthy = True
++                    self._mark_connected()
+                 updates = response.get("updates", [])
+                 if updates:
+                     # Owner changes apply without a restart: re-read modelSettings right after
+                     # a queue poll, throttled so an idle chat does not double every poll.
+                     await self._refresh_model_settings(force=False, min_interval=MODEL_SETTINGS_MIN_REFRESH)
+                 for update in updates:
+                     cursor = update["update_id"]
+-                    canonical = await self.broker.acall("bot_authorize_update", update_id=update["update_id"])
++                    try:
++                        canonical = await self.broker.acall("bot_authorize_update", update_id=update["update_id"])
++                    except BrokerRejected as exc:
++                        if exc.code == "BOT_SOURCE_UNAVAILABLE":
++                            continue
++                        raise
+                     if (str(canonical.get("update_id")) != str(update["update_id"])
+                             or ident(canonical.get("sender")) != ident(update.get("sender"))
+                             or ident(canonical.get("channel")) != ident(update.get("channel"))):
+                         raise SafetyError("Queue payload differs from canonical Sombra source")
+@@ -1350,16 +1382,27 @@
+                                     await self.reject_control(update)
+                             finally:
+                                 INVOCATION.reset(token)
+                         continue
++                    channel = ident(canonical.get("channel"))
++                    if channel in self._task_channels.values():
++                        # The backend keeps each unacknowledged update in arrival order.
++                        # When the poll cursor wraps, it will be admitted with a fresh authority check.
++                        continue
++                    self._task_channels[key] = channel
+                     self._tasks[key] = asyncio.create_task(self._run_scope(scope, update, canonical))
+                 if len(updates) < 50:
+                     cursor = 0
+                 delay = 1
+             except asyncio.CancelledError:
+                 raise
+             except Exception:
+                 delay = min(30, delay * 2)
++                if self._poll_healthy:
++                    self._poll_healthy = False
++                    self._write_runtime_status_safe("poll_retry", platform_state="retrying",
++                                                    error_code="SOMBRA_POLL_UNAVAILABLE",
++                                                    error_message="Sombra update queue unavailable")
+                 log.warning("Sombra poll failed; retrying without model dispatch")
+             await asyncio.sleep(delay + secrets.randbelow(100) / 100)
+ 
+     async def _public_ingest(self, update, canonical, local_response=None):

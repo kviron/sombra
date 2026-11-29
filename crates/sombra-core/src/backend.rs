@@ -33,6 +33,8 @@ mod profile_effect_drafts;
 mod sticker_catalog;
 mod sticker_thumbnails;
 mod voice_diagnostics;
+mod room_diagnostics;
+mod room_diagnostics_analysis;
 #[cfg(test)]
 mod voice_diagnostics_tests;
 fn id() -> String {
@@ -371,6 +373,7 @@ impl Backend {
             b.save()?;
         }
         b.cleanup_staged_attachments(now())?;
+        b.prune_room_diagnostics(now());
         Ok(b)
     }
     fn new_user(&self, name: &str, email: &str, password: &str) -> Value {
@@ -862,7 +865,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"voiceRoomDiagnostics":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -1150,6 +1153,8 @@ impl Backend {
             voice_diagnostics::BOT_CREATE,
             voice_diagnostics::BOT_READY,
             voice_diagnostics::BOT_DELIVERED,
+            room_diagnostics_analysis::PENDING,
+            room_diagnostics_analysis::COMPLETE,
             profile_effect_drafts::CLAIM,
             profile_effect_drafts::FINISH,
             bot_model_settings::OWNER_OP,
@@ -1169,6 +1174,9 @@ impl Backend {
         }
         let u = self.authenticate(s(&v, "token"))?;
         let uid = s(&u, "id");
+        if matches!(op, "sombra_group_access" | "sombra_channel_mode") {
+            return self.sombra_group_action(&v, uid);
+        }
         if voice_diagnostics::HUMAN_OPS.contains(&op) {
             return self.human_voice_diagnostics(&v, uid);
         }
@@ -1221,6 +1229,9 @@ impl Backend {
         }
         if matches!(op, "music_state" | "music_command" | "music_file") {
             return self.music_action(&v, uid, &current);
+        }
+        if room_diagnostics::OPS.contains(&op) {
+            return self.room_diagnostics_action(&v, uid, &current);
         }
         if op.starts_with("voice_") {
             return self.voice_action(&v, uid, &current);
@@ -2382,6 +2393,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 | "BOT_DECORATION_FORBIDDEN"
                 | voice_diagnostics::FORBIDDEN
                 | voice_diagnostics::BOT_FORBIDDEN
+                | "VOICE_ROOM_DIAG_FORBIDDEN"
                 | "PROFILE_EFFECT_FORBIDDEN" => (StatusCode::FORBIDDEN, "authorization", error),
                 "PROFILE_EFFECT_NOT_FOUND" => (StatusCode::NOT_FOUND, "authorization", error),
                 "DIAGNOSTICS_FORBIDDEN" => (
@@ -2431,6 +2443,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
         runtime.spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
             let mut next_attachment_cleanup = now() + 60;
+            let mut next_room_diagnostics_cleanup = now() + 3600;
             loop {
                 interval.tick().await;
                 let Some(backend) = backend.upgrade() else {
@@ -2440,6 +2453,11 @@ pub fn api_router(backend: Backend) -> axum::Router {
                     let timestamp = now();
                     backend.cleanup_calls(timestamp);
                     backend.voice_diagnostics.prune(timestamp);
+                    if timestamp >= next_room_diagnostics_cleanup {
+                        next_room_diagnostics_cleanup = timestamp + 3600;
+                        backend.prune_room_diagnostics(timestamp);
+                        let _ = backend.prune_room_diagnostic_jobs();
+                    }
                     if timestamp >= next_attachment_cleanup {
                         next_attachment_cleanup = timestamp + 60;
                         if backend.cleanup_staged_attachments(timestamp).is_err() {

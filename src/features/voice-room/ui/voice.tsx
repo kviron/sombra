@@ -8,7 +8,7 @@ import {Slider} from '@/shared/ui/slider';
 import {OptionsSelect} from '@/shared/ui/select';
 import {AudioDeviceAccess} from './audio-device-access';
 import {Label} from '@/shared/ui/label';
-import {Mic, MicOff, Headphones, HeadphoneOff, Video, VideoOff, PhoneOff, Settings} from 'lucide-react';
+import {Activity, Mic, MicOff, Headphones, HeadphoneOff, Video, VideoOff, PhoneOff, Settings} from 'lucide-react';
 import type {Voice} from '../model/use-voice';
 import type {User, VoicePresence} from '@/shared/types';
 import '@/shared/ui/account-media-settings.css';
@@ -78,7 +78,10 @@ export function VoicePlayback({voice, volumeForUser}: {voice: Voice; volumeForUs
       muted={voice.deaf}
       volume={volume}
       speaker={voice.speakerOutput}
-      onPlayback={(phase, element) => voice.inspection.playback(client, phase, element)}
+      onPlayback={(phase, element) => {
+       voice.inspection.playback(client, phase, element);
+       voice.roomInspection.playback(client, phase, element);
+      }}
       audioOnly
      />
     );
@@ -96,6 +99,8 @@ export function VoiceStage({
  presence,
  users,
  onSettings,
+ diagnosticsEnabled,
+ diagnostics,
  music
 }: {
  voice: Voice;
@@ -107,10 +112,20 @@ export function VoiceStage({
  presence?: VoicePresence[];
  users?: User[];
  onSettings: () => void;
+ diagnosticsEnabled?: boolean;
+ diagnostics?: {status: 'starting' | 'sending' | 'stopped' | 'error'; toggle: () => void};
  music?: RoomMusicModel;
 }) {
  const joined = v.room === id;
  const microphoneOff = v.muted || v.deaf;
+ const diagnosticStatus =
+  diagnostics &&
+  {
+   starting: 'Запускается диагностика звонка',
+   sending: 'Отправляются уровни звука и события текущего звонка. Нажмите, чтобы остановить.',
+   stopped: 'Отправка данных остановлена',
+   error: 'Не удалось отправить данные. Повторяем попытку'
+  }[diagnostics.status];
  return (
   <div className="voice-stage-region [container-type:size] relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
    <VoiceRoomParticipants
@@ -132,6 +147,11 @@ export function VoiceStage({
           : 'Вы в комнате. Пригласите друзей, чтобы начать общение.'
         : 'Присоединитесь, чтобы общаться голосом и видео'}
       </p>
+      {!joined && diagnosticsEnabled && (
+       <p className="text-muted-foreground max-w-sm text-sm">
+        В этой комнате включена диагностика. После входа вы можете остановить отправку кнопкой рядом с микрофоном.
+       </p>
+      )}
       {!joined && (
        <Button type="button" size="lg" className="min-h-10" disabled={v.busy} onClick={() => void v.join(id)}>
         {v.busy ? 'Подключение…' : 'Присоединиться к голосовому каналу'}
@@ -166,6 +186,24 @@ export function VoiceStage({
       role="group"
       aria-label="Устройства и настройки"
      >
+      {diagnostics && (
+       <TooltipLabel content={diagnosticStatus}>
+        <Button
+         type="button"
+         variant="ghost"
+         size="icon-lg"
+         aria-label={diagnostics.status === 'stopped' ? 'Возобновить отправку данных' : 'Остановить отправку данных'}
+         aria-pressed={diagnostics.status !== 'stopped'}
+         className={diagnostics.status === 'stopped' ? 'text-muted-foreground' : 'text-primary'}
+         onClick={diagnostics.toggle}
+        >
+         <Activity aria-hidden="true" />
+        </Button>
+       </TooltipLabel>
+      )}
+      <span className="sr-only" role="status">
+       {diagnosticStatus}
+      </span>
       <TooltipLabel content={microphoneOff ? 'Включить микрофон' : 'Выключить микрофон'}>
        <Button variant="ghost" size="icon-lg" aria-label="Микрофон" aria-pressed={microphoneOff} onClick={v.toggleMic}>
         {microphoneOff ? <MotionIcon icon={MicOff} kind="device" /> : <MotionIcon icon={Mic} kind="device" />}

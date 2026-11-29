@@ -31,6 +31,7 @@ type Run = {
  probeId?: string;
  roomId?: string;
  cleanup?: () => void;
+ finish?: () => void;
  report?: VoiceDiagnosticReport;
 };
 
@@ -128,6 +129,10 @@ export function useVoiceDiagnostic(account: string | undefined, inspection: Insp
     // A local MCP disconnect can already have disposed the shared probe.
    }
   };
+  run.finish = () => {
+   inspection.stop(probeId);
+   readProbe();
+  };
   readProbe();
 
   function readProbe() {
@@ -162,6 +167,15 @@ export function useVoiceDiagnostic(account: string | undefined, inspection: Insp
  function stop() {
   const run = runRef.current;
   if (!run || run.account !== account) return;
+  if (run.finish && currentStatus?.phase === 'running') {
+   try {
+    run.finish();
+    return;
+   } catch {
+    // An expired local probe cannot produce a buffered report.
+   }
+  }
+  if (run.report && currentStatus?.phase === 'retry') return;
   runRef.current = null;
   run.cleanup?.();
   cancelLease(run.session);

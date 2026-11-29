@@ -37,11 +37,13 @@ export function BotCommandSuggestions({
  const query = draft.slice(1).toLowerCase();
  const suggestions = bots
   .flatMap(bot =>
-   (bot.commands || []).map(command => ({
-    bot,
-    command,
-    value: `/${command.command.replace(/^\//, '')}${!directBot && bot.username ? '@' + bot.username : ''}`
-   }))
+   (bot.commands || [])
+    .filter(command => !bot.builtInSombra || !group || command.command.replace(/^\//, '') !== 'diag')
+    .map(command => ({
+     bot,
+     command,
+     value: `/${command.command.replace(/^\//, '')}${!directBot && bot.username ? '@' + bot.username : ''}`
+    }))
   )
   .filter(item => item.value.slice(1).toLowerCase().startsWith(query))
   .slice(0, 12);

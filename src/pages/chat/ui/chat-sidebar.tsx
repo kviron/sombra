@@ -10,6 +10,7 @@ import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import {
+ Activity,
  HeadphoneOff,
  Headphones,
  Home,
@@ -259,7 +260,11 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
              if (call.room !== item.id && !call.busy) void call.join(item.id);
             }}
            >
-            <Volume2 className="shrink-0" />
+            {item.diagnosticsRun ? (
+             <Activity className="text-primary shrink-0" aria-label="Диагностика включена" />
+            ) : (
+             <Volume2 className="shrink-0" />
+            )}
             <span className="truncate">{item.name}</span>
             <UnreadMentionBadge count={item.unreadMentionCount} />
            </Button>

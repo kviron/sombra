@@ -8,7 +8,7 @@ const statusText = {
  waiting: 'Замер начнётся при входе в звонок в течение 30 секунд.',
  running: 'Идёт замер звонка. Данные отправятся после завершения.',
  sending: 'Отправляем замер…',
- retry: 'Не удалось отправить замер. Его можно отправить снова или остановить.',
+ retry: 'Не удалось отправить замер. Его можно отправить снова.',
  done: 'Замер отправлен. Отчёт появится у инициатора сеанса в личке с ботом.',
  stopped: 'Замер остановлен.',
  error: 'Не удалось завершить замер.'
@@ -51,9 +51,9 @@ function VoiceDiagnosticStatus({model}: {model: VoiceDiagnosticModel}) {
        Повторить отправку
       </Button>
      )}
-     {model.phase !== 'sending' && (
+     {model.phase !== 'sending' && model.phase !== 'retry' && (
       <Button type="button" size="sm" variant="ghost" onClick={model.stop}>
-       Остановить сеанс
+       Остановить замер
       </Button>
      )}
     </div>

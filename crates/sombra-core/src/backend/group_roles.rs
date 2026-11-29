@@ -1,5 +1,5 @@
 use super::*;
-pub(super) const MANAGEMENT: [&str; 12] = [
+pub(super) const MANAGEMENT: [&str; 13] = [
     "group.rename",
     "group.avatar",
     "channels.create_text",
@@ -12,6 +12,7 @@ pub(super) const MANAGEMENT: [&str; 12] = [
     "messages.delete_any",
     "stickers.manage",
     "bots.manage",
+    super::room_diagnostics::MANAGE,
 ];
 #[cfg(test)]
 #[path = "group_roles_tests.rs"]

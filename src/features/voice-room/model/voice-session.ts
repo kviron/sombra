@@ -26,7 +26,11 @@ export function createVoiceSession(preferences: MediaPreferences) {
  const availability = () => selectVoiceAvailability(store.getState());
  const preferred = () => store.getState().preferences;
  const inspection = createVoiceProbe(() => runtime.call, store);
- const media = createVoiceMedia(store, runtime, inspection.microphoneOpened);
+ const roomInspection = createVoiceProbe(() => runtime.call, store);
+ const media = createVoiceMedia(store, runtime, (track, preferences, call) => {
+  inspection.microphoneOpened(track, preferences, call);
+  roomInspection.microphoneOpened(track, preferences, call);
+ });
 
  function leave() {
   const pending = runtime.pending;
@@ -36,6 +40,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
   runtime.call = null;
   if (c) {
    inspection.left(c);
+   roomInspection.left(c);
    stopCall(c);
    void voiceService.leave({room: c.room, client: c.client}).catch(() => {});
    if (c.members) void playVoiceCue('left', preferred().speaker);
@@ -84,12 +89,20 @@ export function createVoiceSession(preferences: MediaPreferences) {
     if (runtime.call !== c) return;
     if (event === 'camera_on' || event === 'camera_off') recordDesktopDiagnostic('voice_camera', event);
     inspection.traceCall(c, event, data);
-    if (event === 'audio_track_replaced' || event === 'audio_capture_replaced') inspection.mediaChanged(c);
+    roomInspection.traceCall(c, event, data);
+    if (event === 'audio_track_replaced' || event === 'audio_capture_replaced') {
+     inspection.mediaChanged(c);
+     roomInspection.mediaChanged(c);
+    }
    };
    c.tracePeer = (peer, event, data) => {
-    if (runtime.call === c) inspection.tracePeer(peer, event, data);
+    if (runtime.call === c) {
+     inspection.tracePeer(peer, event, data);
+     roomInspection.tracePeer(peer, event, data);
+    }
    };
    inspection.bind(c);
+   roomInspection.bind(c);
    setCapturedTrackEnabled(c.microphone, !availability().muted && !availability().deaf);
    media.watchInput(c, c.microphone);
    const first = await voiceService.join({room: c.room, client: c.client, ...availability()});
@@ -206,5 +219,10 @@ export function createVoiceSession(preferences: MediaPreferences) {
    recordDesktopDiagnostic('voice_output', desired.deaf ? 'output_deafened' : 'output_undeafened');
   applyAvailability(availability(), previous, 'mcp');
  }
- return {store, inspection, actions: {join, leave, toggleMic, toggleDeaf, setVoiceAvailability, ...media.actions}};
+ return {
+  store,
+  inspection,
+  roomInspection,
+  actions: {join, leave, toggleMic, toggleDeaf, setVoiceAvailability, ...media.actions}
+ };
 }

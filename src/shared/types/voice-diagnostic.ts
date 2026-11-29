@@ -7,6 +7,7 @@ export type VoiceDiagnosticSample = {
  sent: number;
  received: number;
  playbackMuted: boolean;
+ peers?: {slot: number; inbound: number | null; sent: number; received: number}[];
 };
 
 export type VoiceDiagnosticEvent = {ms: number; kind: string; slot?: number};

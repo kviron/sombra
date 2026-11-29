@@ -1,6 +1,7 @@
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {Dialog} from 'radix-ui';
+import type {ReactNode} from 'react';
 import {Settings, ShieldCheck, X} from 'lucide-react';
 import {type ChatState, type Group} from '@/shared/types';
 import {ImageCropDialog} from '@/shared/ui/image-crop-dialog';
@@ -20,6 +21,7 @@ export type GroupSettingsDialogProps = {
  refresh: () => Promise<ChatState>;
  onError?: (message: string) => void;
  onManageStickers: (groupId: string) => void;
+ diagnostics?: ReactNode;
 };
 export function GroupSettingsDialog({
  group,
@@ -28,7 +30,8 @@ export function GroupSettingsDialog({
  onClose,
  refresh,
  onError,
- onManageStickers
+ onManageStickers,
+ diagnostics
 }: GroupSettingsDialogProps) {
  const {
   section,
@@ -190,6 +193,7 @@ export function GroupSettingsDialog({
            Стикеры группы
           </Button>
          )}
+         {diagnostics}
         </div>
         <footer className={cn('gs-footer', 'border-border shrink-0 border-t px-6 py-4')}>
          {error && (
