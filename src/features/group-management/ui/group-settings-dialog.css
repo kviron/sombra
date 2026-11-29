@@ -121,3 +121,16 @@
   margin: 8px 0 0;
  }
 }
+
+/* The settings overlay and content share the account window geometry. */
+.modal-backdrop.group-preferences-backdrop {
+ z-index: 110;
+}
+
+.group-preferences .group-preferences-compact {
+ grid-template-columns: minmax(0, 1fr);
+}
+
+.group-preferences .group-roles-body {
+ flex: 1;
+}

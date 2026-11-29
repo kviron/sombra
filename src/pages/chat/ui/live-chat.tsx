@@ -46,7 +46,8 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
   chat.state?.me.id,
   call.room,
   activeDiagnosticRoom?.diagnosticsRun,
-  call.roomInspection
+  call.roomInspection,
+  chat.state?.features?.voiceRoomDiagnosticsExtended
  );
  const nav = useChatNavigation({state: chat.state, voice: call});
  const panels = useChatPanels({
@@ -67,7 +68,8 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
    panels.actions.closeModal();
   }
  });
- const roomMusic = useRoomMusic(musicRoomOf(chat.state, call.room), call.deaf, call.speakerOutput);
+ const musicRoom = musicRoomOf(chat.state, call.room);
+ const roomMusic = useRoomMusic(musicRoom, call.deaf, call.speakerOutput);
  const messages = useChatMessages({
   state: chat.state,
   channel: nav.channel,
@@ -151,7 +153,9 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
  }, [nav.channel?.id, nav.friends, messages.voiceLayout]);
 
  useModalFocusTrap({
-  active: (!!panels.modal && panels.modal !== 'dialog' && panels.modal !== 'edit-group') || panels.settings,
+  active:
+   (!!panels.modal && !['dialog', 'edit-group', 'edit-channel', 'delete-channel'].includes(panels.modal)) ||
+   panels.settings,
   busy: chat.busy,
   onEscape: panels.actions.dismiss
  });
@@ -225,7 +229,14 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
       <div className="bg-background/65 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md">
        <div className="flex min-h-0 flex-1">
         <ChatServerRail state={chat.state} nav={nav} panels={panels} />
-        <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
+        <ChatSidebar
+         state={chat.state}
+         nav={nav}
+         panels={panels}
+         calls={calls}
+         call={call}
+         music={musicRoom ? roomMusic : undefined}
+        />
        </div>
        <ChatProfileControls state={chat.state} panels={panels} call={call} />
       </div>
@@ -268,7 +279,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
         messages={messages}
         call={call}
         roomDiagnostic={roomDiagnostic}
-        music={!nav.home ? roomMusic : undefined}
+        music={!nav.home && musicRoom ? roomMusic : undefined}
         stageRoom={stageRoom}
         expandedVoice={expandedVoice}
         voiceChatOpen={voiceChatOpen}

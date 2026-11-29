@@ -27,6 +27,8 @@ type Probe = {
  previous: Map<string, VoiceNumbers>;
  slots: Map<string, number>;
  meter: ReturnType<typeof createVoiceProbeMeter>;
+ playbackSlots: Set<number>;
+ extended: boolean;
  inbound: Map<string, {packets: boolean; energy: boolean}>;
 };
 
@@ -36,6 +38,7 @@ const trackState = (track?: MediaStreamTrack) =>
 export function createVoiceProbe(current: () => Call | null, store: VoiceStore) {
  let probe: Probe | undefined;
  const playing = new Map<string, HTMLMediaElement>();
+ const players = new Map<string, HTMLMediaElement>();
  const playbackState = (element: HTMLMediaElement) => ({muted: element.muted, volume: element.volume});
  function append(run: Probe, event: string, data?: unknown) {
   if (run.entries.length === 256) run.entries.shift();
@@ -58,6 +61,49 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
   run.meter.observe('post_noise', call.microphone);
   run.meter.observe('outgoing', call.outgoingReady ? call.stream.getAudioTracks()[0] : undefined);
  }
+ function samplePlayback(run: Probe, streams: Record<string, MediaStream>) {
+  const playback = [];
+  const observed = new Set<number>();
+  for (const [peer, stream] of Object.entries(streams)) {
+   if (playback.length >= 8) break;
+   const decoded = stream.getAudioTracks().find(track => track.readyState === 'live');
+   if (!decoded) continue;
+   const slot = slotFor(run, peer);
+   if (slot > 32) continue;
+   const element = players.get(peer);
+   const input = element?.srcObject;
+   const outputTrack = input instanceof MediaStream ? input.getAudioTracks()[0] : undefined;
+   let state = 'unattached';
+   if (element) {
+    if (element.error) state = 'error';
+    else if (element.muted || element.volume === 0) state = 'muted';
+    else if (element.paused || element.ended) state = 'paused';
+    else if (element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !outputTrack) state = 'waiting';
+    else state = 'playing';
+   }
+   observed.add(slot);
+   run.meter.observe(`decoded:${slot}`, decoded, true);
+   const separateOutput = state === 'playing' && outputTrack !== decoded ? outputTrack : undefined;
+   run.meter.observe(`player:${slot}`, separateOutput, true);
+   const decodedRms = run.meter.level(`decoded:${slot}`);
+   const sourceRms = separateOutput ? run.meter.level(`player:${slot}`) : decodedRms;
+   const output = state === 'playing' && sourceRms !== null ? sourceRms * element!.volume : null;
+   playback.push({
+    slot,
+    decoded: decodedRms,
+    output: ['paused', 'muted', 'error'].includes(state) ? 0 : output,
+    state,
+    sink: element?.setSinkId ? (element.sinkId ? 'selected' : 'default') : 'unavailable'
+   });
+  }
+  for (const slot of run.playbackSlots) {
+   if (observed.has(slot)) continue;
+   run.meter.observe(`decoded:${slot}`);
+   run.meter.observe(`player:${slot}`);
+  }
+  run.playbackSlots = observed;
+  return playback;
+ }
  function markInbound(run: Probe, series: string, slot: number, values: VoiceNumbers, previous?: VoiceNumbers) {
   const seen = previous && values.packetsReceived < previous.packetsReceived ? undefined : run.inbound.get(series);
   const evidence = inboundVoiceMilestones(values, previous);
@@ -70,7 +116,7 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
  async function snapshot(run?: Probe) {
   const call = current();
   if (!call || call.stop) return {callId: null, transport: null, sources: []};
-  const {preferences, availability} = store.getState();
+  const {preferences, availability, streams} = store.getState();
   const raw = physicalMicrophoneTrack(call.microphone);
   const outgoing = call.outgoingReady ? call.stream.getAudioTracks()[0] : undefined;
   const outputGain = outgoing && call.micGain?.track === outgoing ? call.micGain.gain.gain.value : 1;
@@ -121,7 +167,8 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
     outgoingGainFactor: outputGain
    },
    output: {muted: availability.deaf, volume: preferences.volume},
-   sources: data
+   sources: data,
+   playback: run && run.extended ? samplePlayback(run, streams) : undefined
   };
  }
  async function sample(run: Probe) {
@@ -197,6 +244,12 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
     if (probe?.status === 'running') append(probe, 'playback_stopped', {slot: slotFor(probe, peer)});
    }
   },
+  observePlayback(peer: string, element: HTMLMediaElement) {
+   players.set(peer, element);
+   return () => {
+    if (players.get(peer) === element) players.delete(peer);
+   };
+  },
   bind,
   joinStarted() {
    if (!probe || probe.status !== 'waiting') return;
@@ -213,9 +266,10 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
   },
   left(call: Call) {
    playing.clear();
+   players.clear();
    if (probe?.callId === call.client) finish(probe, 'call_left');
   },
-  start(target: 'active_call' | 'next_join', duration = 30) {
+  start(target: 'active_call' | 'next_join', duration = 30, extended = false) {
    if (probe && probe.status !== 'finished') throw new Error('probe_already_running');
    const call = current();
    if (target === 'active_call' && !call) throw new Error('no_active_call');
@@ -231,6 +285,8 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
     previous: new Map(),
     slots: new Map(),
     inbound: new Map(),
+    playbackSlots: new Set(),
+    extended,
     meter: createVoiceProbeMeter((event, data) => {
      if (probe === run && run.status !== 'finished') append(run, event, data);
     })

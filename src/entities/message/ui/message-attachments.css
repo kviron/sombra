@@ -189,12 +189,12 @@
 }
 
 /* Reserve the corner for the hover action so it never covers the seek time. */
-.attachment-player [data-slot='audio-player-time'] {
+.attachment-player [data-slot='audio-player']:not([data-voice-message]) [data-slot='audio-player-time'] {
  padding-inline-end: 30px;
  white-space: nowrap;
 }
 
-.chat-shell .attachment-player [data-slot='audio-player'] button:hover:not(:disabled) {
+.chat-shell .attachment-player [data-slot='audio-player']:not([data-voice-message]) button:hover:not(:disabled) {
  color: var(--background);
 }
 

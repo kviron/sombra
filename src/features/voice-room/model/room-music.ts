@@ -83,10 +83,6 @@ export const roomMusicActions = {
  setVolume(volume: number) {
   roomMusicStore.setState({volume});
  },
- /** Черновик и ошибка относятся к открытой панели: при повторном открытии они пустые. */
- resetDraft() {
-  roomMusicStore.setState({link: '', limit: '32', pending: false, error: ''});
- },
  setBlocked(blocked: boolean) {
   roomMusicStore.setState({blocked});
  },

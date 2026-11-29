@@ -12,3 +12,4 @@ export * from './ui/attachment-draft-preview';
 export * from './ui/attachment-drop-zone';
 export * from './ui/expression-picker';
 export * from './ui/sticker-suggestions';
+export * from './ui/voice-message-button';

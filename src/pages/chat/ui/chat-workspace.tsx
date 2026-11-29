@@ -82,7 +82,7 @@ export function ChatWorkspace({
 }: Props) {
  const {channel} = nav;
  const mode = useSyncExternalStore(subscribeViewport, viewportMode, () => 'wide');
- const voiceVertical = !expandedVoice && mode !== 'wide';
+ const voiceVertical = mode === 'small' || (!expandedVoice && mode === 'narrow');
  const showMembers = mode !== 'small' && !panels.materialsOpen && nav.canShowMembers && panels.members;
  const expandLabel = expandedVoice ? 'Выйти из полноэкранного режима' : 'Развернуть на весь экран';
  const chatLabel = voiceChatOpen ? 'Скрыть чат комнаты' : 'Открыть чат комнаты';
@@ -101,6 +101,7 @@ export function ChatWorkspace({
     nav={nav}
     panels={panels}
     messages={messages}
+    microphonePreferences={call.preferences}
     composerRef={composerRef}
     forwardCommentRef={forwardCommentRef}
    />
@@ -178,9 +179,9 @@ export function ChatWorkspace({
        <ResizablePanel
         id="voice-chat"
         data-voice-chat=""
-        defaultSize={voiceVertical ? '40%' : '340px'}
-        minSize={voiceVertical ? '25%' : '180px'}
-        maxSize={voiceVertical ? '55%' : '600px'}
+        defaultSize={voiceVertical ? '40%' : '440px'}
+        minSize={voiceVertical ? '25%' : '240px'}
+        maxSize={voiceVertical ? '55%' : '720px'}
         groupResizeBehavior={voiceVertical ? 'preserve-relative-size' : 'preserve-pixel-size'}
         className="bg-card/75 flex min-h-0 flex-col backdrop-blur-sm"
         style={{overflow: 'hidden'}}

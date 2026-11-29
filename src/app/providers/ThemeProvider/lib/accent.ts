@@ -24,8 +24,9 @@ export function normalizeAccentColor(value: string): HexColor | null {
 
 export function getStoredAccent(): Accent {
  const saved = localStorage.getItem(ACCENT_STORAGE_KEY);
- if (!saved || saved === 'default') return 'default';
- return isAccentPreset(saved) ? saved : (normalizeAccentColor(saved) ?? 'default');
+ if (saved === 'default') return saved;
+ if (saved && isAccentPreset(saved)) return saved;
+ return (saved && normalizeAccentColor(saved)) || 'violet';
 }
 
 export function getAccentColor(accent: Accent, theme: Theme): HexColor | null {

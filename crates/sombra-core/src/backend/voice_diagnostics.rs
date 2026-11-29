@@ -90,6 +90,74 @@ struct PeerSample {
     inbound: Option<f64>,
     sent: u32,
     received: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    playback: Option<Playback>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network: Option<Network>,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Playback {
+    decoded: Option<f64>,
+    output: Option<f64>,
+    state: PlaybackState,
+    sink: AudioSink,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum PlaybackState {
+    Playing,
+    Paused,
+    Waiting,
+    Muted,
+    Error,
+    Unattached,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum AudioSink {
+    Default,
+    Selected,
+    Unavailable,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Network {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    route: Option<IceRoute>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    protocol: Option<NetworkProtocol>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rtt_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    jitter_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    buffer_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lost: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    concealed: Option<u32>,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum IceRoute {
+    Host,
+    Srflx,
+    Prflx,
+    Relay,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum NetworkProtocol {
+    Udp,
+    Tcp,
+    Tls,
 }
 
 impl Report {
@@ -110,6 +178,18 @@ impl Report {
                                 .iter()
                                 .any(|previous| previous.slot == peer.slot)
                             || peer.inbound.is_some_and(|rms| !(0.0..=4.0).contains(&rms))
+                            || peer.playback.as_ref().is_some_and(|playback| {
+                                [playback.decoded, playback.output]
+                                    .into_iter()
+                                    .flatten()
+                                    .any(|rms| !(0.0..=1.0).contains(&rms))
+                            })
+                            || peer.network.as_ref().is_some_and(|network| {
+                                [network.rtt_ms, network.jitter_ms, network.buffer_ms]
+                                    .into_iter()
+                                    .flatten()
+                                    .any(|ms| !(0.0..=300_000.0).contains(&ms))
+                            })
                     })
                     || [
                         sample.input,
@@ -429,4 +509,27 @@ impl Backend {
         }
         Ok(json!({"ok":true}))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn extended_peer_report_round_trips_without_accepting_device_identifiers() {
+    let mut payload = json!({
+        "startedAt": 1000, "events": [],
+        "samples": [{"ms":1000,"input":null,"filtered":null,"outgoing":null,"inbound":0,
+            "sent":0,"received":48,"playbackMuted":false,"peers":[
+                {"slot":1,"inbound":0,"sent":0,"received":48,
+                 "playback":{"decoded":0.12,"output":0,"state":"paused","sink":"selected"},
+                 "network":{"route":"relay","protocol":"udp","rttMs":52,"jitterMs":4,
+                            "bufferMs":28,"lost":2,"concealed":640}}
+            ]}]
+    });
+    let report = Report::validate(&payload).unwrap();
+    let stored = serde_json::to_value(&report).unwrap();
+    assert!(Report::validate(&stored).unwrap() == report);
+    let peer = &stored["samples"][0]["peers"][0];
+    assert_eq!(peer["playback"]["output"].as_f64(), Some(0.0));
+    assert_eq!(peer["network"]["rttMs"].as_f64(), Some(52.0));
+    payload["samples"][0]["peers"][0]["playback"]["deviceId"] = json!("private");
+    assert!(Report::validate(&payload).is_err());
 }

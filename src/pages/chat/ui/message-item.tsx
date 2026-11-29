@@ -3,6 +3,7 @@ import {TooltipLabel} from '@/shared/ui/tooltip';
 import {Check, CheckCheck, Eye, Forward, Pencil, Copy, RefreshCw, Trash2, Reply} from 'lucide-react';
 import {ContextMenu} from 'radix-ui';
 import type {ChatMessage} from '@/shared/types';
+import {isVoiceMessage} from '@/shared/lib/voice-message';
 import {EntityContextMenu} from '@/shared/ui/entity-context-menu';
 import {Message, MessageAvatar, MessageContent, MessageHeader, MessageFooter} from '@/shared/ui/message';
 import {Bubble, BubbleContent} from '@/shared/ui/bubble';
@@ -86,9 +87,7 @@ export const MessageItem = memo(function MessageItem({
   state.voiceChannels.find(channel => channel.group === invitation.group && channel.id === invitation.channel);
  const bubbleVariant =
   !album && !model.hasText && (model.soloImage || sticker) ? 'ghost' : author ? 'default' : 'muted';
- const soloAttachment = attachments.length === 1 && (
-  <MessageAttachment messageId={m.id} attachment={attachments[0]} authorName={model.name} sentAt={m.time} />
- );
+ const inlineVoiceMeta = attachments.length === 1 && isVoiceMessage(attachments[0].name);
  const authorHeader = !grouped && (
   <MessageHeader className="message-meta px-0">
    <strong>
@@ -127,6 +126,16 @@ export const MessageItem = memo(function MessageItem({
      <Check size={13} aria-label="Отправлено" />
     ))}
   </span>
+ );
+ const soloAttachment = attachments.length === 1 && (
+  <MessageAttachment
+   messageId={m.id}
+   attachment={attachments[0]}
+   authorName={model.name}
+   sentAt={m.time}
+   pending={localOnly}
+   voiceFooter={inlineVoiceMeta ? deliveryMeta : undefined}
+  />
  );
  const menuActions = localOnly
   ? []
@@ -271,10 +280,10 @@ export const MessageItem = memo(function MessageItem({
            busy={busy}
            onReact={actions.react}
           />
-          {deliveryMeta}
+          {!inlineVoiceMeta && deliveryMeta}
          </div>
         ) : (
-         deliveryMeta
+         !inlineVoiceMeta && deliveryMeta
         )}
        </BubbleContent>
       </Bubble>

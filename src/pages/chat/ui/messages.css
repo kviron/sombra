@@ -186,8 +186,8 @@
  margin-inline-start: 6px;
 }
 
-.voice-messages .chat-message .message-content {
- max-width: 85%;
+.voice-messages .chat-message[data-slot='message'] .message-content {
+ max-width: min(94%, 680px);
 }
 
 @media (max-width: 760px) {

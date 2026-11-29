@@ -19,6 +19,10 @@
  margin: 24px 12px 10px;
 }
 
+.chat-shell .channel-category {
+ margin-inline-end: 0;
+}
+
 .chat-shell .channel-list {
  padding: 12px 10px;
 }

@@ -6,7 +6,7 @@ import type {VoiceDiagnosticReport} from '@/shared/types/voice-diagnostic';
 
 type Inspection = {
  callId: () => string | null;
- start: (target: 'active_call', duration: number) => {probeId: string};
+ start: (target: 'active_call', duration: number, extended?: boolean) => {probeId: string};
  read: (
   id: string,
   cursor: number,
@@ -34,7 +34,8 @@ export function useRoomVoiceDiagnostics(
  account: string | undefined,
  room: string | undefined | null,
  run: string | undefined | null,
- inspection: Inspection
+ inspection: Inspection,
+ extended = false
 ) {
  const key = account && room ? `sombra.voice.diagnostics:${account}:${room}` : '';
  const [choice, setChoice] = useState<{key: string; stopped: boolean}>();
@@ -83,14 +84,14 @@ export function useRoomVoiceDiagnostics(
      client = current;
     }
     if (!probe) {
-     probe = inspection.start('active_call', 90).probeId;
+     probe = inspection.start('active_call', 90, extended).probeId;
      ticks = 0;
     }
     ticks++;
     if (pending || ticks >= 5) {
      const result = inspection.read(probe, cursor, 100);
      if (!pending && result.entries.length) {
-      const report = makeVoiceDiagnosticReport(result, true);
+      const report = makeVoiceDiagnosticReport(result, true, extended);
       cursor = result.nextCursor;
       if (report.samples.length || report.events.length) pending = {batch: crypto.randomUUID(), report};
      }
@@ -119,7 +120,7 @@ export function useRoomVoiceDiagnostics(
    handle.stop();
    if (active.current === handle) active.current = null;
   };
- }, [inspection, key, room, run, stopped]);
+ }, [extended, inspection, key, room, run, stopped]);
 
  function toggle() {
   if (!key || !room || !run) return;

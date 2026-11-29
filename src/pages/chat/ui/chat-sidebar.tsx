@@ -3,7 +3,7 @@ import {DialogListRow} from '@/features/conversation-list';
 import {UnreadMentionBadge} from '@/entities/conversation';
 import {VoiceConnectionPanel, VoiceInviteDialog, VoiceParticipants, VoiceQuickSettings} from '@/features/voice-room';
 import {useRef, useState} from 'react';
-import type {Voice} from '@/features/voice-room';
+import type {RoomMusicModel, Voice} from '@/features/voice-room';
 import {EntityContextMenu} from '@/shared/ui/entity-context-menu';
 import {MotionIcon} from '@/shared/ui/motion-icon';
 import {Button} from '@/shared/ui/button';
@@ -47,6 +47,7 @@ type Props = {
  panels: ChatPanelsModel;
  calls: ChatCallsModel;
  call: Voice;
+ music?: RoomMusicModel;
 };
 
 /** Кнопка рейла групп: размер и форма одинаковы у «Домой», групп и создания. */
@@ -56,7 +57,7 @@ const channelRowClass =
  'channel-row hover:bg-muted/50 has-[[aria-current=page]]:bg-accent mb-px flex min-w-0 items-center rounded-lg';
 
 /** Левая колонка страницы: рейл групп, список переписок и каналов, голос и профиль. */
-export function ChatSidebar({state, nav, panels, calls, call}: Props) {
+export function ChatSidebar({state, nav, panels, calls, call, music}: Props) {
  const {home, group, channel, dialogs, dialogSearch, friends} = nav;
  const [inviteTarget, setInviteTarget] = useState<{group: string; channel: string}>();
  const inviteTrigger = useRef<HTMLButtonElement>(null);
@@ -66,13 +67,18 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
    ? groupChannels.find(item => item.id === inviteTarget.channel && item.kind === 'voice')
    : undefined;
  const channelSettings = (target: Channel) =>
-  nav.permits(group, 'channels.rename') || nav.permits(group, 'channels.delete') ? (
+  nav.permits(group, 'channels.rename') ||
+  nav.permits(group, 'channels.delete') ||
+  (target.kind === 'voice' &&
+   state?.features?.voiceRoomDiagnostics &&
+   nav.permits(group, 'voice.diagnostics.manage')) ? (
    <TooltipLabel content="Настроить канал">
     <Button
      variant="ghost"
      size="icon-sm"
      type="button"
      className="channel-settings text-muted-foreground mr-[3px] h-7 w-7 shrink-0 rounded-[5px]"
+     data-channel-settings={target.id}
      aria-label={`Настроить канал ${target.name}`}
      onClick={() => panels.actions.startEditChannel(target)}
     >
@@ -186,19 +192,19 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
       </>
      ) : (
       <>
-       <div className="category flex items-center gap-1">
+       <div className="category channel-category flex items-center gap-1">
         Текстовые каналы
         {nav.permits(group, 'channels.create_text') && (
          <TooltipLabel content="Добавить канал">
           <Button
            variant="ghost"
-           size="icon-xs"
+           size="icon-sm"
            type="button"
            className="ml-auto"
            aria-label="Добавить канал"
            onClick={() => panels.actions.openModal('channel')}
           >
-           <Plus size={15} />
+           <Plus />
           </Button>
          </TooltipLabel>
         )}
@@ -222,13 +228,13 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
           {channelSettings(item)}
          </div>
         ))}
-       <div className="category flex items-center gap-1">
+       <div className="category channel-category flex items-center gap-1">
         Голосовые каналы
         {nav.permits(group, 'channels.create_voice') && (
          <TooltipLabel content="Добавить голосовой канал">
           <Button
            variant="ghost"
-           size="icon-xs"
+           size="icon-sm"
            className="ml-auto"
            type="button"
            aria-label="Добавить голосовой канал"
@@ -237,7 +243,7 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
             panels.actions.setChannelKind('voice');
            }}
           >
-           <Plus size={15} />
+           <Plus />
           </Button>
          </TooltipLabel>
         )}
@@ -304,7 +310,9 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
       </>
      )}
     </div>
-    {call.room && <VoiceConnectionPanel voice={call} roomName={callRoomName(state, calls.calls, call.room)} />}
+    {call.room && (
+     <VoiceConnectionPanel voice={call} roomName={callRoomName(state, calls.calls, call.room)} music={music} />
+    )}
    </aside>
    {state && group && inviteChannel && (
     <VoiceInviteDialog

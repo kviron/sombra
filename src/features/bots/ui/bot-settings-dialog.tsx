@@ -3,6 +3,9 @@ import {Dialog} from 'radix-ui';
 import {X} from 'lucide-react';
 import {type Bot, type BotReasoning, type ChatState} from '@/shared/types';
 import {SettingsPanel} from '@/shared/ui/elements-settings';
+import {Button} from '@/shared/ui/button';
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
 import {ImageCropDialog} from '@/shared/ui/image-crop-dialog';
 import {Checkbox} from '@/shared/ui/checkbox';
 import {Input} from '@/shared/ui/input';
@@ -61,9 +64,9 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="bot-management-overlay bg-muted fixed inset-0 z-[80]" />
-    <Dialog.Content
-     className="bot-management-dialog border-border bg-background text-foreground fixed top-1/2 left-1/2 z-[81] flex max-h-[calc(100dvh-48px)] w-[min(760px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[16px] border"
+    <DialogBackdrop className="bot-management-overlay z-[80]" />
+    <DialogSurface
+     className="bot-management-dialog border-border text-foreground fixed top-1/2 left-1/2 z-[81] flex max-h-[calc(100dvh-48px)] w-[min(760px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[16px] border"
      data-bot-settings-dialog
      onEscapeKeyDown={event => {
       if (crop || busy) event.preventDefault();
@@ -72,36 +75,41 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
       if (crop || busy) event.preventDefault();
      }}
     >
-     <header className="flex items-center justify-between gap-4 px-6 py-5">
+     <header className="border-border flex shrink-0 items-center justify-between gap-4 border-b px-6 py-4">
       <div>
        <Dialog.Title className="m-0 text-[20px] font-semibold">Управление ботом</Dialog.Title>
-       <Dialog.Description>{bot.username ? '@' + bot.username : bot.name} · настройки владельца</Dialog.Description>
+       <Dialog.Description className="text-muted-foreground mt-1 text-sm">
+        {bot.username ? '@' + bot.username : bot.name} · настройки владельца
+       </Dialog.Description>
       </div>
-      <button type="button" aria-label="Закрыть настройки бота" disabled={busy} onClick={onClose}>
-       <X size={20} />
-      </button>
+      <Button
+       type="button"
+       variant="ghost"
+       size="icon-sm"
+       aria-label="Закрыть настройки бота"
+       disabled={busy}
+       onClick={onClose}
+      >
+       <X />
+      </Button>
      </header>
-     <nav className="flex flex-wrap gap-2 px-6 pb-4" aria-label="Разделы настроек бота">
-      {[
-       ['general', 'Общее'],
-       ['model', 'Модель'],
-       ['conversation', 'Общение'],
-       ['access', 'Доступ']
-      ].map(([id, label]) => (
-       <button type="button" key={id} aria-pressed={tab === id} onClick={() => actions.setTab(id)}>
-        {label}
-       </button>
-      ))}
-     </nav>
-     <div className="bot-management-body min-h-0 overflow-y-auto px-6 pt-2 pb-6">
-      {!supported && (
-       <p role="note">
-        Для управления этим ботом обновите сервер и подключение бота. Настройки доступны только для просмотра.
-       </p>
-      )}
-      {busy && !loaded && <p role="status">Загрузка настроек…</p>}
-      {tab === 'general' && (
-       <>
+     <Tabs value={tab} onValueChange={actions.setTab} className="min-h-0 flex-1 gap-0">
+      <div className="bot-management-tabs border-border shrink-0 overflow-x-auto border-b px-6 pt-2 pb-1">
+       <TabsList variant="line" className="min-w-max" aria-label="Разделы настроек бота">
+        <TabsTrigger value="general">Общее</TabsTrigger>
+        <TabsTrigger value="model">Модель</TabsTrigger>
+        <TabsTrigger value="conversation">Общение</TabsTrigger>
+        <TabsTrigger value="access">Доступ</TabsTrigger>
+       </TabsList>
+      </div>
+      <div className="bot-management-body min-h-0 overflow-y-auto px-6 pt-2 pb-6">
+       {!supported && (
+        <p role="note">
+         Для управления этим ботом обновите сервер и подключение бота. Настройки доступны только для просмотра.
+        </p>
+       )}
+       {busy && !loaded && <p role="status">Загрузка настроек…</p>}
+       <TabsContent value="general">
         <div className="flex flex-wrap items-center gap-3">
          <UserAvatar user={preview} size="md" presence={false} />
          <button type="button" ref={avatarButton} disabled={disabled} onClick={() => picker.current?.click()}>
@@ -150,13 +158,11 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
         </label>
         <p>Уникальное имя: {bot.username ? '@' + bot.username : 'не задано'} · не изменяется здесь.</p>
         <p>Личность и инструменты Сомбры можно настраивать владельцу в личной переписке</p>
-       </>
-      )}
-      <div className="bot-model-settings" hidden={tab !== 'model'}>
-       <ModelSettings bot={bot} state={state} refresh={refresh} rootBusy={busy} />
-      </div>
-      {tab === 'conversation' && (
-       <>
+       </TabsContent>
+       <TabsContent value="model" forceMount hidden={tab !== 'model'} className="bot-model-settings">
+        <ModelSettings bot={bot} state={state} refresh={refresh} rootBusy={busy} />
+       </TabsContent>
+       <TabsContent value="conversation">
         <fieldset disabled={disabled}>
          <legend>Как обращаться к боту в группе</legend>
          <RadioGroup
@@ -225,25 +231,27 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
          </label>
         </fieldset>
         {invalidAliases && <p role="alert">Проверьте имена для обращения.</p>}
-       </>
-      )}
-      {tab === 'access' && <BotToolAccess bot={bot} state={state} rootBusy={busy} />}
-      {notice && <p role="status">{notice}</p>}
-      {error && <p role="alert">{error}</p>}
-      {supported && !loaded && !busy && (
-       <button type="button" onClick={actions.retry}>
-        Повторить загрузку
-       </button>
-      )}
-     </div>
+       </TabsContent>
+       <TabsContent value="access">
+        <BotToolAccess bot={bot} state={state} rootBusy={busy} />
+       </TabsContent>
+       {notice && <p role="status">{notice}</p>}
+       {error && <p role="alert">{error}</p>}
+       {supported && !loaded && !busy && (
+        <button type="button" onClick={actions.retry}>
+         Повторить загрузку
+        </button>
+       )}
+      </div>
+     </Tabs>
      <footer className="border-border flex shrink-0 items-center justify-end gap-3 border-t px-6 py-4">
       <span>{dirty ? 'Есть несохранённые изменения' : ''}</span>
-      <button type="button" disabled={busy} onClick={onClose}>
+      <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
        Отмена
-      </button>
-      <button type="button" disabled={disabled || invalid || !dirty} onClick={actions.save}>
+      </Button>
+      <Button type="button" disabled={disabled || invalid || !dirty} onClick={actions.save}>
        {busy ? 'Сохранение…' : 'Сохранить'}
-      </button>
+      </Button>
      </footer>
      {crop && (
       <ImageCropDialog
@@ -256,7 +264,7 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
        }}
       />
      )}
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

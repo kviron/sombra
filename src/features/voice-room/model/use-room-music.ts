@@ -202,7 +202,6 @@ export function useRoomMusic(room: string | undefined, deaf: boolean, speaker: s
    }),
   link: state.link,
   setLink: roomMusicActions.setLink,
-  resetDraft: roomMusicActions.resetDraft,
   limit: state.limit,
   setLimit: roomMusicActions.setLimit,
   pending: state.pending,

@@ -6,6 +6,7 @@ import {MotionIcon} from '@/shared/ui/motion-icon';
 import {Slider} from '@/shared/ui/slider';
 import {useEffect, useId, useRef, useState} from 'react';
 import {ListMusic, Music2, Pause, Play, Plus, Shuffle, SkipForward, Square, Volume2} from 'lucide-react';
+import {Popover} from 'radix-ui';
 import type {MusicTrack} from '@/shared/types';
 import type {RoomMusicModel} from '../model/use-room-music';
 import './room-music.css';
@@ -65,18 +66,24 @@ function TrackProgress({music, duration}: {music: RoomMusicModel; duration: numb
  );
 }
 
-export function RoomMusicControl({music, joined}: {music: RoomMusicModel; joined: boolean}) {
+export function RoomMusicControl({
+ music,
+ joined,
+ compact = false
+}: {
+ music: RoomMusicModel;
+ joined: boolean;
+ compact?: boolean;
+}) {
  const [open, setOpen] = useState<'hover' | 'pinned' | null>(null);
  const panelId = useId();
  const root = useRef<HTMLDivElement>(null);
  const trigger = useRef<HTMLButtonElement>(null);
- const resetDraft = music.resetDraft;
  const playing = joined && music.playing;
  const label = playing ? 'Музыка в комнате · играет' : 'Музыка в комнате';
- useEffect(() => resetDraft(), [resetDraft]);
 
  useEffect(() => {
-  if (!open) return;
+  if (compact || !open) return;
   function dismissOutside(event: PointerEvent) {
    if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(null);
   }
@@ -91,7 +98,62 @@ export function RoomMusicControl({music, joined}: {music: RoomMusicModel; joined
    document.removeEventListener('pointerdown', dismissOutside);
    document.removeEventListener('keydown', dismissOnEscape);
   };
- }, [open]);
+ }, [compact, open]);
+
+ const button = (
+  <Button
+   ref={trigger}
+   type="button"
+   variant={compact ? 'secondary' : 'ghost'}
+   size={compact ? 'sm' : 'icon-lg'}
+   className={compact ? 'relative isolate w-full min-w-0 overflow-hidden px-0' : 'relative isolate overflow-hidden'}
+   aria-label={label}
+   aria-expanded={open !== null}
+   aria-controls={compact ? undefined : panelId}
+   onPointerEnter={
+    compact
+     ? undefined
+     : event => {
+        if (event.pointerType === 'mouse') setOpen(current => current ?? 'hover');
+       }
+   }
+   onClick={compact ? undefined : () => setOpen(current => (current === 'pinned' ? null : 'pinned'))}
+  >
+   {playing && (
+    <span className="room-music-meter" aria-hidden="true">
+     <span />
+     <span />
+     <span />
+     <span />
+     <span />
+    </span>
+   )}
+   <MotionIcon icon={Music2} size={compact ? 16 : undefined} />
+  </Button>
+ );
+
+ if (compact) {
+  return (
+   <Popover.Root open={open === 'pinned'} onOpenChange={opened => setOpen(opened ? 'pinned' : null)}>
+    <TooltipLabel content={label}>
+     <Popover.Trigger asChild>{button}</Popover.Trigger>
+    </TooltipLabel>
+    <Popover.Portal>
+     <Popover.Content
+      side="top"
+      align="start"
+      sideOffset={10}
+      collisionPadding={12}
+      aria-label="Музыка в комнате"
+      className="z-[65] w-[min(24rem,calc(100vw-1.5rem))] outline-none"
+      onOpenAutoFocus={event => event.preventDefault()}
+     >
+      <RoomMusic music={music} joined={joined} visible />
+     </Popover.Content>
+    </Popover.Portal>
+   </Popover.Root>
+  );
+ }
 
  return (
   <div
@@ -99,33 +161,7 @@ export function RoomMusicControl({music, joined}: {music: RoomMusicModel; joined
    data-music-open={open || undefined}
    onPointerLeave={() => setOpen(current => (current === 'hover' ? null : current))}
   >
-   <TooltipLabel content={label}>
-    <Button
-     ref={trigger}
-     type="button"
-     variant="ghost"
-     size="icon-lg"
-     className="relative isolate overflow-hidden"
-     aria-label={label}
-     aria-expanded={open !== null}
-     aria-controls={panelId}
-     onPointerEnter={event => {
-      if (event.pointerType === 'mouse') setOpen(current => current ?? 'hover');
-     }}
-     onClick={() => setOpen(current => (current === 'pinned' ? null : 'pinned'))}
-    >
-     {playing && (
-      <span className="room-music-meter" aria-hidden="true">
-       <span />
-       <span />
-       <span />
-       <span />
-       <span />
-      </span>
-     )}
-     <MotionIcon icon={Music2} />
-    </Button>
-   </TooltipLabel>
+   <TooltipLabel content={label}>{button}</TooltipLabel>
    <div
     id={panelId}
     hidden={!open}

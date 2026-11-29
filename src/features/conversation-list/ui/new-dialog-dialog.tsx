@@ -3,6 +3,7 @@ import {Dialog as RadixDialog} from 'radix-ui';
 import {LoaderCircle, Search, X} from 'lucide-react';
 import {type ChatState, type Dialog, type User} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Checkbox} from '@/shared/ui/checkbox';
 import {Input} from '@/shared/ui/input';
 import {UserAvatar} from '@/shared/ui/user-avatar';
@@ -85,8 +86,8 @@ export function NewDialogDialog({state, onClose, onCreated, refresh}: NewDialogD
    }}
   >
    <RadixDialog.Portal>
-    <RadixDialog.Overlay className="new-dialog-overlay" />
-    <RadixDialog.Content className="new-dialog-dialog fixed top-1/2 left-1/2 z-[111] flex max-h-[calc(100dvh_-_32px)] w-[min(480px,calc(100vw_-_32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden">
+    <DialogBackdrop className="new-dialog-overlay z-[110]" />
+    <DialogSurface className="new-dialog-dialog fixed top-1/2 left-1/2 z-[111] flex max-h-[calc(100dvh_-_32px)] w-[min(480px,calc(100vw_-_32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden">
      <header className="new-dialog-header flex items-start justify-between gap-4 px-6 pt-6 pb-4">
       <div>
        <RadixDialog.Title className="m-0 text-xl leading-[1.4] font-[650]">Новый чат</RadixDialog.Title>
@@ -214,7 +215,7 @@ export function NewDialogDialog({state, onClose, onCreated, refresh}: NewDialogD
        </div>
       </footer>
      </form>
-    </RadixDialog.Content>
+    </DialogSurface>
    </RadixDialog.Portal>
   </RadixDialog.Root>
  );

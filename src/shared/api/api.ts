@@ -97,6 +97,7 @@ export const api = {
   removeFromGroup: method('remove_bot_from_group'),
   sombraGroupAccess: method('sombra_group_access'),
   sombraChannelMode: method('sombra_channel_mode'),
+  sombraAllChannelsMode: method('sombra_all_channels_mode'),
   rotateToken: method('bot_rotate_token')
  },
  voice: {

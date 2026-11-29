@@ -77,8 +77,8 @@
  .bot-management-body {
   padding: 8px 16px 24px;
  }
- .bot-management-dialog > nav {
-  padding: 0 16px 12px;
+ .bot-management-tabs {
+  padding-inline: 16px;
  }
  .bot-management-dialog > footer {
   flex-wrap: wrap;

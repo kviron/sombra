@@ -4,6 +4,7 @@ import {Button} from '@/shared/ui/button';
 import {Badge} from '@/shared/ui/badge';
 import {Check, RefreshCw, X} from 'lucide-react';
 import {createUpdater} from '../model/update-controller';
+import {UpdateReleaseHistory} from './release-history';
 
 import './updates.css';
 
@@ -189,6 +190,7 @@ export function UpdateSettings({inCall}: {inCall: boolean}) {
      )}
     </div>
    )}
+   <UpdateReleaseHistory />
   </section>
  );
 }

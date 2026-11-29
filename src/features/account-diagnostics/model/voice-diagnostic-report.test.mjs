@@ -83,3 +83,60 @@ test('omits peer telemetry throughout a multi-participant capture', () => {
   ]
  );
 });
+
+test('room reports keep receiver and player evidence separate from RTP silence', () => {
+ const probe = {
+  startedAt: '2026-11-30T00:00:00Z',
+  entries: [
+   {
+    elapsedMs: 1000,
+    event: 'sample',
+    data: {
+     playback: [
+      {slot: 1, decoded: 0.12, output: 0, state: 'paused', sink: 'selected', deviceId: 'private'},
+      {slot: 2, decoded: null, output: null, state: 'waiting', sink: 'default'}
+     ],
+     sources: [
+      {
+       slot: 1,
+       route: {local: 'relay', protocol: 'udp', rttMs: 52, address: 'private'},
+       audio: [
+        {
+         type: 'inbound-rtp',
+         values: {audioLevel: 0, jitterMs: 4},
+         window: {packetsReceived: 48, packetsLost: 2, concealedSamples: 640, jitterBufferMs: 28}
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {elapsedMs: 900, event: 'camera_on'},
+   {elapsedMs: 950, event: 'ice_connected', data: {slot: 1}}
+  ]
+ };
+ const report = makeVoiceDiagnosticReport(probe, true, true);
+ assert.equal(report.samples[0].inbound, 0);
+ assert.deepEqual(report.samples[0].peers, [
+  {
+   slot: 1,
+   inbound: 0,
+   sent: 0,
+   received: 48,
+   playback: {decoded: 0.12, output: 0, state: 'paused', sink: 'selected'},
+   network: {route: 'relay', protocol: 'udp', rttMs: 52, jitterMs: 4, bufferMs: 28, lost: 2, concealed: 640}
+  },
+  {
+   slot: 2,
+   inbound: null,
+   sent: 0,
+   received: 0,
+   playback: {decoded: null, output: null, state: 'waiting', sink: 'default'}
+  }
+ ]);
+ assert.deepEqual(report.events, [
+  {ms: 900, kind: 'camera_on'},
+  {ms: 950, kind: 'ice_connected', slot: 1}
+ ]);
+ assert.equal(makeVoiceDiagnosticReport(probe, true).samples[0].peers[0].playback, undefined);
+});

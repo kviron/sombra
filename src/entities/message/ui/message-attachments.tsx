@@ -1,4 +1,5 @@
 import {TooltipLabel} from '@/shared/ui/tooltip';
+import {Button} from '@/shared/ui/button';
 import {type CSSProperties, type ReactNode, useRef, useState} from 'react';
 import {Download, FileWarning, ImageOff, RotateCw} from 'lucide-react';
 import {Dialog} from 'radix-ui';
@@ -20,6 +21,7 @@ import {
  fileLabel
 } from '@/shared/ui/elements-media';
 import {cn} from '@/shared/lib';
+import {isVoiceMessage} from '@/shared/lib/voice-message';
 import {SavedFileActions} from '@/shared/ui/saved-file-actions';
 import './message-attachments.css';
 
@@ -48,6 +50,8 @@ export type MessageAttachmentProps = {
  attachment: MessageAttachmentMetadata;
  authorName?: string;
  sentAt?: number;
+ pending?: boolean;
+ voiceFooter?: ReactNode;
 };
 
 export function MessageAttachment(props: MessageAttachmentProps) {
@@ -84,7 +88,7 @@ export function MessageAttachments({
 }
 
 /** Компонент только показывает: доступность, предпросмотр и скачивание приходят из модели. */
-function AttachmentView({messageId, attachment, authorName, sentAt}: MessageAttachmentProps) {
+function AttachmentView({messageId, attachment, authorName, sentAt, pending, voiceFooter}: MessageAttachmentProps) {
  const root = useRef<HTMLDivElement>(null);
  const trigger = useRef<HTMLButtonElement>(null);
  const [menuAt, setMenuAt] = useState<{x: number; y: number} | undefined>(undefined);
@@ -258,10 +262,22 @@ function AttachmentView({messageId, attachment, authorName, sentAt}: MessageAtta
    </div>
   );
  }
- if (isAudio && available)
+ const voiceMessage = isVoiceMessage(attachment.name);
+ if (isAudio && (available || voiceMessage))
   return (
-   <div ref={root} className={cn('message-attachment message-attachment-card', cardAttachmentShell)} aria-label="Аудио">
-    <AttachmentAudio messageId={messageId} attachment={attachment} savedActions={savedActions} />
+   <div
+    ref={root}
+    className={cn('message-attachment message-attachment-card', cardAttachmentShell, voiceMessage && 'w-72')}
+    aria-label={voiceMessage ? 'Голосовое сообщение' : 'Аудио'}
+   >
+    <AttachmentAudio
+     messageId={messageId}
+     attachment={attachment}
+     savedActions={savedActions}
+     pending={pending}
+     available={available}
+     voiceFooter={voiceFooter}
+    />
    </div>
   );
  return (
@@ -338,24 +354,39 @@ function FileCard({mime, name, size, available, note, busy, onDownload, savedAct
 }
 
 /** Аудио: байты декодируются один раз через общий кэш и делятся между карточками. */
-function AttachmentAudio({messageId, attachment, savedActions}: MessageAttachmentProps & {savedActions?: ReactNode}) {
+function AttachmentAudio({
+ messageId,
+ attachment,
+ pending,
+ available,
+ voiceFooter,
+ savedActions
+}: MessageAttachmentProps & {available: boolean; savedActions?: ReactNode}) {
  const root = useRef<HTMLDivElement>(null);
- const {url, error, failed, busy, visible, actions} = useAttachmentAudio({messageId, attachment, root});
- // Плеер показывается только для подтверждённого URL; здесь это чистое представление.
+ const {url, error, failed, busy, visible, actions} = useAttachmentAudio({
+  messageId,
+  attachment,
+  root,
+  enabled: !pending && available
+ });
  const player = !!url && !failed;
+ const voiceMessage = isVoiceMessage(attachment.name);
+ const status = available ? error : 'Файл больше недоступен';
  return (
   <div ref={root} className={cn('attachment-audio', 'flex max-w-full min-w-0 flex-col')}>
-   {player ? (
+   {player || voiceMessage ? (
     <>
      <div className={cn('attachment-player', 'group relative max-w-full min-w-0')}>
       <AudioPlayer
-       src={url}
+       src={player ? url : undefined}
        title={attachment.name}
-       className="dark:bg-background"
+       className={voiceMessage ? undefined : 'dark:bg-background'}
+       voiceMessage={voiceMessage}
+       voiceFooter={voiceFooter}
        onPlaybackStateChange={actions.setPlaying}
        onPlaybackError={actions.playbackFailed}
       />
-      {!savedActions && (
+      {!savedActions && !voiceMessage && (
        <TooltipLabel content="Скачать аудиофайл">
         <button
          type="button"
@@ -372,19 +403,21 @@ function AttachmentAudio({messageId, attachment, savedActions}: MessageAttachmen
        </TooltipLabel>
       )}
      </div>
-     <div
-      className={cn(
-       'attachment-audio-meta',
-       'text-muted-foreground m-0 flex flex-wrap items-center gap-1 px-0.5 pt-1.5 text-[11px] [overflow-wrap:anywhere] whitespace-normal'
-      )}
-     >
-      <FileSize bytes={attachment.size} />
-      {savedActions ? (
-       <span className="ml-auto">{savedActions}</span>
-      ) : (
-       attachment.cached && attachment.expired && <span>· {cacheNote(attachment)}</span>
-      )}
-     </div>
+     {(!voiceMessage || savedActions || (attachment.cached && attachment.expired)) && (
+      <div
+       className={cn(
+        'attachment-audio-meta',
+        'text-muted-foreground m-0 flex flex-wrap items-center gap-1 px-0.5 pt-1.5 text-[11px] [overflow-wrap:anywhere] whitespace-normal'
+       )}
+      >
+       <FileSize bytes={attachment.size} />
+       {savedActions ? (
+        <span className="ml-auto">{savedActions}</span>
+       ) : (
+        attachment.cached && attachment.expired && <span>· {cacheNote(attachment)}</span>
+       )}
+      </div>
+     )}
     </>
    ) : (
     <FileCard
@@ -400,12 +433,24 @@ function AttachmentAudio({messageId, attachment, savedActions}: MessageAttachmen
      }}
     />
    )}
-   {error && (
+   {status && (
     <div className={cn('attachment-audio-status', 'flex items-start gap-2 px-0.5')}>
      <p className="attachment-error" role="status">
-      {error}
+      {status}
      </p>
-     {!player && !failed && (
+     {voiceMessage && available && failed && (
+      <Button
+       type="button"
+       variant="ghost"
+       size="icon-xs"
+       aria-label="Скачать голосовое сообщение"
+       disabled={busy}
+       onClick={actions.download}
+      >
+       <Download size={16} />
+      </Button>
+     )}
+     {!player && !failed && available && (
       <TooltipLabel content="Повторить загрузку">
        <button type="button" className={audioRetryButton} aria-label="Повторить загрузку аудио" onClick={actions.retry}>
         <RotateCw size={16} />

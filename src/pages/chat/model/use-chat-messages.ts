@@ -263,10 +263,16 @@ export function useChatMessages({
  }
 
  /** Отправка: музыкальная команда уходит в комнату, остальное — сообщением с упоминаниями. */
- async function send() {
+ async function send(recording?: File) {
   const sent = getDraft();
-  const files = (chatMessagesStore.getState().attachments[referenceKey] || []).map(item => item.file);
+  const attached = (chatMessagesStore.getState().attachments[referenceKey] || []).map(item => item.file);
+  const files = recording ? [recording] : attached;
   const snapshot = chatSnapshotStore.getState();
+  if (
+   recording &&
+   (sent.trim() || attached.length || !destination || snapshot.busy || snapshot.snapshot?.me.id !== meId)
+  )
+   throw new Error('Не удалось отправить запись. Поле ввода или сессия изменились.');
   if (!destination || (!sent.trim() && !files.length) || snapshot.busy || snapshot.snapshot?.me.id !== meId) return;
   if (files.length > 1 && !snapshot.snapshot.features?.messageAttachments) {
    toast.error('Для отправки нескольких вложений обновите сервер Sombra.');
@@ -303,7 +309,9 @@ export function useChatMessages({
    text: payload.text,
    mentions: payload.mentions,
    files,
-   ...(replyDraft ? {replyTo: replyDraft.id} : {}),
+   ...(replyDraft
+    ? {replyTo: {id: replyDraft.id, author: replyDraft.user, text: Array.from(replyDraft.text).slice(0, 200).join('')}}
+    : {}),
    time: Date.now() / 1000
   };
   // Поле очищается сразу, сообщение уже в переписке со статусом «отправляется».
@@ -364,7 +372,8 @@ export function useChatMessages({
  }
 
  const actions = {
-  send,
+  send: () => send(),
+  sendVoiceMessage: (file: File) => send(file),
   sendForward,
   sendStickerSuggestion,
   setDraft,

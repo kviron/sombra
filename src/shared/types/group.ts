@@ -36,5 +36,6 @@ export type Group = {
  memberRoles?: Record<string, string>;
  rolesRevision?: number;
  membersCanInvite?: boolean;
+ sombraFreeResponses?: boolean;
  permissions?: GroupPermission[];
 };

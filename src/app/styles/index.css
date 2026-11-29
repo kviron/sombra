@@ -165,9 +165,7 @@
   .image-crop-overlay,
   .group-roles-overlay,
   .attachment-viewer-overlay,
-  .bot-management-overlay,
   .readers-overlay,
-  .new-dialog-overlay,
   .sticker-preview-overlay,
   .sticker-collection-overlay,
   .message-link-overlay,
@@ -175,7 +173,7 @@
  ) {
   background-color: oklch(0 0 0 / 0.5);
  }
- :is(.modal-backdrop, .image-crop-overlay) {
+ :is(.modal-backdrop, .image-crop-overlay, .sombra-modal-overlay) {
   backdrop-filter: blur(6px);
  }
  :where([role='dialog'], [role='alertdialog']) {

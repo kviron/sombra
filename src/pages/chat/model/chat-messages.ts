@@ -3,7 +3,8 @@
 // Черновики адресуются ключом «аккаунт + переписка», поэтому хранилище модульное: страница одна.
 import {createStore} from 'zustand/vanilla';
 import type {VerifiedMention} from '@/entities/message';
-import type {ChatMessage} from '@/shared/types';
+import type {ChatMessage, MessageReply} from '@/shared/types';
+import {isVoiceMessage} from '@/shared/lib/voice-message';
 import type {DraftAttachment} from '@/features/message-composer';
 import {matchesAlbum} from './outgoing-attachments';
 import {matchesServerMessage, outgoingText} from './chat-rules';
@@ -17,7 +18,7 @@ export type OutgoingDraft = {
  text: string;
  mentions: VerifiedMention[];
  files: File[];
- replyTo?: string;
+ replyTo?: MessageReply;
  time: number;
 };
 
@@ -199,11 +200,20 @@ export const chatMessagesActions = {
 
 /** Временное сообщение для переписки: обычный ChatMessage с id из пространства `local:`. */
 export function outgoingMessage(id: string, draft: OutgoingDraft): ChatMessage {
+ const file = draft.files[0];
+ const voice =
+  draft.files.length === 1 && file && isVoiceMessage(file.name)
+   ? {id, name: file.name, mime: file.type, size: file.size}
+   : undefined;
  return {
   id,
   channel: draft.channel,
   user: draft.user,
-  text: outgoingText(draft.text, draft.files.length > 1 ? `Вложения (${draft.files.length})` : draft.files[0]?.name),
+  text: voice
+   ? draft.text
+   : outgoingText(draft.text, draft.files.length > 1 ? `Вложения (${draft.files.length})` : file?.name),
+  ...(voice ? {attachment: voice} : {}),
+  ...(draft.replyTo ? {replyTo: draft.replyTo} : {}),
   time: draft.time
  };
 }
@@ -221,6 +231,6 @@ export function outgoingPayload(draft: OutgoingDraft) {
   channel: draft.channel,
   text: draft.text,
   mentions: draft.mentions,
-  ...(draft.replyTo ? {replyTo: draft.replyTo} : {})
+  ...(draft.replyTo ? {replyTo: draft.replyTo.id} : {})
  };
 }

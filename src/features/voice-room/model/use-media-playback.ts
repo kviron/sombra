@@ -159,5 +159,5 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
   ref.current = element;
  };
  const onError = () => playbackFailed(ref.current?.error);
- return {attach, blocked, message: error || gainError, resume: resumePlayback, onError};
+ return {attach, element: ref, blocked, message: error || gainError, resume: resumePlayback, onError};
 }

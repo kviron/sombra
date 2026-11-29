@@ -1,12 +1,12 @@
 /* Blur lives on the backdrop. Surfaces tint it without adding more filter passes. */
-:is(.account-modal, [data-profile-editor-dialog], [data-sticker-settings-dialog]) {
+:is(.account-modal, [data-profile-editor-dialog], [data-sticker-settings-dialog], .sombra-dialog-surface) {
  --settings-surface-opacity: 94%;
  --settings-control-fill: color-mix(in oklab, var(--muted) 56%, transparent);
  --settings-card-fill: color-mix(in oklab, var(--card) 65%, transparent);
  background-color: color-mix(in oklab, var(--background) var(--settings-surface-opacity), transparent);
 }
 
-.dark :is(.account-modal, [data-profile-editor-dialog], [data-sticker-settings-dialog]) {
+.dark :is(.account-modal, [data-profile-editor-dialog], [data-sticker-settings-dialog], .sombra-dialog-surface) {
  --settings-surface-opacity: 88%;
 }
 
@@ -76,7 +76,7 @@
  padding-inline: 16px;
 }
 
-.account-modal #account-panel {
+.account-modal :is(#account-panel, .settings-panel) {
  flex: 1;
  min-height: 0;
  overflow: auto;
@@ -151,7 +151,7 @@
   padding: 8px 12px;
  }
 
- .account-modal #account-panel {
+ .account-modal :is(#account-panel, .settings-panel) {
   padding-block-start: 16px;
  }
 }

@@ -1,7 +1,8 @@
 import {useState} from 'react';
 import {Activity} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
-import {Checkbox} from '@/shared/ui/checkbox';
+import {Switch} from '@/shared/ui/switch';
+import {OptionsSelect} from '@/shared/ui/select';
 import type {Group} from '@/shared/types';
 import {
  roomDiagnosticsService,
@@ -9,10 +10,20 @@ import {
  type RoomDiagnosticAnalysis
 } from '../model/services/room-diagnostics-service';
 
-export function RoomDiagnosticSettings({group, refresh}: {group: Group; refresh: () => Promise<unknown>}) {
+export function RoomDiagnosticSettings({
+ group,
+ refresh,
+ roomId
+}: {
+ group: Group;
+ refresh: () => Promise<unknown>;
+ roomId?: string;
+}) {
  const rooms = group.channels.filter(channel => channel.kind === 'voice');
  const [selected, setSelected] = useState('');
- const room = rooms.find(channel => channel.id === selected) ?? rooms[0];
+ const room = roomId
+  ? rooms.find(channel => channel.id === roomId)
+  : (rooms.find(channel => channel.id === selected) ?? rooms[0]);
  const [history, setHistory] = useState<{
   room: string;
   batches: RoomDiagnosticBatch[];
@@ -76,45 +87,47 @@ export function RoomDiagnosticSettings({group, refresh}: {group: Group; refresh:
 
  if (!room) return null;
  return (
-  <section className="border-border mt-6 grid gap-3 border-t pt-5" aria-label="Диагностика голосовых комнат">
-   <h3 className="flex items-center gap-2 font-semibold">
-    <Activity size={16} />
-    Диагностика Сомбры
-   </h3>
-   <label className="grid gap-1 text-sm">
-    Голосовая комната
-    <select
-     className="border-border bg-background rounded-md border p-2"
-     disabled={busy}
-     value={room.id}
-     onChange={event => {
-      setSelected(event.target.value);
-      setHistory(undefined);
-      setError('');
-     }}
-    >
-     {rooms.map(channel => (
-      <option key={channel.id} value={channel.id}>
-       {channel.name}
-      </option>
-     ))}
-    </select>
-   </label>
-   <label className="flex items-center gap-2 text-sm">
-    <Checkbox
+  <section
+   className={roomId ? 'grid gap-3' : 'border-border mt-6 grid gap-2 border-t pt-5'}
+   aria-label="Диагностика голосовых комнат"
+  >
+   {!roomId && (
+    <>
+     <h3 className="flex items-center gap-2 font-semibold">
+      <Activity size={16} />
+      Диагностика Сомбры
+     </h3>
+     <div className="settings-field grid gap-2">
+      <span className="font-medium">Голосовая комната</span>
+      <OptionsSelect
+       label="Голосовая комната"
+       value={room.id}
+       disabled={busy}
+       options={rooms.map(channel => ({value: channel.id, label: channel.name}))}
+       onValueChange={id => {
+        setSelected(id);
+        setHistory(undefined);
+        setError('');
+       }}
+      />
+     </div>
+    </>
+   )}
+   <label className="border-border flex min-h-11 items-center justify-between gap-4 border-b py-2 text-sm">
+    Диагностика включена
+    <Switch
      checked={Boolean(room.diagnosticsRun)}
      disabled={busy}
      onCheckedChange={enabled => void save(enabled === true, room.diagnosticsAllowSombra === true)}
     />
-    Диагностика включена
    </label>
-   <label className="flex items-center gap-2 text-sm">
-    <Checkbox
+   <label className="border-border flex min-h-11 items-center justify-between gap-4 border-b py-2 text-sm">
+    Разрешить Сомбре разбирать замеры этой комнаты
+    <Switch
      checked={room.diagnosticsAllowSombra === true}
      disabled={busy}
      onCheckedChange={allowed => void save(Boolean(room.diagnosticsRun), allowed === true)}
     />
-    Разрешить Сомбре разбирать замеры этой комнаты
    </label>
    <p className="text-muted-foreground text-sm">
     Технические замеры хранятся семь дней. История доступна администраторам с правом диагностики.

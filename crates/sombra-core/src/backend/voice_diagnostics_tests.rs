@@ -265,8 +265,38 @@ fn integrated_sombra_group_install_replies_and_free_response_are_scoped() {
     backend.request(message("Как дела?")).unwrap();
     let free = backend.request(poll.clone()).unwrap();
     assert_eq!(free["updates"][0]["reason"], "free_response");
+    backend.request(json!({"op":"bot_ack","bot_token":bot["token"],
+        "update_id":free["updates"][0]["update_id"]})).unwrap();
     backend.request(scope("sombra_channel_mode", false)).unwrap();
     assert_eq!(backend.request(poll.clone()).unwrap()["updates"], json!([]));
+    backend.request(scope("sombra_channel_mode", true)).unwrap();
+    backend
+        .request(scope("sombra_all_channels_mode", true))
+        .unwrap();
+    let second = backend
+        .request(
+            json!({"op":"create_channel","token":token,"group":group["id"],
+        "name":"Новый голосовой","kind":"voice"}),
+        )
+        .unwrap();
+    assert!(backend.sombra_free_response(s(&second, "id")));
+    assert!(!backend.sombra_free_response(s(&backend.db["groups"][0]["channels"][0], "id")));
+    backend
+        .request(json!({"op":"message","token":token,"channel":second["id"],"text":"Всем привет"}))
+        .unwrap();
+    assert_eq!(
+        backend.request(poll.clone()).unwrap()["updates"][0]["reason"],
+        "free_response"
+    );
+    backend
+        .request(scope("sombra_all_channels_mode", false))
+        .unwrap();
+    assert_eq!(backend.request(poll.clone()).unwrap()["updates"], json!([]));
+    assert!(!backend.sombra_free_response(s(&second, "id")));
+    assert!(backend.sombra_free_response(channel.as_str().unwrap()));
+    backend
+        .request(scope("sombra_channel_mode", false))
+        .unwrap();
     backend.request(message("@sombra как дела?")).unwrap();
     let update = backend.request(poll.clone()).unwrap()["updates"][0]["update_id"].clone();
     let reply = backend.request(json!({"op":"bot_reply","bot_token":bot["token"],"update_id":update,"response_key":"test","text":"Всё хорошо"})).unwrap();

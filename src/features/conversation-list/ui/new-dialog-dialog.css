@@ -3,17 +3,8 @@
    чужой срез user-row, анимация спиннера и узкий экран, который перебивает
    отступы утилит. */
 
-/* Оверлей — класс-хук: затемнение подложки даёт общее правило из app/styles/index.css. */
-.new-dialog-overlay {
- position: fixed;
- inset: 0;
- z-index: 110;
-}
-
-/* Поверхность берётся из токенов темы (--popover/--border), как и раньше:
-   тень и фон в утилитах дают другой способ смешивания цвета и другой растр. */
+/* Фон использует общую поверхность модальных окон из app/styles/settings.css. */
 .new-dialog-dialog {
- background: var(--popover);
  color: var(--popover-foreground);
  border: 1px solid var(--border);
  border-radius: 16px;

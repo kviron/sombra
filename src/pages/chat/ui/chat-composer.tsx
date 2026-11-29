@@ -12,8 +12,10 @@ import {
  AssistantComposer,
  ExpressionPicker,
  StickerSuggestions,
+ VoiceMessageButton,
  pastedAttachments
 } from '@/features/message-composer';
+import {captureVoiceStream, microphoneGain, stopCapturedTrack, type MediaPreferences} from '@/features/voice-room';
 import type {ChatState} from '@/shared/types';
 import type {ChatNavigationModel} from '../model/use-chat-navigation';
 import type {ChatPanelsModel} from '../model/use-chat-panels';
@@ -26,12 +28,22 @@ type Props = {
  nav: ChatNavigationModel;
  panels: ChatPanelsModel;
  messages: ChatMessagesModel;
+ microphonePreferences: MediaPreferences;
  composerRef: RefObject<HTMLDivElement | null>;
  forwardCommentRef: RefObject<HTMLTextAreaElement | null>;
 };
 
 /** Поле ввода: ответ, пересылка, вложения, стикеры, упоминания и подсказки. */
-export function ChatComposer({chat, state, nav, panels, messages, composerRef, forwardCommentRef}: Props) {
+export function ChatComposer({
+ chat,
+ state,
+ nav,
+ panels,
+ messages,
+ microphonePreferences,
+ composerRef,
+ forwardCommentRef
+}: Props) {
  const {home, channel, group, title} = nav;
  const {draft, replyDraft, forwardDraft, attachments} = messages;
  const meId = state?.me.id || '';
@@ -126,6 +138,19 @@ export function ChatComposer({chat, state, nav, panels, messages, composerRef, f
        onPaste={event => {
         messages.actions.selectAttachments(pastedAttachments(event));
        }}
+       voiceButton={
+        state && !draft.trim() && !attachments.length ? (
+         <VoiceMessageButton
+          disabled={busy}
+          gain={microphoneGain(microphonePreferences.micVolume)}
+          openMicrophone={async () => {
+           const stream = await captureVoiceStream(microphonePreferences);
+           return {stream, close: () => stream.getTracks().forEach(stopCapturedTrack)};
+          }}
+          onSend={messages.actions.sendVoiceMessage}
+         />
+        ) : undefined
+       }
        sendButton={
         <TooltipLabel content="Отправить сообщение">
          <ComposerSendButton type="submit" aria-label="Отправить сообщение" disabled={messages.sendDisabled}>

@@ -102,6 +102,7 @@ export function ChatOverlays({
         <SombraGroupSettings
          group={rolesGroup}
          installed={state.bots.some(bot => bot.builtInSombra && bot.groups?.includes(rolesGroup.id))}
+         allowAllChannels={state.features.sombraAllChannels}
          refresh={chat.actions.refresh}
         />
        )}

@@ -123,6 +123,30 @@ fn reply_previews_are_same_channel_per_viewer_and_live() {
     );
 }
 
+
+#[test]
+fn audio_only_replies_keep_the_quote_and_playable_attachment() {
+    let mut f = Fixture::new();
+    let source = f.send(f.source.clone(), json!({"text":"Исходное сообщение"}));
+    let name = "Голосовое сообщение 2026-11-30 00-00-00-012Z.wav";
+    let data = "UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==";
+    let reply = f.send(
+        f.source.clone(),
+        json!({"text":"","replyTo":source,"attachment":{"name":name,"data":data,"mime":"audio/wav"}}),
+    );
+    let snapshot = f.b.state(&f.guest, false);
+    let dto = &snapshot["messages"][1];
+    assert_eq!(dto["id"], reply);
+    assert_eq!(dto["text"], "");
+    assert_eq!(
+        dto["replyTo"],
+        json!({"id":source,"author":f.a["id"],"text":"Исходное сообщение"})
+    );
+    assert_eq!(dto["attachment"]["name"], name);
+    let attachment = f.b.request(json!({"op":"attachment_file","token":f.gt,"message":reply})).unwrap();
+    assert_eq!(attachment["data"], data);
+}
+
 #[test]
 fn forwards_are_authorized_text_only_independent_and_atomic() {
     let mut f = Fixture::new();

@@ -84,6 +84,8 @@ export type ChatState = {
  features?: {
   voiceDiagnostics?: boolean;
   voiceRoomDiagnostics?: boolean;
+  voiceRoomDiagnosticsExtended?: boolean;
+  sombraAllChannels?: boolean;
   sombraBuiltIn?: boolean;
   messageReferences?: boolean;
   stickerThumbnails?: boolean;

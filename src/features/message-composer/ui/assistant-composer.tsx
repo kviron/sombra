@@ -62,20 +62,21 @@ export function AssistantComposer(props: AssistantComposerProps) {
       />
       <ComposerActions className="shrink-0 gap-1">
        {props.trailingActions}
-       {props.hasAttachment && !props.draft.trim() ? (
-        props.sendButton
-       ) : (
-        <ComposerPrimitive.Send
-         asChild
-         disabled={props.sendDisabled}
-         onClick={event => {
-          event.preventDefault();
-          event.currentTarget.closest('form')?.requestSubmit();
-         }}
-        >
-         {props.sendButton}
-        </ComposerPrimitive.Send>
-       )}
+       {props.voiceButton ??
+        (props.hasAttachment && !props.draft.trim() ? (
+         props.sendButton
+        ) : (
+         <ComposerPrimitive.Send
+          asChild
+          disabled={props.sendDisabled}
+          onClick={event => {
+           event.preventDefault();
+           event.currentTarget.closest('form')?.requestSubmit();
+          }}
+         >
+          {props.sendButton}
+         </ComposerPrimitive.Send>
+        ))}
       </ComposerActions>
      </ComposerToolbar>
      <ComposerPrimitive.TriggerPopover

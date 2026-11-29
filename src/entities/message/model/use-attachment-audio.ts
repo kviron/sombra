@@ -13,13 +13,14 @@ type Options = {
  messageId: string;
  attachment: MessageAttachmentMetadata;
  root: RefObject<HTMLDivElement | null>;
+ enabled?: boolean;
 };
 
 /**
  * Аудио: байты декодируются один раз через общий кэш, играет только подтверждённый формат.
  * Компонент получает готовый URL, состояние плеера и колбэки.
  */
-export function useAttachmentAudio({messageId, attachment, root}: Options) {
+export function useAttachmentAudio({messageId, attachment, root, enabled = true}: Options) {
  const [model] = useState(createAttachmentAudioModel);
  const state = useStore(model.store);
  const alive = useRef(true);
@@ -39,7 +40,7 @@ export function useAttachmentAudio({messageId, attachment, root}: Options) {
  // Аудио грузится, когда карточка попала в окно, и держится, пока играет.
  useEffect(() => {
   const element = root.current;
-  if (!element) return;
+  if (!enabled || !element) return;
   if (typeof IntersectionObserver === 'undefined') {
    model.actions.setVisible(true);
    model.actions.setInViewport(true);
@@ -62,10 +63,11 @@ export function useAttachmentAudio({messageId, attachment, root}: Options) {
    observer.disconnect();
    viewportObserver.disconnect();
   };
- }, [root]);
+ }, [enabled, root]);
 
  // Загрузка через общий кэш: один запрос на файл, устаревшие ответы гасит область аккаунта.
  useEffect(() => {
+  if (!enabled) return;
   syncPreviewScope();
   model.actions.startPreview(identity);
   let current = true;
@@ -106,7 +108,7 @@ export function useAttachmentAudio({messageId, attachment, root}: Options) {
    window.removeEventListener('authchange', reset);
    window.removeEventListener('attachmentcachechange', reset);
   };
- }, [identity, state.retry]);
+ }, [enabled, identity, state.retry]);
 
  useEffect(() => {
   lease.current?.update(pinned, pinned ? (state.inViewport ? 2 : 1) : 0);

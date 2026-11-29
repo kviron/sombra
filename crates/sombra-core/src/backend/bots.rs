@@ -321,6 +321,7 @@ impl Backend {
                     .unwrap()
                     .retain(|u| *u != bot["id"]);
                 if self.voice_diagnostics.accepts(s(&bot, "id")) {
+                    self.db["groups"][gi]["sombraFreeResponses"] = json!(false);
                     for channel in self.db["groups"][gi]["channels"].as_array_mut().unwrap() {
                         channel["sombraFreeResponses"] = json!(false);
                     }
@@ -424,6 +425,18 @@ impl Backend {
             };
             return self.bot_management(&json!({"op":op,"group":group,"bot":bot["id"]}), uid);
         }
+        if !arr(&bot["groups"]).contains(&v["group"]) {
+            return Err("BOT_NOT_INSTALLED".into());
+        }
+        if v["op"] == "sombra_all_channels_mode" {
+            let group = &mut self.db["groups"][index];
+            let previous = std::mem::replace(&mut group["sombraFreeResponses"], json!(enabled));
+            if let Err(error) = self.save() {
+                self.db["groups"][index]["sombraFreeResponses"] = previous;
+                return Err(error);
+            }
+            return Ok(json!({"ok":true}));
+        }
         let channels = self.db["groups"][index]["channels"]
             .as_array_mut()
             .ok_or("BOT_SCOPE_FORBIDDEN")?;
@@ -431,9 +444,6 @@ impl Backend {
             .iter_mut()
             .find(|channel| channel["id"] == v["channel"])
             .ok_or("BOT_SCOPE_FORBIDDEN")?;
-        if !arr(&bot["groups"]).contains(&v["group"]) {
-            return Err("BOT_NOT_INSTALLED".into());
-        }
         let previous = std::mem::replace(&mut channel["sombraFreeResponses"], json!(enabled));
         if let Err(error) = self.save() {
             let channels = self.db["groups"][index]["channels"].as_array_mut().unwrap();
@@ -451,7 +461,9 @@ impl Backend {
     pub(super) fn sombra_free_response(&self, channel: &str) -> bool {
         arr(&self.db["groups"]).iter().any(|group| {
             arr(&group["channels"]).iter().any(|candidate| {
-                candidate["id"] == channel && candidate["sombraFreeResponses"] == true
+                candidate["id"] == channel
+                    && (group["sombraFreeResponses"] == true
+                        || candidate["sombraFreeResponses"] == true)
             })
         })
     }

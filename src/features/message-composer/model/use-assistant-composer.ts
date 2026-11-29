@@ -43,6 +43,7 @@ export type AssistantComposerProps = {
  suggestions?: ReactNode;
  attachments?: ReactNode;
  sendButton: ReactNode;
+ voiceButton?: ReactNode;
 };
 
 /**

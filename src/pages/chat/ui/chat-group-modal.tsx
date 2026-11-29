@@ -1,3 +1,4 @@
+import {ChannelSettingsDialog} from './channel-settings-dialog';
 import {toast} from 'sonner';
 import {useState} from 'react';
 import {StickerLibrary} from '@/entities/sticker';
@@ -73,9 +74,10 @@ function InvitePeople({
 
 /** Общее окно действий: группа, канал, диалог, приглашение, боты и стикеры группы. */
 export function ChatGroupModal({chat, state, nav, panels}: Props) {
- const {modal, name, selected, channelKind, editingChannel, editingGroup, editingGroupData, editingChannelGroup} =
-  panels;
+ const {modal, name, selected, channelKind, editingChannel, editingGroup, editingGroupData} = panels;
  if (!modal || modal === 'dialog' || modal === 'edit-group') return null;
+ if (modal === 'edit-channel' || modal === 'delete-channel')
+  return <ChannelSettingsDialog key={editingChannel?.channel.id} chat={chat} state={state} panels={panels} />;
  const {group, channel} = nav;
  const permits = panels.permissions;
  const canCreateText = permits(group, 'channels.create_text');
@@ -169,22 +171,18 @@ export function ChatGroupModal({chat, state, nav, panels}: Props) {
        </Button>
       )}
      </>
-    ) : modal === 'delete-channel' ? (
-     <p>Канал «{editingChannel?.channel.name}» и все его сообщения будут удалены без возможности восстановления.</p>
     ) : (
      <>
-      {modal === 'edit-channel' && <label htmlFor="channel-edit-name">Название канала</label>}
       <Input
-       id={modal === 'edit-channel' ? 'channel-edit-name' : undefined}
        autoFocus
-       disabled={chat.busy || (modal === 'edit-channel' && !permits(editingChannelGroup, 'channels.rename'))}
+       disabled={chat.busy}
        required
        className="my-2"
        aria-label={modal === 'join' ? 'Код приглашения' : 'Название'}
        placeholder={modal === 'join' ? 'Код приглашения' : 'Название'}
        value={name}
        onChange={event => panels.actions.setName(event.target.value)}
-       maxLength={modal === 'channel' || modal === 'edit-channel' ? 40 : 60}
+       maxLength={modal === 'channel' ? 40 : 60}
       />
       {modal === 'channel' && (
        <label className="channel-kind">
@@ -203,18 +201,7 @@ export function ChatGroupModal({chat, state, nav, panels}: Props) {
      </>
     )}
     {chat.error && <p role="alert">{chat.error}</p>}
-    <div className={modal === 'edit-channel' ? 'channel-settings-actions' : 'mt-4 flex flex-wrap justify-end gap-2'}>
-     {modal === 'edit-channel' && permits(editingChannelGroup, 'channels.delete') && (
-      <Button
-       type="button"
-       variant="destructive"
-       size="sm"
-       disabled={chat.busy}
-       onClick={panels.actions.startDeleteChannel}
-      >
-       Удалить канал
-      </Button>
-     )}
+    <div className="mt-4 flex flex-wrap justify-end gap-2">
      <Button
       type="button"
       variant="outline"
@@ -222,49 +209,34 @@ export function ChatGroupModal({chat, state, nav, panels}: Props) {
       disabled={chat.busy}
       onClick={() => {
        chat.actions.clearError();
-       if (modal === 'delete-channel') panels.actions.backToEditChannel();
-       else panels.actions.closeModal();
+       panels.actions.closeModal();
       }}
      >
-      {modal === 'delete-channel' ? 'Отмена' : 'Закрыть'}
+      Закрыть
      </Button>
-     {modal === 'delete-channel' && (
-      <Button
-       type="submit"
-       variant="destructive"
-       size="sm"
-       disabled={chat.busy || !permits(editingChannelGroup, 'channels.delete')}
-      >
-       {chat.busy ? 'Удаление…' : 'Удалить канал'}
-      </Button>
-     )}
      {modal === 'invite' && permits(group, 'members.invite') && (
       <Button type="submit" size="sm" disabled={chat.busy || (!name.trim() && inviteSelection.length === 0)}>
        {chat.busy ? 'Добавление…' : 'Пригласить'}
       </Button>
      )}
-     {modal !== 'invite' &&
-      modal !== 'bots' &&
-      modal !== 'delete-channel' &&
-      modal !== 'group-stickers' &&
-      (modal !== 'edit-channel' || permits(editingChannelGroup, 'channels.rename')) && (
-       <Button
-        type="submit"
-        size="sm"
-        disabled={modalDoneDisabled({
-         mode: modal,
-         busy: chat.busy,
-         name,
-         selected,
-         channelKind,
-         editingChannelName: editingChannel?.channel.name,
-         canCreateText,
-         canCreateVoice
-        })}
-       >
-        {modal === 'edit-channel' ? (chat.busy ? 'Сохранение…' : 'Сохранить') : 'Готово'}
-       </Button>
-      )}
+     {modal !== 'invite' && modal !== 'bots' && modal !== 'group-stickers' && (
+      <Button
+       type="submit"
+       size="sm"
+       disabled={modalDoneDisabled({
+        mode: modal,
+        busy: chat.busy,
+        name,
+        selected,
+        channelKind,
+        editingChannelName: undefined,
+        canCreateText,
+        canCreateVoice
+       })}
+      >
+       Готово
+      </Button>
+     )}
     </div>
    </form>
   </div>

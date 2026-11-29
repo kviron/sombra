@@ -7,11 +7,13 @@ import {X} from 'lucide-react';
 import type {ChatState, Group, GroupPermission} from '@/shared/types';
 import {GROUP_PERMISSION_CATALOG} from '@/entities/group';
 import {OptionsSelect} from '@/shared/ui/select';
+import {UserAvatar} from '@/shared/ui/user-avatar';
 import {cn} from '@/shared/lib';
 import {useGroupRoles} from '../model/use-group-roles';
 import './group-roles-dialog.css';
 
 export type GroupRolesDialogProps = {
+ id?: string;
  group: Group;
  state: ChatState;
  onClose: () => void;
@@ -20,7 +22,7 @@ export type GroupRolesDialogProps = {
  onBusyChange?: (busy: boolean) => void;
 };
 
-export function GroupRolesPanel({group, state, onClose, refresh, onError, onBusyChange}: GroupRolesDialogProps) {
+export function GroupRolesPanel({id, group, state, onClose, refresh, onError, onBusyChange}: GroupRolesDialogProps) {
  const {
   tab,
   setTab,
@@ -57,8 +59,11 @@ export function GroupRolesPanel({group, state, onClose, refresh, onError, onBusy
  } = useGroupRoles({group, state, refresh, onError, onBusyChange});
 
  return (
-  <section className={cn('group-roles-panel', 'flex min-h-0 flex-1 flex-col overflow-hidden')} aria-busy={busy}>
-   <nav className={cn('group-roles-tabs', 'border-border flex gap-2 border-b px-6 pb-3')} aria-label="Разделы ролей">
+  <section id={id} className={cn('group-roles-panel', 'flex min-h-0 flex-1 flex-col overflow-hidden')} aria-busy={busy}>
+   <nav
+    className={cn('group-roles-tabs', 'border-border flex flex-wrap gap-2 border-b px-4 py-2')}
+    aria-label="Разделы ролей"
+   >
     <Button
      type="button"
      variant={tab === 'roles' ? 'secondary' : 'ghost'}
@@ -76,8 +81,8 @@ export function GroupRolesPanel({group, state, onClose, refresh, onError, onBusy
      Участники · {current.members.length}
     </Button>
    </nav>
-   <div className={cn('group-roles-body', 'min-h-0 overflow-auto overscroll-contain px-6 pt-4 pb-6')}>
-    <section className={cn('gs-policy', 'border-border mt-2 border-t py-5')}>
+   <div className={cn('group-roles-body', 'settings-panel min-h-0 overflow-auto overscroll-contain px-6 pt-4 pb-6')}>
+    <section className={cn('gs-policy', 'border-border mb-5 border-b pb-5')}>
      <div className={cn('gs-policy-row', 'mb-2 flex items-center justify-between gap-5')}>
       <label className="font-semibold" htmlFor="gs-member-invites">
        Разрешить обычным участникам приглашать людей
@@ -241,16 +246,19 @@ export function GroupRolesPanel({group, state, onClose, refresh, onError, onBusy
        const assigned = current.memberRoles?.[user.id] || 'member';
        const protectedRole = !!roles.find(item => item.id === assigned)?.permissions.length;
        return (
-        <div className={cn('gr-member', 'bg-muted flex items-center gap-3 rounded-[10px] p-3')} key={user.id}>
-         <div>
-          <strong>{user.name}</strong>
-          <small>
-           {user.id === current.owner
-            ? 'Владелец · все права'
-            : user.bot
-              ? 'Бот'
-              : roles.find(item => item.id === assigned)?.name || 'Участник'}
-          </small>
+        <div className={cn('gr-member', 'border-border flex items-center gap-3 rounded-lg border p-3')} key={user.id}>
+         <div className="flex gap-2">
+          <UserAvatar user={user} decorative presence={false} />
+          <div className="min-w-0">
+           <strong>{user.name}</strong>
+           <small>
+            {user.id === current.owner
+             ? 'Владелец · все права'
+             : user.bot
+               ? 'Бот'
+               : roles.find(item => item.id === assigned)?.name || 'Участник'}
+           </small>
+          </div>
          </div>
          {owner && user.id !== current.owner && !user.bot && (
           <OptionsSelect
@@ -312,7 +320,7 @@ export function GroupRolesPanel({group, state, onClose, refresh, onError, onBusy
      </div>
     )}
    </div>
-   <footer className={cn('group-roles-footer', 'border-border bg-background shrink-0 border-t px-6 pt-3 pb-4')}>
+   <footer className={cn('group-roles-footer', 'border-border shrink-0 border-t px-4 py-3')}>
     {error && (
      <p role="alert" className="gr-error">
       {error}

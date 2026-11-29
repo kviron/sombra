@@ -128,6 +128,7 @@ export function ConversationMaterials({
     />
     <Input
      aria-label="Поиск материалов переписки"
+     className="pr-9 pl-9"
      placeholder="Название, ссылка или автор"
      value={query}
      onChange={event => {

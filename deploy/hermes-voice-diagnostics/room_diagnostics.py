@@ -11,8 +11,8 @@ def summarize(report, peer_reports=()):
     samples = report.get("samples", [])
     events = report.get("events", [])
 
-    def signal(name):
-        observed = [row[name] for row in samples if row.get(name) is not None]
+    def signal(name, rows=samples):
+        observed = [row[name] for row in rows if row.get(name) is not None]
         if not observed:
             return "нет измерения"
         return f"{sum(rms >= SIGNAL_RMS for rms in observed)} из {len(observed)} выше −50 дБFS"
@@ -34,6 +34,16 @@ def summarize(report, peer_reports=()):
         lines.append("Отдельные дорожки, отправлено / получено: " + ", ".join(
             f"{slot}: {sent} / {received}" for slot, (sent, received) in sorted(slots.items())
         ) + ".")
+    playback = [peer["playback"] for row in samples for peer in row.get("peers", []) if peer.get("playback")]
+    if playback:
+        lines.append(f"На декодированных дорожках: {signal('decoded', playback)}. На входе аудиовыхода: "
+                     f"{signal('output', playback)}.")
+        kinds = {"paused": "пауза", "muted": "звук выключен", "waiting": "ожидание данных",
+                 "error": "ошибка", "unattached": "плеер не подключён"}
+        for state, label in kinds.items():
+            count = sum(item["state"] == state for item in playback)
+            if count:
+                lines.append(f"Плеер, {label}: {count} отсчётов.")
     camera = next((event["ms"] for event in events if event["kind"] == "camera_on"), None)
     if camera is not None:
         lines.append(f"Камера включилась через {camera / 1000:.1f} с от начала замера.")
@@ -47,7 +57,11 @@ def summarize(report, peer_reports=()):
             lines.append(f"В соседних замерах других клиентов: {count} из {len(measured)} входящих отсчётов выше −50 дБFS.")
         else:
             lines.append("В соседних замерах других клиентов входящий уровень недоступен.")
-        lines.append("Пакеты и уровни показывают состояние тракта. Слышимость подтверждает участник.")
+        peer_playback = [peer["playback"] for row in peers for peer in row.get("peers", []) if peer.get("playback")]
+        if peer_playback:
+            lines.append(f"Другие клиенты: декодированные дорожки — {signal('decoded', peer_playback)}; "
+                         f"на входе аудиовыхода — {signal('output', peer_playback)}.")
+        lines.append("Пакеты и уровни показывают состояние звука до передачи на устройство.")
     else:
         lines.append("Слышимость у другого участника нужно сверять с его замером за то же время.")
     return "\n".join(lines)

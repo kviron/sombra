@@ -1,7 +1,7 @@
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import '@/shared/ui/menu-material.css';
 import {Input} from '@/shared/ui/input';
-import {Smile, Sticker as StickerIcon, X} from 'lucide-react';
+import {Smile, X} from 'lucide-react';
 import {useRef} from 'react';
 import {Popover} from 'radix-ui';
 import type {ChatState, Group} from '@/shared/types';
@@ -49,24 +49,15 @@ export function ExpressionPicker({
     }}
     className="expression-control flex items-center gap-1.5"
    >
-    <TooltipLabel content="Эмодзи">
+    <TooltipLabel content="Эмодзи и стикеры">
      <ComposerIconButton
-      aria-label="Эмодзи"
+      aria-label="Эмодзи и стикеры"
+      aria-haspopup="dialog"
+      aria-expanded={!!panel}
       disabled={disabled}
-      aria-expanded={panel === 'emoji'}
-      onClick={() => actions.toggle('emoji')}
+      onClick={() => actions.toggle(panel ?? 'emoji')}
      >
       <Smile size={16} />
-     </ComposerIconButton>
-    </TooltipLabel>
-    <TooltipLabel content="Стикеры">
-     <ComposerIconButton
-      aria-label="Стикеры"
-      disabled={disabled}
-      aria-expanded={panel === 'stickers'}
-      onClick={() => actions.toggle('stickers')}
-     >
-      <StickerIcon size={16} />
      </ComposerIconButton>
     </TooltipLabel>
    </div>

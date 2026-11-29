@@ -3,9 +3,19 @@ import {Headphones, HeadphoneOff, Mic, MicOff, PhoneOff, Radio, Video, VideoOff}
 import {Button} from '@/shared/ui/button';
 import {MotionIcon} from '@/shared/ui/motion-icon';
 import type {Voice} from '../model/use-voice';
+import type {RoomMusicModel} from '../model/use-room-music';
+import {RoomMusicControl} from './room-music';
 import {PresentationControl} from './presentation-control';
 
-export function VoiceConnectionPanel({voice, roomName}: {voice: Voice; roomName: string}) {
+export function VoiceConnectionPanel({
+ voice,
+ roomName,
+ music
+}: {
+ voice: Voice;
+ roomName: string;
+ music?: RoomMusicModel;
+}) {
  const micOff = voice.muted || voice.deaf;
 
  return (
@@ -45,18 +55,22 @@ export function VoiceConnectionPanel({voice, roomName}: {voice: Voice; roomName:
       <MotionIcon icon={micOff ? MicOff : Mic} size={16} />
      </Button>
     </TooltipLabel>
-    <TooltipLabel content={voice.deaf ? 'Включить звук' : 'Отключить звук'}>
-     <Button
-      type="button"
-      variant="secondary"
-      size="sm"
-      aria-label="Наушники"
-      aria-pressed={voice.deaf}
-      onClick={voice.toggleDeaf}
-     >
-      <MotionIcon icon={voice.deaf ? HeadphoneOff : Headphones} size={16} />
-     </Button>
-    </TooltipLabel>
+    {music ? (
+     <RoomMusicControl key={voice.room} music={music} joined compact />
+    ) : (
+     <TooltipLabel content={voice.deaf ? 'Включить звук' : 'Отключить звук'}>
+      <Button
+       type="button"
+       variant="secondary"
+       size="sm"
+       aria-label="Наушники"
+       aria-pressed={voice.deaf}
+       onClick={voice.toggleDeaf}
+      >
+       <MotionIcon icon={voice.deaf ? HeadphoneOff : Headphones} size={16} />
+      </Button>
+     </TooltipLabel>
+    )}
     <TooltipLabel
      content={
       voice.audioOnly ? 'В этой комнате доступен только звук' : voice.camera ? 'Выключить камеру' : 'Включить камеру'

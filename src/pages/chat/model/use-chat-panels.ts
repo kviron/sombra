@@ -116,7 +116,9 @@ export function useChatPanels({state, home, channel, peer, group, voice}: Option
     chatPanelsActions.toggleSelected(id, checked);
    },
    startEditChannel(target: Channel) {
-    if (!group || (!permits(group, 'channels.rename') && !permits(group, 'channels.delete'))) return;
+    const diagnostics =
+     target.kind === 'voice' && state?.features?.voiceRoomDiagnostics && permits(group, 'voice.diagnostics.manage');
+    if (!group || (!diagnostics && !permits(group, 'channels.rename') && !permits(group, 'channels.delete'))) return;
     chatPanelsActions.startEditChannel({group: group.id, channel: target});
     chatSnapshotActions.clearError();
    },

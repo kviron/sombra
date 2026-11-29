@@ -1,4 +1,9 @@
-import type {VoiceDiagnosticEvent, VoiceDiagnosticReport, VoiceDiagnosticSample} from '@/shared/types/voice-diagnostic';
+import type {
+ VoiceDiagnosticEvent,
+ VoiceDiagnosticReport,
+ VoiceDiagnosticSample,
+ VoiceDiagnosticPeer
+} from '@/shared/types/voice-diagnostic';
 
 type ProbeEntry = {elapsedMs: number; event: string; data?: unknown};
 const reportEvents = new Set([
@@ -52,11 +57,24 @@ const level = (value: unknown) =>
 const packets = (value: unknown) =>
  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 
+function allowed<const T extends string>(value: unknown, ...options: T[]): T | undefined {
+ return options.find(option => option === value);
+}
+
+function metric(value: unknown) {
+ return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 300_000 ? value : undefined;
+}
+
+function count(value: unknown) {
+ return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffffffff ? value : undefined;
+}
+
 function sample(
  ms: number,
  data: Record<string, unknown>,
  includePeerStats: boolean,
- includeSlots: boolean
+ includeSlots: boolean,
+ extended: boolean
 ): VoiceDiagnosticSample {
  const levels = object(data.levels);
  let inbound: number | null = null;
@@ -65,7 +83,13 @@ function sample(
  const peers: NonNullable<VoiceDiagnosticSample['peers']> = [];
  for (const source of includePeerStats ? list(data.sources) : []) {
   const slot = packets(object(source).slot);
-  const peer = {slot, inbound: null as number | null, sent: 0, received: 0};
+  const peer: VoiceDiagnosticPeer = {slot, inbound: null, sent: 0, received: 0};
+  const route = object(object(source).route);
+  const network: NonNullable<VoiceDiagnosticPeer['network']> = {
+   route: allowed(route.local, 'host', 'srflx', 'prflx', 'relay'),
+   protocol: allowed(route.relayProtocol ?? route.protocol, 'udp', 'tcp', 'tls'),
+   rttMs: metric(route.rttMs)
+  };
   for (const row of list(object(source).audio)) {
    const audio = object(row);
    const window = object(audio.window);
@@ -75,11 +99,37 @@ function sample(
     if (rms !== null) inbound = Math.max(inbound ?? 0, rms);
     if (rms !== null) peer.inbound = Math.max(peer.inbound ?? 0, rms);
     peer.received += packets(window.packetsReceived);
+    if (extended) {
+     const jitter = metric(object(audio.values).jitterMs);
+     const buffer = metric(window.jitterBufferMs);
+     const lost = count(window.packetsLost);
+     const concealed = count(window.concealedSamples);
+     if (jitter !== undefined) network.jitterMs = Math.max(network.jitterMs ?? 0, jitter);
+     if (buffer !== undefined) network.bufferMs = Math.max(network.bufferMs ?? 0, buffer);
+     if (lost !== undefined) network.lost = count((network.lost ?? 0) + lost);
+     if (concealed !== undefined) network.concealed = count((network.concealed ?? 0) + concealed);
+    }
    }
   }
   sent += peer.sent;
   received += peer.received;
-  if (includeSlots && slot > 0 && slot <= 32) peers.push(peer);
+  if (extended && Object.values(network).some(value => value !== undefined)) peer.network = network;
+  if (includeSlots && slot > 0 && slot <= 32 && peers.length < 8) peers.push(peer);
+ }
+ if (extended) {
+  for (const entry of list(data.playback)) {
+   const row = object(entry);
+   const slot = packets(row.slot);
+   const state = allowed(row.state, 'playing', 'paused', 'waiting', 'muted', 'error', 'unattached');
+   const sink = allowed(row.sink, 'default', 'selected', 'unavailable');
+   if (!state || !sink || slot < 1 || slot > 32) continue;
+   let peer = peers.find(peer => peer.slot === slot);
+   if (!peer && peers.length < 8) {
+    peer = {slot, inbound: null, sent: 0, received: 0};
+    peers.push(peer);
+   }
+   if (peer) peer.playback = {decoded: level(row.decoded), output: level(row.output), state, sink};
+  }
  }
  return {
   ms,
@@ -96,7 +146,8 @@ function sample(
 
 export function makeVoiceDiagnosticReport(
  probe: {startedAt: string; entries: ProbeEntry[]},
- includeMultiplePeers = false
+ includeMultiplePeers = false,
+ extended = false
 ): VoiceDiagnosticReport {
  const samples: VoiceDiagnosticSample[] = [];
  const events: VoiceDiagnosticEvent[] = [];
@@ -115,7 +166,8 @@ export function makeVoiceDiagnosticReport(
   const ms = entry.elapsedMs;
   const data = object(entry.data);
   if (entry.event === 'sample') {
-   if (samples.length < 100) samples.push(sample(ms, data, !multiplePeers, includeMultiplePeers));
+   if (samples.length < 100)
+    samples.push(sample(ms, data, !multiplePeers, includeMultiplePeers, extended && includeMultiplePeers));
    continue;
   }
   let kind: string | undefined;

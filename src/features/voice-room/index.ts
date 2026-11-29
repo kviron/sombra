@@ -21,4 +21,5 @@ export {VoiceConnectionPanel} from './ui/voice-connection-panel';
 
 export * from './model/voice-selectors';
 export {mediaError} from './model/voice-capture';
+export {microphoneGain} from './model/voice-settings-rules';
 export type {VoiceState, VoiceStore} from './model/voice-store';
