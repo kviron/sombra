@@ -1,5 +1,13 @@
 # Выпуски Sombra
 
+## Sombra 0.1.46 — 30 ноября 2026
+
+Выпуск из коммита `321c638` добавляет голосовые сообщения, автоматические замеры в голосовых комнатах, подключение Сомбры ко всем каналам группы и историю выпусков. [Заметки к выпуску](RELEASE-NOTES-0.1.46.md)
+
+GitHub и зеркало автообновления отдают 0.1.46. Подпись Windows x64 проверена ключом клиента `594FDFFC0E4DE222`. SHA-256 установщика — `b605ae58072e1fc5dfdebb37b9f4a8d2b403ee4cb78c40ebdf13b213c3a78adc`. Прежний манифест зеркала сохранён в `/root/sombra-backups/release-manifest-20261129T235222Z/`. [GitHub Release](https://github.com/kviron/sombra/releases/tag/v0.1.46) · [Зеркало Windows](https://sombra.mi-nerva.ru/updates/0.1.46/Sombra_0.1.46_x64-setup.exe)
+
+SHA-256 архива Linux x86-64 с сервером и адаптером Hermes — `956c2d42304f2122bcf9ad8d1fac304b6eceabfe050b828b50d0cd1634611474`. В релиз приложены обе проверенные GIF-рамки. [Архив Linux](https://github.com/kviron/sombra/releases/download/v0.1.46/Sombra_0.1.46_linux_x86_64.tar.gz) · [Выкладка сервера](SOMBRA-SERVER.md#backend-и-hermes-0146--30-ноября-2026)
+
 ## Sombra 0.1.45 — 30 ноября 2026
 
 Выпуск из коммита `b564510` добавляет диагностику голосовых комнат без кода, закрытую историю замеров, разрешения Сомбры по группам и кнопку музыки с индикатором воспроизведения. [Заметки к выпуску](RELEASE-NOTES-0.1.45.md)
