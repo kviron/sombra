@@ -14,13 +14,14 @@ type Options = {
  attachment: MessageAttachmentMetadata;
  root: RefObject<HTMLDivElement | null>;
  enabled?: boolean;
+ active?: boolean;
 };
 
 /**
  * Аудио: байты декодируются один раз через общий кэш, играет только подтверждённый формат.
  * Компонент получает готовый URL, состояние плеера и колбэки.
  */
-export function useAttachmentAudio({messageId, attachment, root, enabled = true}: Options) {
+export function useAttachmentAudio({messageId, attachment, root, enabled = true, active = false}: Options) {
  const [model] = useState(createAttachmentAudioModel);
  const state = useStore(model.store);
  const alive = useRef(true);
@@ -28,7 +29,7 @@ export function useAttachmentAudio({messageId, attachment, root, enabled = true}
  const scope = previewScope();
  const identity = attachmentIdentity(scope, messageId, attachment, 'audio');
  const shownUrl = state.identity === identity ? state.url : undefined;
- const pinned = state.visible || state.playing;
+ const pinned = active || state.visible || state.playing;
 
  useEffect(() => {
   alive.current = true;

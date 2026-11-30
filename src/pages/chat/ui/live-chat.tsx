@@ -6,6 +6,7 @@ import {useRoomMusic, useVoice, VoicePlayback} from '@/features/voice-room';
 import {useRoomVoiceDiagnostics, useVoiceDiagnostic, VoiceDiagnosticIndicator} from '@/features/account-diagnostics';
 import type {ForwardDestination} from '@/features/message-actions';
 import type {MaterialCategory} from '@/entities/message';
+import {ConversationAudioProvider, ConversationAudioBar} from '@/entities/message';
 import {useRenderStorm} from '@/shared/lib';
 import {UserActionsProvider} from '@/shared/lib/user-actions';
 import {useScreenGlitch} from '@/shared/ui/use-screen-glitch';
@@ -208,132 +209,141 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
  }
 
  return (
-  <UserActionsProvider
-   value={{
-    me: chat.state?.me,
-    openProfile: panels.actions.openProfile,
-    messageUser: id => void nav.actions.messageUser(id),
-    editOwnProfile: panels.actions.openOwnProfile,
-    friendStatus: contacts.status,
-    addFriend: id => void contacts.request(id),
-    acceptFriend: id => void contacts.accept(id),
-    removeFriend: id => void contacts.remove(id)
-   }}
+  <ConversationAudioProvider
+   key={chat.state?.me.id || ''}
+   messages={messages.audioMessages}
+   channel={nav.channel?.id || ''}
+   title={nav.title}
+   userName={nav.userName}
   >
-   <main
-    className="chat-shell text-foreground relative isolate flex min-h-0 flex-1 bg-transparent [font-family:var(--font-sans),Arial,sans-serif] text-[14px] leading-[normal]"
-    data-voice-expanded={expandedVoice || undefined}
+   <UserActionsProvider
+    value={{
+     me: chat.state?.me,
+     openProfile: panels.actions.openProfile,
+     messageUser: id => void nav.actions.messageUser(id),
+     editOwnProfile: panels.actions.openOwnProfile,
+     friendStatus: contacts.status,
+     addFriend: id => void contacts.request(id),
+     acceptFriend: id => void contacts.accept(id),
+     removeFriend: id => void contacts.remove(id)
+    }}
    >
-    {/* Playback belongs to the joined session, never Home/DM/channel navigation. */}
-    <VoicePlayback voice={call} volumeForUser={calls.volumeForUser} />
-    {!panels.settings && <VoiceDiagnosticIndicator model={voiceDiagnostic} />}
-    <audio ref={roomMusic.engine} src={roomMusic.playbackUrl} preload="metadata" onError={roomMusic.onAudioError} />
-    <ResizablePanelGroup orientation="horizontal" className="min-h-0 min-w-0 flex-1" style={{height: 'auto'}}>
-     <ResizablePanel
-      id="channels"
-      data-voice-left=""
-      defaultSize="346px"
-      minSize="210px"
-      maxSize="552px"
-      groupResizeBehavior="preserve-pixel-size"
-     >
-      <div className="bg-background/65 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md">
-       <div className="flex min-h-0 flex-1">
-        <ChatServerRail state={chat.state} nav={nav} panels={panels} />
-        <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
-       </div>
-       <ChatSidebarFooter
-        state={chat.state}
-        panels={panels}
-        calls={calls}
-        call={call}
-        music={musicRoom ? roomMusic : undefined}
-       />
-      </div>
-     </ResizablePanel>
-     <ResizableHandle data-voice-left="" aria-label="Ширина списка каналов" />
-     <ResizablePanel id="conversation" minSize="55%" className="flex min-h-0 flex-col" style={{overflow: 'hidden'}}>
-      <AttachmentDropZone
-       channel={nav.channel?.id}
-       className={messages.voiceLayout ? 'bg-transparent' : 'bg-card/35'}
-       disabled={
-        !!messages.forwardDraft ||
-        !!messages.picker ||
-        chat.busy ||
-        panels.settings ||
-        !!panels.modal ||
-        !!panels.profileId ||
-        panels.infoOpen ||
-        !!calls.incoming
-       }
-       onFiles={messages.actions.selectAttachments}
+    <main
+     className="chat-shell text-foreground relative isolate flex min-h-0 flex-1 bg-transparent [font-family:var(--font-sans),Arial,sans-serif] text-[14px] leading-[normal]"
+     data-voice-expanded={expandedVoice || undefined}
+    >
+     {/* Playback belongs to the joined session, never Home/DM/channel navigation. */}
+     <VoicePlayback voice={call} volumeForUser={calls.volumeForUser} />
+     {!panels.settings && <VoiceDiagnosticIndicator model={voiceDiagnostic} />}
+     <audio ref={roomMusic.engine} src={roomMusic.playbackUrl} preload="metadata" onError={roomMusic.onAudioError} />
+     <ResizablePanelGroup orientation="horizontal" className="min-h-0 min-w-0 flex-1" style={{height: 'auto'}}>
+      <ResizablePanel
+       id="channels"
+       data-voice-left=""
+       defaultSize="346px"
+       minSize="210px"
+       maxSize="552px"
+       groupResizeBehavior="preserve-pixel-size"
       >
-       <div className={expandedVoice ? 'hidden' : 'contents'}>
-        <ChatHeader
+       <div className="bg-background/65 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md">
+        <div className="flex min-h-0 flex-1">
+         <ChatServerRail state={chat.state} nav={nav} panels={panels} />
+         <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
+        </div>
+        <ChatSidebarFooter
+         state={chat.state}
+         panels={panels}
+         calls={calls}
+         call={call}
+         music={musicRoom ? roomMusic : undefined}
+        />
+       </div>
+      </ResizablePanel>
+      <ResizableHandle data-voice-left="" aria-label="Ширина списка каналов" />
+      <ResizablePanel id="conversation" minSize="55%" className="flex min-h-0 flex-col" style={{overflow: 'hidden'}}>
+       <AttachmentDropZone
+        channel={nav.channel?.id}
+        className={messages.voiceLayout ? 'bg-transparent' : 'bg-card/35'}
+        disabled={
+         !!messages.forwardDraft ||
+         !!messages.picker ||
+         chat.busy ||
+         panels.settings ||
+         !!panels.modal ||
+         !!panels.profileId ||
+         panels.infoOpen ||
+         !!calls.incoming
+        }
+        onFiles={messages.actions.selectAttachments}
+       >
+        <ConversationAudioBar />
+        <div className={expandedVoice ? 'hidden' : 'contents'}>
+         <ChatHeader
+          chat={chat}
+          nav={nav}
+          panels={panels}
+          messages={messages}
+          calls={calls}
+          call={call}
+          infoTrigger={infoTrigger}
+          materialsTrigger={materialsTrigger}
+          voiceChat={stageRoom ? {open: voiceChatOpen, toggle: toggleVoiceChat} : undefined}
+         />
+        </div>
+        <ChatWorkspace
          chat={chat}
+         state={chat.state}
          nav={nav}
          panels={panels}
          messages={messages}
-         calls={calls}
          call={call}
-         infoTrigger={infoTrigger}
-         materialsTrigger={materialsTrigger}
-         voiceChat={stageRoom ? {open: voiceChatOpen, toggle: toggleVoiceChat} : undefined}
+         roomDiagnostic={roomDiagnostic}
+         music={!nav.home && musicRoom ? roomMusic : undefined}
+         stageRoom={stageRoom}
+         expandedVoice={expandedVoice}
+         voiceChatOpen={voiceChatOpen}
+         voiceExpandButton={voiceExpandButton}
+         onToggleVoiceExpanded={() => {
+          setExpandedRoom(expandedVoice ? undefined : stageRoom);
+          setExpandedChatOpen(false);
+         }}
+         onToggleVoiceChat={toggleVoiceChat}
+         composerRef={composerRef}
+         forwardCommentRef={forwardCommentRef}
+         motionRef={conversationMotion}
+         onCloseMaterials={closeMaterials}
+         onJump={jumpToMessage}
         />
-       </div>
-       <ChatWorkspace
-        chat={chat}
-        state={chat.state}
-        nav={nav}
-        panels={panels}
-        messages={messages}
-        call={call}
-        roomDiagnostic={roomDiagnostic}
-        music={!nav.home && musicRoom ? roomMusic : undefined}
-        stageRoom={stageRoom}
-        expandedVoice={expandedVoice}
-        voiceChatOpen={voiceChatOpen}
-        voiceExpandButton={voiceExpandButton}
-        onToggleVoiceExpanded={() => {
-         setExpandedRoom(expandedVoice ? undefined : stageRoom);
-         setExpandedChatOpen(false);
-        }}
-        onToggleVoiceChat={toggleVoiceChat}
-        composerRef={composerRef}
-        forwardCommentRef={forwardCommentRef}
-        motionRef={conversationMotion}
-        onCloseMaterials={closeMaterials}
-        onJump={jumpToMessage}
-       />
-      </AttachmentDropZone>
-     </ResizablePanel>
-    </ResizablePanelGroup>
-    <ChatSettingsModal
-     chat={chat}
-     state={chat.state}
-     panels={panels}
-     call={call}
-     panelRef={settingsMotion}
-     appearanceSettings={appearanceSettings}
-     mcp={mcp}
-     voiceDiagnostic={voiceDiagnostic}
-    />
-    <ChatOverlays
-     chat={chat}
-     state={chat.state}
-     nav={nav}
-     panels={panels}
-     messages={messages}
-     calls={calls}
-     call={call}
-     infoTrigger={infoTrigger}
-     onChooseForward={chooseForward}
-     onOpenMaterials={openInfoMaterials}
-     onOpenProfileFromInfo={openInfoProfile}
-    >
-     <ChatGroupModal chat={chat} state={chat.state} nav={nav} panels={panels} />
-    </ChatOverlays>
-   </main>
-  </UserActionsProvider>
+       </AttachmentDropZone>
+      </ResizablePanel>
+     </ResizablePanelGroup>
+     <ChatSettingsModal
+      chat={chat}
+      state={chat.state}
+      panels={panels}
+      call={call}
+      panelRef={settingsMotion}
+      appearanceSettings={appearanceSettings}
+      mcp={mcp}
+      voiceDiagnostic={voiceDiagnostic}
+     />
+     <ChatOverlays
+      chat={chat}
+      state={chat.state}
+      nav={nav}
+      panels={panels}
+      messages={messages}
+      calls={calls}
+      call={call}
+      infoTrigger={infoTrigger}
+      onChooseForward={chooseForward}
+      onOpenMaterials={openInfoMaterials}
+      onOpenProfileFromInfo={openInfoProfile}
+     >
+      <ChatGroupModal chat={chat} state={chat.state} nav={nav} panels={panels} />
+     </ChatOverlays>
+    </main>
+   </UserActionsProvider>
+  </ConversationAudioProvider>
  );
 }

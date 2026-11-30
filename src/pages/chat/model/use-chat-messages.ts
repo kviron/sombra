@@ -29,6 +29,7 @@ import {
  humanTypingEnabled,
  isVoiceView,
  localMessageId,
+ isLocalMessage,
  musicRoomOf,
  outgoingAcknowledgementId,
  readsBlocked,
@@ -111,6 +112,7 @@ export function useChatMessages({
    ),
   [history.messages, serverMessages, outbox, destination, meId]
  );
+ const audioMessages = useMemo(() => chatMessages.filter(message => !isLocalMessage(message.id)), [chatMessages]);
  const visibleMessages = useMemo(
   () => filterMessages({messages: chatMessages, search, users: users ?? []}),
   [chatMessages, search, users]
@@ -465,6 +467,7 @@ export function useChatMessages({
   jumpTarget,
   jumpEpoch: messages.jumpEpoch,
   visibleMessages,
+  audioMessages,
   /** Исходящие до ответа сервера: по ним транскрипт рисует крутилку или «!». */
   outbox: messages.outbox,
   /** Догрузка истории канала: кнопка, автодогрузка и сохранение прокрутки — в транскрипте. */

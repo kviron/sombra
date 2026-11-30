@@ -12,6 +12,14 @@ import {inkButton, paper} from '@/shared/ui/elements-composer';
 // Upstream exports this token from its surfaces module; Sombra keeps it next to the player.
 const mono = 'font-mono text-[11px] tracking-tight';
 
+export type AudioPlaybackControl = {
+ playing: boolean;
+ currentTime: number;
+ duration?: number | undefined;
+ onToggle: () => void;
+ onSeek: (time: number) => void;
+};
+
 export interface AudioPlayerProps extends Omit<ComponentProps<'div'>, 'children'> {
  src?: string;
  title?: string | undefined;
@@ -19,6 +27,7 @@ export interface AudioPlayerProps extends Omit<ComponentProps<'div'>, 'children'
  durationMs?: number | undefined;
  voiceMessage?: boolean;
  voiceFooter?: ReactNode;
+ playbackControl?: AudioPlaybackControl | undefined;
  /** Sombra: lets the message card fall back to an ordinary file card. */
  onPlaybackError?: (() => void) | undefined;
  /** Sombra: keeps the decoded blob pinned while the file is actually playing. */
@@ -69,6 +78,7 @@ export function AudioPlayer({
  durationMs,
  voiceMessage,
  voiceFooter,
+ playbackControl,
  onPlaybackError,
  onPlaybackStateChange,
  className,
@@ -95,9 +105,12 @@ export function AudioPlayer({
   playing: false,
   hasError: false
  });
- const {duration, setDurationFromMetadata} = useMediaDuration(audioRef, src, durationMs);
+ const {duration: localDuration, setDurationFromMetadata} = useMediaDuration(audioRef, src, durationMs);
+ const duration = playbackControl?.duration ?? localDuration;
  const playbackState = playback.src === src ? playback : {src, currentTime: 0, playing: false, hasError: false};
- const {currentTime, playing, hasError} = playbackState;
+ const {hasError} = playbackState;
+ const currentTime = playbackControl?.currentTime ?? playbackState.currentTime;
+ const playing = playbackControl?.playing ?? playbackState.playing;
  const update = (patch: Partial<Omit<typeof playback, 'src'>>) =>
   setPlayback(current => ({
    ...(current.src === src ? current : {src, currentTime: 0, playing: false, hasError: false}),
@@ -123,6 +136,10 @@ export function AudioPlayer({
  }, [src]);
 
  const togglePlayback = () => {
+  if (playbackControl) {
+   playbackControl.onToggle();
+   return;
+  }
   const audio = audioRef.current;
   if (!audio || hasError || !src) return;
 
@@ -167,7 +184,7 @@ export function AudioPlayer({
         : 'Воспроизвести голосовое сообщение'
       : `${playing ? 'Pause' : 'Play'}${playbackLabel}`
     }
-    disabled={hasError || !src}
+    disabled={hasError || (!src && !playbackControl)}
     onClick={togglePlayback}
     className={cn(
      inkButton,
@@ -209,7 +226,8 @@ export function AudioPlayer({
       onValueChange={([nextTime]) => {
        if (!Number.isFinite(nextTime)) return;
        const resolvedTime = Math.min(nextTime, duration ?? nextTime);
-       if (audioRef.current) audioRef.current.currentTime = resolvedTime;
+       if (playbackControl) playbackControl.onSeek(resolvedTime);
+       else if (audioRef.current) audioRef.current.currentTime = resolvedTime;
        update({currentTime: resolvedTime});
       }}
       className={cn(
@@ -233,33 +251,35 @@ export function AudioPlayer({
      {formatDuration(currentTime)}&nbsp;/ {durationLabel}
     </span>
    )}
-   <audio
-    ref={audioRef}
-    src={src}
-    preload="metadata"
-    className="hidden"
-    onLoadedMetadata={event => {
-     setDurationFromMetadata(event.currentTarget.duration);
-    }}
-    onTimeUpdate={event => update({currentTime: event.currentTarget.currentTime})}
-    onPlay={() => {
-     update({playing: true});
-     playbackNotify.current?.(true);
-    }}
-    onPause={() => {
-     update({playing: false});
-     playbackNotify.current?.(false);
-    }}
-    onEnded={() => {
-     update({playing: false});
-     playbackNotify.current?.(false);
-    }}
-    onError={() => {
-     update({hasError: true, playing: false});
-     errorNotify.current?.();
-     playbackNotify.current?.(false);
-    }}
-   />
+   {!playbackControl && (
+    <audio
+     ref={audioRef}
+     src={src}
+     preload="metadata"
+     className="hidden"
+     onLoadedMetadata={event => {
+      setDurationFromMetadata(event.currentTarget.duration);
+     }}
+     onTimeUpdate={event => update({currentTime: event.currentTarget.currentTime})}
+     onPlay={() => {
+      update({playing: true});
+      playbackNotify.current?.(true);
+     }}
+     onPause={() => {
+      update({playing: false});
+      playbackNotify.current?.(false);
+     }}
+     onEnded={() => {
+      update({playing: false});
+      playbackNotify.current?.(false);
+     }}
+     onError={() => {
+      update({hasError: true, playing: false});
+      errorNotify.current?.();
+      playbackNotify.current?.(false);
+     }}
+    />
+   )}
    {hasError ? (
     <span role="alert" className="text-muted-foreground text-xs">
      {voiceMessage ? 'Не удалось воспроизвести голосовое сообщение' : "Can't play this audio"}

@@ -8,6 +8,7 @@ import {attachmentAlbumRows} from '../model/attachment-album';
 import {type AttachmentActionId, attachmentMenuItems, cacheNote} from '../model/message-attachment-rules';
 import {useMessageAttachment} from '../model/use-message-attachment';
 import {useAttachmentAudio} from '../model/use-attachment-audio';
+import {useConversationAudio} from '../model/conversation-audio-context';
 import {forgetSavedAttachment, useSavedAttachment} from '../model/saved-attachments';
 import {AttachmentImageViewer} from './attachment-image-viewer';
 import {AttachmentContextMenu} from './attachment-context-menu';
@@ -370,6 +371,7 @@ function AttachmentAudio({
   enabled: !pending && available
  });
  const player = !!url && !failed;
+ const conversationAudio = useConversationAudio();
  const voiceMessage = isVoiceMessage(attachment.name);
  const status = available ? error : 'Файл больше недоступен';
  return (
@@ -380,6 +382,7 @@ function AttachmentAudio({
       <AudioPlayer
        src={player ? url : undefined}
        title={attachment.name}
+       playbackControl={conversationAudio?.control(messageId, attachment.id)}
        className={voiceMessage ? undefined : 'dark:bg-background'}
        voiceMessage={voiceMessage}
        voiceFooter={voiceFooter}
