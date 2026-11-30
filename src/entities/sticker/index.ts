@@ -5,3 +5,5 @@ export * from './model/sticker-library';
 export {acceptStickerImageSnapshot, clearStickerImages} from './model/sticker-image-cache';
 export * from './ui/sticker-library';
 export {StickerImage} from './ui/sticker-image';
+
+export {StickerImageTransport} from './model/sticker-image-transport';

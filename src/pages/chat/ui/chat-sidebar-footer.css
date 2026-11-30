@@ -1,0 +1,51 @@
+.chat-sidebar-footer {
+ container-type: inline-size;
+ flex: none;
+ min-width: 0;
+ margin: 0 var(--chat-bottom-gutter, 8px) var(--chat-bottom-gutter, 8px);
+ border: 1px solid var(--border);
+ border-radius: 10px;
+ background: color-mix(in oklab, var(--card) 90%, transparent);
+ box-shadow: 0 2px 6px #00000018;
+}
+
+.chat-sidebar-footer > * + * {
+ border-block-start: 1px solid var(--border);
+}
+
+.chat-sidebar-footer .chat-sidebar-footer-voice > section {
+ border-block-start: 0;
+ background: transparent;
+}
+
+.chat-sidebar-footer .profile {
+ flex: none;
+ min-height: calc(var(--chat-bottom-row-height, 58px) - 2px);
+ margin: 0;
+ padding: 6px 8px;
+ overflow: visible;
+}
+
+.chat-sidebar-footer .profile .user-avatar {
+ display: inline-grid;
+}
+
+@container (max-width: 230px) {
+ .chat-sidebar-footer .profile {
+  gap: 2px;
+ }
+
+ .chat-sidebar-footer .profile-self {
+  gap: 5px;
+ }
+
+ .chat-sidebar-footer .profile-self :is(.user-avatar, .avatar) {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+ }
+
+ .chat-sidebar-footer .profile .voice-device-control > button:first-child {
+  width: 24px;
+ }
+}

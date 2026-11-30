@@ -181,6 +181,9 @@ export function ChatComposer({
           group={home ? undefined : group}
           onManage={panels.actions.manageStickers}
           onEmoji={emoji => messages.actions.setDraft(draft + emoji)}
+          onGif={async link => {
+           if (!(await messages.actions.sendGif(link))) throw new Error('Не удалось отправить GIF.');
+          }}
           onSticker={async sticker => {
            if (!(await messages.actions.sendStickerSuggestion(sticker, false)))
             throw new Error('Не удалось отправить стикер');

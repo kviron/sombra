@@ -6,6 +6,13 @@
  );
 }
 
+[data-app-background='custom']::after {
+ position: absolute;
+ inset: 0;
+ background: color-mix(in srgb, var(--background) 38%, transparent);
+ content: '';
+}
+
 [data-app-background='mesh'] .app-background-mesh {
  mask-image: linear-gradient(to top, black, transparent);
 }

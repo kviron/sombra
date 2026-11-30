@@ -19,6 +19,10 @@ pub mod diagnostics;
 mod dialog_calls;
 mod dialog_metadata;
 mod effect_catalog;
+mod game_context;
+#[cfg(test)]
+mod game_context_tests;
+mod gifs;
 mod group_roles;
 mod human_typing;
 mod mentions;
@@ -537,7 +541,8 @@ impl Backend {
         {
             return Err("Сообщение: 1–2000 символов или вложение".into());
         }
-        // The ordered IDs identify one submission, even after a lost response, restart or caption edit.
+        // The ordered IDs identify one submission after a lost response, restart or caption edit.
+        // The game can change before retrying, so only the original invocation retains its context.
         let request_hash = ids
             .as_ref()
             .map(|_| token_hash(&json!([text, v["mentions"], v["replyTo"]]).to_string()));
@@ -546,6 +551,17 @@ impl Backend {
                 return Ok(json!({"ok":true,"id":previous["id"]}));
             }
         }
+        let game_context = v.get("gameContext").filter(|context| !context.is_null());
+        let game_context = match game_context.and_then(|context| {
+            self.game_context_bot(uid, channel)
+                .map(|bot| (bot.to_owned(), context))
+        }) {
+            Some((bot, context)) => {
+                game_context::validate(context)?;
+                Some((bot, context))
+            }
+            None => None,
+        };
         let reply = self.validated_reply(v, uid, channel)?;
         if !sticker.is_empty() {
             let row = self.db["stickers"]
@@ -586,7 +602,7 @@ impl Backend {
             inline_path = self.attachment_path(&attachment);
             message["attachment"] = attachment;
         }
-        let result = self.enqueue_bots(&message).and_then(|_| {
+        let result = self.enqueue_message_bots(&message, game_context).and_then(|_| {
             self.db["messages"].as_array_mut().unwrap().push(message);
             if let Some(ids) = &ids {
                 let pending = self.db["pending_attachments"].as_object_mut().unwrap();
@@ -2213,6 +2229,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
         backend: Arc<Mutex<Backend>>,
         diagnostics: Arc<diagnostics::Diagnostics>,
         sticker_thumbnails: Arc<sticker_thumbnails::StickerThumbnailQueue>,
+        gifs: gifs::GifService,
     }
 
     fn response(status: StatusCode, body: Value) -> Response {
@@ -2267,7 +2284,17 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 .unwrap_or("Browser"));
         }
         let max_age = session_lifetime(request["remember_me"].as_bool().unwrap_or(false));
-        let result = if operation == "sticker_thumbnail" {
+        let gif_provider = (operation == "state").then(|| state.gifs.provider()).flatten();
+        let result = if matches!(operation, "gif_search" | "gif_resolve") {
+            let authorize = || -> Result<(), String> {
+                state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?
+                    .authenticate(s(&request, "token")).map(|_| ())
+            };
+            Ok(match authorize() {
+                Ok(()) => state.gifs.request(&request).await.and_then(|data| authorize().map(|()| data)),
+                Err(error) => Err(error),
+            })
+        } else if operation == "sticker_thumbnail" {
             state.sticker_thumbnails.request(state.backend, request).await
         } else if operation == "music_stream_chunk" {
             let prepare = || {
@@ -2331,6 +2358,9 @@ pub fn api_router(backend: Backend) -> axum::Router {
         };
         let (status, category, error) = match result {
             Ok(Ok(mut data)) => {
+                if let Some(provider) = gif_provider {
+                    data["gifProvider"] = provider;
+                }
                 let cookie = if starts_session {
                     let cookie = data.get("token").and_then(Value::as_str).map(|token| {
                         format!("mines_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}")
@@ -2356,6 +2386,9 @@ pub fn api_router(backend: Backend) -> axum::Router {
             }
             Ok(Err(error)) => match error.as_str() {
                 "AUTH_REQUIRED" => (StatusCode::UNAUTHORIZED, "authentication", error),
+                "GIF_RATE_LIMIT" => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
+                "GIF_DISABLED" => (StatusCode::SERVICE_UNAVAILABLE, "upstream", error),
+                "GIF_UPSTREAM" => (StatusCode::BAD_GATEWAY, "upstream", error),
                 "PROFILE_EFFECT_DRAFT_FORBIDDEN" | "PROFILE_EFFECT_DRAFT_DISABLED" => {
                     (StatusCode::FORBIDDEN, "authorization", error)
                 }
@@ -2439,6 +2472,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
         diagnostics: Arc::clone(&backend.diagnostics),
         backend: Arc::new(Mutex::new(backend)),
         sticker_thumbnails: Arc::default(),
+        gifs: gifs::GifService::from_env(),
     };
     // Weak ownership makes the maintenance task stop when the router is dropped.
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {

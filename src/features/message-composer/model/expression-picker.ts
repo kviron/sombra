@@ -57,6 +57,7 @@ export function createExpressionPickerModel() {
 
   /** Стикер уходит сразу, панель закрывается только после успеха. */
   async sendSticker({id, send, onError}: SendStickerArgs) {
+   if (store.getState().busy) return;
    store.setState({busy: true});
    try {
     await send(id);

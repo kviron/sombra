@@ -8,7 +8,7 @@ import {UserRow} from '@/entities/user';
 import {useUserActions} from '@/shared/lib/user-actions';
 
 type Props = {
- voice: Voice;
+ voice: Pick<Voice, 'room' | 'muted' | 'deaf' | 'micVolume' | 'setMicVolume' | 'leave'>;
  room: string;
  title: string;
  me?: User;

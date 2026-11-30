@@ -1,10 +1,11 @@
 import {createStore} from 'zustand/vanilla';
-import type {Sticker} from '@/shared/types';
+import type {Sticker, StickerImageResponse} from '@/shared/types';
 import {stickerService} from './services/sticker-service';
 import {stickerLibraryIds, type StickerCacheSnapshot} from './sticker-cache-access';
 import {deleteStickerThumbnails, readStickerThumbnail, writeStickerThumbnail} from './sticker-thumbnail-disk';
 
 export type StickerImageVariant = 'original' | 'thumbnail';
+export type StickerImageFetcher = (id: string, variant: StickerImageVariant) => Promise<StickerImageResponse>;
 export const stickerImageKey = (id: string, variant: StickerImageVariant) => `${variant}:${id}`;
 const diskKey = (owner: string, id: string) => JSON.stringify([owner, id]);
 const isThumbnail = (image: string | undefined): image is string =>
@@ -97,7 +98,7 @@ function fetchWhenAvailable<T>(fetch: () => Promise<T>) {
  });
 }
 
-export function requestStickerImage(sticker: Sticker, variant: StickerImageVariant) {
+export function requestStickerImage(sticker: Sticker, variant: StickerImageVariant, fetchAsset?: StickerImageFetcher) {
  const key = stickerImageKey(sticker.id, variant);
  const cached = stickerImageStore.getState().images[key];
  if (cached) {
@@ -135,7 +136,7 @@ export function requestStickerImage(sticker: Sticker, variant: StickerImageVaria
       try {
        const asset = await fetchWhenAvailable(() => {
         assertCurrent();
-        return stickerService.thumbnail({sticker: sticker.id});
+        return fetchAsset ? fetchAsset(sticker.id, 'thumbnail') : stickerService.thumbnail({sticker: sticker.id});
        });
        return {...asset, thumbnail: true};
       } catch (error) {
@@ -151,7 +152,7 @@ export function requestStickerImage(sticker: Sticker, variant: StickerImageVaria
      ? {image: sticker.image}
      : await fetchWhenAvailable(() => {
         assertCurrent();
-        return stickerService.image({sticker: sticker.id});
+        return fetchAsset ? fetchAsset(sticker.id, 'original') : stickerService.image({sticker: sticker.id});
        });
     return {...asset, thumbnail: false};
    };

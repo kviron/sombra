@@ -1,0 +1,180 @@
+use std::{sync::Arc, time::Duration};
+
+use reqwest::{redirect::Policy, Client, RequestBuilder, StatusCode, Url};
+use serde_json::{json, Value};
+use tokio::sync::Semaphore;
+
+use super::Gif;
+
+const API: &str = "https://api.klipy.com";
+const PUBLICATION: &str = "https://klipy.com/gifs/";
+
+pub(super) fn description() -> Value {
+    json!({"name":"KLIPY","linkPrefix":PUBLICATION})
+}
+
+pub(super) fn slug(link: &str) -> Option<&str> {
+    let slug = link.strip_prefix(PUBLICATION)?;
+    (!slug.is_empty()
+        && slug.len() <= 160
+        && slug
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'))
+    .then_some(slug)
+}
+
+fn configured_key() -> Option<String> {
+    ["KLIPY_API_KEY", "KLIPPY_API_KEY"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|key| {
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        })
+}
+
+#[derive(Clone)]
+pub(super) struct Klipy {
+    key: String,
+    client: Client,
+    concurrency: Arc<Semaphore>,
+}
+
+impl Klipy {
+    pub(super) fn from_env() -> Option<Self> {
+        let key = configured_key()?;
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let client = Client::builder()
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(8))
+            .build()
+            .ok()?;
+        Some(Self {
+            key,
+            client,
+            concurrency: Arc::new(Semaphore::new(8)),
+        })
+    }
+
+    pub(super) async fn search(&self, query: &str) -> Result<Vec<Gif>, String> {
+        let path = if query.is_empty() {
+            "featured"
+        } else {
+            "search"
+        };
+        let mut url = Url::parse(&format!("{API}/v2/{path}")).map_err(|_| "GIF_UPSTREAM")?;
+        url.query_pairs_mut().extend_pairs([
+            ("key", self.key.as_str()),
+            ("locale", "ru_RU"),
+            ("contentfilter", "medium"),
+            ("limit", "24"),
+            ("media_filter", "tinymp4,mp4"),
+        ]);
+        if !query.is_empty() {
+            url.query_pairs_mut().append_pair("q", query);
+        }
+        self.fetch(self.client.get(url))
+            .await
+            .map(|value| search_results(&value))
+    }
+
+    pub(super) async fn resolve(&self, link: &str) -> Result<Option<Gif>, String> {
+        let publication = slug(link).ok_or("GIF_INVALID_REQUEST")?;
+        let mut url = Url::parse(&format!("{API}/api/v1/{}/gifs/items", self.key))
+            .map_err(|_| "GIF_UPSTREAM")?;
+        url.query_pairs_mut().append_pair("slugs", publication);
+        let response = self.fetch(self.client.get(url)).await;
+        match response {
+            Ok(value) => Ok(resolve_result(link, &value)),
+            Err(error) if error == "GIF_NOT_FOUND" => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn fetch(&self, request: RequestBuilder) -> Result<Value, String> {
+        let _permit = self
+            .concurrency
+            .try_acquire()
+            .map_err(|_| "GIF_RATE_LIMIT")?;
+        let response = request.send().await.map_err(|_| "GIF_UPSTREAM")?;
+        match response.status() {
+            StatusCode::NOT_FOUND => return Err("GIF_NOT_FOUND".into()),
+            StatusCode::TOO_MANY_REQUESTS => return Err("GIF_RATE_LIMIT".into()),
+            status if !status.is_success() => return Err("GIF_UPSTREAM".into()),
+            _ => {}
+        }
+        response.json().await.map_err(|_| "GIF_UPSTREAM".into())
+    }
+}
+
+fn cdn_url(value: &Value) -> Option<String> {
+    let raw = value.as_str()?;
+    let url = Url::parse(raw).ok()?;
+    (url.scheme() == "https"
+        && matches!(
+            url.host_str(),
+            Some("static.klipy.com" | "static1.klipy.com" | "static2.klipy.com")
+        )
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none())
+    .then(|| raw.to_owned())
+}
+
+fn title(value: &Value) -> String {
+    ["content_description", "title"]
+        .into_iter()
+        .filter_map(|key| value[key].as_str().map(str::trim))
+        .find(|value| !value.is_empty())
+        .unwrap_or("GIF")
+        .chars()
+        .take(180)
+        .collect()
+}
+
+pub(super) fn search_results(response: &Value) -> Vec<Gif> {
+    response["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|value| {
+            let link = value["itemurl"].as_str()?;
+            slug(link)?;
+            let formats = &value["media_formats"];
+            let full = &formats["mp4"];
+            let video = cdn_url(&full["url"])?;
+            Some(Gif {
+                link: link.to_owned(),
+                title: title(value),
+                preview: cdn_url(&formats["tinymp4"]["url"]).unwrap_or_else(|| video.clone()),
+                video,
+                width: full["dims"][0].as_u64().unwrap_or(0),
+                height: full["dims"][1].as_u64().unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+fn resolve_result(link: &str, response: &Value) -> Option<Gif> {
+    let slug = slug(link)?;
+    let value = response["data"]["data"]
+        .as_array()?
+        .iter()
+        .find(|item| item["type"] == "gif" && item["slug"] == slug)?;
+    let files = &value["file"];
+    let full = ["md", "sm", "hd", "xs"]
+        .into_iter()
+        .map(|size| &files[size]["mp4"])
+        .find(|media| cdn_url(&media["url"]).is_some())?;
+    let video = cdn_url(&full["url"])?;
+    Some(Gif {
+        link: link.to_owned(),
+        title: title(value),
+        preview: cdn_url(&files["xs"]["mp4"]["url"]).unwrap_or_else(|| video.clone()),
+        video,
+        width: full["width"].as_u64().unwrap_or(0),
+        height: full["height"].as_u64().unwrap_or(0),
+    })
+}

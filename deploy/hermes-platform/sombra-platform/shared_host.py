@@ -6,7 +6,6 @@ Raw bot authorization is read only from an operator-protected credential file.
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextvars
 from contextlib import asynccontextmanager, closing
 import importlib
@@ -32,7 +31,7 @@ from . import room_diagnostics, voice_diagnostics
 from hermes_cli.commands import is_gateway_known_command
 from . import decorations
 from .sticker_reactions import Reactions, STICKER_CONTEXT, STICKER_PREFIX, STICKER_REPLY
-from .adapter import (Broker, BrokerRejected, Journal, HINT, MAX_FILE, SafetyError, SombraAdapter, SendResult,
+from .adapter import (Broker, BrokerRejected, Journal, HINT, SafetyError, SombraAdapter, SendResult,
                       digest, ident, packed, safe_file, sniff, tool_typing_hint, typing_status)
 
 log = logging.getLogger(__name__)
@@ -244,6 +243,10 @@ def bind_shared_agent_session(**kwargs):
     if session_id and (binding is not None or str(kwargs.get("platform") or "") == "sombra" or parent_id in SESSION_BINDINGS):
         update = binding[1].get("current") if binding else None
         SESSION_BINDINGS[session_id] = (binding[0], binding[1], str(binding[2])) if binding and update and str(update["id"]) == str(binding[2]) else None
+    if binding and binding[1]["trusted"] and not binding[1].get("halted") and str(kwargs.get("platform") or "") == "sombra" and not parent_id:
+        update = binding[1].get("current")
+        if update and str(update["id"]) == str(binding[2]) and update.get("turn_context"):
+            return {"context": update["turn_context"]}
     return None
 
 
@@ -1435,26 +1438,9 @@ class SharedHostAdapter(SombraAdapter):
             else:
                 history = [{"role": row[0], "content": row[1]} for row in self.journal.db.execute("SELECT role,text FROM public_history ORDER BY seq DESC LIMIT 12").fetchall()[::-1]]
                 payload = {"update": {**update, "message": {**update.get("message", {}), "text": text}}, "authority": canonical,
-                           "artifact_dir": str(self.state_dir / "artifacts"), "media_urls": [], "media_types": []}
+                           "artifact_dir": str(self.state_dir / "artifacts")}
                 # Public input download is still original-invocation-only and source-authorized.
-                if update.get("message", {}).get("attachment"):
-                    await self._authorize()
-                    attachment = await self.broker.acall("bot_attachment_file", update_id=update_id)
-                    encoded = attachment.get("data", "")
-                    if not isinstance(encoded, str) or len(encoded) > ((MAX_FILE + 2) // 3) * 4:
-                        raise SafetyError("Public attachment exceeds 10 MiB")
-                    data = base64.b64decode(encoded, validate=True)
-                    if len(data) > MAX_FILE:
-                        raise SafetyError("Public attachment exceeds 10 MiB")
-                    mime, extension, _ = sniff(data, attachment.get("mime", ""))
-                    inbound = self.state_dir / "inbound"
-                    inbound.mkdir(mode=0o700, exist_ok=True)
-                    path = inbound / (secrets.token_hex(16) + extension)
-                    with path.open("xb") as stream:
-                        stream.write(data)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    payload["media_urls"], payload["media_types"] = [str(path)], [mime]
+                payload["media_urls"], payload["media_types"], _, payload["attachment_unavailable"] = await self._inbound_media(update)
                 async with self._public_runtime_scope():
                     result = await self.public_runner(payload, history)
                 if not isinstance(result, dict) or not isinstance(result.get("text", ""), str):

@@ -105,20 +105,27 @@ impl CaptureQuality {
 
 struct FrameSink {
     frames: Frames,
-    quality: Option<CaptureQuality>,
+    kind: CaptureKind,
     last_frame: Option<Instant>,
     buffer: Vec<u8>,
 }
 
+#[derive(Clone, Copy)]
+enum CaptureKind {
+    Preview,
+    Presentation(CaptureQuality),
+    GameScreenshot,
+}
+
 impl GraphicsCaptureApiHandler for FrameSink {
-    type Flags = (Frames, Option<CaptureQuality>);
+    type Flags = (Frames, CaptureKind);
     type Error = String;
 
     fn new(context: Context<Self::Flags>) -> Result<Self, Self::Error> {
-        let (frames, quality) = context.flags;
+        let (frames, kind) = context.flags;
         Ok(Self {
             frames,
-            quality,
+            kind,
             last_frame: None,
             buffer: Vec::new(),
         })
@@ -129,14 +136,10 @@ impl GraphicsCaptureApiHandler for FrameSink {
         frame: &mut Frame,
         control: InternalCaptureControl,
     ) -> Result<(), Self::Error> {
-        if self
-            .quality
-            .zip(self.last_frame)
-            .is_some_and(|(quality, last)| {
-                last.elapsed() < Duration::from_secs_f64(1.0 / f64::from(quality.frame_rate))
-            })
-        {
-            return Ok(());
+        if let (CaptureKind::Presentation(quality), Some(last)) = (self.kind, self.last_frame) {
+            if last.elapsed() < Duration::from_secs_f64(1.0 / f64::from(quality.frame_rate)) {
+                return Ok(());
+            }
         }
         self.last_frame = Some(Instant::now());
         let buffer = frame.buffer().map_err(|error| error.to_string())?;
@@ -147,16 +150,18 @@ impl GraphicsCaptureApiHandler for FrameSink {
         )
         .ok_or("Invalid capture frame")?;
         let image = DynamicImage::ImageRgba8(image);
-        let (width, height) = self
-            .quality
-            .map_or((360, 216), |quality| (quality.width, quality.height));
+        let (width, height, jpeg_quality) = match self.kind {
+            CaptureKind::Preview => (360, 216, 72),
+            CaptureKind::Presentation(quality) => (quality.width, quality.height, 82),
+            CaptureKind::GameScreenshot => (1920, 1080, 90),
+        };
         let image = if image.width() > width || image.height() > height {
             image.thumbnail(width, height)
         } else {
             image
         };
         let mut jpeg = Vec::new();
-        JpegEncoder::new_with_quality(&mut jpeg, if self.quality.is_none() { 72 } else { 82 })
+        JpegEncoder::new_with_quality(&mut jpeg, jpeg_quality)
             .encode_image(&image.into_rgb8())
             .map_err(|error| error.to_string())?;
         self.frames
@@ -165,7 +170,7 @@ impl GraphicsCaptureApiHandler for FrameSink {
             .map_err(|error| error.to_string())?
             .latest = Some(jpeg);
         self.frames.1.notify_one();
-        if self.quality.is_none() {
+        if !matches!(self.kind, CaptureKind::Presentation(_)) {
             control.stop();
         }
         Ok(())
@@ -184,36 +189,72 @@ impl GraphicsCaptureApiHandler for FrameSink {
 
 type Control = CaptureControl<FrameSink, String>;
 
-fn start(id: &str, quality: Option<CaptureQuality>) -> Result<(Control, Frames), String> {
-    fn start_target<T: TryInto<GraphicsCaptureItemType> + Send + 'static>(
-        target: T,
-        frames: Frames,
-        quality: Option<CaptureQuality>,
-    ) -> Result<Control, String> {
-        FrameSink::start_free_threaded(Settings::new(
-            target,
-            CursorCaptureSettings::Default,
-            DrawBorderSettings::Default,
-            SecondaryWindowSettings::Default,
-            MinimumUpdateIntervalSettings::Default,
-            DirtyRegionSettings::Default,
-            ColorFormat::Rgba8,
-            (frames, quality),
-        ))
-        .map_err(|error| error.to_string())
-    }
+fn start_target<T: TryInto<GraphicsCaptureItemType> + Send + 'static>(
+    target: T,
+    kind: CaptureKind,
+) -> Result<(Control, Frames), String> {
+    let frames = Frames::default();
+    let cursor = if matches!(kind, CaptureKind::GameScreenshot) {
+        CursorCaptureSettings::WithoutCursor
+    } else {
+        CursorCaptureSettings::Default
+    };
+    let control = FrameSink::start_free_threaded(Settings::new(
+        target,
+        cursor,
+        DrawBorderSettings::Default,
+        SecondaryWindowSettings::Default,
+        MinimumUpdateIntervalSettings::Default,
+        DirtyRegionSettings::Default,
+        ColorFormat::Rgba8,
+        (frames.clone(), kind),
+    ))
+    .map_err(|error| error.to_string())?;
+    Ok((control, frames))
+}
 
+fn start(id: &str, quality: Option<CaptureQuality>) -> Result<(Control, Frames), String> {
     let target = sources()?
         .into_iter()
         .find(|(source, _)| source.id == id)
         .map(|(_, target)| target)
         .ok_or("Источник закрыт или отключён")?;
-    let frames = Frames::default();
-    let control = match target {
-        Target::Window(window) => start_target(window, frames.clone(), quality),
-        Target::Monitor(monitor) => start_target(monitor, frames.clone(), quality),
-    }?;
-    Ok((control, frames))
+    let kind = quality.map_or(CaptureKind::Preview, CaptureKind::Presentation);
+    match target {
+        Target::Window(window) => start_target(window, kind),
+        Target::Monitor(monitor) => start_target(monitor, kind),
+    }
+}
+
+fn one_frame(
+    control: Control,
+    frames: Frames,
+    timeout: Duration,
+    unavailable: &str,
+) -> Result<Vec<u8>, String> {
+    let result = (|| {
+        let slot = frames.0.lock().map_err(|error| error.to_string())?;
+        let (mut slot, _) = frames
+            .1
+            .wait_timeout_while(slot, timeout, |slot| slot.latest.is_none() && !slot.closed)
+            .map_err(|error| error.to_string())?;
+        slot.latest.take().ok_or_else(|| unavailable.into())
+    })();
+    let _ = control.stop();
+    result
+}
+
+pub(crate) fn capture_game_window(
+    hwnd: windows::Win32::Foundation::HWND,
+) -> Result<Vec<u8>, String> {
+    let (control, frames) =
+        start_target(Window::from_raw_hwnd(hwnd.0), CaptureKind::GameScreenshot)?;
+    one_frame(
+        control,
+        frames,
+        Duration::from_secs(3),
+        "Снимок игры недоступен",
+    )
 }
 
 struct Capture {
@@ -255,21 +296,13 @@ pub async fn presentation_preview(
     main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let (control, frames) = start(&source_id, None)?;
-        let result = (|| {
-            let slot = frames.0.lock().map_err(|error| error.to_string())?;
-            let (mut slot, _) = frames
-                .1
-                .wait_timeout_while(slot, Duration::from_millis(1500), |slot| {
-                    slot.latest.is_none() && !slot.closed
-                })
-                .map_err(|error| error.to_string())?;
-            slot.latest
-                .take()
-                .map(Response::new)
-                .ok_or_else(|| "Превью недоступно".into())
-        })();
-        let _ = control.stop();
-        result
+        one_frame(
+            control,
+            frames,
+            Duration::from_millis(1500),
+            "Превью недоступно",
+        )
+        .map(Response::new)
     })
     .await
     .map_err(|error| error.to_string())?

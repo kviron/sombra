@@ -2,7 +2,7 @@
 // Файл намеренно не импортирует ничего, кроме типов: так его читает node --experimental-strip-types.
 import type {Sticker} from '@/shared/types';
 
-export type ExpressionPanel = 'emoji' | 'stickers';
+export type ExpressionPanel = 'emoji' | 'stickers' | 'gifs';
 export type StickerScope = 'personal' | 'group';
 export type EmojiEntry = {name: string; keywords?: string[]; skins: {native: string}[]};
 

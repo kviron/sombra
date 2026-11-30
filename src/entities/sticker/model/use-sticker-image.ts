@@ -1,6 +1,7 @@
-import {useEffect, type RefObject} from 'react';
+import {useContext, useEffect, type RefObject} from 'react';
 import {useStore} from 'zustand';
 import type {Sticker} from '@/shared/types';
+import {StickerImageTransport} from './sticker-image-transport';
 import {requestStickerImage, stickerImageKey, stickerImageStore, type StickerImageVariant} from './sticker-image-cache';
 
 type Options = {sticker: Sticker; target: RefObject<HTMLElement | null>; variant: StickerImageVariant};
@@ -31,6 +32,7 @@ function observeSticker(element: Element, load: () => void) {
 }
 
 export function useStickerImage({sticker, target, variant}: Options) {
+ const fetchAsset = useContext(StickerImageTransport);
  const key = stickerImageKey(sticker.id, variant);
  const image = useStore(stickerImageStore, state => state.images[key]);
 
@@ -40,9 +42,9 @@ export function useStickerImage({sticker, target, variant}: Options) {
   if (!element) return;
   return observeSticker(element, () => {
    if (stickerImageStore.getState().images[key]) return;
-   void requestStickerImage(sticker, variant).catch(() => {});
+   void requestStickerImage(sticker, variant, fetchAsset).catch(() => {});
   });
- }, [key, sticker, target, variant]);
+ }, [key, sticker, target, variant, fetchAsset]);
 
  return variant === 'original' ? sticker.image || image : image;
 }

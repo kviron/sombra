@@ -10,8 +10,9 @@ pub fn setup(app: &App) -> tauri::Result<()> {
         return Ok(());
     };
     let open = MenuItem::with_id(app, "open", "Открыть Sombra", true, None::<&str>)?;
+    let overlay = MenuItem::with_id(app, "game-overlay", "Переключить игровой оверлей", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "exit", "Выйти из Sombra", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &exit])?;
+    let menu = Menu::with_items(app, &[&open, &overlay, &exit])?;
 
     TrayIconBuilder::with_id("sombra")
         .icon(icon.clone())
@@ -20,6 +21,11 @@ pub fn setup(app: &App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => restore(app),
+            "game-overlay" => {
+                if let Err(error) = crate::game_overlay::toggle_enabled(app) {
+                    eprintln!("Could not toggle the Sombra game overlay: {error}");
+                }
+            }
             "exit" => app.exit(0),
             _ => {}
         })

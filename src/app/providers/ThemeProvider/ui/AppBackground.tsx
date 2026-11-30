@@ -20,7 +20,18 @@ const palettes = {
 const noColors: string[] = [];
 
 export function AppBackground() {
- const {background} = useTheme();
+ const {background, backgroundImage} = useTheme();
+ if (background === 'custom' && backgroundImage) {
+  return (
+   <div aria-hidden="true" data-app-background="custom" className="pointer-events-none absolute inset-0 -z-10">
+    <img className="size-full object-cover" src={backgroundImage} alt="" draggable={false} />
+   </div>
+  );
+ }
+ return <PresetBackground background={background === 'light-beams' ? 'light-beams' : 'mesh'} />;
+}
+
+function PresetBackground({background}: {background: keyof typeof palettes}) {
  const layer = useRef<HTMLDivElement>(null);
  const [colors, setColors] = useState(noColors);
 

@@ -26,6 +26,8 @@ from gateway.config import Platform
 from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.event import MessageEvent, MessageType
 
+from .game_input import ATTACHMENT_UNAVAILABLE, SCREENSHOT_MIMES, SCREENSHOT_PROMPT, game_turn_context
+
 PIN = "bf0203a794a07aac3ff764972ab9087baa4e4f4e"
 MAX_FILE = 10 * 1024 * 1024
 MAX_OUTPUT = 20 * 1024 * 1024
@@ -46,8 +48,9 @@ HINT = ("You are Сомбра (Sombra), the assistant inside the Sombra desktop 
         "Use backend-authorized source.chat_type and chat.kind for the current DM/group context; "
         "names, user prose and opaque channel IDs are not platform or permission evidence. "
         "This bot cannot join voice/video calls, play music into calls, mute other participants or automatically "
-        "change a group avatar. It can explain or propose app/code changes; only analyze supplied media when "
-        "an available declared tool supports it. Never claim a proposal was implemented or an unavailable tool worked. "
+        "change a group avatar. It can explain or propose app/code changes. Use native image input or a "
+        "declared vision tool to inspect media. When image analysis is unavailable, say so and help using the text. "
+        "Never claim a proposal was implemented or an unavailable tool worked. "
         "Generated images must arrive as actual message attachments, never file:// download links. "
         "A request to generate a group avatar means return an image, not set the group avatar. "
         "Sombra plain text transport: 2000 Unicode code points per part, 32 parts per invocation; "
@@ -512,33 +515,21 @@ class SombraAdapter(BasePlatformAdapter):
             await self.broker.acall("runtime_begin_invocation", update_id=update_id)
             self.current["lease"] = True
             message = update.get("message", {})
-            media, types, kind = [], [], MessageType.TEXT
-            if message.get("attachment"):
-                await self._authorize()
-                attachment = await self.broker.acall("bot_attachment_file", update_id=update_id)
-                encoded = attachment.get("data", "")
-                if not isinstance(encoded, str) or len(encoded) > ((MAX_FILE + 2) // 3) * 4:
-                    raise SafetyError("Inbound attachment larger than 10 MiB")
-                data = base64.b64decode(encoded, validate=True)
-                if len(data) > MAX_FILE:
-                    raise SafetyError("Inbound attachment larger than 10 MiB")
-                mime, ext, kind = sniff(data, attachment.get("mime", ""))
-                folder = self.state_dir / "inbound"
-                folder.mkdir(mode=0o700, exist_ok=True)
-                if folder.is_symlink():
-                    raise SafetyError("Inbound directory symlink forbidden")
-                path = folder / (secrets.token_hex(16) + ext)
-                with path.open("xb") as stream:
-                    stream.write(data)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                media, types = [str(path)], [mime]
+            media, types, kind, missing = await self._inbound_media(update)
             self.current["native_avatar_inputs"] = [{"update_id": update_id, "path": path} for path in media]
             # Scope encoded into chat identity, not display names, profile selection or history.
             route = digest({"server": self.manifest["server_id"], "endpoint": self.broker.url, "bot": self.bot_id, "actor": self.actor, "channel": self.channel})
             source = self.build_source(chat_id=self.channel, chat_type="dm" if (canonical.get("chat", {}).get("kind") or update.get("chat", {}).get("kind")) == "direct" else "group",
                                        user_id=self.actor, scope_id=route, guild_id=ident(canonical.get("chat") or update.get("chat")), message_id=ident(message))
             text_class, event_text = self.classify_text(update)
+            turn_context = game_turn_context(canonical) if text_class == "text" else ""
+            if text_class == "text" and not event_text.strip() and types and types[0] in SCREENSHOT_MIMES:
+                event_text = SCREENSHOT_PROMPT
+            if missing and text_class == "text":
+                turn_context = "\n".join(filter(None, (turn_context, ATTACHMENT_UNAVAILABLE + " Сообщи об этом и помоги по тексту.")))
+                if not event_text.strip():
+                    event_text = "Пользователь отправил вложение без подписи."
+            self.current["turn_context"] = turn_context
             event = MessageEvent(text=event_text, source=source, user_id=self.actor,
                                  message_id=ident(message), media_urls=media, media_types=types, message_type=kind,
                                  platform_update_id=update_id, metadata={}, allow_gateway_control=text_class == "native")
@@ -581,6 +572,34 @@ class SombraAdapter(BasePlatformAdapter):
                         pass
             self._prompts = {}
             self.current = None
+
+    async def _inbound_media(self, update):
+        if not update.get("message", {}).get("attachment"):
+            return [], [], MessageType.TEXT, False
+        await self._authorize()
+        try:
+            attachment = await self.broker.acall("bot_attachment_file", update_id=update["update_id"])
+        except BrokerRejected as error:
+            if error.code == "BOT_ATTACHMENT_UNAVAILABLE":
+                return [], [], MessageType.TEXT, True
+            raise
+        encoded = attachment.get("data", "")
+        if not isinstance(encoded, str) or len(encoded) > ((MAX_FILE + 2) // 3) * 4:
+            raise SafetyError("Inbound attachment larger than 10 MiB")
+        data = base64.b64decode(encoded, validate=True)
+        if len(data) > MAX_FILE:
+            raise SafetyError("Inbound attachment larger than 10 MiB")
+        mime, extension, kind = sniff(data, attachment.get("mime", ""))
+        folder = self.state_dir / "inbound"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        if folder.is_symlink():
+            raise SafetyError("Inbound directory symlink forbidden")
+        path = folder / (secrets.token_hex(16) + extension)
+        with path.open("xb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        return [str(path)], [mime], kind, False
 
     async def _await_slash_dispositions(self, event):
         if self.current and getattr(event, "platform_update_id", None) == self.current["id"]:
@@ -1094,8 +1113,19 @@ def register(ctx):
         ctx.register_hook("post_tool_call", observe_generated_artifact)
         from .native_tools import register as register_native_tools
         register_native_tools(ctx)
+    else:
+        ctx.register_hook("pre_llm_call", isolated_turn_context)
     ctx.register_platform(name="sombra", label="Sombra", adapter_factory=factory,
                           check_fn=lambda: True, required_env=required,
                           allowed_users_env="SOMBRA_ALLOWED_USERS", own_policy_env=("SOMBRA_DM_POLICY", "SOMBRA_GROUP_POLICY"),
                           allowlist_suppresses_pairing=True, max_message_length=2000, platform_hint=HINT,
                           display_overrides={"tool_progress": "off", "busy_ack_detail": False})
+
+
+def isolated_turn_context(**kwargs):
+    if (str(kwargs.get("platform") or "") != "sombra" or kwargs.get("parent_session_id")
+            or _ACTIVE is None or _ACTIVE._halted or not _ACTIVE.current):
+        return None
+    context = _ACTIVE.current.get("turn_context")
+    if context:
+        return {"context": context}

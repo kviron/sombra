@@ -12,6 +12,8 @@ mod attachment_cache;
 mod session_storage;
 mod notifications;
 #[cfg(windows)]
+mod game_overlay;
+#[cfg(windows)]
 mod presentation_capture;
 #[cfg(windows)]
 mod tray;
@@ -54,13 +56,7 @@ fn main() {
             { window.always_on_bottom = true; }
         }
     }
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(updates::UpdateStore::default())
-        .manage(notifications::NotificationTargets::default())
-        .manage(mcp::McpState::default())
-        .invoke_handler(tauri::generate_handler![
+    let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             mcp::mcp_subscribe, mcp::mcp_unsubscribe, mcp::mcp_status, mcp::mcp_set_enabled,
             mcp::mcp_claim, mcp::mcp_reply,
             remote::read_network_journal, remote::clear_network_journal,
@@ -69,11 +65,43 @@ fn main() {
             #[cfg(windows)] presentation_capture::start_presentation_capture,
             #[cfg(windows)] presentation_capture::read_presentation_frame,
             #[cfg(windows)] presentation_capture::stop_presentation_capture,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_status,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_set_enabled,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_register_current,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_publish,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_read,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_ready,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_action,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_reply,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_notice,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_open,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_close,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_hit_region,
+            #[cfg(windows)] game_overlay::ipc::game_overlay_capture,
             attachment_download::open_saved_attachment,
-            audio_device_context::audio_device_context, screenshot::capture, remote::remote_api, remote::attachment_cache_info, remote::set_attachment_cache_limit, remote::clear_attachment_cache, attachment_download::save_message_attachment, remote::record_desktop_diagnostic, local_diagnostics::read_local_diagnostics, local_diagnostics::clear_local_diagnostics, notifications::notify_direct_message, notifications::notification_popup_ready, notifications::resize_notification_popup, notifications::activate_message_notification, notifications::take_notification_target, updater_configured, updates::check_update, updates::download_update, updates::install_update, updates::restart_app])
+            audio_device_context::audio_device_context, screenshot::capture, remote::remote_api, remote::attachment_cache_info, remote::set_attachment_cache_limit, remote::clear_attachment_cache, attachment_download::save_message_attachment, remote::record_desktop_diagnostic, local_diagnostics::read_local_diagnostics, local_diagnostics::clear_local_diagnostics, notifications::notify_direct_message, notifications::notification_popup_ready, notifications::resize_notification_popup, notifications::activate_message_notification, notifications::take_notification_target, updater_configured, updates::check_update, updates::download_update, updates::install_update, updates::restart_app];
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::UpdateStore::default())
+        .manage(notifications::NotificationTargets::default())
+        .manage(mcp::McpState::default())
+        .invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
+            #[cfg(windows)]
+            if invoke.message.webview().label() == game_overlay::LABEL
+                && !game_overlay::ipc::allows_overlay_command(invoke.message.command())
+            {
+                invoke.resolver.reject("Команда недоступна в игровом оверлее");
+                return true;
+            }
+            dispatch(invoke)
+        })
         .setup(move |app| {
             #[cfg(windows)]
-            app.manage(presentation_capture::CaptureState::default());
+            {
+                app.manage(presentation_capture::CaptureState::default());
+                app.manage(game_overlay::Overlay::default());
+            }
             app.manage(remote::Remote::new(app.path().app_data_dir()?.join("session.dpapi"))?);
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
@@ -96,6 +124,9 @@ fn main() {
                     }
                     if let Err(error) = notifications::setup_popup(app) {
                         eprintln!("Could not create the Sombra notification window: {error}");
+                    }
+                    if let Err(error) = game_overlay::setup(app) {
+                        eprintln!("Could not create the Sombra game overlay: {error}");
                     }
                 }
             }

@@ -469,6 +469,14 @@ impl Backend {
     }
 
     pub(super) fn enqueue_bots(&mut self, message: &Value) -> Result<(), String> {
+        self.enqueue_message_bots(message, None)
+    }
+
+    pub(super) fn enqueue_message_bots(
+        &mut self,
+        message: &Value,
+        game_context: Option<(String, &Value)>,
+    ) -> Result<(), String> {
         let sender = arr(&self.db["users"])
             .into_iter()
             .find(|u| u["id"] == message["user"])
@@ -563,6 +571,11 @@ impl Backend {
                 json!({"id":channel,"kind":"direct","name":sender["name"]})
             };
             let mut update = json!({"bot":b["id"],"update_id":seq,"channel":channel,"message":self.public_message(message),"sender":{"id":sender["id"],"name":sender["name"]},"chat":chat,"done":false});
+            if let Some((bot_id, context)) = &game_context {
+                if b["id"] == bot_id.as_str() && group.is_none() {
+                    update["gameContext"] = (*context).clone();
+                }
+            }
             update["reason"] = json!(if !command.is_null() {
                 "command"
             } else if mention {
@@ -705,6 +718,7 @@ impl Backend {
                         "responses",
                         "attachment_digest",
                         "attachment_digests",
+                        "gameContext",
                         "activity_trace",
                         super::bot_model_settings::OWNER_APPLIED,
                         super::bot_decorations::APPLIED,

@@ -111,9 +111,16 @@ impl Backend {
             return Err("BOT_SOURCE_UNAVAILABLE".into());
         }
         let policy = self.bot_policy(b);
-        Ok(
-            json!({"update_id":u["update_id"],"bot_id":b["id"],"channel":u["channel"],"chat":u["chat"],"sender":{"id":human["id"],"name":human["name"]},"access":{"trusted":b["owner"]==sender||arr(&policy["users"]).contains(&json!(sender)),"policy_revision":policy["revision"]},"limits":{"text":2000,"attachment":10485760,"parts":32}}),
-        )
+        let mut authority = json!({"update_id":u["update_id"],"bot_id":b["id"],"channel":u["channel"],"chat":u["chat"],"sender":{"id":human["id"],"name":human["name"]},"access":{"trusted":b["owner"]==sender||arr(&policy["users"]).contains(&json!(sender)),"policy_revision":policy["revision"]},"limits":{"text":2000,"attachment":10485760,"parts":32}});
+        if let Some(context) = u.get("gameContext") {
+            if u["chat"]["kind"] == "direct"
+                && self.game_context_bot(sender, s(u, "channel")) == Some(s(b, "id"))
+                && game_context::validate(context).is_ok()
+            {
+                authority["gameContext"] = context.clone();
+            }
+        }
+        Ok(authority)
     }
     pub(super) fn visible_bot_typing(&self, uid: &str) -> Vec<Value> {
         if !arr(&self.db["users"])

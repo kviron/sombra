@@ -9,6 +9,8 @@ import {ComposerIconButton} from '@/shared/ui/elements-composer';
 import {OptionsSelect} from '@/shared/ui/select';
 import {StickerImage} from '@/entities/sticker';
 import {useExpressionPicker} from '../model/use-expression-picker';
+import type {SearchGifs} from '../model/use-gif-search';
+import {GifPicker} from './gif-picker';
 
 /**
  * Панель только показывает: вкладка, поиск и набор приходят из модели среза.
@@ -19,18 +21,24 @@ export function ExpressionPicker({
  onError,
  onEmoji,
  onSticker,
+ onGif,
+ searchGifs,
  disabled,
  group,
  onManage
 }: {
  onEmoji: (emoji: string) => void;
  onSticker: (id: string) => Promise<void>;
+ onGif?: (link: string) => Promise<void>;
+ searchGifs?: SearchGifs;
  disabled: boolean;
  group?: Group;
  onManage: (scope: 'personal' | 'group') => void;
 } & {state: ChatState; refresh: () => Promise<unknown>; onError: (message: string) => void}) {
  const model = useExpressionPicker({state, group, onEmoji, onSticker, onError, onManage});
  const {panel, busy, category, query, scope, activePack, filtered, actions} = model;
+ const gifProvider = onGif ? state.gifProvider : undefined;
+ const label = gifProvider ? 'Эмодзи, стикеры и GIF' : 'Эмодзи и стикеры';
  const controls = useRef<HTMLDivElement>(null);
  const composerAnchor = useRef<HTMLElement>(null);
 
@@ -49,9 +57,9 @@ export function ExpressionPicker({
     }}
     className="expression-control flex items-center gap-1.5"
    >
-    <TooltipLabel content="Эмодзи и стикеры">
+    <TooltipLabel content={label}>
      <ComposerIconButton
-      aria-label="Эмодзи и стикеры"
+      aria-label={label}
       aria-haspopup="dialog"
       aria-expanded={!!panel}
       disabled={disabled}
@@ -70,7 +78,7 @@ export function ExpressionPicker({
       collisionPadding={12}
       className="expression-panel sombra-menu-surface sombra-picker-material z-[150] max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-24px)] overflow-y-auto p-3 shadow-lg"
       data-slot="expression-menu-content"
-      aria-label="Эмодзи и стикеры"
+      aria-label={label}
       onInteractOutside={event => {
        if (event.target instanceof Node && controls.current?.contains(event.target)) event.preventDefault();
       }}
@@ -83,6 +91,11 @@ export function ExpressionPicker({
         <button type="button" aria-pressed={panel === 'stickers'} onClick={() => actions.show('stickers')}>
          Стикеры
         </button>
+        {gifProvider && (
+         <button type="button" aria-pressed={panel === 'gifs'} onClick={() => actions.show('gifs')}>
+          GIF
+         </button>
+        )}
        </nav>
        <TooltipLabel content="Закрыть панель">
         <button type="button" aria-label="Закрыть панель" onClick={actions.close}>
@@ -90,7 +103,14 @@ export function ExpressionPicker({
         </button>
        </TooltipLabel>
       </header>
-      {panel === 'emoji' ? (
+      {panel === 'gifs' && gifProvider && onGif ? (
+       <GifPicker
+        provider={gifProvider}
+        search={searchGifs}
+        disabled={disabled || busy}
+        onSelect={link => actions.sendGif(link, onGif)}
+       />
+      ) : panel === 'emoji' ? (
        <>
         <div className="expression-filters mb-2 grid grid-cols-[minmax(0,1fr)_auto] gap-[6px]">
          <Input

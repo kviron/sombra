@@ -71,6 +71,7 @@ export const api = {
   accept: method('friend_accept'),
   remove: method('friend_remove')
  },
+ gif: {search: method('gif_search'), resolve: method('gif_resolve')},
  sticker: {
   image: method('sticker_image'),
   thumbnail: method('sticker_thumbnail'),

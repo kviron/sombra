@@ -15,6 +15,6 @@ export default defineConfig({
   base: './',
   build: {
     outDir: 'dist',
-    rolldownOptions: {input: ['index.html', 'direct-message-popup.html']},
+    rolldownOptions: {input: ['index.html', 'direct-message-popup.html', 'game-overlay.html']},
   },
 });

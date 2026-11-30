@@ -2,6 +2,7 @@ import type {Bot} from './bot';
 import type {Channel, Group} from './group';
 import type {User} from './user';
 import type {VoicePresence} from './voice';
+import type {GifProvider} from './gifs';
 
 export type DialogPreferences = {pinned: boolean; muted: boolean};
 export type ChatPreferences = {
@@ -81,6 +82,7 @@ export type Friend = {id: string; from: string; to: string; accepted: boolean};
 export type MessagesPage = {messages: ChatMessage[]; hasMore: boolean; nextBefore: string | null};
 
 export type ChatState = {
+ gifProvider?: GifProvider;
  features?: {
   voiceDiagnostics?: boolean;
   voiceRoomDiagnostics?: boolean;

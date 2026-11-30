@@ -129,8 +129,8 @@ export const chatSnapshotActions = {
   });
  },
  /** Один шаг опроса: скрытый документ не грузим, ошибка показывается только живому экрану. */
- async load(isAlive: () => boolean) {
-  if (polling || document.visibilityState === 'hidden') return;
+ async load(isAlive: () => boolean, keepHidden = false) {
+  if (polling || (!keepHidden && document.visibilityState === 'hidden')) return;
   polling = true;
   const generation = mediaGeneration;
   const page = pageGeneration;

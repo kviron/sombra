@@ -93,6 +93,9 @@ export function useExpressionPicker({state, group, onEmoji, onSticker, onError, 
    send(id: string) {
     void model.actions.sendSticker({id, send: onSticker, onError});
    },
+   sendGif(link: string, send: (link: string) => Promise<void>) {
+    void model.actions.sendSticker({id: link, send, onError});
+   },
    manage() {
     if (!manageVisible) return;
     model.actions.closePanel();

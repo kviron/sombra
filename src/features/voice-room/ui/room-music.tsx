@@ -11,6 +11,33 @@ import type {MusicTrack} from '@/shared/types';
 import type {RoomMusicModel} from '../model/use-room-music';
 import './room-music.css';
 
+export type RoomMusicControls = Pick<
+ RoomMusicModel,
+ | 'track'
+ | 'queue'
+ | 'playing'
+ | 'elapsed'
+ | 'trackTime'
+ | 'run'
+ | 'volume'
+ | 'setVolume'
+ | 'loadingPrivate'
+ | 'privateFailure'
+ | 'retryAudio'
+ | 'blocked'
+ | 'enableAudio'
+ | 'queuePage'
+ | 'hasMore'
+ | 'addDisabled'
+ | 'addTrack'
+ | 'link'
+ | 'setLink'
+ | 'limit'
+ | 'setLimit'
+ | 'pending'
+ | 'error'
+> & {statusText: (joined: boolean) => string};
+
 function TrackDetails({track, description}: {track?: MusicTrack | null; description?: string}) {
  return (
   <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -44,7 +71,7 @@ function TrackDetails({track, description}: {track?: MusicTrack | null; descript
  );
 }
 
-function TrackProgress({music, duration}: {music: RoomMusicModel; duration: number}) {
+function TrackProgress({music, duration}: {music: RoomMusicControls; duration: number}) {
  const [, tick] = useState(0);
  useEffect(() => {
   if (!music.playing) return;
@@ -71,7 +98,7 @@ export function RoomMusicControl({
  joined,
  compact = false
 }: {
- music: RoomMusicModel;
+ music: RoomMusicControls;
  joined: boolean;
  compact?: boolean;
 }) {
@@ -174,7 +201,7 @@ export function RoomMusicControl({
  );
 }
 
-function RoomMusic({music, joined, visible}: {music: RoomMusicModel; joined: boolean; visible: boolean}) {
+function RoomMusic({music, joined, visible}: {music: RoomMusicControls; joined: boolean; visible: boolean}) {
  const [expanded, setExpanded] = useState(true);
  const [pageSize, setPageSize] = useState(40);
  const queueId = useId();

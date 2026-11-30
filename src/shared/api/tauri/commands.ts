@@ -1,6 +1,8 @@
 import {invoke, Channel} from '@tauri-apps/api/core';
 import type {DesktopPresentationSource, PresentationCaptureQuality} from '@/shared/types/presentation';
 
+import {gameOverlay} from './game-overlay';
+
 export {Channel};
 
 export type UpdateInfo = {version: string; body?: string};
@@ -36,6 +38,7 @@ export type McpReply = {kind: 'success'; data: unknown} | {kind: 'failure'; code
  * поэтому набор команд и их аргументы видно в одном месте.
  */
 export const commands = {
+ gameOverlay,
  mcp: {
   subscribe: (id: string, channel: Channel<McpRequest>) => invoke<void>('mcp_subscribe', {id, channel}),
   unsubscribe: (id: string) => invoke<void>('mcp_unsubscribe', {id}),

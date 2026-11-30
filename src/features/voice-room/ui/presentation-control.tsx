@@ -17,10 +17,27 @@ const tabs = [
  {id: 'camera', label: 'Устройства', icon: Video}
 ] as const;
 
-function PresentationPicker({voice, onClose}: {voice: Voice; onClose: () => void}) {
+export type PresentationControls = Pick<
+ Voice,
+ 'room' | 'presenting' | 'busy' | 'audioOnly' | 'error' | 'startPresentation' | 'stopPresentation'
+> & {
+ savePreferences: (key: 'presentationQuality', value: Voice['preferences']['presentationQuality']) => void;
+ preferences: Pick<Voice['preferences'], 'presentationQuality'>;
+};
+export type PresentationDesktop = Pick<typeof desktopPresentation, 'available' | 'sources' | 'preview'>;
+
+function PresentationPicker({
+ voice,
+ onClose,
+ desktop
+}: {
+ voice: PresentationControls;
+ onClose: () => void;
+ desktop: PresentationDesktop;
+}) {
  const [cameras, setCameras] = useState<MediaDeviceInfo[]>();
  const [deviceError, setDeviceError] = useState(false);
- const native = desktopPresentation.available();
+ const native = desktop.available();
  const [desktopSources, setDesktopSources] = useState<DesktopPresentationSource[] | null>();
  const sources = useMemo(
   () => ({
@@ -32,7 +49,7 @@ function PresentationPicker({voice, onClose}: {voice: Voice; onClose: () => void
  useEffect(() => {
   if (!native) return;
   let active = true;
-  void desktopPresentation.sources().then(
+  void desktop.sources().then(
    entries => {
     if (active) setDesktopSources(entries);
    },
@@ -43,7 +60,7 @@ function PresentationPicker({voice, onClose}: {voice: Voice; onClose: () => void
   return () => {
    active = false;
   };
- }, [native]);
+ }, [native, desktop]);
  const canCaptureDisplay = typeof navigator.mediaDevices?.getDisplayMedia === 'function';
  useEffect(() => {
   let active = true;
@@ -106,6 +123,7 @@ function PresentationPicker({voice, onClose}: {voice: Voice; onClose: () => void
        ) : desktopSources ? (
         <PresentationSources
          sources={sources[isWindow ? 'window' : 'monitor']}
+         previewSource={desktop.preview}
          busy={voice.busy}
          onSelect={sourceId => void start({type: 'desktop', sourceId})}
         />
@@ -166,7 +184,15 @@ function PresentationPicker({voice, onClose}: {voice: Voice; onClose: () => void
  );
 }
 
-export function PresentationControl({voice, compact = false}: {voice: Voice; compact?: boolean}) {
+export function PresentationControl({
+ voice,
+ compact = false,
+ desktop = desktopPresentation
+}: {
+ voice: PresentationControls;
+ compact?: boolean;
+ desktop?: PresentationDesktop;
+}) {
  const [openRoom, setOpenRoom] = useState('');
  const trigger = useRef<HTMLButtonElement>(null);
  const open = !!openRoom && openRoom === voice.room && !voice.presenting;
@@ -214,7 +240,7 @@ export function PresentationControl({voice, compact = false}: {voice: Voice; com
        <X />
       </Button>
      </Dialog.Close>
-     <PresentationPicker voice={voice} onClose={() => setOpenRoom('')} />
+     <PresentationPicker voice={voice} desktop={desktop} onClose={() => setOpenRoom('')} />
     </Dialog.Content>
    </Dialog.Portal>
   </Dialog.Root>

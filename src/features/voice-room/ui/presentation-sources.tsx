@@ -8,10 +8,12 @@ import {desktopPresentation} from '../model/services/desktop-presentation';
 export function PresentationSources({
  sources,
  busy,
+ previewSource = desktopPresentation.preview,
  onSelect
 }: {
  sources: DesktopPresentationSource[];
  busy: boolean;
+ previewSource?: (sourceId: string) => Promise<Blob>;
  onSelect: (id: string) => void;
 }) {
  const [previews, setPreviews] = useState<Record<string, string>>({});
@@ -20,7 +22,7 @@ export function PresentationSources({
   const urls: string[] = [];
   async function loadPreviews() {
    for (const source of sources) {
-    const preview = await desktopPresentation.preview(source.id).catch(() => undefined);
+    const preview = await previewSource(source.id).catch(() => undefined);
     if (!active) return;
     if (!preview) continue;
     const url = URL.createObjectURL(preview);
@@ -33,7 +35,7 @@ export function PresentationSources({
    active = false;
    urls.forEach(url => URL.revokeObjectURL(url));
   };
- }, [sources]);
+ }, [sources, previewSource]);
 
  if (!sources.length) return <p className="text-sm text-white/70">Доступных источников нет.</p>;
 

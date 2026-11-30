@@ -1,23 +1,18 @@
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {DialogListRow} from '@/features/conversation-list';
 import {UnreadMentionBadge} from '@/entities/conversation';
-import {VoiceConnectionPanel, VoiceInviteDialog, VoiceParticipants, VoiceQuickSettings} from '@/features/voice-room';
+import {VoiceInviteDialog, VoiceParticipants} from '@/features/voice-room';
 import {useRef, useState} from 'react';
-import type {RoomMusicModel, Voice} from '@/features/voice-room';
+import type {Voice} from '@/features/voice-room';
 import {EntityContextMenu} from '@/shared/ui/entity-context-menu';
 import {MotionIcon} from '@/shared/ui/motion-icon';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
-import {UserAvatar} from '@/shared/ui/user-avatar';
 import {
  Activity,
- HeadphoneOff,
- Headphones,
  Home,
  LogOut,
  MessageCircle,
- Mic,
- MicOff,
  Plus,
  Search,
  Settings,
@@ -32,14 +27,7 @@ import type {ChatNavigationModel} from '../model/use-chat-navigation';
 import type {ChatPanelsModel} from '../model/use-chat-panels';
 import type {ChatCallsModel} from '../model/use-chat-calls';
 import {ChatGroupHeader} from './chat-group-header';
-import {
- callRoomName,
- dialogEmptyText,
- dialogName,
- dialogPeer,
- incomingFriendRequests,
- onlineText
-} from '../model/chat-rules';
+import {dialogEmptyText, dialogName, dialogPeer, incomingFriendRequests} from '../model/chat-rules';
 
 type Props = {
  state: ChatState | null;
@@ -47,7 +35,6 @@ type Props = {
  panels: ChatPanelsModel;
  calls: ChatCallsModel;
  call: Voice;
- music?: RoomMusicModel;
 };
 
 /** Кнопка рейла групп: размер и форма одинаковы у «Домой», групп и создания. */
@@ -56,8 +43,8 @@ const channelClass = 'channel hover:bg-transparent aria-[current=page]:font-semi
 const channelRowClass =
  'channel-row hover:bg-muted/50 has-[[aria-current=page]]:bg-accent mb-px flex min-w-0 items-center rounded-lg';
 
-/** Левая колонка страницы: рейл групп, список переписок и каналов, голос и профиль. */
-export function ChatSidebar({state, nav, panels, calls, call, music}: Props) {
+/** Список переписок и каналов рядом с рейлом групп. */
+export function ChatSidebar({state, nav, panels, calls, call}: Props) {
  const {home, group, channel, dialogs, dialogSearch, friends} = nav;
  const [inviteTarget, setInviteTarget] = useState<{group: string; channel: string}>();
  const inviteTrigger = useRef<HTMLButtonElement>(null);
@@ -310,9 +297,6 @@ export function ChatSidebar({state, nav, panels, calls, call, music}: Props) {
       </>
      )}
     </div>
-    {call.room && (
-     <VoiceConnectionPanel voice={call} roomName={callRoomName(state, calls.calls, call.room)} music={music} />
-    )}
    </aside>
    {state && group && inviteChannel && (
     <VoiceInviteDialog
@@ -407,83 +391,5 @@ export function ChatServerRail({state, nav, panels}: Pick<Props, 'state' | 'nav'
     </Button>
    </TooltipLabel>
   </nav>
- );
-}
-
-export function ChatProfileControls({state, panels, call}: Pick<Props, 'state' | 'panels' | 'call'>) {
- const microphoneOff = call.muted || call.deaf;
- return (
-  <footer className="profile flex items-center border-t p-2">
-   <TooltipLabel content="Открыть свой профиль">
-    <Button
-     variant="ghost"
-     size="icon-xs"
-     type="button"
-     className="profile-self"
-     aria-label="Открыть свой профиль"
-     onClick={() => state && panels.actions.openProfile(state.me.id)}
-    >
-     {state ? (
-      <UserAvatar user={state.me} size="md" decoration={state.me.decorations?.avatar} />
-     ) : (
-      <span className="avatar" />
-     )}
-     <span className="profile-name min-w-0 flex-1">
-      <strong>{state?.me.name || 'Загрузка…'}</strong>
-      <small className="text-muted-foreground mt-[3px] block text-[11px]">{onlineText(state?.me.online)}</small>
-     </span>
-    </Button>
-   </TooltipLabel>
-   <div className="voice-device-control">
-    <TooltipLabel content={microphoneOff ? 'Включить микрофон' : 'Выключить микрофон'}>
-     <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      aria-label="Микрофон"
-      aria-pressed={microphoneOff}
-      onClick={call.toggleMic}
-     >
-      {microphoneOff ? (
-       <MotionIcon icon={MicOff} kind="device" size={18} className="text-red-400" />
-      ) : (
-       <MotionIcon icon={Mic} kind="device" size={18} />
-      )}
-     </Button>
-    </TooltipLabel>
-    <VoiceQuickSettings voice={call} kind="input" onSettings={() => panels.actions.openSettings('voice')} />
-   </div>
-   <div className="voice-device-control">
-    <TooltipLabel content={call.deaf ? 'Включить звук' : 'Отключить звук'}>
-     <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      aria-label="Наушники"
-      aria-pressed={call.deaf}
-      onClick={call.toggleDeaf}
-     >
-      {call.deaf ? (
-       <MotionIcon icon={HeadphoneOff} kind="device" size={18} className="text-red-400" />
-      ) : (
-       <MotionIcon icon={Headphones} kind="device" size={18} />
-      )}
-     </Button>
-    </TooltipLabel>
-    <VoiceQuickSettings voice={call} kind="output" onSettings={() => panels.actions.openSettings('voice')} />
-   </div>
-   <TooltipLabel content="Настройки пользователя">
-    <Button
-     variant="ghost"
-     size="icon-xs"
-     type="button"
-     className="shrink-0"
-     aria-label="Настройки пользователя"
-     onClick={panels.actions.openSettingsModal}
-    >
-     <MotionIcon icon={Settings} kind="settings" size={19} />
-    </Button>
-   </TooltipLabel>
-  </footer>
  );
 }

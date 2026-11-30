@@ -21,7 +21,7 @@ export function Friends({
   onDialog
  });
  return (
-  <section className="friends-page mx-auto min-h-0 w-full max-w-[1000px] overflow-auto px-5 py-3">
+  <section className="friends-page border-border/60 bg-background/65 mx-auto my-3 min-h-0 w-[calc(100%-1.5rem)] max-w-[1000px] overflow-auto rounded-xl border px-5 py-3 backdrop-blur-md">
    <nav aria-label="Список друзей">
     {tabs.map(item => (
      <button key={item.id} aria-pressed={tab === item.id} onClick={() => actions.setTab(item.id)}>

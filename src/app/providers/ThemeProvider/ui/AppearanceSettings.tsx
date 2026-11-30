@@ -7,6 +7,7 @@ import {Label} from '@/shared/ui/label';
 import {getAccentColor, normalizeAccentColor} from '../lib/accent';
 import {isAppearance} from '../lib/appearance';
 import {useTheme} from '../lib/useTheme';
+import {BackgroundSettings} from './BackgroundSettings';
 
 const themes = [
  {value: 'system', label: 'Как в системе'},
@@ -27,18 +28,7 @@ function readThemeAccent() {
 }
 
 export function AppearanceSettings() {
- const {
-  theme,
-  themeMode,
-  setThemeMode,
-  appearance,
-  appearances,
-  setAppearance,
-  accent,
-  setAccent,
-  background,
-  setBackground
- } = useTheme();
+ const {theme, themeMode, setThemeMode, appearance, appearances, setAppearance, accent, setAccent} = useTheme();
  const accentColor = getAccentColor(accent, theme);
  const [hexDraft, setHexDraft] = useState<string | null>(null);
  const [hexInvalid, setHexInvalid] = useState(false);
@@ -80,21 +70,7 @@ export function AppearanceSettings() {
       }}
      />
     </div>
-    <div className="settings-field">
-     <Label htmlFor="appearance-background">Фон приложения</Label>
-     <OptionsSelect
-      id="appearance-background"
-      label="Фон приложения"
-      value={background}
-      options={[
-       {value: 'mesh', label: 'Градиент группы'},
-       {value: 'light-beams', label: 'Световые лучи'}
-      ]}
-      onValueChange={value => {
-       if (value === 'mesh' || value === 'light-beams') setBackground(value);
-      }}
-     />
-    </div>
+    <BackgroundSettings />
     <div className="settings-field">
      <Label htmlFor="appearance-accent">Акцентный цвет</Label>
      <div className="flex flex-wrap items-center gap-2">

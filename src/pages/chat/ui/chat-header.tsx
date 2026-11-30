@@ -54,7 +54,7 @@ export function ChatHeader({
  const chatToggleLabel = voiceChat?.open ? 'Свернуть чат комнаты' : 'Открыть чат комнаты';
  return (
   <>
-   <header className="chat-header flex shrink-0 items-center gap-2.5 border-b px-4">
+   <header className="chat-header bg-background/65 flex shrink-0 items-center gap-2.5 border-b px-4 backdrop-blur-md">
     {!peer &&
      (home && channel && 'members' in channel && channel.members.length > 2 && channel.avatar ? (
       <img className="dialog-header-avatar" src={channel.avatar} alt="" />

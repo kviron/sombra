@@ -11,7 +11,7 @@ export type MessageDialog = 'edit' | 'delete';
 
 export type MessageRowState = Pick<
  ChatState,
- 'me' | 'users' | 'stickers' | 'readReceiptsSupported' | 'stickerCatalogSupported'
+ 'me' | 'users' | 'stickers' | 'readReceiptsSupported' | 'stickerCatalogSupported' | 'gifProvider'
 > & {
  canDeleteAny: boolean;
  voiceChannels: {group: string; id: string; name: string}[];
@@ -37,7 +37,8 @@ export function createMessageRowSelector() {
    ),
    stickers: state.stickers,
    readReceiptsSupported: state.readReceiptsSupported,
-   stickerCatalogSupported: state.stickerCatalogSupported
+   stickerCatalogSupported: state.stickerCatalogSupported,
+   gifProvider: state.gifProvider
   };
   if (previous && dequal(previous, next)) return previous;
   previous = next;

@@ -1,8 +1,8 @@
-import {memo} from 'react';
+import {memo, type ReactNode} from 'react';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {Check, CheckCheck, Eye, Forward, Pencil, Copy, RefreshCw, Trash2, Reply} from 'lucide-react';
 import {ContextMenu} from 'radix-ui';
-import type {ChatMessage} from '@/shared/types';
+import type {ChatMessage, MessageAttachmentMetadata} from '@/shared/types';
 import {isVoiceMessage} from '@/shared/lib/voice-message';
 import {EntityContextMenu} from '@/shared/ui/entity-context-menu';
 import {Message, MessageAvatar, MessageContent, MessageHeader, MessageFooter} from '@/shared/ui/message';
@@ -14,6 +14,7 @@ import {MessageActionDialog} from '@/features/message-actions';
 import {MessageReadersDialog} from '@/features/message-actions';
 import {MessageQuote} from '@/features/message-actions';
 import {SentSticker} from '@/entities/sticker';
+import {GifMessage, gifPublication, type ResolveGif} from '@/entities/gif';
 import {MessageAttachment, MessageAttachments, MessageText} from '@/entities/message';
 import {readVoiceInvitation} from '@/features/voice-room';
 import {BotActivityTrace} from '@/features/bots';
@@ -50,7 +51,11 @@ export const MessageItem = memo(function MessageItem({
  onJump,
  pending,
  pendingError,
- onRetry
+ onRetry,
+ readOnly = false,
+ renderAttachment,
+ resolveGif,
+ openGif
 }: {
  message: ChatMessage;
  previous?: ChatMessage;
@@ -63,6 +68,10 @@ export const MessageItem = memo(function MessageItem({
  pending?: 'sending' | 'failed';
  pendingError?: string;
  onRetry?: () => void;
+ readOnly?: boolean;
+ renderAttachment?: (attachment: MessageAttachmentMetadata) => ReactNode;
+ resolveGif?: ResolveGif;
+ openGif?: (link: string) => Promise<void>;
 } & {state: MessageRowState; refresh: () => Promise<unknown>; onError: (message: string) => void}) {
  const model = useMessageItem({
   message: m,
@@ -80,13 +89,14 @@ export const MessageItem = memo(function MessageItem({
  });
  const {grouped, sticker, author, localOnly, busy, reactions, actions, attachments} = model;
  const album = attachments.length > 1;
+ const gif = !attachments.length && !sticker ? gifPublication(m.text, state.gifProvider) : undefined;
  const captionedPhoto = model.soloImage && model.hasText;
  const invitation = m.text ? readVoiceInvitation(m.text) : null;
  const invitedChannel =
   invitation &&
   state.voiceChannels.find(channel => channel.group === invitation.group && channel.id === invitation.channel);
- const bubbleVariant =
-  !album && !model.hasText && (model.soloImage || sticker) ? 'ghost' : author ? 'default' : 'muted';
+ const standaloneMedia = gif || (!album && !model.hasText && (model.soloImage || sticker));
+ const bubbleVariant = standaloneMedia ? 'ghost' : author ? 'default' : 'muted';
  const inlineVoiceMeta = attachments.length === 1 && isVoiceMessage(attachments[0].name);
  const authorHeader = !grouped && (
   <MessageHeader className="message-meta px-0">
@@ -116,7 +126,7 @@ export const MessageItem = memo(function MessageItem({
    {author &&
     (pending === 'sending' ? (
      <span className="message-pending" role="status" aria-label="Отправляется" />
-    ) : model.read ? (
+    ) : model.read && !readOnly ? (
      <TooltipLabel content={model.readTitle}>
       <button type="button" className="message-read-check" aria-label="Просмотрено" onClick={actions.openReaders}>
        <CheckCheck size={13} />
@@ -127,24 +137,29 @@ export const MessageItem = memo(function MessageItem({
     ))}
   </span>
  );
- const soloAttachment = attachments.length === 1 && (
-  <MessageAttachment
-   messageId={m.id}
-   attachment={attachments[0]}
-   authorName={model.name}
-   sentAt={m.time}
-   pending={localOnly}
-   voiceFooter={inlineVoiceMeta ? deliveryMeta : undefined}
-  />
- );
- const menuActions = localOnly
-  ? []
-  : model.menu.map(item => ({
-     label: item.label,
-     icon: menuIcons[item.id],
-     disabled: item.disabled,
-     onSelect: () => actions.run(item.id)
-    }));
+ const soloAttachment =
+  attachments.length === 1 &&
+  (renderAttachment ? (
+   renderAttachment(attachments[0])
+  ) : (
+   <MessageAttachment
+    messageId={m.id}
+    attachment={attachments[0]}
+    authorName={model.name}
+    sentAt={m.time}
+    pending={localOnly}
+    voiceFooter={inlineVoiceMeta ? deliveryMeta : undefined}
+   />
+  ));
+ const menuActions =
+  localOnly || readOnly
+   ? []
+   : model.menu.map(item => ({
+      label: item.label,
+      icon: menuIcons[item.id],
+      disabled: item.disabled,
+      onSelect: () => actions.run(item.id)
+     }));
  const reactionMenu = (
   <ContextMenu.Group aria-label="Реакции" className="flex justify-between gap-1 px-1 py-1">
    {reactionEmojis.map(emoji => (
@@ -162,7 +177,7 @@ export const MessageItem = memo(function MessageItem({
  );
  return (
   <>
-   <EntityContextMenu controls={localOnly ? undefined : reactionMenu} actions={menuActions}>
+   <EntityContextMenu controls={localOnly || readOnly ? undefined : reactionMenu} actions={menuActions}>
     <Message
      ref={model.row}
      data-read-message-id={m.id}
@@ -218,7 +233,7 @@ export const MessageItem = memo(function MessageItem({
       {bubbleVariant === 'ghost' && header}
       <Bubble variant={bubbleVariant} className={captionedPhoto ? 'max-w-[min(100%,320px)]' : 'max-w-full'}>
        <BubbleContent
-        data-inline-meta={!!m.text && (!soloAttachment || captionedPhoto) && !sticker && !reactions.length}
+        data-inline-meta={!!m.text && (!soloAttachment || captionedPhoto) && !sticker && !gif && !reactions.length}
        >
         {bubbleVariant !== 'ghost' && header}
         {m.replyTo && <MessageQuote reply={m.replyTo} userName={userName} onJump={model.replyOpen} />}
@@ -240,9 +255,12 @@ export const MessageItem = memo(function MessageItem({
           )}
          </div>
         )}
-        {album && (
-         <MessageAttachments messageId={m.id} attachments={attachments} authorName={model.name} sentAt={m.time} />
-        )}
+        {album &&
+         (renderAttachment ? (
+          attachments.map(renderAttachment)
+         ) : (
+          <MessageAttachments messageId={m.id} attachments={attachments} authorName={model.name} sentAt={m.time} />
+         ))}
         {captionedPhoto && <div className="message-caption-photo">{soloAttachment}</div>}
         {invitedChannel ? (
          <div className="grid justify-items-start gap-1.5">
@@ -258,6 +276,8 @@ export const MessageItem = memo(function MessageItem({
          </div>
         ) : invitation ? (
          <span>Голосовой канал недоступен</span>
+        ) : gif && state.gifProvider ? (
+         <GifMessage key={gif} link={gif} source={state.gifProvider.name} resolve={resolveGif} open={openGif} />
         ) : (
          m.text && <MessageText text={m.text} mentions={m.mentions} />
         )}
@@ -277,7 +297,7 @@ export const MessageItem = memo(function MessageItem({
            reactions={reactions}
            me={state.me}
            users={state.users}
-           busy={busy}
+           busy={busy || readOnly}
            onReact={actions.react}
           />
           {!inlineVoiceMeta && deliveryMeta}

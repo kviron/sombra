@@ -16,9 +16,11 @@ import {useChatPanels} from '../model/use-chat-panels';
 import {useChatCalls} from '../model/use-chat-calls';
 import {useChatMessages} from '../model/use-chat-messages';
 import {useChatContacts} from '../model/use-chat-contacts';
+import {useGameOverlayBridge} from '../model/use-game-overlay-bridge';
 import {useMcpBridge} from '../model/use-mcp-bridge';
 import {musicRoomOf} from '../model/chat-rules';
-import {ChatSidebar, ChatServerRail, ChatProfileControls} from './chat-sidebar';
+import {ChatSidebar, ChatServerRail} from './chat-sidebar';
+import {ChatSidebarFooter} from './chat-sidebar-footer';
 import {ChatHeader} from './chat-header';
 import {ChatWorkspace} from './chat-workspace';
 import {ChatOverlays} from './chat-overlays';
@@ -83,6 +85,14 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
   incomingCall: !!calls.incoming,
   music: roomMusic
  });
+ const offerOverlay = useGameOverlayBridge({
+  state: chat.state,
+  voice: call,
+  music: roomMusic,
+  volumeForUser: calls.volumeForUser,
+  setUserVolume: calls.setUserVolume,
+  refresh: chat.actions.refresh
+ });
  const contacts = useChatContacts(chat.state);
  const stageRoom = messages.voiceLayout ? calls.voiceRoom || nav.channel?.id : undefined;
  const [expandedRoom, setExpandedRoom] = useState<string>();
@@ -135,7 +145,8 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
  useDirectMessageNotifications(chat.state, {
   activeChannel: nav.channel?.id,
   settingsOpen: panels.settings || !!panels.modal || !!panels.profileId || panels.infoOpen,
-  onActivate: activateNotification
+  onActivate: activateNotification,
+  offerOverlay
  });
 
  useLayoutEffect(() => {
@@ -229,16 +240,15 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
       <div className="bg-background/65 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md">
        <div className="flex min-h-0 flex-1">
         <ChatServerRail state={chat.state} nav={nav} panels={panels} />
-        <ChatSidebar
-         state={chat.state}
-         nav={nav}
-         panels={panels}
-         calls={calls}
-         call={call}
-         music={musicRoom ? roomMusic : undefined}
-        />
+        <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
        </div>
-       <ChatProfileControls state={chat.state} panels={panels} call={call} />
+       <ChatSidebarFooter
+        state={chat.state}
+        panels={panels}
+        calls={calls}
+        call={call}
+        music={musicRoom ? roomMusic : undefined}
+       />
       </div>
      </ResizablePanel>
      <ResizableHandle data-voice-left="" aria-label="Ширина списка каналов" />

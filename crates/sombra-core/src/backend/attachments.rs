@@ -49,6 +49,7 @@ pub(super) fn attachment_ids(request: &Value) -> Result<Option<Vec<&str>>, Strin
                 | "mentions"
                 | "replyTo"
                 | "attachment_ids"
+                | "gameContext"
         )
     }) || request.get("text").is_some_and(|t| !t.is_string())
         || request.get("replyTo").is_some_and(|id| id.as_str().is_none_or(str::is_empty))

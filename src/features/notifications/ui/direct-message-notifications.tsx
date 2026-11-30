@@ -2,6 +2,7 @@ import {useEffect, useRef} from 'react';
 import {tauri} from '@/shared/api';
 import {toast} from 'sonner';
 import type {ChatState} from '@/shared/types';
+import type {OverlayNotice} from '@/shared/types/game-overlay';
 import {DirectMessageToast} from './direct-message-toast';
 import {
  batchChatNotifications,
@@ -15,7 +16,12 @@ import {MESSAGE_NOTIFICATION_DURATION_MS} from '../model/notification-duration';
 
 export function useDirectMessageNotifications(
  state: ChatState | null,
- options?: {activeChannel?: string; settingsOpen?: boolean; onActivate?: (target: NotificationTarget) => void}
+ options?: {
+  activeChannel?: string;
+  settingsOpen?: boolean;
+  onActivate?: (target: NotificationTarget) => void;
+  offerOverlay?: (notice: OverlayNotice) => Promise<boolean>;
+ }
 ) {
  const cursor = useRef<ChatNotificationCursor | null>(null);
  const sound = useRef<HTMLAudioElement | null>(null);
@@ -102,6 +108,15 @@ export function useDirectMessageNotifications(
    for (const item of notifications) {
     if (current.current.state?.me.id !== account || cursor.current !== batchCursor) return;
     try {
+     const target = {account, channel: item.channel, message: item.id};
+     const offer = current.current.options?.offerOverlay;
+     const delivered = offer && (await offer({sender: item.sender, text: item.text, avatar: item.avatar, target}));
+     if (current.current.state?.me.id !== account || cursor.current !== batchCursor) return;
+     if (delivered) {
+      if (audible) playSound();
+      audible = false;
+      continue;
+     }
      await tauri.commands.notifications.notify({
       sender: item.sender,
       text: item.text,

@@ -81,4 +81,8 @@ MINES_ICE_SERVERS='[{"urls":"stun:turn.example.com:3478"},{"urls":["turn:turn.ex
 
 Без Docker сервер собирается командой `cargo build --locked --release --no-default-features --bin mines-server`. Настройки: `MINES_DATA_DIR`, `MINES_BIND`, `MINES_SECURE_COOKIE=1` за HTTPS-прокси и `MINES_ICE_SERVERS`. Пример локальной проверки: `cargo build --locked --no-default-features --bin mines-server`, затем `node check-deploy.mjs`.
 
+## Поиск GIF
+
+Для подключения KLIPY задайте серверному процессу `KLIPY_API_KEY` через его приватный файл окружения. Поддерживается существующее имя `KLIPPY_API_KEY`. Сервер обращается к `api.klipy.com` за результатами поиска и метаданными, а клиенты загружают видео непосредственно с CDN KLIPY. Без ключа вкладка поиска GIF скрыта, и ссылки в истории остаются обычными ссылками.
+
 Фактическая конфигурация публичного сервера Sombra описана в [SOMBRA-SERVER.md](SOMBRA-SERVER.md).

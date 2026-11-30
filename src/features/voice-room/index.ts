@@ -23,3 +23,6 @@ export * from './model/voice-selectors';
 export {mediaError} from './model/voice-capture';
 export {microphoneGain} from './model/voice-settings-rules';
 export type {VoiceState, VoiceStore} from './model/voice-store';
+
+export {PresentationControl, type PresentationControls, type PresentationDesktop} from './ui/presentation-control';
+export {trackTime} from './model/room-music-rules';

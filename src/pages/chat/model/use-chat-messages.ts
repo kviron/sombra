@@ -350,14 +350,15 @@ export function useChatMessages({
   }
  }
 
- async function sendStickerSuggestion(sticker: string, replaceDraft: boolean) {
+ async function sendExpression(content: {sticker: string} | {text: string}, replaceDraft: boolean) {
   const sent = draft;
-  if (!destination || chatSnapshotStore.getState().busy) return false;
+  const snapshot = chatSnapshotStore.getState();
+  if (!destination || snapshot.busy || snapshot.snapshot?.me.id !== meId) return false;
   humanTyping.stop();
   chatSnapshotActions.setBusy(true);
   chatSnapshotActions.clearError();
   try {
-   await messageService.send({channel: destination, sticker, ...(replyDraft ? {replyTo: replyDraft.id} : {})});
+   await messageService.send({channel: destination, ...content, ...(replyDraft ? {replyTo: replyDraft.id} : {})});
    if (replyDraft) chatMessagesActions.cancelReply(referenceKey, replyDraft);
    if (replaceDraft) clearSent(referenceKey, sent);
    if (replaceDraft && mentionDrafts.current[referenceKey]?.text === sent) delete mentionDrafts.current[referenceKey];
@@ -375,7 +376,8 @@ export function useChatMessages({
   send: () => send(),
   sendVoiceMessage: (file: File) => send(file),
   sendForward,
-  sendStickerSuggestion,
+  sendStickerSuggestion: (sticker: string, replaceDraft: boolean) => sendExpression({sticker}, replaceDraft),
+  sendGif: (link: string) => sendExpression({text: link}, false),
   setDraft,
   selectAttachments,
   removeAttachment,

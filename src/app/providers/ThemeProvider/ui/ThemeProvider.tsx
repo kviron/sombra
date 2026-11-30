@@ -1,13 +1,11 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {
- BACKGROUND_STORAGE_KEY,
  THEME_STORAGE_KEY,
  ThemeContext,
  applyTheme,
  getStoredTheme,
  getSystemTheme,
- type ThemeMode,
- type AppBackgroundId
+ type ThemeMode
 } from '../lib/theme-context';
 import {ACCENT_STORAGE_KEY, applyAccentColor, getAccentColor, getStoredAccent, type Accent} from '../lib/accent';
 import {
@@ -17,6 +15,7 @@ import {
  getStoredAppearance,
  type AppearanceId
 } from '../lib/appearance';
+import {useAppBackground} from '../lib/use-app-background';
 
 type Props = {children: ReactNode};
 
@@ -30,9 +29,7 @@ export function ThemeProvider({children}: Props) {
  const [systemTheme, setSystemTheme] = useState(getSystemTheme);
  const [appearance, setAppearanceState] = useState<AppearanceId>(getStoredAppearance);
  const [accent, setAccentState] = useState(getStoredAccent);
- const [background, setBackgroundState] = useState<AppBackgroundId>(() =>
-  localStorage.getItem(BACKGROUND_STORAGE_KEY) === 'light-beams' ? 'light-beams' : 'mesh'
- );
+ const appBackground = useAppBackground();
  const accentTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
  const theme = themeMode === 'system' ? systemTheme : themeMode;
  const accentColor = getAccentColor(accent, theme);
@@ -84,11 +81,6 @@ export function ThemeProvider({children}: Props) {
   else accentTimer.current = setTimeout(apply, 1000);
  }
 
- function setBackground(next: AppBackgroundId) {
-  localStorage.setItem(BACKGROUND_STORAGE_KEY, next);
-  setBackgroundState(next);
- }
-
  return (
   <ThemeContext.Provider
    value={{
@@ -101,8 +93,7 @@ export function ThemeProvider({children}: Props) {
     setAppearance,
     accent,
     setAccent,
-    background,
-    setBackground
+    ...appBackground
    }}
   >
    {children}
