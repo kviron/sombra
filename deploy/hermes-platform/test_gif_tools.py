@@ -1,5 +1,6 @@
 import asyncio
 import importlib
+import sqlite3
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -10,10 +11,12 @@ LINK = 'https://klipy.com/gifs/happy-cat'
 
 
 class GifToolsTest(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
+    async def asyncSetUp(self):
         self.item = {'link': LINK, 'title': 'Happy cat', 'video': 'https://static.klipy.com/cat.mp4'}
         self.adapter = SimpleNamespace(current={}, broker=SimpleNamespace(acall=AsyncMock(return_value=self.item)),
                                        _part=AsyncMock(return_value=('part-1', {})))
+        owner_loop = asyncio.get_running_loop()
+        self.adapter._scope = lambda: {'event_loop': owner_loop}
         self.live = patch.object(native, '_live', AsyncMock(return_value=(self.adapter, 42)))
         self.live.start()
         self.addCleanup(self.live.stop)
@@ -25,6 +28,22 @@ class GifToolsTest(unittest.IsolatedAsyncioTestCase):
         again = await gifs.execute('sombra_gif_send', {'link': LINK})
         self.assertTrue(again['already_sent'])
         self.adapter._part.assert_awaited_once()
+
+    async def test_native_worker_delivers_on_the_journal_owning_loop(self):
+        connection = sqlite3.connect(':memory:')
+        self.addCleanup(connection.close)
+        connection.execute('CREATE TABLE parts(link TEXT)')
+        owner_loop = asyncio.get_running_loop()
+        self.adapter._scope = lambda: {'event_loop': owner_loop}
+
+        async def deliver(link):
+            connection.execute('INSERT INTO parts VALUES (?)', (link,))
+            return 'part-1', {}
+
+        self.adapter._part = deliver
+        result = await asyncio.to_thread(lambda: asyncio.run(gifs.execute('sombra_gif_send', {'link': LINK})))
+        self.assertTrue(result['sent'])
+        self.assertEqual(connection.execute('SELECT link FROM parts').fetchall(), [(LINK,)])
 
     async def test_no_confirmation_or_deduplication_after_delivery_failure(self):
         self.adapter._part.side_effect = ValueError('delivery failed')

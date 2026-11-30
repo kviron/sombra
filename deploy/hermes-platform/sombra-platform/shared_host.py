@@ -510,6 +510,7 @@ class SharedHostAdapter(SombraAdapter):
         journal.db.execute("CREATE TABLE IF NOT EXISTS public_history(seq INTEGER PRIMARY KEY AUTOINCREMENT,update_id TEXT,role TEXT,text TEXT)")
         journal.db.commit()
         scope = {"actor": actor, "channel": channel, "directory": directory, "journal": journal,
+                 "event_loop": asyncio.get_running_loop(),
                  "current": None, "halted": False, "prompts": {}, "trusted": False,
                  "artifact_roots": roots,
                  "public_tool_guard": lambda **kwargs: {"action": "block", "message": "Public Sombra tools may execute only through the restricted typed public runner"}}

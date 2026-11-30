@@ -50,6 +50,13 @@ async def execute(name, args, expected=None):
     from .native_tools import _live
     validate(name, args)
     adapter, update_id = await _live(expected)
+    scope = adapter._scope()
+    owner_loop = scope["event_loop"]
+    if owner_loop is not asyncio.get_running_loop():
+        # Native Hermes tools run in SDK workers. The invocation journal and its
+        # asyncio locks belong to the gateway loop that created this scope.
+        pending = asyncio.run_coroutine_threadsafe(execute(name, args, adapter), owner_loop)
+        return await asyncio.wrap_future(pending)
     if name == "sombra_gif_search":
         result = await adapter.broker.acall("bot_gif_search", update_id=update_id, query=args["query"].strip())
         await still_live(adapter, update_id)
@@ -124,7 +131,9 @@ def register(ctx):
         async def handler(args, _name=name, **kwargs):
             try:
                 return json.dumps(await execute(_name, args), ensure_ascii=False)
-            except Exception:
+            except Exception as error:
+                from .public_runner import log_public_failure
+                log_public_failure(error)
                 return json.dumps({"error": "GIF tool unavailable. Do not claim delivery or visual inspection."})
         ctx.register_tool(name=name, toolset="sombra", schema=schema, handler=handler,
                           is_async=True, description=schema["description"])
