@@ -1136,6 +1136,19 @@ class SharedHostAdapter(SombraAdapter):
             variants.append({"provider": slug, "models": models[:12]})
         return variants[:8]
 
+    async def _publish_model_catalog(self):
+        try:
+            default, provider = await self._configured_default_route()
+            variants = await self._model_variants()
+            models = [default] if default else []
+            for row in variants:
+                if row["provider"] == provider:
+                    models.extend(model for model in row["models"] if model not in models)
+            if models:
+                await self.broker.acall("bot_publish_model_catalog", models=models[:100])
+        except Exception:
+            log.warning("Sombra model catalog publication unavailable")
+
     async def _model_status_text(self, request=None):
         scope = self._scope()
         request = request if isinstance(request, dict) else ((scope or {}).get("model_request") or {})
@@ -1239,6 +1252,7 @@ class SharedHostAdapter(SombraAdapter):
                                                            model_settings=self._public_model_settings)
             except ImportError:
                 log.warning("Sombra public AI runner unavailable; local help/reset only")
+        await self._publish_model_catalog()
         self._connected = True
         log.warning("Sombra SHARED HOST enabled by explicit operator acknowledgement: trusted tools can access host/Telegram-readable files; logical profile separation is NOT a sandbox")
         self._poll_task = asyncio.create_task(self._poll())

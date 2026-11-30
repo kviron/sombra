@@ -1175,6 +1175,7 @@ impl Backend {
             profile_effect_drafts::FINISH,
             bot_model_settings::OWNER_OP,
             "bot_get_settings",
+            "bot_publish_model_catalog",
             "bot_update_self",
             "bot_react",
         ]

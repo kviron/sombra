@@ -1,6 +1,5 @@
-//! Owner-chosen model identifiers only. Provider, credentials and the list of allowed
-//! models stay in the Hermes plugin; the server accepts an arbitrary safe identifier and
-//! an empty string means "plugin default".
+//! Owner-chosen model identifiers and the plugin's safe catalogue projection.
+//! Provider credentials stay in Hermes. An empty selection means "plugin default".
 use super::*;
 #[cfg(test)]
 #[path = "bot_model_settings_tests.rs"]
@@ -46,7 +45,37 @@ impl Backend {
         let settings = &b["settings"];
         let model = settings["model"].as_str().unwrap_or("");
         let reasoning = settings["reasoning"].as_str().unwrap_or("");
-        json!({"model":model,"reasoning":if REASONING.contains(&reasoning){reasoning}else{""},"revision":settings["revision"].as_u64().unwrap_or(0),"modelDefault":model.is_empty(),"reasoningDefault":reasoning.is_empty()})
+        let mut dto = json!({"model":model,"reasoning":if REASONING.contains(&reasoning){reasoning}else{""},"revision":settings["revision"].as_u64().unwrap_or(0),"modelDefault":model.is_empty(),"reasoningDefault":reasoning.is_empty()});
+        if b["model_catalog"].is_array() {
+            dto["models"] = b["model_catalog"].clone();
+        }
+        dto
+    }
+    pub(super) fn publish_bot_model_catalog(&mut self, v: &Value, i: usize) -> Result<Value, String> {
+        let models = v["models"].as_array().ok_or("BOT_SETTINGS_INVALID")?;
+        if models.len() > 100 || self.db["bots"][i]["legacy"] == true {
+            return Err("BOT_SETTINGS_INVALID".into());
+        }
+        let mut selected = Vec::new();
+        for value in models {
+            let model = value.as_str().ok_or("BOT_SETTINGS_INVALID")?;
+            if model.is_empty() || !valid_model(model) || model.contains("://") {
+                return Err("BOT_SETTINGS_INVALID".into());
+            }
+            if !selected.contains(value) {
+                selected.push(value.clone());
+            }
+        }
+        let next = json!(selected);
+        if self.db["bots"][i]["model_catalog"] != next {
+            let previous = self.db["bots"][i]["model_catalog"].clone();
+            self.db["bots"][i]["model_catalog"] = next;
+            if let Err(error) = self.save() {
+                self.db["bots"][i]["model_catalog"] = previous;
+                return Err(error);
+            }
+        }
+        Ok(json!({"ok":true}))
     }
     fn bot_model_settings_dto(&self, i: usize) -> Value {
         let b = &self.db["bots"][i];

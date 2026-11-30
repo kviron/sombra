@@ -44,6 +44,26 @@ fn sorted_keys(value: &Value) -> Vec<String> {
     keys.sort();
     keys
 }
+#[test]
+fn bot_catalog_is_authenticated_validated_and_survives_reopen() {
+    let (mut b, path, owner_token, bot) = fixture();
+    let bid = bot["bot"]["id"].clone();
+    let publish = json!({"op":"bot_publish_model_catalog","bot_token":bot["token"],"models":["gpt-6-luna","gpt-6-luna","gpt-6.1-sol"]});
+    let mut guest = publish.clone();
+    guest["bot_token"] = json!("");
+    guest["token"] = json!(owner_token);
+    assert!(b.request(guest).is_err());
+    b.request(publish.clone()).unwrap();
+    let dto = b.request(read(&owner_token, &bid)).unwrap();
+    assert_eq!(dto["models"], json!(["gpt-6-luna","gpt-6.1-sol"]));
+    assert_eq!(dto["revision"], 0);
+    let mut invalid = publish;
+    invalid["models"] = json!(["https://example.test/key"]);
+    // URL-shaped identifiers must not enter the provider catalogue.
+    assert!(b.request(invalid).is_err());
+    let reopened = Backend::open(path).unwrap();
+    assert_eq!(reopened.bot_model_settings(&reopened.db["bots"][0])["models"], dto["models"]);
+}
 #[tokio::test]
 async fn http_owner_cookie_only_and_no_bot_or_forged_identity_access() {
     let (mut b, path, owner_token, bot) = fixture();

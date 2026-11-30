@@ -639,6 +639,9 @@ impl Backend {
             self.save()?;
         }
         let b = self.db["bots"][i].clone();
+        if op == "bot_publish_model_catalog" {
+            return self.publish_bot_model_catalog(v, i);
+        }
         if op == "bot_get_me" {
             let u = arr(&self.db["users"])
                 .into_iter()
