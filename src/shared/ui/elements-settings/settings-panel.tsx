@@ -1,5 +1,6 @@
 import {Slider} from '@/shared/ui/slider';
 import {Input} from '@/shared/ui/input';
+import {OptionsSelect} from '@/shared/ui/select';
 // Upstream assistant-ui Elements, MIT. Commit 076de9eaf1b5f0f1fb6fb359c5e5d68770cae65c.
 // https://github.com/assistant-ui/assistant-ui/blob/076de9eaf1b5f0f1fb6fb359c5e5d68770cae65c/packages/ui/src/components/react/assistant-ui/elements/settings-panel.tsx
 //
@@ -7,8 +8,8 @@ import {Input} from '@/shared/ui/input';
 //  * `systemPrompt`, `temperature` and `toggles` are optional. Hermes owns the system
 //    prompt, the bot transport has no temperature and there are no per-bot extras, so the
 //    optional sections render only when passed.
-//  * An empty `models` list renders no pill row (an empty rounded field would otherwise
-//    look like a broken control); the current model plus `modelInput` carries that case.
+//  * Models use Sombra's dropdown so provider catalogues keep readable labels.
+//    An empty catalogue uses the current identifier and optional `modelInput`.
 //  * `reasoning` is the one new section: the bot contract stores a reasoning level next
 //    to the model (app/BOT-MODEL-SETTINGS.md). It repeats the canonical pill row markup
 //    verbatim, including `aria-pressed`, `field`, `bg-background` for the selection.
@@ -91,6 +92,7 @@ export function SettingsPanel({
 }) {
  const inputId = useId();
  const hintId = useId();
+ const modelSelectId = useId();
  const label = modelLabel ?? ((value: string) => value);
  return (
   <div
@@ -100,37 +102,17 @@ export function SettingsPanel({
   >
    {models.length > 0 ? (
     <div className="flex flex-col gap-1.5">
-     <span className={cn(mono, 'text-muted-foreground')}>модель</span>
-     <div className={cn(field, 'flex gap-0.5 rounded-full p-0.5')}>
-      {models.map(option => {
-       const className = cn(
-        'flex-1 truncate rounded-full py-1 text-xs font-medium transition-[background-color,color,scale] duration-150',
-        onModelChange && !disabled && 'active:scale-[0.97]',
-        option === model
-         ? 'bg-background text-foreground/90'
-         : onModelChange
-           ? 'text-muted-foreground hover:text-foreground/70'
-           : 'text-muted-foreground'
-       );
-
-       return onModelChange ? (
-        <button
-         key={option}
-         type="button"
-         aria-pressed={option === model}
-         disabled={disabled}
-         onClick={() => onModelChange(option)}
-         className={className}
-        >
-         {label(option)}
-        </button>
-       ) : (
-        <span key={option} aria-current={option === model ? 'true' : undefined} className={className}>
-         {label(option)}
-        </span>
-       );
-      })}
-     </div>
+     <label htmlFor={modelSelectId} className={cn(mono, 'text-muted-foreground')}>
+      модель
+     </label>
+     <OptionsSelect
+      id={modelSelectId}
+      label="Модель"
+      value={model}
+      options={models.map(option => ({value: option, label: label(option)}))}
+      onValueChange={value => onModelChange?.(value)}
+      disabled={disabled || !onModelChange}
+     />
     </div>
    ) : null}
 
