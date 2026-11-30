@@ -1,5 +1,13 @@
 # Выпуски Sombra
 
+## Sombra 0.1.47 — 1 декабря 2026
+
+Выпуск из коммита `d6e380e` добавляет игровой оверлей Windows, игровой контекст и скриншоты для Сомбры, поиск GIF от KLIPY и свой фон приложения. [Заметки к выпуску](RELEASE-NOTES-0.1.47.md)
+
+Оба канала автообновления отдают 0.1.47. Подпись установщика Windows x64 проверена ключом клиента `594FDFFC0E4DE222`. SHA-256 обеих копий — `fb9846c3c37c358caf44bf1a09cf151475e583c3c22b05bcf687bc0f4329a836`. Предыдущий манифест зеркала сохранён в `/root/sombra-backups/release-manifest-20261130T215634Z/`. [GitHub Release](https://github.com/kviron/sombra/releases/tag/v0.1.47) · [Зеркало Windows](https://sombra.mi-nerva.ru/updates/0.1.47/Sombra_0.1.47_x64-setup.exe)
+
+SHA-256 проверенного архива Linux x86-64 с сервером и адаптером Hermes — `c90d8a1258549dc1e5b5b118bee3e3e648571bb35607762e69073310a924fbaf`. Рабочий сервер и обе копии адаптера Hermes обновлены. [Архив Linux](https://github.com/kviron/sombra/releases/download/v0.1.47/Sombra_0.1.47_linux_x86_64.tar.gz) · [Выкладка сервера](SOMBRA-SERVER.md#backend-и-hermes-0147--1-декабря-2026)
+
 ## Sombra 0.1.46 — 30 ноября 2026
 
 Выпуск из коммита `321c638` добавляет голосовые сообщения, автоматические замеры в голосовых комнатах, подключение Сомбры ко всем каналам группы и историю выпусков. [Заметки к выпуску](RELEASE-NOTES-0.1.46.md)
