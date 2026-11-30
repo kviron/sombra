@@ -31,6 +31,7 @@ from . import room_diagnostics, voice_diagnostics
 from hermes_cli.commands import is_gateway_known_command
 from . import decorations
 from .sticker_reactions import Reactions, STICKER_CONTEXT, STICKER_PREFIX, STICKER_REPLY
+from .gif_tools import CONTEXT as GIF_CONTEXT
 from .adapter import (Broker, BrokerRejected, Journal, HINT, SafetyError, SombraAdapter, SendResult,
                       digest, ident, packed, safe_file, sniff, tool_typing_hint, typing_status)
 
@@ -829,7 +830,7 @@ class SharedHostAdapter(SombraAdapter):
         """Bind Sombra context and model settings to this turn before SDK dispatch."""
         if self.current and getattr(event, "platform_update_id", None) == self.current["id"]:
             if not event.allow_gateway_control:
-                event.channel_prompt = "\n\n".join(filter(None, (event.channel_prompt, STICKER_CONTEXT)))
+                event.channel_prompt = "\n\n".join(filter(None, (event.channel_prompt, STICKER_CONTEXT, GIF_CONTEXT)))
             try:
                 self._apply_model_settings(getattr(event, "source", None))
             except Exception:
@@ -1233,7 +1234,7 @@ class SharedHostAdapter(SombraAdapter):
                 self.public_runner = create_public_callback(authorize=self._public_authorize, artifact_base=self.root / "scopes", persona=persona,
                                                            get_persona=lambda: protected_persona(self.env.get("SOMBRA_SOUL_FILE"), self.profile),
                                                            provider_snapshot=self._public_provider_snapshot,
-                                                           platform_context=HINT + "\n\n" + STICKER_CONTEXT,
+                                                           platform_context=HINT + "\n\n" + STICKER_CONTEXT + "\n\n" + GIF_CONTEXT,
                                                            model_settings=self._public_model_settings)
             except ImportError:
                 log.warning("Sombra public AI runner unavailable; local help/reset only")

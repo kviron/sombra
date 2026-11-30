@@ -104,6 +104,8 @@ pub fn operation(name: &str) -> &'static str {
         "sticker_thumbnail",
         "gif_search",
         "gif_resolve",
+        "bot_gif_search",
+        "bot_gif_resolve",
         "import_sticker_pack",
         "rename_sticker_pack",
         "save_sticker_item",

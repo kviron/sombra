@@ -2285,13 +2285,21 @@ pub fn api_router(backend: Backend) -> axum::Router {
         }
         let max_age = session_lifetime(request["remember_me"].as_bool().unwrap_or(false));
         let gif_provider = (operation == "state").then(|| state.gifs.provider()).flatten();
-        let result = if matches!(operation, "gif_search" | "gif_resolve") {
+        let result = if matches!(operation, "gif_search" | "gif_resolve" | "bot_gif_search" | "bot_gif_resolve") {
             let authorize = || -> Result<(), String> {
-                state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?
-                    .authenticate(s(&request, "token")).map(|_| ())
+                let mut backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
+                if operation.starts_with("bot_") {
+                    let mut authorization = request.clone();
+                    authorization["op"] = json!("bot_authorize_update");
+                    backend.request(authorization).map(|_| ())
+                } else {
+                    backend.authenticate(s(&request, "token")).map(|_| ())
+                }
             };
+            let mut gif_request = request.clone();
+            gif_request["op"] = json!(operation.strip_prefix("bot_").unwrap_or(operation));
             Ok(match authorize() {
-                Ok(()) => state.gifs.request(&request).await.and_then(|data| authorize().map(|()| data)),
+                Ok(()) => state.gifs.request(&gif_request).await.and_then(|data| authorize().map(|()| data)),
                 Err(error) => Err(error),
             })
         } else if operation == "sticker_thumbnail" {

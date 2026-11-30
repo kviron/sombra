@@ -1113,6 +1113,8 @@ def register(ctx):
         ctx.register_hook("post_tool_call", observe_generated_artifact)
         from .native_tools import register as register_native_tools
         register_native_tools(ctx)
+        from .gif_tools import register as register_gif_tools
+        register_gif_tools(ctx)
     else:
         ctx.register_hook("pre_llm_call", isolated_turn_context)
     ctx.register_platform(name="sombra", label="Sombra", adapter_factory=factory,

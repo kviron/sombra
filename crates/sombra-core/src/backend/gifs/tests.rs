@@ -6,7 +6,19 @@ async fn gif_operations_require_a_user_session() {
     use super::super::{api_router, id, Backend};
 
     let path = std::env::temp_dir().join(id()).join("db.json");
-    let backend = Backend::open(path).unwrap();
+    let mut backend = Backend::open(path).unwrap();
+    let owner = backend.db["users"][0]["id"].clone();
+    let group = backend.db["groups"][0]["id"].clone();
+    let channel = backend.db["groups"][0]["channels"][0]["id"].clone();
+    let bot = backend.bot_management(
+        &json!({"op":"create_bot","group":group,"name":"GIF Test","username":"giftest"}),
+        owner.as_str().unwrap(),
+    ).unwrap();
+    let source = json!({"id":id(),"channel":channel,"user":owner,"text":"/ask GIF","time":super::super::now()});
+    backend.db["messages"].as_array_mut().unwrap().push(source.clone());
+    backend.enqueue_bots(&source).unwrap();
+    let authorization = json!({"op":"bot_authorize_update","bot_token":bot["token"],"update_id":1});
+    backend.request(authorization).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/api", listener.local_addr().unwrap());
     let server =
@@ -16,10 +28,18 @@ async fn gif_operations_require_a_user_session() {
     for request in [
         json!({"op":"gif_search","query":"😂"}),
         json!({"op":"gif_resolve","link":"https://klipy.com/gifs/kid-monk"}),
+        json!({"op":"bot_gif_search","query":"😂","update_id":1}),
+        json!({"op":"bot_gif_resolve","link":"https://klipy.com/gifs/kid-monk","update_id":1}),
     ] {
         let response = client.post(&url).json(&request).send().await.unwrap();
         assert_eq!(response.status(), 401);
     }
+    let response = client.post(&url)
+        .bearer_auth(bot["token"].as_str().unwrap())
+        .json(&json!({"op":"bot_gif_search","update_id":1,"query":"x".repeat(81)}))
+        .send().await.unwrap();
+    let body: serde_json::Value = response.json().await.unwrap();
+    assert!(matches!(body["error"].as_str(), Some("GIF_DISABLED" | "GIF_INVALID_REQUEST")), "{body}");
     server.abort();
 }
 
