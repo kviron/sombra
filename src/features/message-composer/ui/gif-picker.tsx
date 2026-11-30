@@ -28,7 +28,7 @@ export function GifPicker({
   <>
    <Input
     aria-label="Поиск GIF"
-    placeholder={`Search ${provider.name}`}
+    placeholder="Поиск GIF"
     value={query}
     maxLength={80}
     onChange={event => setQuery(event.target.value)}
@@ -49,20 +49,28 @@ export function GifPicker({
      </button>
     ))}
    </nav>
-   <div aria-busy={!result} aria-label="Результаты поиска GIF">
+   <div className="gif-results" aria-busy={!result} aria-label="Результаты поиска GIF">
     {result?.items.length ? (
-     <div className="grid max-h-[220px] grid-cols-3 gap-1.5 overflow-y-auto">
+     <div className="gif-grid">
       {result.items.map(item => (
        <button
         key={item.link}
         type="button"
         disabled={disabled}
-        className="overflow-hidden rounded-md"
+        className="gif-tile"
         aria-label={item.title}
         title={item.title}
         onClick={() => onSelect(item.link)}
        >
-        <video className="block aspect-square w-full object-cover" src={item.preview} autoPlay muted loop playsInline />
+        <video
+         className="block w-full object-cover"
+         style={{aspectRatio: item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3'}}
+         src={item.preview}
+         autoPlay
+         muted
+         loop
+         playsInline
+        />
        </button>
       ))}
      </div>
@@ -70,7 +78,7 @@ export function GifPicker({
      <p role="status">{result ? result.error || 'GIF не найдены.' : 'Загружаем GIF…'}</p>
     )}
    </div>
-   <p className="text-muted-foreground mt-2 text-right text-xs">Powered by {provider.name}</p>
+   <p className="gif-provider text-muted-foreground text-right text-xs">Powered by {provider.name}</p>
   </>
  );
 }

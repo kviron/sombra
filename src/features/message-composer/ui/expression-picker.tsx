@@ -11,6 +11,7 @@ import {StickerImage} from '@/entities/sticker';
 import {useExpressionPicker} from '../model/use-expression-picker';
 import type {SearchGifs} from '../model/use-gif-search';
 import {GifPicker} from './gif-picker';
+import './expression-picker.css';
 
 /**
  * Панель только показывает: вкладка, поиск и набор приходят из модели среза.
@@ -73,10 +74,10 @@ export function ExpressionPicker({
     <Popover.Portal>
      <Popover.Content
       side="top"
-      align="start"
+      align="end"
       sideOffset={12}
       collisionPadding={12}
-      className="expression-panel sombra-menu-surface sombra-picker-material z-[150] max-h-[var(--radix-popover-content-available-height)] w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-24px)] overflow-y-auto p-3 shadow-lg"
+      className="expression-panel sombra-menu-surface sombra-picker-material z-[150] p-3 shadow-lg"
       data-slot="expression-menu-content"
       aria-label={label}
       onInteractOutside={event => {
@@ -103,88 +104,90 @@ export function ExpressionPicker({
         </button>
        </TooltipLabel>
       </header>
-      {panel === 'gifs' && gifProvider && onGif ? (
-       <GifPicker
-        provider={gifProvider}
-        search={searchGifs}
-        disabled={disabled || busy}
-        onSelect={link => actions.sendGif(link, onGif)}
-       />
-      ) : panel === 'emoji' ? (
-       <>
-        <div className="expression-filters mb-2 grid grid-cols-[minmax(0,1fr)_auto] gap-[6px]">
-         <Input
-          aria-label="Поиск эмодзи"
-          placeholder="Поиск эмодзи"
-          value={query}
-          onKeyDown={event => {
-           if (event.key === 'Enter') event.preventDefault();
-          }}
-          onChange={event => actions.setQuery(event.target.value)}
-         />
-         <OptionsSelect
-          label="Категория эмодзи"
-          value={category}
-          onValueChange={actions.chooseCategory}
-          options={model.categoryOptions}
-         />
-        </div>
-        <div className="emoji-grid grid" key={category}>
-         {model.emojiItems.map(item => (
-          <TooltipLabel content={item.name} key={item.id}>
-           <button type="button" aria-label={item.name} onClick={() => actions.chooseEmoji(item.emoji)}>
-            {item.emoji}
-           </button>
-          </TooltipLabel>
-         ))}
-        </div>
-        {!model.emojiItems.length && <p>Эмодзи не найдены.</p>}
-       </>
-      ) : (
-       <>
-        {group && (
-         <nav className="expression-tabs sticker-scopes flex gap-1" aria-label="Библиотека стикеров">
-          <button type="button" aria-pressed={scope === 'personal'} onClick={() => actions.chooseScope('personal')}>
-           Мои стикеры
-          </button>
-          <button type="button" aria-pressed={scope === 'group'} onClick={() => actions.chooseScope('group')}>
-           Стикеры группы
-          </button>
-         </nav>
-        )}
-        {model.packsCount > 1 && (
-         <OptionsSelect
-          label="Набор стикеров"
-          value={activePack}
-          onValueChange={actions.setPack}
-          options={model.packOptions}
-         />
-        )}
-        {filtered.length ? (
-         <div className="sticker-grid grid max-h-[220px] grid-cols-[repeat(3,1fr)] gap-2 overflow-auto">
-          {filtered.map(sticker => (
-           <TooltipLabel content={sticker.name} key={sticker.id}>
-            <button
-             type="button"
-             disabled={disabled || busy}
-             aria-label={sticker.name}
-             onClick={() => actions.send(sticker.id)}
-            >
-             <StickerImage sticker={sticker} />
+      <div className="expression-body">
+       {panel === 'gifs' && gifProvider && onGif ? (
+        <GifPicker
+         provider={gifProvider}
+         search={searchGifs}
+         disabled={disabled || busy}
+         onSelect={link => actions.sendGif(link, onGif)}
+        />
+       ) : panel === 'emoji' ? (
+        <>
+         <div className="expression-filters mb-2 grid grid-cols-[minmax(0,1fr)_auto] gap-[6px]">
+          <Input
+           aria-label="Поиск эмодзи"
+           placeholder="Поиск эмодзи"
+           value={query}
+           onKeyDown={event => {
+            if (event.key === 'Enter') event.preventDefault();
+           }}
+           onChange={event => actions.setQuery(event.target.value)}
+          />
+          <OptionsSelect
+           label="Категория эмодзи"
+           value={category}
+           onValueChange={actions.chooseCategory}
+           options={model.categoryOptions}
+          />
+         </div>
+         <div className="emoji-grid grid" key={category}>
+          {model.emojiItems.map(item => (
+           <TooltipLabel content={item.name} key={item.id}>
+            <button type="button" aria-label={item.name} onClick={() => actions.chooseEmoji(item.emoji)}>
+             {item.emoji}
             </button>
            </TooltipLabel>
           ))}
          </div>
-        ) : (
-         <p>Пока нет стикеров.</p>
-        )}
-        {model.manageVisible && (
-         <button type="button" className="manage-stickers" onClick={actions.manage}>
-          Управлять стикерами
-         </button>
-        )}
-       </>
-      )}
+         {!model.emojiItems.length && <p>Эмодзи не найдены.</p>}
+        </>
+       ) : (
+        <>
+         {group && (
+          <nav className="expression-tabs sticker-scopes flex gap-1" aria-label="Библиотека стикеров">
+           <button type="button" aria-pressed={scope === 'personal'} onClick={() => actions.chooseScope('personal')}>
+            Мои стикеры
+           </button>
+           <button type="button" aria-pressed={scope === 'group'} onClick={() => actions.chooseScope('group')}>
+            Стикеры группы
+           </button>
+          </nav>
+         )}
+         {model.packsCount > 1 && (
+          <OptionsSelect
+           label="Набор стикеров"
+           value={activePack}
+           onValueChange={actions.setPack}
+           options={model.packOptions}
+          />
+         )}
+         {filtered.length ? (
+          <div className="sticker-grid grid">
+           {filtered.map(sticker => (
+            <TooltipLabel content={sticker.name} key={sticker.id}>
+             <button
+              type="button"
+              disabled={disabled || busy}
+              aria-label={sticker.name}
+              onClick={() => actions.send(sticker.id)}
+             >
+              <StickerImage sticker={sticker} />
+             </button>
+            </TooltipLabel>
+           ))}
+          </div>
+         ) : (
+          <p>Пока нет стикеров.</p>
+         )}
+         {model.manageVisible && (
+          <button type="button" className="manage-stickers" onClick={actions.manage}>
+           Управлять стикерами
+          </button>
+         )}
+        </>
+       )}
+      </div>
      </Popover.Content>
     </Popover.Portal>
    )}

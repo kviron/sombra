@@ -1,0 +1,120 @@
+.expression-panel[data-slot] {
+ display: flex;
+ flex-direction: column;
+ gap: 10px;
+ width: min(380px, calc(100vw - 24px));
+ height: min(600px, var(--radix-popover-content-available-height, 70dvh));
+ min-height: 0;
+ max-height: var(--radix-popover-content-available-height, 70dvh);
+ overflow: hidden;
+}
+
+.expression-panel[data-slot] header {
+ display: flex;
+ flex: none;
+ align-items: center;
+ gap: 6px;
+ margin: 0;
+}
+
+.expression-panel[data-slot] header nav {
+ flex: 1;
+}
+
+.expression-panel[data-slot] header nav button {
+ flex: 1;
+ min-height: 34px;
+ border-radius: 6px;
+}
+
+.expression-panel[data-slot] header nav button[aria-pressed='true'] {
+ color: var(--primary);
+ background: color-mix(in oklab, var(--primary) 12%, transparent);
+}
+
+.expression-body {
+ display: flex;
+ flex: 1;
+ min-height: 0;
+ flex-direction: column;
+ gap: 8px;
+}
+
+.expression-body > :not(.emoji-grid, .sticker-grid, .gif-results) {
+ flex-shrink: 0;
+}
+
+.expression-panel[data-slot] .expression-filters {
+ grid-template-columns: minmax(0, 1fr);
+ margin: 0;
+}
+
+.expression-panel[data-slot] .emoji-grid,
+.expression-panel[data-slot] .sticker-grid,
+.expression-panel[data-slot] .gif-results {
+ flex: 1;
+ min-height: 0;
+ max-height: none;
+ overflow-y: auto;
+ overscroll-behavior: contain;
+ scrollbar-gutter: stable;
+}
+
+.expression-panel[data-slot] .emoji-grid {
+ grid-template-columns: repeat(9, minmax(0, 1fr));
+ align-content: start;
+ gap: 2px;
+}
+
+.expression-panel[data-slot] .emoji-grid button {
+ width: 100%;
+ min-height: 32px;
+ padding: 2px;
+ font-size: 23px;
+}
+
+.expression-panel[data-slot] .sticker-grid {
+ grid-template-columns: repeat(5, minmax(0, 1fr));
+ grid-auto-rows: max-content;
+ align-content: start;
+ align-items: start;
+ gap: 5px;
+ margin: 0;
+}
+
+.expression-panel[data-slot] .sticker-grid button {
+ width: 100%;
+ min-width: 0;
+ aspect-ratio: 1;
+ overflow: hidden;
+}
+
+.expression-panel[data-slot] .sticker-grid [data-slot='sticker-image'] {
+ width: 100%;
+ height: 100%;
+}
+
+.gif-grid {
+ columns: 3;
+ column-gap: 5px;
+}
+
+.gif-tile {
+ display: block;
+ width: 100%;
+ margin-bottom: 5px;
+ break-inside: avoid;
+ overflow: hidden;
+ border-radius: 6px;
+}
+
+.expression-panel[data-slot] .gif-provider {
+ margin: 0;
+ font-size: 11px;
+}
+
+@media (max-width: 360px) {
+ .expression-panel[data-slot] .emoji-grid {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+ }
+}
