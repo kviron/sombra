@@ -1,3 +1,4 @@
+import {SettingsField} from '@/shared/ui/settings-field';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 // Стили раздела одной таблицей: карточка профиля и секции безопасности. Раньше
 // переопределения карточки подключались из profile-media-dialogs.css — порядок сохранён.
@@ -412,29 +413,33 @@ export function AccountSecurity({
      <h2 id="account-email-heading" className="text-sm font-semibold">
       Электронная почта
      </h2>
-     <div className="settings-field">
-      <Label htmlFor="account-email">Почта</Label>
-      <Input
-       id="account-email"
-       type="email"
-       autoComplete="email"
-       value={email}
-       onChange={e => actions.setEmail(e.target.value)}
-       required
-       maxLength={254}
-      />
-     </div>
-     <div className="settings-field">
-      <Label htmlFor="email-password">Текущий пароль</Label>
-      <Input
-       id="email-password"
-       name="current_password"
-       type="password"
-       autoComplete="current-password"
-       required
-       maxLength={256}
-      />
-     </div>
+     <SettingsField
+      label={<Label htmlFor="account-email">Почта</Label>}
+      control={
+       <Input
+        id="account-email"
+        type="email"
+        autoComplete="email"
+        value={email}
+        onChange={e => actions.setEmail(e.target.value)}
+        required
+        maxLength={254}
+       />
+      }
+     />
+     <SettingsField
+      label={<Label htmlFor="email-password">Текущий пароль</Label>}
+      control={
+       <Input
+        id="email-password"
+        name="current_password"
+        type="password"
+        autoComplete="current-password"
+        required
+        maxLength={256}
+       />
+      }
+     />
      <div className="settings-actions">
       <Button variant="secondary" size="sm" disabled={busy || emailUnchanged(email, state?.email)}>
        {busy ? 'Сохраняем…' : 'Изменить почту'}
@@ -449,45 +454,51 @@ export function AccountSecurity({
     <form className="settings-form" onSubmit={password}>
      <div className="grid min-w-0 gap-3">
       <h3 className="text-sm font-semibold">Подтвердите текущий пароль</h3>
-      <div className="settings-field">
-       <Label htmlFor="password-current">Текущий пароль</Label>
-       <Input
-        id="password-current"
-        name="current"
-        type="password"
-        autoComplete="current-password"
-        required
-        maxLength={256}
-       />
-      </div>
+      <SettingsField
+       label={<Label htmlFor="password-current">Текущий пароль</Label>}
+       control={
+        <Input
+         id="password-current"
+         name="current"
+         type="password"
+         autoComplete="current-password"
+         required
+         maxLength={256}
+        />
+       }
+      />
      </div>
      <div className="grid min-w-0 gap-3 border-t pt-4">
       <h3 className="text-sm font-semibold">Задайте новый пароль</h3>
-      <div className="settings-field">
-       <Label htmlFor="password-new">Новый пароль</Label>
-       <Input
-        id="password-new"
-        name="password"
-        type="password"
-        autoComplete="new-password"
-        required
-        minLength={8}
-        maxLength={256}
-        aria-describedby="password-hint"
-       />
-      </div>
-      <div className="settings-field">
-       <Label htmlFor="password-confirm">Повторите пароль</Label>
-       <Input
-        id="password-confirm"
-        name="confirm"
-        type="password"
-        autoComplete="new-password"
-        required
-        minLength={8}
-        maxLength={256}
-       />
-      </div>
+      <SettingsField
+       label={<Label htmlFor="password-new">Новый пароль</Label>}
+       control={
+        <Input
+         id="password-new"
+         name="password"
+         type="password"
+         autoComplete="new-password"
+         required
+         minLength={8}
+         maxLength={256}
+         aria-describedby="password-hint"
+        />
+       }
+      />
+      <SettingsField
+       label={<Label htmlFor="password-confirm">Повторите пароль</Label>}
+       control={
+        <Input
+         id="password-confirm"
+         name="confirm"
+         type="password"
+         autoComplete="new-password"
+         required
+         minLength={8}
+         maxLength={256}
+        />
+       }
+      />
       <p id="password-hint" className="settings-hint">
        Не менее 8 символов. После смены пароля потребуется войти заново на всех устройствах.
       </p>

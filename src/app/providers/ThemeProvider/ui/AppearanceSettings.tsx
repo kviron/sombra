@@ -1,3 +1,4 @@
+import {SettingsField} from '@/shared/ui/settings-field';
 import {useState} from 'react';
 import {RotateCcw} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
@@ -46,103 +47,111 @@ export function AppearanceSettings() {
     Оформление приложения
    </h2>
    <div className="grid gap-2">
-    <div className="settings-field">
-     <Label htmlFor="appearance-theme">Тема</Label>
-     <OptionsSelect
-      id="appearance-theme"
-      label="Тема"
-      value={themeMode}
-      options={themes}
-      onValueChange={mode => {
-       if (mode === 'system' || mode === 'light' || mode === 'dark') setThemeMode(mode);
-      }}
-     />
-    </div>
-    <div className="settings-field">
-     <Label htmlFor="appearance-preset">Оформление</Label>
-     <OptionsSelect
-      id="appearance-preset"
-      label="Оформление"
-      value={appearance}
-      options={appearances.map(item => ({value: item.id, label: item.label}))}
-      onValueChange={value => {
-       if (isAppearance(value)) setAppearance(value);
-      }}
-     />
-    </div>
+    <SettingsField
+     label={<Label htmlFor="appearance-theme">Тема</Label>}
+     control={
+      <OptionsSelect
+       id="appearance-theme"
+       label="Тема"
+       value={themeMode}
+       options={themes}
+       onValueChange={mode => {
+        if (mode === 'system' || mode === 'light' || mode === 'dark') setThemeMode(mode);
+       }}
+      />
+     }
+    />
+    <SettingsField
+     label={<Label htmlFor="appearance-preset">Оформление</Label>}
+     control={
+      <OptionsSelect
+       id="appearance-preset"
+       label="Оформление"
+       value={appearance}
+       options={appearances.map(item => ({value: item.id, label: item.label}))}
+       onValueChange={value => {
+        if (isAppearance(value)) setAppearance(value);
+       }}
+      />
+     }
+    />
     <BackgroundSettings />
-    <div className="settings-field">
-     <Label htmlFor="appearance-accent">Акцентный цвет</Label>
-     <div className="flex flex-wrap items-center gap-2">
-      <div className="border-input focus-within:ring-ring/50 relative grid size-8 place-items-center rounded-lg border focus-within:ring-3">
-       <span
-        aria-hidden="true"
-        className="bg-primary size-6 rounded-sm"
-        style={{backgroundColor: currentColor ?? undefined}}
-       />
+    <SettingsField
+     label={<Label htmlFor="appearance-accent">Акцентный цвет</Label>}
+     control={
+      <div className="flex flex-wrap items-center gap-2">
+       <div className="border-input focus-within:ring-ring/50 relative grid size-8 place-items-center rounded-lg border focus-within:ring-3">
+        <span
+         aria-hidden="true"
+         className="bg-primary size-6 rounded-sm"
+         style={{backgroundColor: currentColor ?? undefined}}
+        />
+        <Input
+         id="appearance-accent"
+         type="color"
+         className="absolute inset-0 size-full cursor-pointer opacity-0"
+         value={currentColor ?? '#000000'}
+         onClick={event => {
+          if (!currentColor) event.currentTarget.value = readThemeAccent();
+         }}
+         onChange={event => {
+          const color = normalizeAccentColor(event.target.value);
+          if (color) previewAccent(color);
+          setHexDraft(null);
+          setHexInvalid(false);
+         }}
+        />
+       </div>
        <Input
-        id="appearance-accent"
-        type="color"
-        className="absolute inset-0 size-full cursor-pointer opacity-0"
-        value={currentColor ?? '#000000'}
-        onClick={event => {
-         if (!currentColor) event.currentTarget.value = readThemeAccent();
-        }}
+        aria-label="HEX акцентного цвета"
+        aria-invalid={hexInvalid || undefined}
+        aria-describedby={hexInvalid ? 'appearance-accent-error' : undefined}
+        className="min-w-0 flex-1"
+        placeholder="Из оформления"
+        spellCheck={false}
+        maxLength={7}
+        value={hexDraft ?? currentColor?.toUpperCase() ?? ''}
         onChange={event => {
-         const color = normalizeAccentColor(event.target.value);
+         const value = event.target.value;
+         const color = normalizeAccentColor(value);
+         setHexDraft(value);
+         setHexInvalid(false);
          if (color) previewAccent(color);
+        }}
+        onBlur={() => {
+         if (hexDraft && !normalizeAccentColor(hexDraft)) setHexInvalid(true);
+         else setHexDraft(null);
+        }}
+        onKeyDown={event => {
+         if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+       />
+       <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label="Сбросить акцент к цвету оформления"
+        title="Из оформления"
+        disabled={accent === 'default' && previewColor === null && hexDraft === null}
+        onClick={() => {
+         setAccent('default');
+         setPreviewColor(null);
          setHexDraft(null);
          setHexInvalid(false);
         }}
-       />
+       >
+        <RotateCcw />
+       </Button>
       </div>
-      <Input
-       aria-label="HEX акцентного цвета"
-       aria-invalid={hexInvalid || undefined}
-       aria-describedby={hexInvalid ? 'appearance-accent-error' : undefined}
-       className="min-w-0 flex-1"
-       placeholder="Из оформления"
-       spellCheck={false}
-       maxLength={7}
-       value={hexDraft ?? currentColor?.toUpperCase() ?? ''}
-       onChange={event => {
-        const value = event.target.value;
-        const color = normalizeAccentColor(value);
-        setHexDraft(value);
-        setHexInvalid(false);
-        if (color) previewAccent(color);
-       }}
-       onBlur={() => {
-        if (hexDraft && !normalizeAccentColor(hexDraft)) setHexInvalid(true);
-        else setHexDraft(null);
-       }}
-       onKeyDown={event => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-       }}
-      />
-      <Button
-       type="button"
-       variant="ghost"
-       size="icon"
-       aria-label="Сбросить акцент к цвету оформления"
-       title="Из оформления"
-       disabled={accent === 'default' && previewColor === null && hexDraft === null}
-       onClick={() => {
-        setAccent('default');
-        setPreviewColor(null);
-        setHexDraft(null);
-        setHexInvalid(false);
-       }}
-      >
-       <RotateCcw />
-      </Button>
-     </div>
-     {hexInvalid && (
-      <p id="appearance-accent-error" className="text-destructive col-span-full text-sm">
-       Введите HEX, например #58C7A5.
-      </p>
-     )}
-    </div>
+     }
+     footer={
+      hexInvalid && (
+       <p id="appearance-accent-error" className="text-destructive text-sm">
+        Введите HEX, например #58C7A5.
+       </p>
+      )
+     }
+    />
    </div>
   </section>
  );

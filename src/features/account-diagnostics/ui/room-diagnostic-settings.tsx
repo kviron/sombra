@@ -1,3 +1,4 @@
+import {SettingsField} from '@/shared/ui/settings-field';
 import {useState} from 'react';
 import {Activity} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
@@ -97,20 +98,22 @@ export function RoomDiagnosticSettings({
       <Activity size={16} />
       Диагностика Сомбры
      </h3>
-     <div className="settings-field grid gap-2">
-      <span className="font-medium">Голосовая комната</span>
-      <OptionsSelect
-       label="Голосовая комната"
-       value={room.id}
-       disabled={busy}
-       options={rooms.map(channel => ({value: channel.id, label: channel.name}))}
-       onValueChange={id => {
-        setSelected(id);
-        setHistory(undefined);
-        setError('');
-       }}
-      />
-     </div>
+     <SettingsField
+      label={<span className="font-medium">Голосовая комната</span>}
+      control={
+       <OptionsSelect
+        label="Голосовая комната"
+        value={room.id}
+        disabled={busy}
+        options={rooms.map(channel => ({value: channel.id, label: channel.name}))}
+        onValueChange={id => {
+         setSelected(id);
+         setHistory(undefined);
+         setError('');
+        }}
+       />
+      }
+     />
     </>
    )}
    <label className="border-border flex min-h-11 items-center justify-between gap-4 border-b py-2 text-sm">

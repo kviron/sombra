@@ -1,5 +1,6 @@
 import {useState, type MouseEvent} from 'react';
 import {openExternal} from '@/shared/api';
+import {ClipCard} from './clip-card';
 import {gifService} from '../model/services/gif-service';
 import {useGifPreview, type ResolveGif} from '../model/use-gif-preview';
 
@@ -27,18 +28,7 @@ export function GifMessage({
     !brokenVideo &&
     (result.kind === 'clip' ? (
      visible ? (
-      <video
-       className="block h-auto w-full rounded-md"
-       src={result.video}
-       width={result.width || undefined}
-       height={result.height || undefined}
-       aria-label={result.title}
-       controls
-       muted
-       playsInline
-       preload="metadata"
-       onError={() => setBrokenVideo(true)}
-      />
+      <ClipCard item={result} onError={() => setBrokenVideo(true)} />
      ) : (
       <div style={{aspectRatio: `${result.width || 1} / ${result.height || 1}`}} />
      )

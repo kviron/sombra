@@ -1,4 +1,4 @@
-import {gifService} from '@/entities/gif';
+import {ClipCard, gifService} from '@/entities/gif';
 import type {GifProvider, MediaKind} from '@/shared/types/gifs';
 import {Input} from '@/shared/ui/input';
 import {useGifSearch, type SearchGifs} from '../model/use-gif-search';
@@ -54,37 +54,47 @@ export function GifPicker({
    <div className="gif-results" aria-busy={!result} aria-label="Результаты поиска медиа">
     {result?.items.length ? (
      <div className="gif-grid">
-      {result.items.map(item => (
-       <button
-        key={item.link}
-        type="button"
-        disabled={disabled}
-        className="gif-tile"
-        aria-label={item.title}
-        title={item.title}
-        onClick={() => onSelect(item.link)}
-       >
-        {item.previewType === 'image' || item.kind === 'meme' ? (
-         <img
-          src={item.preview}
-          alt=""
-          loading="lazy"
-          className="block w-full object-cover"
-          style={{aspectRatio: item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3'}}
-         />
-        ) : (
-         <video
-          className="block w-full object-cover"
-          style={{aspectRatio: item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3'}}
-          src={item.preview}
-          autoPlay
-          muted
-          loop
-          playsInline
-         />
-        )}
-       </button>
-      ))}
+      {result.items.map(item =>
+       item.kind === 'clip' ? (
+        <ClipCard
+         key={item.link}
+         item={item}
+         disabled={disabled}
+         onSelect={() => onSelect(item.link)}
+         className="gif-tile"
+        />
+       ) : (
+        <button
+         key={item.link}
+         type="button"
+         disabled={disabled}
+         className="gif-tile"
+         aria-label={item.title}
+         title={item.title}
+         onClick={() => onSelect(item.link)}
+        >
+         {item.previewType === 'image' || item.kind === 'meme' ? (
+          <img
+           src={item.preview}
+           alt=""
+           loading="lazy"
+           className="block w-full object-cover"
+           style={{aspectRatio: item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3'}}
+          />
+         ) : (
+          <video
+           className="block w-full object-cover"
+           style={{aspectRatio: item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3'}}
+           src={item.preview}
+           autoPlay
+           muted
+           loop
+           playsInline
+          />
+         )}
+        </button>
+       )
+      )}
      </div>
     ) : (
      <p role="status">{result ? result.error || 'Ничего не найдено.' : 'Загружаем…'}</p>

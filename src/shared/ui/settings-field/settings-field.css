@@ -1,0 +1,26 @@
+[data-slot='settings-field'] {
+ container: settings-field / inline-size;
+}
+
+[data-slot='settings-field-row'] {
+ display: grid;
+ grid-template-columns: minmax(0, 1fr) minmax(0, var(--settings-control-width, 220px));
+ align-items: center;
+ gap: 16px;
+ min-height: 44px;
+}
+
+[data-slot='settings-field-row'] > * {
+ min-width: 0;
+}
+
+[data-slot='settings-field-footer'] {
+ grid-column: 1 / -1;
+}
+
+@container settings-field (max-width: 460px) {
+ [data-slot='settings-field-row'] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+ }
+}

@@ -1,3 +1,4 @@
+import {SettingsField} from '@/shared/ui/settings-field';
 import {useRef, useState} from 'react';
 import {ImagePlus, Trash2} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
@@ -27,58 +28,66 @@ export function BackgroundSettings() {
  }
 
  return (
-  <div className="settings-field">
-   <Label htmlFor="appearance-background">Фон приложения</Label>
-   <div className="grid gap-2">
-    <OptionsSelect
-     id="appearance-background"
-     label="Фон приложения"
-     value={background}
-     options={options}
-     onValueChange={value => {
-      if (value === 'mesh' || value === 'light-beams' || (value === 'custom' && hasImage)) {
-       setError('');
-       setBackground(value);
-      }
-     }}
-    />
-    <div className="flex flex-wrap items-center gap-2">
-     <input
-      ref={input}
-      id="appearance-background-file"
-      type="file"
-      accept={backgroundFileAccept}
-      hidden
-      onChange={event => {
-       const file = event.currentTarget.files?.[0];
-       event.currentTarget.value = '';
-       if (file) void update(() => uploadBackground(file));
+  <SettingsField
+   label={<Label htmlFor="appearance-background">Фон приложения</Label>}
+   control={
+    <div className="grid gap-2">
+     <OptionsSelect
+      id="appearance-background"
+      label="Фон приложения"
+      value={background}
+      options={options}
+      onValueChange={value => {
+       if (value === 'mesh' || value === 'light-beams' || (value === 'custom' && hasImage)) {
+        setError('');
+        setBackground(value);
+       }
       }}
      />
-     <Button type="button" variant="outline" size="sm" disabled={backgroundBusy} onClick={() => input.current?.click()}>
-      <ImagePlus />
-      {hasImage ? 'Заменить картинку' : 'Загрузить фон'}
-     </Button>
-     {hasImage && (
+     <div className="flex flex-wrap items-center gap-2">
+      <input
+       ref={input}
+       id="appearance-background-file"
+       type="file"
+       accept={backgroundFileAccept}
+       hidden
+       onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (file) void update(() => uploadBackground(file));
+       }}
+      />
       <Button
        type="button"
-       variant="ghost"
-       size="icon-sm"
-       aria-label="Удалить свой фон"
-       title="Удалить свой фон"
+       variant="outline"
+       size="sm"
        disabled={backgroundBusy}
-       onClick={() => void update(removeBackground)}
+       onClick={() => input.current?.click()}
       >
-       <Trash2 />
+       <ImagePlus />
+       {hasImage ? 'Заменить картинку' : 'Загрузить фон'}
       </Button>
+      {hasImage && (
+       <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Удалить свой фон"
+        title="Удалить свой фон"
+        disabled={backgroundBusy}
+        onClick={() => void update(removeBackground)}
+       >
+        <Trash2 />
+       </Button>
+      )}
+     </div>
+     {error && (
+      <p id="appearance-background-error" className="text-destructive text-sm" role="alert">
+       {error}
+      </p>
      )}
     </div>
-    {error && (
-     <p id="appearance-background-error" className="text-destructive text-sm" role="alert">
-      {error}
-     </p>
-    )}
-   </div>
-  </div>
+   }
+  />
  );
 }

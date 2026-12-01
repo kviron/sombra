@@ -6,7 +6,7 @@ import {spawn} from 'node:child_process';
 import {readFile, writeFile, mkdtemp, realpath} from 'node:fs/promises';
 import {resolve, join} from 'node:path';
 import {tmpdir} from 'node:os';
-const source = await readFile(resolve('scripts/fixtures/conversation-details.js'), 'utf8');
+const source = await readFile(resolve(process.argv[2] || 'scripts/fixtures/conversation-details.js'), 'utf8');
 const bundle = await build({
  configFile: false,
  publicDir: false,
@@ -71,7 +71,7 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const profile = await mkdtemp(join(await realpath(tmpdir()), 'sombra-picker-'));
-const screenshot = resolve('release/conversation-details-check.png');
+const screenshot = resolve(process.argv[3] || 'release/conversation-details-check.png');
 const browser = spawn(
  'C:/Program Files/Google/Chrome/Application/chrome.exe',
  [

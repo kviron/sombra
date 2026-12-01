@@ -1,3 +1,4 @@
+import {SettingsField} from '@/shared/ui/settings-field';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {Dialog} from 'radix-ui';
@@ -173,70 +174,80 @@ export function GroupSettingsDialog({
             </p>
            )}
            <section className="settings-form" aria-label="Данные группы">
-            <div className="settings-field">
-             <div className="flex items-center gap-3">
-              <UserAvatar
-               user={{id: current.id, name, avatar}}
-               size="lg"
-               className="rounded-xl"
-               presence={false}
-               decorative
-              />
-              <div>
-               <label htmlFor="gs-avatar" className="font-medium">
-                Аватар группы
-               </label>
-               <p id="gs-avatar-hint" className="settings-hint">
-                PNG, JPEG или WebP до 20 МБ / 32 Мп. PNG 256 × 256, до 256 КБ.
-               </p>
+            <SettingsField
+             label={
+              <div className="flex items-center gap-3">
+               <UserAvatar
+                user={{id: current.id, name, avatar}}
+                size="lg"
+                className="rounded-xl"
+                presence={false}
+                decorative
+               />
+               <div>
+                <label htmlFor="gs-avatar" className="font-medium">
+                 Аватар группы
+                </label>
+                <p id="gs-avatar-hint" className="settings-hint">
+                 PNG, JPEG или WebP до 20 МБ / 32 Мп. PNG 256 × 256, до 256 КБ.
+                </p>
+               </div>
               </div>
-             </div>
-             <div className="grid gap-2">
+             }
+             control={
+              <div className="grid gap-2">
+               <Input
+                id="gs-avatar"
+                type="file"
+                className="w-full"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={busy || !avatarAllowed}
+                aria-describedby="gs-avatar-hint"
+                onChange={event => {
+                 const file = event.target.files?.[0];
+                 event.target.value = '';
+                 if (file) {
+                  cropOrigin.current = event.currentTarget;
+                  actions.openCrop(file);
+                 }
+                }}
+               />
+               {avatar && avatarAllowed && (
+                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={actions.removeAvatar}>
+                 Удалить аватар
+                </Button>
+               )}
+              </div>
+             }
+            />
+            <SettingsField
+             label={
+              <label className="font-medium" htmlFor="gs-name">
+               Название группы
+              </label>
+             }
+             control={
               <Input
-               id="gs-avatar"
-               type="file"
-               className="w-full"
-               accept="image/png,image/jpeg,image/webp"
-               disabled={busy || !avatarAllowed}
-               aria-describedby="gs-avatar-hint"
-               onChange={event => {
-                const file = event.target.files?.[0];
-                event.target.value = '';
-                if (file) {
-                 cropOrigin.current = event.currentTarget;
-                 actions.openCrop(file);
-                }
-               }}
+               id="gs-name"
+               value={name}
+               maxLength={60}
+               disabled={busy || !rename}
+               onChange={event => actions.setNameDraft(event.target.value)}
               />
-              {avatar && avatarAllowed && (
-               <Button type="button" variant="outline" size="sm" disabled={busy} onClick={actions.removeAvatar}>
-                Удалить аватар
-               </Button>
-              )}
-             </div>
-            </div>
-            <div className="settings-field">
-             <label className="font-medium" htmlFor="gs-name">
-              Название группы
-             </label>
-             <Input
-              id="gs-name"
-              value={name}
-              maxLength={60}
-              disabled={busy || !rename}
-              onChange={event => actions.setNameDraft(event.target.value)}
-             />
-            </div>
+             }
+            />
             {!rename && !avatarAllowed && (
              <p className="settings-hint">Изменение названия и аватара доступно по отдельным разрешениям.</p>
             )}
             {member && canManageStickers && (
-             <div className="settings-field">
-              <span className="font-medium">Наборы стикеров</span>
-              <Button type="button" variant="outline" disabled={busy} onClick={() => onManageStickers(current.id)}>
-               Стикеры группы
-              </Button>
-             </div>
+             <SettingsField
+              label={<span className="font-medium">Наборы стикеров</span>}
+              control={
+               <Button type="button" variant="outline" disabled={busy} onClick={() => onManageStickers(current.id)}>
+                Стикеры группы
+               </Button>
+              }
+             />
             )}
            </section>
            {diagnostics}

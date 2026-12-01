@@ -1,3 +1,4 @@
+import {SettingsField} from '@/shared/ui/settings-field';
 import {useState} from 'react';
 import {Switch} from '@/shared/ui/switch';
 import {OptionsSelect} from '@/shared/ui/select';
@@ -58,16 +59,18 @@ export function SombraGroupSettings({
    )}
    {installed && !allChannels && channel && (
     <>
-     <div className="settings-field grid gap-2">
-      <span className="font-medium">Канал</span>
-      <OptionsSelect
-       label="Канал"
-       value={channel.id}
-       disabled={busy}
-       options={group.channels.map(item => ({value: item.id, label: item.name}))}
-       onValueChange={setSelected}
-      />
-     </div>
+     <SettingsField
+      label={<span className="font-medium">Канал</span>}
+      control={
+       <OptionsSelect
+        label="Канал"
+        value={channel.id}
+        disabled={busy}
+        options={group.channels.map(item => ({value: item.id, label: item.name}))}
+        onValueChange={setSelected}
+       />
+      }
+     />
      <label className="border-border flex min-h-11 items-center justify-between gap-4 border-b py-2 text-sm">
       Отвечать в этом канале без упоминания
       <Switch

@@ -1,3 +1,4 @@
+import {SettingsField} from '@/shared/ui/settings-field';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {RefreshCw, Trash2, LoaderCircle} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
@@ -20,75 +21,76 @@ export function AttachmentCacheSettings({ready, onChanged}: {ready: boolean; onC
     <p className="text-muted-foreground my-2">
      Уже загруженные вложения сохраняются на этом устройстве, чтобы не скачивать их повторно.
     </p>
-    <div className="settings-field cache-usage">
-     <div className="grid min-w-0 flex-1 gap-1">
-      <span className="text-muted-foreground text-[13px] leading-[1.5]">Кэш текущего аккаунта</span>
-      <small className="text-muted-foreground text-xs leading-[1.5]">{model.summary}</small>
-     </div>
-     <div className="approved-cache-actions">
-      <strong>{model.size}</strong>
-      <TooltipLabel content="Обновить сведения о кэше">
-       <Button
-        type="button"
-        variant="outline"
-        aria-label="Обновить сведения о кэше"
-        disabled={model.disabled}
-        onClick={() => void model.refresh()}
-       >
-        <RefreshCw size={17} />
-        Обновить сведения
-       </Button>
-      </TooltipLabel>
-     </div>
-    </div>
-    <div className="settings-field approved-cache-row">
-     <div>
-      <h3>Ограничение места</h3>{' '}
-      <p className="cache-hint text-xs leading-[1.5]">
-       Лимит относится к этому аккаунту на этом устройстве. При заполнении удаляются давно не использованные копии, а не
-       сообщения в чате.
-      </p>
-     </div>{' '}
-     <div className="cache-limit">
-      <OptionsSelect
-       id="attachment-cache-limit"
-       label="Лимит кэша вложений"
-       value={model.limit}
-       options={model.options}
-       disabled={model.disabled || !model.info}
-       onValueChange={value => void model.setLimit(value)}
-      />
-     </div>
-    </div>
-    <div className="settings-field approved-cache-row">
-     <div>
-      <h3>Очистка копий</h3>
-      <p>Сообщения и файлы в «Загрузках» останутся на месте.</p>
-     </div>{' '}
-     <div className="cache-clear grid justify-items-start gap-2">
-      {model.confirm ? (
-       <>
-        <p>
-         Очистить локальные копии этого аккаунта? Файлы, уже очищенные на сервере, после этого не получится открыть из
-         кэша.
-        </p>
-        <div className="flex flex-wrap gap-2">
-         <Button type="button" variant="destructive" disabled={model.busy} onClick={() => void model.clearCache()}>
-          Да, очистить кэш
-         </Button>
-         <Button type="button" variant="outline" disabled={model.busy} onClick={() => model.setConfirm(false)}>
-          Отмена
-         </Button>
-        </div>
-       </>
-      ) : (
-       <Button type="button" variant="outline" disabled={model.clearDisabled} onClick={() => model.setConfirm(true)}>
-        <Trash2 size={16} />
-        Очистить кэш аккаунта
-       </Button>
-      )}
-     </div>
-    </div>
+    <SettingsField
+     className="cache-usage"
+     label="Кэш текущего аккаунта"
+     description={model.summary}
+     control={
+      <div className="approved-cache-actions">
+       <strong>{model.size}</strong>
+       <TooltipLabel content="Обновить сведения о кэше">
+        <Button
+         type="button"
+         variant="outline"
+         aria-label="Обновить сведения о кэше"
+         disabled={model.disabled}
+         onClick={() => void model.refresh()}
+        >
+         <RefreshCw size={17} />
+         Обновить сведения
+        </Button>
+       </TooltipLabel>
+      </div>
+     }
+    />
+    <SettingsField
+     className="approved-cache-row"
+     label="Ограничение места"
+     htmlFor="attachment-cache-limit"
+     description="Лимит относится к этому аккаунту на этом устройстве. При заполнении удаляются давно не использованные копии, а не сообщения в чате."
+     control={
+      <div className="cache-limit">
+       <OptionsSelect
+        id="attachment-cache-limit"
+        label="Лимит кэша вложений"
+        value={model.limit}
+        options={model.options}
+        disabled={model.disabled || !model.info}
+        onValueChange={value => void model.setLimit(value)}
+       />
+      </div>
+     }
+    />
+    <SettingsField
+     className="approved-cache-row"
+     label="Очистка копий"
+     description="Сообщения и файлы в «Загрузках» останутся на месте."
+     control={
+      <div className="cache-clear grid justify-items-start gap-2">
+       {model.confirm ? (
+        <>
+         <p>
+          Очистить локальные копии этого аккаунта? Файлы, уже очищенные на сервере, после этого не получится открыть из
+          кэша.
+         </p>
+         <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="destructive" disabled={model.busy} onClick={() => void model.clearCache()}>
+           Да, очистить кэш
+          </Button>
+          <Button type="button" variant="outline" disabled={model.busy} onClick={() => model.setConfirm(false)}>
+           Отмена
+          </Button>
+         </div>
+        </>
+       ) : (
+        <Button type="button" variant="outline" disabled={model.clearDisabled} onClick={() => model.setConfirm(true)}>
+         <Trash2 size={16} />
+         Очистить кэш аккаунта
+        </Button>
+       )}
+      </div>
+     }
+    />
    </div>
    <div className="cache-notes">
     <h3 className="m-0 mb-2 text-sm leading-[1.5] font-semibold">Как это работает</h3>

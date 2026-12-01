@@ -1,3 +1,4 @@
+import {SettingsField} from '@/shared/ui/settings-field';
 import type {AgentDetailMode, ChatPreferences} from '@/shared/types';
 import {OptionsSelect} from '@/shared/ui/select';
 import {useAiAgentSettings} from '../model/use-ai-agent-settings';
@@ -11,30 +12,35 @@ export function AiAgentSettings({
 }) {
  const {busy, error, change} = useAiAgentSettings(onSaved);
  return (
-  <section className="space-y-4" aria-label="Настройки ИИ-агента" aria-busy={busy}>
-   <h2 className="text-xl font-semibold">ИИ-агент</h2>
-   <div className="space-y-2">
-    <label htmlFor="ai-agent-details" className="text-sm font-medium">
-     Показывать детали
-    </label>
-    <OptionsSelect
-     id="ai-agent-details"
-     label="Показывать детали"
-     value={preferences?.aiAgentDetails ?? 'none'}
-     options={[
-      {value: 'none', label: 'Нет'},
-      {value: 'brief', label: 'Кратко'},
-      {value: 'detailed', label: 'Детально'}
-     ]}
-     onValueChange={value => void change(value as AgentDetailMode)}
-     disabled={busy}
-    />
-    <p className="text-muted-foreground text-sm">
-     Кратко — названия инструментов и текст размышления. Детально — раскрываемые аргументы и ответы инструментов и
-     полный доступный текст размышления.
-    </p>
-    <p className="text-muted-foreground text-sm">По умолчанию блок действий скрыт.</p>
-   </div>
+  <section className="grid gap-3" aria-label="Настройки ИИ-агента" aria-busy={busy}>
+   <h2 className="text-sm font-semibold">ИИ-агент</h2>
+   <SettingsField
+    label="Показывать детали"
+    htmlFor="ai-agent-details"
+    descriptionMode="tooltip"
+    descriptionLabel="О деталях действий ИИ-агента"
+    description={
+     <div className="space-y-2">
+      <p>Нет — блок действий скрыт. Этот режим используется по умолчанию.</p>
+      <p>Кратко — названия инструментов и текст размышления.</p>
+      <p>Детально — раскрываемые аргументы и ответы инструментов и полный доступный текст размышления.</p>
+     </div>
+    }
+    control={
+     <OptionsSelect
+      id="ai-agent-details"
+      label="Показывать детали"
+      value={preferences?.aiAgentDetails ?? 'none'}
+      options={[
+       {value: 'none', label: 'Нет'},
+       {value: 'brief', label: 'Кратко'},
+       {value: 'detailed', label: 'Детально'}
+      ]}
+      onValueChange={value => void change(value as AgentDetailMode)}
+      disabled={busy}
+     />
+    }
+   />
    {error && (
     <p role="alert" className="text-destructive text-sm">
      {error}
