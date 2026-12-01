@@ -32,6 +32,22 @@ export async function clearAttachmentCache(): Promise<CacheInfo> {
  notifyAttachmentCacheChange();
  return result;
 }
+export async function chooseAttachmentCacheDirectory(): Promise<CacheInfo | null> {
+ if (!tauri.isTauri()) throw new Error('Папку кэша можно менять в установленной Sombra.');
+ const result = await tauri.commands.cache.chooseDirectory<CacheInfo>();
+ if (result) {
+  attachmentRequests.clear();
+  notifyAttachmentCacheChange();
+ }
+ return result;
+}
+export async function resetAttachmentCacheDirectory(): Promise<CacheInfo> {
+ if (!tauri.isTauri()) throw new Error('Папку кэша можно менять в установленной Sombra.');
+ const result = await tauri.commands.cache.resetDirectory<CacheInfo>();
+ attachmentRequests.clear();
+ notifyAttachmentCacheChange();
+ return result;
+}
 let stateRequest = 0,
  acceptedStateRequest = 0,
  rawStateRequest = 0,

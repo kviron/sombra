@@ -4,7 +4,7 @@ import type {Accent} from './accent';
 
 export type Theme = 'light' | 'dark';
 export type ThemeMode = Theme | 'system';
-export type AppBackgroundId = 'mesh' | 'light-beams' | 'custom';
+export type AppBackgroundId = 'mesh' | 'light-beams';
 
 export type ThemeContextValue = {
  theme: Theme;

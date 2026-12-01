@@ -1,13 +1,11 @@
-import {useEffect, useRef, useState} from 'react';
+import {useRef, useState} from 'react';
 import {Dialog, Popover} from 'radix-ui';
-import {Camera, Clipboard, Image, Smile, X} from 'lucide-react';
+import {Smile, X} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {EmojiPicker} from '@/shared/ui/emoji-picker';
-import {ImageCropDialog} from '@/shared/ui/image-crop-dialog';
-import {DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem} from '@/shared/ui/dropdown-menu';
+import {AvatarEdit} from '@/shared/ui/avatar-edit';
 import type {ConversationInfoModel} from '../model/use-conversation-info';
-import {avatarBackgrounds, clipboardAvatar, emojiAvatar} from '../model/group-avatar';
 
 export function GroupDialogSettings({
  model,
@@ -18,55 +16,15 @@ export function GroupDialogSettings({
  onClose: () => void;
  restoreFocus: () => void;
 }) {
- const {name, image, description, busy, error, crop, actions} = model;
- const alive = useRef(true);
- useEffect(() => {
-  alive.current = true;
-  return () => {
-   alive.current = false;
-  };
- }, []);
- const avatar = useRef<HTMLButtonElement>(null);
- const closeCrop = () => {
-  actions.setCrop(undefined);
-  requestAnimationFrame(() => avatar.current?.focus());
- };
- const file = useRef<HTMLInputElement>(null);
+ const {name, image, description, busy, error, actions} = model;
  const nameInput = useRef<HTMLInputElement>(null);
- const [choosingEmoji, setChoosingEmoji] = useState(false);
- const [emoji, setEmoji] = useState('⭐');
- const [background, setBackground] = useState<readonly string[]>(avatarBackgrounds[0]);
- const [clipboardBusy, setClipboardBusy] = useState(false);
- const locked = busy || clipboardBusy;
- function applyEmoji(value: string, colors: readonly string[]) {
-  setEmoji(value);
-  setBackground(colors);
-  try {
-   actions.setImage(emojiAvatar(value, colors));
-   actions.setError('');
-  } catch (reason) {
-   actions.setError(reason instanceof Error ? reason.message : 'Не удалось создать аватар');
-  }
- }
- async function paste() {
-  setClipboardBusy(true);
-  try {
-   const imageFile = await clipboardAvatar();
-   if (alive.current) {
-    actions.setCrop(imageFile);
-    actions.setError('');
-   }
-  } catch (reason) {
-   if (alive.current) actions.setError(reason instanceof Error ? reason.message : 'Не удалось прочитать буфер обмена');
-  } finally {
-   if (alive.current) setClipboardBusy(false);
-  }
- }
+ const [avatarEditing, setAvatarEditing] = useState(false);
+ const locked = busy || avatarEditing;
  return (
   <Dialog.Root
    open
    onOpenChange={open => {
-    if (!open && !locked && !crop) onClose();
+    if (!open && !locked) onClose();
    }}
   >
    <Dialog.Portal>
@@ -80,7 +38,7 @@ export function GroupDialogSettings({
      }}
      onInteractOutside={event => event.preventDefault()}
      onEscapeKeyDown={event => {
-      if (locked || crop) event.preventDefault();
+      if (locked) event.preventDefault();
      }}
     >
      <header className="flex items-center justify-between border-b px-5 py-3">
@@ -89,62 +47,19 @@ export function GroupDialogSettings({
        <X size={20} />
       </Button>
      </header>
-     <div
-      className="min-h-0 space-y-5 overflow-y-auto p-5"
-      onPaste={event => {
-       const imageFile = Array.from(event.clipboardData.files).find(item => item.type.startsWith('image/'));
-       if (imageFile && !locked) {
-        event.preventDefault();
-        actions.setCrop(imageFile);
-       }
-      }}
-     >
+     <div className="min-h-0 space-y-5 overflow-y-auto p-5">
+      <AvatarEdit
+       value={image}
+       name={name}
+       disabled={busy}
+       label="Изменить аватар чата"
+       onBusyChange={setAvatarEditing}
+       onChange={value => {
+        actions.setImage(value);
+        actions.setError('');
+       }}
+      />
       <div className="flex items-center gap-4">
-       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-         <button
-          type="button"
-          disabled={locked}
-          ref={avatar}
-          className="group bg-accent relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-[24px] text-3xl"
-          aria-label="Изменить аватар чата"
-         >
-          {image ? <img src={image} alt="" className="size-full object-cover" /> : name.trim().slice(0, 2)}
-          <span className="absolute inset-0 grid place-items-center bg-black/40 text-white opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
-           <Camera />
-          </span>
-         </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent className="z-[1020]" align="start">
-         <DropdownMenuItem onSelect={() => file.current?.click()}>
-          <Image />
-          Фото с диска
-         </DropdownMenuItem>
-         <DropdownMenuItem onSelect={() => void paste()}>
-          <Clipboard />
-          Из буфера обмена
-         </DropdownMenuItem>
-         <DropdownMenuItem
-          onSelect={() => {
-           setChoosingEmoji(true);
-           applyEmoji(emoji, background);
-          }}
-         >
-          <Smile />
-          Эмодзи как аватар
-         </DropdownMenuItem>
-         {image && (
-          <DropdownMenuItem
-           onSelect={() => {
-            actions.setImage('');
-            setChoosingEmoji(false);
-           }}
-          >
-           Удалить аватар
-          </DropdownMenuItem>
-         )}
-        </DropdownMenuContent>
-       </DropdownMenu>
        <label className="flex min-w-0 flex-1 flex-col gap-2 text-sm">
         Название чата
         <div className="relative">
@@ -192,49 +107,6 @@ export function GroupDialogSettings({
         </div>
        </label>
       </div>
-      <input
-       ref={file}
-       type="file"
-       hidden
-       accept="image/png,image/jpeg,image/webp"
-       aria-label="Фото чата"
-       onChange={event => {
-        const selected = event.target.files?.[0];
-        event.target.value = '';
-        if (selected) {
-         setChoosingEmoji(false);
-         actions.setCrop(selected);
-        }
-       }}
-      />
-      {choosingEmoji && (
-       <section className="space-y-3 rounded-xl border p-3" aria-label="Эмодзи и фон аватара">
-        <div className="flex flex-wrap items-center gap-2">
-         {avatarBackgrounds.map((colors, index) => (
-          <button
-           type="button"
-           key={index}
-           aria-label={`Фон ${index + 1}`}
-           aria-pressed={background === colors}
-           className="aria-pressed:border-primary size-8 rounded-full border-2"
-           style={{background: `linear-gradient(135deg,${colors.join(',')})`}}
-           onClick={() => applyEmoji(emoji, colors)}
-          />
-         ))}
-         <label className="text-muted-foreground flex items-center gap-2 text-xs">
-          Свой цвет
-          <input
-           type="color"
-           aria-label="Цвет фона аватара"
-           value={background[0]}
-           onChange={event => applyEmoji(emoji, [event.target.value])}
-           className="size-8"
-          />
-         </label>
-        </div>
-        <EmojiPicker onSelect={value => applyEmoji(value, background)} />
-       </section>
-      )}
       <label className="flex flex-col gap-2 text-sm">
        Описание <span className="text-muted-foreground text-xs">Необязательно, до 500 символов</span>
        <textarea
@@ -262,18 +134,6 @@ export function GroupDialogSettings({
        {busy ? 'Сохранение…' : 'Сохранить'}
       </Button>
      </footer>
-     {crop && (
-      <ImageCropDialog
-       file={crop}
-       kind="avatar"
-       onClose={closeCrop}
-       onConfirm={result => {
-        setChoosingEmoji(false);
-        actions.setImage(result.dataUrl);
-        closeCrop();
-       }}
-      />
-     )}
     </Dialog.Content>
    </Dialog.Portal>
   </Dialog.Root>

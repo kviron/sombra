@@ -2,10 +2,10 @@ import {SettingsField} from '@/shared/ui/settings-field';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {Dialog} from 'radix-ui';
-import {useId, type ReactNode} from 'react';
+import {useId, useState, type ReactNode} from 'react';
 import {Settings, ShieldCheck, X} from 'lucide-react';
 import {type ChatState, type Group} from '@/shared/types';
-import {ImageCropDialog} from '@/shared/ui/image-crop-dialog';
+import {AvatarEdit} from '@/shared/ui/avatar-edit';
 import type {GroupSettingsSection} from '../model/group-settings';
 import {useGroupSettings} from '../model/use-group-settings';
 import {OptionsSelect} from '@/shared/ui/select';
@@ -58,17 +58,17 @@ export function GroupSettingsDialog({
   busy,
   rolePending,
   error,
-  cropFile,
-  cropOrigin,
   canSave,
   isCloseBlocked,
   actions
  } = useGroupSettings({group, state, initialSection, refresh, onError});
 
+ const [avatarEditing, setAvatarEditing] = useState(false);
+ const locked = busy || avatarEditing;
  const panelId = useId();
  const sections = [
-  {id: 'general', label: 'Общее', icon: Settings, disabled: rolePending},
-  {id: 'roles', label: 'Роли и разрешения', icon: ShieldCheck, disabled: busy}
+  {id: 'general', label: 'Общее', icon: Settings, disabled: rolePending || avatarEditing},
+  {id: 'roles', label: 'Роли и разрешения', icon: ShieldCheck, disabled: locked}
  ] as const;
  const title = sections.find(item => item.id === section)?.label;
 
@@ -76,7 +76,7 @@ export function GroupSettingsDialog({
   <Dialog.Root
    open
    onOpenChange={open => {
-    if (!open && !isCloseBlocked()) onClose();
+    if (!open && !isCloseBlocked() && !avatarEditing) onClose();
    }}
   >
    <Dialog.Portal>
@@ -84,12 +84,9 @@ export function GroupSettingsDialog({
      <Dialog.Content
       className="account-modal group-preferences bg-background text-foreground rounded-xl border text-sm"
       onEscapeKeyDown={event => {
-       if (isCloseBlocked()) event.preventDefault();
+       if (isCloseBlocked() || avatarEditing) event.preventDefault();
       }}
      >
-      {cropFile && (
-       <ImageCropDialog file={cropFile} kind="avatar" onConfirm={actions.applyAvatar} onClose={actions.closeCrop} />
-      )}
       <Sidebar className="settings-sidebar border-r p-3">
        <SidebarHeader className="px-0 pt-0">
         <div className="flex min-h-11 min-w-0 items-center gap-2 px-2">
@@ -131,7 +128,7 @@ export function GroupSettingsDialog({
            type="button"
            variant="ghost"
            size="icon-sm"
-           disabled={busy || rolePending}
+           disabled={locked || rolePending}
            aria-label="Закрыть настройки группы"
           >
            <X />
@@ -146,7 +143,7 @@ export function GroupSettingsDialog({
         <OptionsSelect
          label="Выбрать раздел настроек группы"
          value={section}
-         disabled={busy || rolePending}
+         disabled={locked || rolePending}
          options={sections.map(({id, label}) => ({value: id, label}))}
          onValueChange={id => {
           const next = sections.find(item => item.id === id);
@@ -175,49 +172,21 @@ export function GroupSettingsDialog({
            )}
            <section className="settings-form" aria-label="Данные группы">
             <SettingsField
-             label={
-              <div className="flex items-center gap-3">
-               <UserAvatar
-                user={{id: current.id, name, avatar}}
-                size="lg"
-                className="rounded-xl"
-                presence={false}
-                decorative
-               />
-               <div>
-                <label htmlFor="gs-avatar" className="font-medium">
-                 Аватар группы
-                </label>
-                <p id="gs-avatar-hint" className="settings-hint">
-                 PNG, JPEG или WebP до 20 МБ / 32 Мп. PNG 256 × 256, до 256 КБ.
-                </p>
-               </div>
-              </div>
-             }
+             label="Аватар группы"
+             description="PNG, JPEG или WebP до 20 МБ / 32 Мп. Можно использовать эмодзи."
              control={
-              <div className="grid gap-2">
-               <Input
-                id="gs-avatar"
-                type="file"
-                className="w-full"
-                accept="image/png,image/jpeg,image/webp"
-                disabled={busy || !avatarAllowed}
-                aria-describedby="gs-avatar-hint"
-                onChange={event => {
-                 const file = event.target.files?.[0];
-                 event.target.value = '';
-                 if (file) {
-                  cropOrigin.current = event.currentTarget;
-                  actions.openCrop(file);
-                 }
-                }}
-               />
-               {avatar && avatarAllowed && (
-                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={actions.removeAvatar}>
-                 Удалить аватар
-                </Button>
-               )}
-              </div>
+              <AvatarEdit
+               key={current.id}
+               value={avatar}
+               name={name}
+               disabled={busy || !avatarAllowed}
+               label="Изменить аватар группы"
+               onBusyChange={setAvatarEditing}
+               onChange={(value, result) => {
+                if (!value) actions.removeAvatar();
+                else if (result) actions.applyAvatar(result);
+               }}
+              />
              }
             />
             <SettingsField
@@ -231,7 +200,7 @@ export function GroupSettingsDialog({
                id="gs-name"
                value={name}
                maxLength={60}
-               disabled={busy || !rename}
+               disabled={locked || !rename}
                onChange={event => actions.setNameDraft(event.target.value)}
               />
              }
@@ -243,7 +212,7 @@ export function GroupSettingsDialog({
              <SettingsField
               label={<span className="font-medium">Наборы стикеров</span>}
               control={
-               <Button type="button" variant="outline" disabled={busy} onClick={() => onManageStickers(current.id)}>
+               <Button type="button" variant="outline" disabled={locked} onClick={() => onManageStickers(current.id)}>
                 Стикеры группы
                </Button>
               }
@@ -265,7 +234,7 @@ export function GroupSettingsDialog({
              {busy ? 'Сохранение…' : nameChanged || avatarChanged ? 'Есть несохранённые изменения' : ''}
             </span>
             {(rename || avatarAllowed) && (
-             <Button type="button" disabled={busy || !canSave} onClick={actions.save}>
+             <Button type="button" disabled={locked || !canSave} onClick={actions.save}>
               Сохранить
              </Button>
             )}

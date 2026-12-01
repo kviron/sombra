@@ -1,6 +1,7 @@
 import {useState} from 'react';
 import {Button} from '@/shared/ui/button';
 import {Switch} from '@/shared/ui/switch';
+import {SettingsField} from '@/shared/ui/settings-field';
 import type {McpConnection} from '@/shared/api/tauri';
 
 export type McpSettingsModel = {
@@ -30,23 +31,22 @@ export function McpSettings({model}: {model: McpSettingsModel}) {
  }
  return (
   <section className="border-border mb-6 space-y-3 border-b pb-5" aria-label="MCP для тестирования">
-   <div className="flex items-center justify-between gap-4">
-    <div>
-     <label htmlFor="mcp-testing" className="font-semibold">
-      MCP для тестирования
-     </label>
-     <p className="text-muted-foreground text-sm">Локальное подключение к голосу и журналу Sombra.</p>
-    </div>
-    <Switch
-     id="mcp-testing"
-     checked={!!connection}
-     disabled={!model.ready || model.busy}
-     onCheckedChange={enabled => {
-      setFeedback('');
-      void model.setEnabled(enabled);
-     }}
-    />
-   </div>
+   <SettingsField
+    label="MCP для тестирования"
+    htmlFor="mcp-testing"
+    description="Локальное подключение к голосу и журналу Sombra."
+    control={
+     <Switch
+      id="mcp-testing"
+      checked={!!connection}
+      disabled={!model.ready || model.busy}
+      onCheckedChange={enabled => {
+       setFeedback('');
+       void model.setEnabled(enabled);
+      }}
+     />
+    }
+   />
    {connection && (
     <div className="space-y-3">
      <div className="flex flex-wrap items-center gap-3">
@@ -56,12 +56,11 @@ export function McpSettings({model}: {model: McpSettingsModel}) {
       </Button>
      </div>
      {model.canAllowCamera && (
-      <div className="flex items-center justify-between gap-4">
-       <label htmlFor="mcp-camera" className="text-sm">
-        Разрешить MCP включать камеру в этом звонке
-       </label>
-       <Switch id="mcp-camera" checked={model.cameraAllowed} onCheckedChange={model.setCameraAllowed} />
-      </div>
+      <SettingsField
+       label="Разрешить MCP включать камеру в этом звонке"
+       htmlFor="mcp-camera"
+       control={<Switch id="mcp-camera" checked={model.cameraAllowed} onCheckedChange={model.setCameraAllowed} />}
+      />
      )}
      {feedback && (
       <p className="text-sm" role="status">

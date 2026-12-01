@@ -8,7 +8,7 @@ import {Dialog} from 'radix-ui';
 import type {ChatState, ProfileDecorationDoc, ProfileEffectTarget, User} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
-import {ImageCropDialog} from '@/shared/ui/image-crop-dialog';
+import {ImageCropDialog, type PreparedProfileImage} from '@/shared/ui/image-crop-dialog';
 import {ProfileCover} from '@/shared/ui/profile-cover';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import {Monitor, Pencil, Trash2, X} from 'lucide-react';
@@ -24,6 +24,7 @@ type MediaDialogProps = {
  disabled: boolean;
  pickHint: string;
  onPickImage: (trigger: HTMLButtonElement) => void;
+ onSaveImage: (result?: PreparedProfileImage) => Promise<void>;
  onRemove: () => Promise<void>;
  onApply: (doc: ProfileDecorationDoc | null) => Promise<void>;
  onCatalog: () => void;
@@ -63,32 +64,37 @@ function BirthdayField({
     if (await onSave(value || null)) setDraft(null);
    }}
   >
-   <Label htmlFor="account-birthday">Дата рождения</Label>
-   <p id="account-birthday-help" className="text-muted-foreground text-xs">
-    {birthday === undefined ? 'Доступно после обновления сервера.' : 'Видна только вам. Указывать её необязательно.'}
-   </p>
-   <div className="flex flex-wrap items-center gap-2">
-    <Input
-     id="account-birthday"
-     type="date"
-     autoComplete="bday"
-     min="0001-01-01"
-     max={new Date().toISOString().slice(0, 10)}
-     className="w-auto"
-     aria-describedby="account-birthday-help"
-     disabled={disabled}
-     value={value}
-     onChange={event => setDraft(event.target.value)}
-    />
-    <Button type="submit" size="sm" disabled={disabled || value === (birthday ?? '')}>
-     Сохранить дату
-    </Button>
-    {value && (
-     <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => setDraft('')}>
-      Очистить
-     </Button>
-    )}
-   </div>
+   <SettingsField
+    label="Дата рождения"
+    htmlFor="account-birthday"
+    description={
+     birthday === undefined ? 'Доступно после обновления сервера.' : 'Видна только вам. Указывать её необязательно.'
+    }
+    control={
+     <Input
+      id="account-birthday"
+      type="date"
+      autoComplete="bday"
+      min="0001-01-01"
+      max={new Date().toISOString().slice(0, 10)}
+      disabled={disabled}
+      value={value}
+      onChange={event => setDraft(event.target.value)}
+     />
+    }
+    footer={
+     <div className="settings-actions">
+      <Button type="submit" size="sm" disabled={disabled || value === (birthday ?? '')}>
+       Сохранить дату
+      </Button>
+      {value && (
+       <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => setDraft('')}>
+        Очистить
+       </Button>
+      )}
+     </div>
+    }
+   />
   </form>
  );
 }
@@ -123,7 +129,6 @@ export function AccountSecurity({
  const profileTitle = useRef<HTMLHeadingElement>(null);
  const cropOrigin = useRef<HTMLButtonElement | null>(null);
  const effectOrigin = useRef<HTMLButtonElement>(null),
-  avatarPicker = useRef<HTMLInputElement>(null),
   coverPicker = useRef<HTMLInputElement>(null);
 
  // Возврат фокуса после кадрирования — забота интерфейса.
@@ -147,9 +152,9 @@ export function AccountSecurity({
    event.currentTarget.blur();
   }
  }
- function pickImage(target: ProfileEffectTarget, trigger: HTMLButtonElement) {
+ function pickImage(trigger: HTMLButtonElement) {
   cropOrigin.current = trigger;
-  (target === 'avatar' ? avatarPicker : coverPicker).current?.click();
+  coverPicker.current?.click();
  }
  function openCatalog(target: ProfileEffectTarget) {
   actions.closeMedia();
@@ -315,22 +320,6 @@ export function AccountSecurity({
          </div>
          <input
           hidden
-          id="account-avatar"
-          aria-label="Изменить аватар"
-          type="file"
-          ref={avatarPicker}
-          accept="image/png,image/jpeg,image/webp"
-          disabled={busy || state.me.bot}
-          onChange={event => {
-           const file = event.target.files?.[0];
-           event.target.value = '';
-           if (file) {
-            actions.setCrop({file, kind: 'avatar'});
-           }
-          }}
-         />
-         <input
-          hidden
           id="account-cover"
           aria-label="Изменить обложку"
           type="file"
@@ -365,7 +354,8 @@ export function AccountSecurity({
           ? 'PNG, JPEG или WebP · квадрат, 256 × 256 достаточно'
           : 'PNG, JPEG, WebP или GIF · 1200 × 400 покажет лучше всего'
         }
-        onPickImage={trigger => pickImage(media, trigger)}
+        onPickImage={pickImage}
+        onSaveImage={result => actions.saveImage(media, result)}
         onRemove={() => actions.saveImage(media)}
         onApply={doc => actions.applyDecoration(media, doc)}
         onCatalog={() => openCatalog(media)}

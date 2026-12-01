@@ -12,6 +12,13 @@ const reactions = [
  {emoji: '🎉', label: 'Праздник'}
 ];
 
+const searchLabels: Record<MediaKind, string> = {
+ gif: 'Поиск GIF',
+ clip: 'Поиск клипов',
+ meme: 'Поиск мемов',
+ sticker: 'Поиск стикеров KLIPY'
+};
+
 export function GifPicker({
  provider,
  kind = 'gif',
@@ -29,8 +36,8 @@ export function GifPicker({
  return (
   <>
    <Input
-    aria-label={kind === 'clip' ? 'Поиск клипов' : kind === 'meme' ? 'Поиск мемов' : 'Поиск GIF'}
-    placeholder={`Search ${provider.name}`}
+    aria-label={searchLabels[kind]}
+    placeholder={kind === 'sticker' ? searchLabels[kind] : `Search ${provider.name}`}
     value={query}
     maxLength={80}
     onChange={event => setQuery(event.target.value)}
@@ -53,7 +60,7 @@ export function GifPicker({
    </nav>
    <div className="gif-results" aria-busy={!result} aria-label="Результаты поиска медиа">
     {result?.items.length ? (
-     <div className="gif-grid">
+     <div className={kind === 'sticker' ? 'sticker-grid grid' : 'gif-grid'}>
       {result.items.map(item =>
        item.kind === 'clip' ? (
         <ClipCard
@@ -68,12 +75,14 @@ export function GifPicker({
          key={item.link}
          type="button"
          disabled={disabled}
-         className="gif-tile"
+         className={kind === 'sticker' ? undefined : 'gif-tile'}
          aria-label={item.title}
          title={item.title}
          onClick={() => onSelect(item.link)}
         >
-         {item.previewType === 'image' || item.kind === 'meme' ? (
+         {kind === 'sticker' ? (
+          <img src={item.preview} alt="" loading="lazy" className="block h-full w-full object-contain p-1" />
+         ) : item.previewType === 'image' || item.kind === 'meme' ? (
           <img
            src={item.preview}
            alt=""

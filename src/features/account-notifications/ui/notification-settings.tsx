@@ -2,6 +2,7 @@ import {LoaderCircle} from 'lucide-react';
 import {type ChatPreferences} from '@/shared/types';
 import {useNotificationSettings} from '../model/use-notification-settings';
 import {Switch} from '@/shared/ui/switch';
+import {SettingsField} from '@/shared/ui/settings-field';
 import './notification-settings.css';
 import '@/shared/ui/account-media-settings.css';
 
@@ -21,33 +22,36 @@ export function NotificationSettings({
    aria-label="Настройки уведомлений"
    aria-busy={model.busy}
   >
-   <h2 className="text-sm font-semibold">Новые сообщения</h2>
-   <div className="notification-option [&>svg]:text-muted-foreground [&>svg]:shrink-0">
-    <label htmlFor="notify-direct">
-     <strong className="text-foreground text-[15px] leading-[1.5] font-semibold">Личные сообщения</strong>
-     <span>Личные и групповые диалоги из списка переписок.</span>
-    </label>
-    <Switch
-     id="notify-direct"
-     aria-label="Уведомления из личных сообщений"
-     checked={model.checked('direct')}
-     disabled={model.disabled}
-     onCheckedChange={value => void model.change('direct', value)}
-    />
-   </div>
-   <div className="notification-option [&>svg]:text-muted-foreground [&>svg]:shrink-0">
-    <label htmlFor="notify-groups">
-     <strong className="text-foreground text-[15px] leading-[1.5] font-semibold">Сообщения в группах</strong>
-     <span>Все текстовые каналы и чаты голосовых каналов ваших групп.</span>
-    </label>
-    <Switch
-     id="notify-groups"
-     aria-label="Уведомления из групп"
-     checked={model.checked('groups')}
-     disabled={model.disabled}
-     onCheckedChange={value => void model.change('groups', value)}
-    />
-   </div>
+   <SettingsField
+    className="border-b py-3"
+    label="Личные сообщения"
+    htmlFor="notify-direct"
+    description="Личные и групповые диалоги из списка переписок."
+    control={
+     <Switch
+      id="notify-direct"
+      aria-label="Уведомления из личных сообщений"
+      checked={model.checked('direct')}
+      disabled={model.disabled}
+      onCheckedChange={value => void model.change('direct', value)}
+     />
+    }
+   />
+   <SettingsField
+    className="border-b py-3"
+    label="Сообщения в группах"
+    htmlFor="notify-groups"
+    description="Все текстовые каналы и чаты голосовых каналов ваших групп."
+    control={
+     <Switch
+      id="notify-groups"
+      aria-label="Уведомления из групп"
+      checked={model.checked('groups')}
+      disabled={model.disabled}
+      onCheckedChange={value => void model.change('groups', value)}
+     />
+    }
+   />
    <div className="notification-help mt-7">
     <h2 className="flex items-center gap-2.5">Отдельные чаты</h2>
     <p>

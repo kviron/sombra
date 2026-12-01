@@ -26,6 +26,7 @@ const initialState: StickerLibraryState = {
 
 export type StickerLibraryArgs = {
  group: string | undefined;
+ bot?: string;
  refresh: () => Promise<unknown>;
  isAlive: () => boolean;
 };
@@ -42,14 +43,19 @@ export async function changeLibraryPack(sticker: Sticker) {
  else await stickerService.setPackPublic({packId: sticker.packId, pack: sticker.pack, public: !sticker.packPublic});
 }
 
-export async function removeLibraryPack(pack: string) {
- await stickerService.remove({pack});
+export async function removeLibraryPack(pack: string, bot?: string) {
+ await stickerService.remove({pack, bot});
 }
 
-export async function editStickerPack(source: Sticker, edit: StickerPackEdit, refresh: () => Promise<unknown>) {
+export async function editStickerPack(
+ source: Sticker,
+ edit: StickerPackEdit,
+ refresh: () => Promise<unknown>,
+ bot?: string
+) {
  const {pack, packId} = source;
  if (!pack || !packId) throw new Error('Набор недоступен.');
- const target = {pack, packId};
+ const target = {pack, packId, bot};
  switch (edit.type) {
   case 'rename':
    await stickerService.renamePack({...target, name: edit.name});
@@ -91,7 +97,7 @@ export function createStickerLibraryModel() {
   },
 
   /** Импорт набора: разбор файлов, подготовка картинок и отправка пачками. */
-  async upload({files, group, refresh, isAlive}: StickerUploadArgs) {
+  async upload({files, group, bot, refresh, isAlive}: StickerUploadArgs) {
    const {busy, name} = store.getState();
    if (!files.length || busy) return;
    store.setState({busy: true, error: '', progress: 'Подготавливаем набор…'});
@@ -105,7 +111,7 @@ export function createStickerLibraryModel() {
      prepared.push({name: stickerName(item.name), image: await encodeSticker(item.file), keywords: item.keywords});
     let uploaded = 0;
     for (const batch of stickerBatches(prepared)) {
-     await stickerService.importPack({group, pack, stickers: batch});
+     await stickerService.importPack({group, bot, pack, stickers: batch});
      uploaded += batch.length;
      if (isAlive()) store.setState({progress: `Загружено ${uploaded} из ${prepared.length}`});
     }
@@ -121,10 +127,10 @@ export function createStickerLibraryModel() {
   },
 
   /** Удаление одного стикера или всего набора: сервер различает их полем sticker. */
-  async remove(pack: string, sticker: Sticker | undefined, {group, refresh, isAlive}: StickerLibraryArgs) {
+  async remove(pack: string, sticker: Sticker | undefined, {group, bot, refresh, isAlive}: StickerLibraryArgs) {
    store.setState({busy: true, error: '', progress: ''});
    try {
-    await stickerService.remove({group, pack, sticker: sticker?.id});
+    await stickerService.remove({group, bot, pack, sticker: sticker?.id});
     await refresh();
     if (isAlive()) store.setState({confirm: undefined});
    } catch (reason) {

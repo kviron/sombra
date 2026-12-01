@@ -13,7 +13,6 @@ export function AiAgentSettings({
  const {busy, error, change} = useAiAgentSettings(onSaved);
  return (
   <section className="grid gap-3" aria-label="Настройки ИИ-агента" aria-busy={busy}>
-   <h2 className="text-sm font-semibold">ИИ-агент</h2>
    <SettingsField
     label="Показывать детали"
     htmlFor="ai-agent-details"

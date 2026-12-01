@@ -4,13 +4,13 @@ import type {Sticker} from '@/shared/types';
 import {createStickerLibraryModel} from './sticker-library';
 import {groupStickersByPack, libraryStickers} from './sticker-library-rules';
 
-type Options = {stickers: Sticker[]; user: string; group?: string; refresh: () => Promise<unknown>};
+type Options = {stickers: Sticker[]; user: string; group?: string; bot?: string; refresh: () => Promise<unknown>};
 
 /**
  * Единственное место логики библиотеки: черновик импорта, прогресс и удаление.
  * Компонент получает готовые наборы и колбэки.
  */
-export function useStickerLibrary({stickers, user, group, refresh}: Options) {
+export function useStickerLibrary({stickers, user, group, bot, refresh}: Options) {
  const [model] = useState(createStickerLibraryModel);
  const state = useStore(model.store);
  const alive = useRef(true);
@@ -24,7 +24,7 @@ export function useStickerLibrary({stickers, user, group, refresh}: Options) {
 
  const library = useMemo(() => libraryStickers(stickers, user, group), [stickers, user, group]);
  const packs = useMemo(() => groupStickersByPack(library), [library]);
- const context = {group, refresh, isAlive: () => alive.current};
+ const context = {group, bot, refresh, isAlive: () => alive.current};
 
  // Хранилище создаётся один раз на экземпляр: два открытых окна библиотеки не делят черновик.
  return {

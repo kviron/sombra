@@ -1,4 +1,4 @@
-//! KLIPY v1 formats for clips and still memes, normalized into the shared media DTO.
+//! KLIPY v1 formats for clips, still memes and stickers.
 use super::klipy::{cdn_url, publication, title};
 use super::{Gif, MediaKind};
 use serde_json::Value;
@@ -66,13 +66,17 @@ fn item(kind: MediaKind, value: &Value) -> Option<Gif> {
                 height: metadata["height"].as_u64().unwrap_or(0),
             })
         }
-        MediaKind::Meme => {
+        MediaKind::Meme | MediaKind::Sticker => {
+            let formats = match kind {
+                MediaKind::Sticker => ["webp", "png", "gif"],
+                _ => ["webp", "png", "jpg"],
+            };
             let full = ["md", "sm", "hd", "xs"]
                 .into_iter()
-                .flat_map(|size| ["webp", "png", "jpg"].map(move |format| &files[size][format]))
+                .flat_map(|size| formats.map(move |format| &files[size][format]))
                 .find(|media| cdn_url(&media["url"]).is_some())?;
             let image = cdn_url(&full["url"])?;
-            let preview = ["webp", "png", "jpg"]
+            let preview = formats
                 .into_iter()
                 .find_map(|format| cdn_url(&files["xs"][format]["url"]))
                 .unwrap_or_else(|| image.clone());

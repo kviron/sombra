@@ -34,7 +34,8 @@ pub struct Remote {
     diagnostics: Arc<Mutex<DesktopDiagnostics>>,
     diagnostic_file: Sink,
     network: Arc<NetworkJournal>,
-    cache: Mutex<crate::attachment_cache::Cache>,
+    pub(crate) cache: Mutex<crate::attachment_cache::Cache>,
+    pub(crate) cache_directory_change: tokio::sync::Mutex<()>,
     requests: tokio::sync::Mutex<()>,
     generation: std::sync::atomic::AtomicU64,
 }
@@ -52,11 +53,12 @@ impl Remote {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?,
             cookie: Mutex::new(crate::session_storage::load(&path)),
-            cache: Mutex::new(crate::attachment_cache::Cache::new(
+            cache: Mutex::new(crate::attachment_cache::Cache::load(
                 path.parent()
                     .unwrap_or(Path::new("."))
                     .join("attachment-cache"),
             )),
+            cache_directory_change: tokio::sync::Mutex::new(()),
             requests: tokio::sync::Mutex::new(()),
             generation: std::sync::atomic::AtomicU64::new(0),
             diagnostic_file: Sink::start(path.parent().unwrap_or(Path::new(".")).to_path_buf()),

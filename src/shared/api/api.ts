@@ -88,6 +88,8 @@ export const api = {
   setPackPublic: method('set_sticker_pack_public')
  },
  bot: {
+  stickers: method('get_bot_stickers'),
+  updateStickers: method('manage_bot_stickers'),
   settings: method('get_bot_settings'),
   updateSettings: method('update_bot_settings'),
   modelSettings: method('bot_get_model_settings'),

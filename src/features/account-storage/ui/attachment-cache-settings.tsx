@@ -1,3 +1,4 @@
+import {CacheDirectoryField} from './cache-directory-field';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {RefreshCw, Trash2, LoaderCircle} from 'lucide-react';
@@ -9,40 +10,38 @@ import './attachment-cache-settings.css';
 export function AttachmentCacheSettings({ready, onChanged}: {ready: boolean; onChanged: () => Promise<unknown>}) {
  const model = useAttachmentCache({ready, onChanged});
  return (
-  <section
-   className="attachment-cache-settings approved-cache"
-   aria-labelledby="cache-settings-heading"
-   aria-busy={model.busy}
-  >
+  <section className="attachment-cache-settings approved-cache" aria-label="Локальное хранение" aria-busy={model.busy}>
    <div className="approved-cache-ledger">
-    <h2 id="cache-settings-heading" className="text-sm font-semibold">
-     Локальное хранение
-    </h2>
     <p className="text-muted-foreground my-2">
      Уже загруженные вложения сохраняются на этом устройстве, чтобы не скачивать их повторно.
     </p>
     <SettingsField
      className="cache-usage"
      label="Кэш текущего аккаунта"
-     description={model.summary}
+     description={model.info ? `Занято ${model.size} · ${model.summary}` : model.summary}
      control={
-      <div className="approved-cache-actions">
-       <strong>{model.size}</strong>
-       <TooltipLabel content="Обновить сведения о кэше">
-        <Button
-         type="button"
-         variant="outline"
-         aria-label="Обновить сведения о кэше"
-         disabled={model.disabled}
-         onClick={() => void model.refresh()}
-        >
-         <RefreshCw size={17} />
-         Обновить сведения
-        </Button>
-       </TooltipLabel>
-      </div>
+      <TooltipLabel content="Обновить сведения о кэше">
+       <Button
+        type="button"
+        variant="outline"
+        aria-label="Обновить сведения о кэше"
+        disabled={model.disabled}
+        onClick={() => void model.refresh()}
+       >
+        <RefreshCw size={17} />
+        Обновить сведения
+       </Button>
+      </TooltipLabel>
      }
     />
+    {model.info?.directory && (
+     <CacheDirectoryField
+      directory={model.info.directory}
+      disabled={model.disabled}
+      onChoose={model.chooseDirectory}
+      onReset={model.resetDirectory}
+     />
+    )}
     <SettingsField
      className="approved-cache-row"
      label="Ограничение места"

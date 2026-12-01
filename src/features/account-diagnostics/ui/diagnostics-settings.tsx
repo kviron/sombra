@@ -1,4 +1,4 @@
-import {Tabs} from 'radix-ui';
+import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/shared/ui/tabs';
 import {DiagnosticJournal} from './diagnostic-journal';
 import {McpSettings, type McpSettingsModel} from './mcp-settings';
 import type {VoiceDiagnosticModel} from '../model/use-voice-diagnostic';
@@ -20,29 +20,25 @@ export function DiagnosticsSettings({
  inCall: boolean;
 }) {
  return (
-  <Tabs.Root defaultValue="log">
-   <Tabs.List className="border-border mb-5 flex flex-wrap gap-x-4 border-b" aria-label="Разделы диагностики">
+  <Tabs defaultValue="log">
+   <TabsList variant="line" className="mb-5 h-auto max-w-full flex-wrap" aria-label="Разделы диагностики">
     {sections.map(({id, label}) => (
-     <Tabs.Trigger
-      key={id}
-      value={id}
-      className="text-muted-foreground hover:text-foreground focus-visible:ring-ring data-[state=active]:border-primary data-[state=active]:text-foreground -mb-px border-b-2 border-transparent px-1 py-2 text-sm font-medium outline-none focus-visible:ring-2"
-     >
+     <TabsTrigger key={id} value={id}>
       {label}
-     </Tabs.Trigger>
+     </TabsTrigger>
     ))}
-   </Tabs.List>
-   <Tabs.Content value="log">
+   </TabsList>
+   <TabsContent value="log">
     <DiagnosticJournal />
-   </Tabs.Content>
-   <Tabs.Content value="mcp">
+   </TabsContent>
+   <TabsContent value="mcp">
     {mcp.supported ? (
      <McpSettings model={mcp} />
     ) : (
      <p className="text-muted-foreground">Подключение MCP доступно в настольной Sombra.</p>
     )}
-   </Tabs.Content>
-   <Tabs.Content value="settings" className="space-y-5">
+   </TabsContent>
+   <TabsContent value="settings" className="space-y-5">
     {voice && <VoiceDiagnosticSettings model={voice} inCall={inCall} />}
     <section aria-labelledby="network-retention-heading" className="space-y-1">
      <h2 id="network-retention-heading" className="font-semibold">
@@ -52,7 +48,7 @@ export function DiagnosticsSettings({
       События хранятся до 48 часов. Последние 200 запросов доступны до закрытия приложения.
      </p>
     </section>
-   </Tabs.Content>
-  </Tabs.Root>
+   </TabsContent>
+  </Tabs>
  );
 }

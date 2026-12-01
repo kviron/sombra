@@ -11,6 +11,7 @@ use std::{
 mod attachments;
 mod bot_decorations;
 mod bot_management;
+mod bot_stickers;
 mod bot_model_settings;
 mod bot_transport;
 mod bot_trace;
@@ -582,7 +583,9 @@ impl Backend {
                     row["id"] == group && arr(&row["channels"]).iter().any(|c| c["id"] == channel)
                 })
             };
-            if !sendable || sticker_catalog::is_builtin_sticker(row) {
+            let bot_private = s(row, "group").is_empty()
+                && arr(&self.db["users"]).iter().any(|user| user["id"] == row["owner"] && user["bot"] == true);
+            if !sendable || bot_private || sticker_catalog::is_builtin_sticker(row) {
                 return Err("Стикер не найден".into());
             }
         }
@@ -882,7 +885,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -1157,6 +1160,7 @@ impl Backend {
             "bot_poll",
             "bot_message",
             "bot_get_me",
+            "bot_get_stickers",
             "bot_register_commands",
             "bot_get_updates",
             "bot_ack",
@@ -1217,6 +1221,9 @@ impl Backend {
         self.touch_presence(uid);
         if ["get_bot_tool_users", "set_bot_tool_users"].contains(&op) {
             return self.bot_tool_users(&v, uid);
+        }
+        if ["get_bot_stickers", "manage_bot_stickers"].contains(&op) {
+            return self.bot_stickers_action(&v, uid);
         }
         if ["get_bot_settings", "update_bot_settings"].contains(&op) {
             return self.bot_settings_action(&v, uid);
@@ -1378,18 +1385,7 @@ impl Backend {
    },
    "import_sticker_pack"=>return self.import_sticker_pack(&v,uid),
    "list_public_sticker_packs" | "set_sticker_pack_public" | "install_public_sticker_pack" | "remove_installed_sticker_pack" | "rename_sticker_pack" | "save_sticker_item" | "remove_sticker_items" => return self.sticker_catalog_request(&v, uid),
-   "remove_sticker"|"remove_sticker_pack"=>{
-    let group=self.editable_sticker_scope(&v,uid)?;
-    let mut changed=false;
-    for sticker in self.db["stickers"].as_array_mut().unwrap(){
-     if s(sticker,"group")!=group||(group.is_empty()&&sticker["owner"]!=uid){continue}
-     let matches=if op=="remove_sticker"{sticker["id"]==v["sticker"]}
-      else{!s(&v,"pack").is_empty()&&sticker["pack"]==v["pack"]};
-     if matches{sticker["archived"]=json!(true);changed=true;}
-    }
-    if !changed{return Err("Стикер или набор не найден".into())}
-     if group.is_empty(){self.prune_empty_public_sticker_packs(uid);}
-   },
+   "remove_sticker"|"remove_sticker_pack"=>return self.remove_sticker_request(&v,uid),
    "create_sticker"=>{
     let data=s(&v,"image");let name=s(&v,"name").trim();if name.is_empty()||name.chars().count()>40{return Err("Название стикера: 1–40 символов".into())}
     validate_sticker(data)?;

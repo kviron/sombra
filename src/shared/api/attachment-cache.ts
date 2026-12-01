@@ -1,6 +1,7 @@
 import {getMessageAttachments} from '../lib/message-attachments.ts';
 
-export type CacheInfo = {enabled: boolean; limitMiB: number; bytes: number; files: number};
+import type {CacheInfo} from '@/shared/types/cache';
+export type {CacheInfo} from '@/shared/types/cache';
 export class CacheUnavailable extends Error {
  constructor() {
   super('Локальное хранилище браузера недоступно.');

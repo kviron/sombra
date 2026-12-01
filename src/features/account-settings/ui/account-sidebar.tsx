@@ -91,11 +91,12 @@ export function AccountSidebar<T extends string>({
        Ничего не найдено
       </p>
      )}
-     <SidebarMenu>
+     <SidebarMenu className="gap-0.75">
       {filtered.map(({id, label, icon: Icon}) => (
        <SidebarMenuItem key={id}>
         <SidebarMenuButton
          size="lg"
+         className="min-h-11 py-2"
          isActive={section === id}
          aria-current={section === id ? 'page' : undefined}
          aria-controls="account-panel"

@@ -65,6 +65,8 @@ export function useAttachmentCache({ready, onChanged}: Options) {
   refresh,
   setLimit,
   clearCache,
+  chooseDirectory: () => void actions.chooseDirectory({ready, onChanged, isAlive: () => alive.current}),
+  resetDirectory: () => void actions.resetDirectory({ready, onChanged, isAlive: () => alive.current}),
   setConfirm: actions.setConfirm
  };
 }

@@ -1,4 +1,4 @@
-import {useEffect, useRef} from 'react';
+import {useEffect, useState} from 'react';
 import {Dialog} from 'radix-ui';
 import {X} from 'lucide-react';
 import {type Bot, type BotReasoning, type ChatState} from '@/shared/types';
@@ -6,16 +6,17 @@ import {SettingsPanel} from '@/shared/ui/elements-settings';
 import {Button} from '@/shared/ui/button';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
-import {ImageCropDialog} from '@/shared/ui/image-crop-dialog';
+import {AvatarEdit} from '@/shared/ui/avatar-edit';
 import {Checkbox} from '@/shared/ui/checkbox';
 import {Input} from '@/shared/ui/input';
 import {RadioGroup, RadioGroupItem} from '@/shared/ui/radio-group';
 import {Textarea} from '@/shared/ui/textarea';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import {BotToolAccess} from './bot-tool-access';
+import {BotStickerSettings} from './bot-sticker-settings';
 import {useBotSettings} from '../model/use-bot-settings';
 import {useBotModelSettings} from '../model/use-bot-model-settings';
-import {type BotConversation, avatarTypeAllowed, canManageBot, reasoningOptions} from '../model/bot-settings-rules';
+import {type BotConversation, canManageBot, reasoningOptions} from '../model/bot-settings-rules';
 import './bot-settings-dialog.css';
 
 type Props = {bot: Bot; state: ChatState; refresh: () => Promise<unknown>; onClose: () => void};
@@ -41,7 +42,6 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
   busy,
   error,
   notice,
-  crop,
   supported,
   dirty,
   disabled,
@@ -50,17 +50,12 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
   preview,
   actions
  } = useBotSettings({bot, state, refresh, onClose});
- const picker = useRef<HTMLInputElement>(null),
-  avatarButton = useRef<HTMLButtonElement>(null);
- function closeCrop() {
-  actions.setCrop(undefined);
-  requestAnimationFrame(() => avatarButton.current?.focus());
- }
+ const [avatarEditing, setAvatarEditing] = useState(false);
  return (
   <Dialog.Root
    open
    onOpenChange={open => {
-    if (!open && !busy && !crop) onClose();
+    if (!open && !busy && !avatarEditing) onClose();
    }}
   >
    <Dialog.Portal>
@@ -69,10 +64,10 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
      className="bot-management-dialog border-border text-foreground fixed top-1/2 left-1/2 z-[81] flex max-h-[calc(100dvh-48px)] w-[min(760px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[16px] border"
      data-bot-settings-dialog
      onEscapeKeyDown={event => {
-      if (crop || busy) event.preventDefault();
+      if (avatarEditing || busy) event.preventDefault();
      }}
      onInteractOutside={event => {
-      if (crop || busy) event.preventDefault();
+      if (avatarEditing || busy) event.preventDefault();
      }}
     >
      <header className="border-border flex shrink-0 items-center justify-between gap-4 border-b px-6 py-4">
@@ -87,7 +82,7 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
        variant="ghost"
        size="icon-sm"
        aria-label="Закрыть настройки бота"
-       disabled={busy}
+       disabled={busy || avatarEditing}
        onClick={onClose}
       >
        <X />
@@ -100,6 +95,7 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
         <TabsTrigger value="model">Модель</TabsTrigger>
         <TabsTrigger value="conversation">Общение</TabsTrigger>
         <TabsTrigger value="access">Доступ</TabsTrigger>
+        <TabsTrigger value="stickers">Стикеры</TabsTrigger>
        </TabsList>
       </div>
       <div className="bot-management-body min-h-0 overflow-y-auto px-6 pt-2 pb-6">
@@ -110,33 +106,17 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
        )}
        {busy && !loaded && <p role="status">Загрузка настроек…</p>}
        <TabsContent value="general">
-        <div className="flex flex-wrap items-center gap-3">
-         <UserAvatar user={preview} size="md" presence={false} />
-         <button type="button" ref={avatarButton} disabled={disabled} onClick={() => picker.current?.click()}>
-          Изменить аватар
-         </button>
-         <button type="button" disabled={disabled} onClick={() => actions.setAvatar('')}>
-          Удалить аватар
-         </button>
-         <input
-          hidden
-          ref={picker}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          aria-label="Аватар бота"
-          onChange={event => {
-           const next = event.target.files?.[0];
-           event.target.value = '';
-           if (next) {
-            if (!avatarTypeAllowed(next.type)) {
-             actions.setError('Выберите статичное изображение PNG, JPEG или WebP.');
-             return;
-            }
-            actions.setCrop(next);
-           }
-          }}
-         />
-        </div>
+        <AvatarEdit
+         value={preview.avatar || ''}
+         name={name || bot.name}
+         disabled={disabled}
+         label="Изменить аватар бота"
+         preview={
+          <UserAvatar user={preview} size="xl" presence={false} className="data-[size=xl]:[--avatar-size:80px]" />
+         }
+         onChange={value => actions.setAvatar(value)}
+         onBusyChange={setAvatarEditing}
+        />
         <p>Статичное изображение · квадратный PNG 256 × 256. Изменения отправятся только после сохранения.</p>
         <label>
          Имя бота
@@ -235,6 +215,13 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
        <TabsContent value="access">
         <BotToolAccess bot={bot} state={state} rootBusy={busy} />
        </TabsContent>
+       <TabsContent value="stickers">
+        <BotStickerSettings
+         key={bot.id}
+         bot={bot.id}
+         supported={supported && state.features?.botStickerManagement === true}
+        />
+       </TabsContent>
        {notice && <p role="status">{notice}</p>}
        {error && <p role="alert">{error}</p>}
        {supported && !loaded && !busy && (
@@ -246,24 +233,13 @@ function SettingsContent({bot, state, refresh, onClose}: Props) {
      </Tabs>
      <footer className="border-border flex shrink-0 items-center justify-end gap-3 border-t px-6 py-4">
       <span>{dirty ? 'Есть несохранённые изменения' : ''}</span>
-      <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+      <Button type="button" variant="outline" disabled={busy || avatarEditing} onClick={onClose}>
        Отмена
       </Button>
-      <Button type="button" disabled={disabled || invalid || !dirty} onClick={actions.save}>
+      <Button type="button" disabled={disabled || invalid || !dirty || avatarEditing} onClick={actions.save}>
        {busy ? 'Сохранение…' : 'Сохранить'}
       </Button>
      </footer>
-     {crop && (
-      <ImageCropDialog
-       file={crop}
-       kind="avatar"
-       onClose={closeCrop}
-       onConfirm={result => {
-        actions.setAvatar(result.dataUrl);
-        closeCrop();
-       }}
-      />
-     )}
     </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>

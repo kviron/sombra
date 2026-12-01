@@ -309,7 +309,7 @@ impl Backend {
                     return Err("BOT_OUTPUT_LIMIT".into());
                 }
                 if let Some(sticker_id) = sticker {
-                    if !self.builtin_sticker_sendable(sticker_id, s(b, "id")) {
+                    if !self.private_sticker_sendable(sticker_id, s(b, "id")) {
                         return Err("BOT_OUTPUT_INVALID".into());
                     }
                     if entries.values().any(|entry| entry["message"]["sticker"].is_string()) {

@@ -14,6 +14,12 @@
  min-width: 0;
 }
 
+[data-slot='settings-field-control'] {
+ display: grid;
+ justify-items: end;
+ align-items: center;
+}
+
 [data-slot='settings-field-footer'] {
  grid-column: 1 / -1;
 }

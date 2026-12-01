@@ -78,6 +78,7 @@ impl Backend {
             .find(|sticker| {
                 sticker["id"] == request["sticker"]
                     && (self.sticker_in_library(sticker, uid)
+                        || self.bot_sticker_owner_can_view(sticker, uid)
                         || self.sticker_in_history(sticker, uid)
                         || self.sticker_pack_is_public(sticker))
             })

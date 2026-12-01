@@ -1,4 +1,4 @@
-export type MediaKind = 'gif' | 'clip' | 'meme';
+export type MediaKind = 'gif' | 'clip' | 'meme' | 'sticker';
 export type GifProvider = {
  name: string;
  linkPrefix: string;

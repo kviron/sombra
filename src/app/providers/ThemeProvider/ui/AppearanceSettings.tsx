@@ -42,10 +42,7 @@ export function AppearanceSettings() {
  }
 
  return (
-  <section aria-labelledby="appearance-heading" className="grid gap-3">
-   <h2 id="appearance-heading" className="text-sm font-semibold">
-    Оформление приложения
-   </h2>
+  <section aria-label="Оформление приложения" className="grid gap-3">
    <div className="grid gap-2">
     <SettingsField
      label={<Label htmlFor="appearance-theme">Тема</Label>}

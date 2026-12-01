@@ -21,7 +21,7 @@ const noColors: string[] = [];
 
 export function AppBackground() {
  const {background, backgroundImage} = useTheme();
- if (background === 'custom' && backgroundImage) {
+ if (backgroundImage) {
   return (
    <div aria-hidden="true" data-app-background="custom" className="pointer-events-none absolute inset-0 -z-10">
     <img className="size-full object-cover" src={backgroundImage} alt="" draggable={false} />

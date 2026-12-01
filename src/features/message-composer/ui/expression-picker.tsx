@@ -44,6 +44,52 @@ export function ExpressionPicker({
  const controls = useRef<HTMLDivElement>(null);
  const composerAnchor = useRef<HTMLElement>(null);
 
+ const localStickers = (
+  <>
+   {group && (
+    <nav className="expression-tabs sticker-scopes flex gap-1" aria-label="Библиотека стикеров">
+     <button type="button" aria-pressed={scope === 'personal'} onClick={() => actions.chooseScope('personal')}>
+      Мои стикеры
+     </button>
+     <button type="button" aria-pressed={scope === 'group'} onClick={() => actions.chooseScope('group')}>
+      Стикеры группы
+     </button>
+    </nav>
+   )}
+   {model.packsCount > 1 && (
+    <OptionsSelect
+     label="Набор стикеров"
+     value={activePack}
+     onValueChange={actions.setPack}
+     options={model.packOptions}
+    />
+   )}
+   {filtered.length ? (
+    <div className="sticker-grid grid">
+     {filtered.map(sticker => (
+      <TooltipLabel content={sticker.name} key={sticker.id}>
+       <button
+        type="button"
+        disabled={disabled || busy}
+        aria-label={sticker.name}
+        onClick={() => actions.send(sticker.id)}
+       >
+        <StickerImage sticker={sticker} />
+       </button>
+      </TooltipLabel>
+     ))}
+    </div>
+   ) : (
+    <p>Пока нет стикеров.</p>
+   )}
+   {model.manageVisible && (
+    <button type="button" className="manage-stickers" onClick={actions.manage}>
+     Управлять стикерами
+    </button>
+   )}
+  </>
+ );
+
  return (
   <Popover.Root
    open={!!panel}
@@ -146,50 +192,27 @@ export function ExpressionPicker({
           </div>
           {!model.emojiItems.length && <p>Эмодзи не найдены.</p>}
          </>
-        ) : (
-         <>
-          {group && (
-           <nav className="expression-tabs sticker-scopes flex gap-1" aria-label="Библиотека стикеров">
-            <button type="button" aria-pressed={scope === 'personal'} onClick={() => actions.chooseScope('personal')}>
-             Мои стикеры
-            </button>
-            <button type="button" aria-pressed={scope === 'group'} onClick={() => actions.chooseScope('group')}>
-             Стикеры группы
-            </button>
-           </nav>
-          )}
-          {model.packsCount > 1 && (
-           <OptionsSelect
-            label="Набор стикеров"
-            value={activePack}
-            onValueChange={actions.setPack}
-            options={model.packOptions}
+        ) : gifProvider?.kinds?.includes('sticker') && onGif ? (
+         <Tabs defaultValue="local" className="sticker-sources">
+          <TabsList className="w-full" aria-label="Источник стикеров">
+           <TabsTrigger value="local">Наши</TabsTrigger>
+           <TabsTrigger value="klipy">KLIPY</TabsTrigger>
+          </TabsList>
+          <TabsContent value="local" className="expression-body">
+           {localStickers}
+          </TabsContent>
+          <TabsContent value="klipy" className="expression-body">
+           <GifPicker
+            kind="sticker"
+            provider={gifProvider}
+            search={searchGifs}
+            disabled={disabled || busy}
+            onSelect={link => actions.sendGif(link, onGif)}
            />
-          )}
-          {filtered.length ? (
-           <div className="sticker-grid grid">
-            {filtered.map(sticker => (
-             <TooltipLabel content={sticker.name} key={sticker.id}>
-              <button
-               type="button"
-               disabled={disabled || busy}
-               aria-label={sticker.name}
-               onClick={() => actions.send(sticker.id)}
-              >
-               <StickerImage sticker={sticker} />
-              </button>
-             </TooltipLabel>
-            ))}
-           </div>
-          ) : (
-           <p>Пока нет стикеров.</p>
-          )}
-          {model.manageVisible && (
-           <button type="button" className="manage-stickers" onClick={actions.manage}>
-            Управлять стикерами
-           </button>
-          )}
-         </>
+          </TabsContent>
+         </Tabs>
+        ) : (
+         localStickers
         )}
        </TabsContent>
       </Tabs>

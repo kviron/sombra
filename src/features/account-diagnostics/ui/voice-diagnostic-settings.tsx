@@ -1,6 +1,7 @@
 import {useId, useState} from 'react';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
+import {SettingsField} from '@/shared/ui/settings-field';
 import type {VoiceDiagnosticModel} from '../model/use-voice-diagnostic';
 
 const statusText = {
@@ -76,14 +77,12 @@ export function VoiceDiagnosticSettings({model, inCall}: {model: VoiceDiagnostic
     звонка. Бот отправит общий отчёт инициатору сеанса в личку. Замер длится 90 секунд и не записывает голос.
    </p>
    {!active(model) && (
-    <div className="space-y-2">
-     <label htmlFor={codeId} className="text-sm">
-      Код сеанса
-     </label>
-     <div className="flex flex-wrap items-center gap-2">
+    <SettingsField
+     label="Код сеанса"
+     htmlFor={codeId}
+     control={
       <Input
        id={codeId}
-       className="w-40"
        value={code}
        autoComplete="off"
        autoCapitalize="none"
@@ -91,27 +90,31 @@ export function VoiceDiagnosticSettings({model, inCall}: {model: VoiceDiagnostic
        aria-describedby={hintId}
        onChange={event => setCode(event.target.value)}
       />
-      {inCall && (
+     }
+     footer={
+      <div className="flex flex-wrap items-center gap-2">
+       {inCall && (
+        <Button
+         type="button"
+         size="sm"
+         disabled={!valid}
+         onClick={() => void model.start(normalizedCode, 'active_call')}
+        >
+         Проверить текущий звонок
+        </Button>
+       )}
        <Button
         type="button"
         size="sm"
+        variant={inCall ? 'outline' : 'default'}
         disabled={!valid}
-        onClick={() => void model.start(normalizedCode, 'active_call')}
+        onClick={() => void model.start(normalizedCode, 'next_join')}
        >
-        Проверить текущий звонок
+        Проверить следующий звонок
        </Button>
-      )}
-      <Button
-       type="button"
-       size="sm"
-       variant={inCall ? 'outline' : 'default'}
-       disabled={!valid}
-       onClick={() => void model.start(normalizedCode, 'next_join')}
-      >
-       Проверить следующий звонок
-      </Button>
-     </div>
-    </div>
+      </div>
+     }
+    />
    )}
    <VoiceDiagnosticStatus model={model} />
   </section>

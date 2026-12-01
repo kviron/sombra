@@ -74,6 +74,8 @@ export function useVoiceSettings({voice}: Options) {
  return {
   devices: audioDevices,
   preview: state.preview,
+  testing: state.testing,
+  requesting: state.busy,
   error: state.error || (voice.room ? voice.error : ''),
   testDisabled: testDisabled({busy: state.busy, room: voice.room}),
   devicesDisabled: state.busy || voice.busy,

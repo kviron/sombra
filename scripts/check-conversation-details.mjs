@@ -19,12 +19,17 @@ const bundle = await build({
    name: 'fixture',
    enforce: 'pre',
    resolveId(id) {
-    if (id === '@/shared/api') return '\0api';
+    const apiRoot = resolve('src/shared/api').replaceAll('\\', '/');
+    const normalized = id.replaceAll('\\', '/');
+    if (id === '@/shared/api' || normalized === apiRoot || normalized === apiRoot + '/index.ts') return '\0api';
     if (id === 'picker-fixture') return '\0picker-fixture';
    },
    load(id) {
     if (id === '\0api')
-     return `export const api={conversation:{searchMembers:()=>new Promise(()=>{}),update:async p=>({...p,id:p.dialog,owner:'me',revision:1}),invite:async p=>({...p,id:p.dialog,owner:'me',revision:1})}};`;
+     return `const fallback={conversation:{searchMembers:()=>new Promise(()=>{}),update:async p=>({...p,id:p.dialog,owner:'me',revision:1}),invite:async p=>({...p,id:p.dialog,owner:'me',revision:1})}};
+export const api=new Proxy(fallback,{get:(target,key)=>globalThis.__fixtureApi?.[key]??target[key]});
+export * from '@/shared/api/index.ts?fixture-base';
+export const attachmentCacheService=new Proxy({},{get:(_,key)=>globalThis.__fixtureCache?.[key]});`;
     if (id === '\0picker-fixture') return source;
    }
   }
@@ -79,6 +84,7 @@ const browser = spawn(
   '--disable-gpu',
   '--no-first-run',
   '--disable-background-networking',
+  ...(process.env.SOMBRA_TEST_AUTOPLAY === '1' ? ['--autoplay-policy=no-user-gesture-required'] : []),
   '--hide-scrollbars',
   '--window-size=1280,900',
   '--remote-debugging-port=0',

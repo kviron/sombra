@@ -1,3 +1,4 @@
+import {SettingsField} from '@/shared/ui/settings-field';
 import {useEffect} from 'react';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {VoiceRoomParticipants} from './voice-room-participants';
@@ -17,6 +18,7 @@ import {RoomMusicControl} from './room-music';
 import {PresentationControl} from './presentation-control';
 import {useMediaPlayback} from '../model/use-media-playback';
 import {useVoiceSettings, type VoiceSettingsModel} from '../model/use-voice-settings';
+import {MicrophoneTest} from './microphone-test';
 
 /** Один поток комнаты: разметка элемента и кнопка возврата звука; воспроизведение — в модели. */
 export function Media({
@@ -280,37 +282,41 @@ export function VoiceStage({
 /** Одно поле выбора устройства: только разметка, данные и колбэки приходят из модели. */
 function DeviceField({field}: {field: VoiceSettingsModel['fields'][number]}) {
  return (
-  <div className="voice-field">
-   <Label htmlFor={`voice-${field.key}`}>{field.label}</Label>
-   <OptionsSelect
-    id={`voice-${field.key}`}
-    label={field.label}
-    value={field.value}
-    disabled={field.disabled}
-    onValueChange={field.select}
-    options={field.options}
-   />
-   {field.missing && (
-    <div className="audio-device-missing mt-1.5 min-w-0">
-     <p className="text-muted-foreground my-1.5 text-[12px] leading-[1.5]" role="status">
-      {field.key === 'speaker'
-       ? 'Выбранные динамики недоступны. Пока используется системный выход.'
-       : 'Выбранное устройство недоступно. Настройка сохранена.'}
-     </p>
-     <Button
-      type="button"
-      variant="secondary"
-      size="sm"
-      className="audio-device-reset"
-      data-device-kind={field.kind}
-      disabled={field.disabled}
-      onClick={field.reset}
-     >
-      Использовать по умолчанию · {field.resetLabel}
-     </Button>
-    </div>
-   )}
-  </div>
+  <SettingsField
+   label={<Label htmlFor={`voice-${field.key}`}>{field.label}</Label>}
+   control={
+    <OptionsSelect
+     id={`voice-${field.key}`}
+     label={field.label}
+     value={field.value}
+     disabled={field.disabled}
+     onValueChange={field.select}
+     options={field.options}
+    />
+   }
+   footer={
+    field.missing && (
+     <div className="audio-device-missing mt-1.5 min-w-0">
+      <p className="text-muted-foreground my-1.5 text-[12px] leading-[1.5]" role="status">
+       {field.key === 'speaker'
+        ? 'Выбранные динамики недоступны. Пока используется системный выход.'
+        : 'Выбранное устройство недоступно. Настройка сохранена.'}
+      </p>
+      <Button
+       type="button"
+       variant="secondary"
+       size="sm"
+       className="audio-device-reset"
+       data-device-kind={field.kind}
+       disabled={field.disabled}
+       onClick={field.reset}
+      >
+       Использовать по умолчанию · {field.resetLabel}
+      </Button>
+     </div>
+    )
+   }
+  />
  );
 }
 
@@ -319,9 +325,6 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
  const p = v.preferences;
  return (
   <section className="voice-settings account-media-voice @container">
-   <p className="text-muted-foreground">
-    {v.room ? 'Устройства можно менять прямо во время звонка.' : 'Выберите устройства для звонков.'}
-   </p>
    <AudioDeviceAccess devices={settings.devices} disabled={settings.devicesDisabled} />
    <section className="media-settings-panel" aria-labelledby="voice-devices-heading">
     <h2 id="voice-devices-heading">Аудиоустройства</h2>
@@ -329,73 +332,80 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
      {settings.fields.slice(0, 2).map(field => (
       <DeviceField key={field.kind} field={field} />
      ))}
-     <div className="voice-field voice-volume">
-      <Label id="voice-mic-volume-label">Громкость микрофона · {v.micVolume}%</Label>
-      <Slider
-       aria-labelledby="voice-mic-volume-label"
-       min={0}
-       max={200}
-       value={[v.micVolume]}
-       onValueChange={([volume]) => v.setMicVolume(volume)}
-      />
-      <p className="settings-hint col-span-full">
-       100% усиливает сигнал микрофона в два раза. 50% оставляет исходный уровень.
-      </p>
-     </div>
-     <div className="voice-field voice-volume">
-      <Label id="voice-volume-label">Громкость собеседников · {p.volume}%</Label>
-      <Slider
-       aria-label="Громкость собеседников"
-       min={0}
-       max={100}
-       value={[p.volume]}
-       onValueChange={([volume]) => v.savePreferences('volume', volume)}
-      />
-     </div>
+     <SettingsField
+      description="100% усиливает сигнал микрофона в два раза. 50% оставляет исходный уровень."
+      label={<Label id="voice-mic-volume-label">Громкость микрофона · {v.micVolume}%</Label>}
+      control={
+       <Slider
+        aria-labelledby="voice-mic-volume-label"
+        min={0}
+        max={200}
+        value={[v.micVolume]}
+        onValueChange={([volume]) => v.setMicVolume(volume)}
+       />
+      }
+     />
+     <SettingsField
+      label={<Label id="voice-volume-label">Громкость собеседников · {p.volume}%</Label>}
+      control={
+       <Slider
+        aria-label="Громкость собеседников"
+        min={0}
+        max={100}
+        value={[p.volume]}
+        onValueChange={([volume]) => v.savePreferences('volume', volume)}
+       />
+      }
+     />
     </div>
-    <div className="voice-test-actions">
-     <Button variant="secondary" disabled={settings.testDisabled} onClick={() => void settings.testMicrophone()}>
-      Проверить микрофон
-     </Button>
-     {settings.preview?.getAudioTracks().some(track => track.readyState === 'live') && <span>Микрофон подключён</span>}
-    </div>
+    <MicrophoneTest
+     stream={settings.testing === 'microphone' ? settings.preview : null}
+     pending={settings.testing === 'microphone' && settings.requesting && !settings.preview}
+     disabled={settings.testDisabled}
+     micVolume={v.micVolume}
+     volume={p.volume}
+     speaker={v.speakerOutput}
+     onStart={() => void settings.testMicrophone()}
+     onStop={settings.stop}
+    />
    </section>
    <section className="media-settings-panel">
     <h2>Обработка звука</h2>
     <div className="voice-processing">
-     <div className="voice-switch">
-      <Label htmlFor="voice-echo">Эхоподавление</Label>
-      <Switch id="voice-echo" disabled={v.busy} checked={p.echo} onCheckedChange={settings.applyEcho} />
-     </div>
-     <div className="voice-field">
-      <Label htmlFor="voice-noise">Шумоподавление</Label>
-      <OptionsSelect
-       id="voice-noise"
-       label="Шумоподавление"
-       value={p.noise}
-       disabled={v.busy}
-       options={settings.noiseOptions}
-       onValueChange={settings.applyNoise}
-      />
-     </div>
+     <SettingsField
+      label={<Label htmlFor="voice-echo">Эхоподавление</Label>}
+      control={<Switch id="voice-echo" disabled={v.busy} checked={p.echo} onCheckedChange={settings.applyEcho} />}
+     />
+     <SettingsField
+      label={<Label htmlFor="voice-noise">Шумоподавление</Label>}
+      control={
+       <OptionsSelect
+        id="voice-noise"
+        label="Шумоподавление"
+        value={p.noise}
+        disabled={v.busy}
+        options={settings.noiseOptions}
+        onValueChange={settings.applyNoise}
+       />
+      }
+     />
     </div>
    </section>
    <section className="media-settings-panel">
     <h2>Соединение</h2>
     <div className="voice-processing">
-     <div className="voice-switch">
-      <Label htmlFor="voice-relay">Всегда через сервер</Label>
-      <Switch
-       id="voice-relay"
-       disabled={v.busy}
-       checked={p.relay}
-       onCheckedChange={checked => v.savePreferences('relay', checked)}
-      />
-     </div>
-     <p className="settings-hint">
-      Включите, если звук между участниками пропадает при прямом соединении. При наличии TURN новые соединения пойдут
-      через него. По умолчанию маршрут выбирается автоматически. В комнате LiveKit звук всегда идёт через сервер.
-     </p>
+     <SettingsField
+      description="Включите, если звук между участниками пропадает при прямом соединении. При наличии TURN новые соединения пойдут через него. По умолчанию маршрут выбирается автоматически. В комнате LiveKit звук всегда идёт через сервер."
+      label={<Label htmlFor="voice-relay">Всегда через сервер</Label>}
+      control={
+       <Switch
+        id="voice-relay"
+        disabled={v.busy}
+        checked={p.relay}
+        onCheckedChange={checked => v.savePreferences('relay', checked)}
+       />
+      }
+     />
     </div>
    </section>
    <section className="media-settings-panel">
@@ -415,7 +425,7 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
      <Media stream={settings.preview} muted volume={0} className="bg-card mt-4 max-h-[280px] w-full rounded-[8px]" />
     ) : null}
    </section>
-   {settings.preview && (
+   {settings.testing === 'camera' && settings.preview && (
     <Button variant="secondary" onClick={() => settings.stop()}>
      Остановить проверку
     </Button>

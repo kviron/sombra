@@ -22,7 +22,7 @@ const initialState: AttachmentCacheState = {
 export type LoadArgs = {ready: boolean; isAlive: () => boolean};
 
 export type ChangeArgs = LoadArgs & {
- action: () => Promise<CacheInfo>;
+ action: () => Promise<CacheInfo | null>;
  message: string;
  onChanged: () => Promise<unknown>;
 };
@@ -55,6 +55,7 @@ export function createAttachmentCacheModel() {
   store.setState({busy: true, error: '', notice: ''});
   try {
    const info = await action();
+   if (!info) return;
    if (isAlive()) store.setState({info, confirm: false, notice: message});
    await onChanged().catch(() => {});
   } catch (reason) {
@@ -78,6 +79,20 @@ export function createAttachmentCacheModel() {
   },
   clear(args: OperationArgs) {
    return change({action: attachmentCacheService.clear, message: 'Локальный кэш очищен.', ...args});
+  },
+  chooseDirectory(args: OperationArgs) {
+   return change({
+    action: attachmentCacheService.chooseDirectory,
+    message: 'Папка кэша изменена. Существующие копии перенесены.',
+    ...args
+   });
+  },
+  resetDirectory(args: OperationArgs) {
+   return change({
+    action: attachmentCacheService.resetDirectory,
+    message: 'Кэш перенесён в стандартную папку.',
+    ...args
+   });
   }
  };
 

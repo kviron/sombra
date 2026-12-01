@@ -11,11 +11,26 @@ const API: &str = "https://api.klipy.com";
 const PUBLICATION: &str = "https://klipy.com/gifs/";
 
 pub(super) fn description() -> Value {
-    json!({"name":"KLIPY","linkPrefix":PUBLICATION,"kinds":["gif","clip","meme"],"linkPrefixes":{"gif":PUBLICATION,"clip":MediaKind::Clip.prefix(),"meme":MediaKind::Meme.prefix()}})
+    json!({
+        "name": "KLIPY",
+        "linkPrefix": PUBLICATION,
+        "kinds": ["gif", "clip", "meme", "sticker"],
+        "linkPrefixes": {
+            "gif": PUBLICATION,
+            "clip": MediaKind::Clip.prefix(),
+            "meme": MediaKind::Meme.prefix(),
+            "sticker": MediaKind::Sticker.prefix(),
+        }
+    })
 }
 
 pub(super) fn publication(link: &str) -> Option<(MediaKind, &str)> {
-    for kind in [MediaKind::Gif, MediaKind::Clip, MediaKind::Meme] {
+    for kind in [
+        MediaKind::Gif,
+        MediaKind::Clip,
+        MediaKind::Meme,
+        MediaKind::Sticker,
+    ] {
         if let Some(slug) = link.strip_prefix(&kind.prefix()) {
             if !slug.is_empty()
                 && slug.len() <= 160

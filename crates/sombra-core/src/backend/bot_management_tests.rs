@@ -26,7 +26,7 @@ async fn http_owner_settings_and_policy_use_cookie_actor_and_forbidden_status() 
     let client = reqwest::Client::new();
     let owner_cookie = format!("mines_session={}", owner_token.as_str().unwrap());
     let guest_cookie = format!("mines_session={guest_token}");
-    for op in ["get_bot_settings", "get_bot_tool_users"] {
+    for op in ["get_bot_settings", "get_bot_tool_users", "get_bot_stickers"] {
         let response = client
             .post(&url)
             .header("cookie", &owner_cookie)
@@ -49,7 +49,7 @@ async fn http_owner_settings_and_policy_use_cookie_actor_and_forbidden_status() 
         let body: Value = response.json().await.unwrap();
         assert_eq!(
             body["error"],
-            if op == "get_bot_settings" {
+            if op != "get_bot_tool_users" {
                 "BOT_SETTINGS_FORBIDDEN"
             } else {
                 "BOT_POLICY_FORBIDDEN"

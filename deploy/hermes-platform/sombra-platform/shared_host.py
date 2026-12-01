@@ -30,7 +30,7 @@ from gateway.platforms.base import BasePlatformAdapter
 from . import room_diagnostics, voice_diagnostics
 from hermes_cli.commands import is_gateway_known_command
 from . import decorations
-from .sticker_reactions import Reactions, STICKER_CONTEXT, STICKER_PREFIX, STICKER_REPLY
+from .sticker_reactions import Reactions, LiveCatalog, STICKER_CONTEXT, STICKER_REPLY
 from .gif_tools import CONTEXT as GIF_CONTEXT
 from .adapter import (Broker, BrokerRejected, Journal, HINT, SafetyError, SombraAdapter, SendResult,
                       digest, ident, packed, safe_file, sniff, tool_typing_hint, typing_status)
@@ -345,6 +345,7 @@ class SharedHostAdapter(SombraAdapter):
         self._semaphore = asyncio.Semaphore(1)  # Bound Sombra work only; never alter Telegram's global concurrency.
         self.public_runner = public_runner
         self._reactions = Reactions.from_bundle()
+        self._sticker_catalog = LiveCatalog(self._reactions)
         self._public_profile_home = None
         self._public_prepared_secrets = None
         self._public_provider_snapshot = {"image": None, "video": None}
@@ -650,10 +651,14 @@ class SharedHostAdapter(SombraAdapter):
         return result
 
     async def _send_sticker_reaction(self, slug, *, explicit):
+        catalog = self._scope().get("sticker_catalog")
+        sticker_id = catalog.ids.get(slug) if catalog is not None else None
+        if not sticker_id:
+            return
         if (not slug or self.current["failed"] or self.current["parts"] >= 32
                 or not self._reactions.reserve(self.channel, explicit=explicit, now=time.monotonic())):
             return
-        await self._part("", sticker=STICKER_PREFIX + slug)
+        await self._part("", sticker=sticker_id)
         self._scope()["last_sticker_at"] = time.monotonic()
 
     async def _deliver_generated_outputs(self, event):
@@ -1319,19 +1324,23 @@ class SharedHostAdapter(SombraAdapter):
                     return
                 scope["model_request"] = None
                 source = update.get("message", {}).get("text", "")
-                slug, explicit = self._reactions.select(source)
+                # Metadata lookup has no model access and no delivery authority. Sending
+                # still goes through _public_ingest/_authorize/_part for this invocation.
+                reactions = await self._sticker_catalog.snapshot(self.broker.acall)
+                scope["sticker_catalog"] = reactions
+                slug, explicit = reactions.select(source)
                 scope["sticker_reaction"] = slug
                 if explicit:
                     async def sticker_response(adapter, request):
                         if slug:
                             return {"sticker": slug, "media": []}
-                        return {"text": "Не нашла такой стикер в наборе «Сомбра на связи». Попробуй «пришли стикер Ура».", "media": []}
+                        return {"text": "Не нашла такой стикер в моей текущей библиотеке.", "media": []}
                     await self._public_ingest(update, canonical, local_response=sticker_response)
-                elif self._reactions.capability_question(
+                elif reactions.capability_question(
                     source, recent_sticker=time.monotonic() - scope.get("last_sticker_at", float("-inf")) < 120
                 ):
                     async def sticker_capability_response(adapter, request):
-                        return {"text": STICKER_REPLY, "media": []}
+                        return {"text": STICKER_REPLY if reactions.names else "В моей текущей библиотеке нет доступных стикеров. Попробуй позже.", "media": []}
                     await self._public_ingest(update, canonical, local_response=sticker_capability_response)
                 elif self._is_frame_update(update):
                     # Any normal user may decorate their OWN profile; the backend applies the

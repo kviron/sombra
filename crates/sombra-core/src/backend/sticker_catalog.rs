@@ -48,6 +48,11 @@ impl Backend {
         if bot_id.is_empty() || !super::arr(&self.db["bots"]).iter().any(|bot| bot["id"] == bot_id) {
             return Err("SOMBRA_STICKER_BOT_ID does not identify a bot".into());
         }
+        // This is an initial seed, not a manifest sync. Existing rows (including
+        // archived rows and replacement images) retain their owner's edits.
+        if super::arr(&self.db["stickers"]).iter().any(|row| row["owner"] == bot_id && is_builtin_sticker(row)) {
+            return Ok(());
+        }
         let manifest: Value = serde_json::from_str(BUILTIN_MANIFEST).map_err(|e| e.to_string())?;
         let name = s(&manifest, "name");
         let items = manifest["stickers"].as_array().ok_or("Invalid bundled sticker manifest")?;
@@ -87,9 +92,9 @@ impl Backend {
         Ok(())
     }
 
-    pub(super) fn builtin_sticker_sendable(&self, sticker_id: &str, bot_id: &str) -> bool {
+    pub(super) fn private_sticker_sendable(&self, sticker_id: &str, bot_id: &str) -> bool {
         self.db["stickers"].as_array().into_iter().flatten().any(|row| {
-            row["id"] == sticker_id && row["owner"] == bot_id && row["archived"] != true && is_builtin_sticker(row)
+            row["id"] == sticker_id && row["owner"] == bot_id && row["archived"] != true && s(row, "group").is_empty()
         })
     }
 
@@ -443,7 +448,7 @@ mod tests {
         }
         assert!(backend.request(json!({
             "op":"sticker_image","token":token,"sticker":hello["id"]
-        })).is_err());
+        })).is_ok());
         drop(backend);
         let mut reopened = Backend::open(path.clone()).unwrap();
         reopened.enable_builtin_stickers(bot_id).unwrap();

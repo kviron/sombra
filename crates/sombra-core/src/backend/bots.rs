@@ -639,6 +639,13 @@ impl Backend {
             self.save()?;
         }
         let b = self.db["bots"][i].clone();
+        if op == "bot_get_stickers" {
+            if b["legacy"] == true { return Err("AUTH_REQUIRED".into()); }
+            if v.as_object().ok_or("BOT_STICKERS_INVALID")?.keys().any(|key| !["op", "token", "bot_token"].contains(&key.as_str())) {
+                return Err("BOT_STICKERS_INVALID".into());
+            }
+            return Ok(self.bot_private_stickers(s(&b, "id")));
+        }
         if op == "bot_publish_model_catalog" {
             return self.publish_bot_model_catalog(v, i);
         }
@@ -914,7 +921,7 @@ mod bot_tests {
     }
 
     #[test]
-    fn bot_can_send_one_bundled_native_sticker_for_an_authorized_update() {
+    fn bot_can_send_one_owned_private_native_sticker_for_an_authorized_update() {
         let path = std::env::temp_dir().join(id()).join("db.json");
         let mut b = Backend::open(path.clone()).unwrap();
         let owner = s(&b.db["users"][0], "id").to_owned();
@@ -932,11 +939,23 @@ mod bot_tests {
         let message = json!({"id":id(),"channel":channel,"user":owner,"text":"/ask hello","time":now()});
         b.db["messages"].as_array_mut().unwrap().push(message.clone());
         b.enqueue_bots(&message).unwrap();
+        let source = b.db["stickers"][0].clone();
+        let image = b.sticker_image(&source).unwrap();
+        b.import_sticker_pack(&json!({"pack":"Custom","stickers":[{"name":"Joy","keywords":["🥳"],"image":image}]}), s(&bot["bot"], "id")).unwrap();
+        let imported = b.db["stickers"].as_array().unwrap().last().unwrap().clone();
+        assert!(b.private_sticker_sendable("sombra-sticker-v1-hello", s(&bot["bot"], "id")));
         let mut reply = json!({"op":"bot_reply","bot_token":bot["token"],"update_id":1,
-            "response_key":"sticker","sticker":"sombra-sticker-v1-hello"});
+            "response_key":"sticker","sticker":imported["id"]});
         let mut other_reply = reply.clone();
         other_reply["bot_token"] = other["token"].clone();
         assert_eq!(b.request(other_reply).unwrap_err(), "BOT_OUTPUT_INVALID");
+        let index = b.db["stickers"].as_array().unwrap().len() - 1;
+        b.db["stickers"][index]["archived"] = json!(true);
+        assert_eq!(b.request(reply.clone()).unwrap_err(), "BOT_OUTPUT_INVALID");
+        b.db["stickers"][index]["archived"] = json!(false);
+        b.db["stickers"][index]["group"] = group.clone();
+        assert_eq!(b.request(reply.clone()).unwrap_err(), "BOT_OUTPUT_INVALID");
+        b.db["stickers"][index]["group"] = json!("");
         let sent = b.request(reply.clone()).unwrap();
         assert_eq!(sent["sticker"], reply["sticker"]);
         assert_eq!(sent["channel"], channel);

@@ -1,4 +1,4 @@
-import {Tabs} from 'radix-ui';
+import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/shared/ui/tabs';
 import {Copy, Download, RefreshCw, Search, Trash2} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
@@ -76,20 +76,16 @@ export function DiagnosticJournal({
    <h2 id="diagnostic-journal-heading" className="sr-only">
     Журнал логирования
    </h2>
-   <Tabs.Root value={model.tab} onValueChange={value => model.setTab(value as JournalTab)}>
+   <Tabs value={model.tab} onValueChange={value => model.setTab(value as JournalTab)}>
     <div className="journal-console border-border bg-card rounded-xl border">
      <div className="journal-toolbar border-border flex flex-wrap items-center justify-between gap-2 border-b px-2 py-2">
-      <Tabs.List className="bg-muted flex flex-wrap gap-0.5 rounded-lg p-0.5" aria-label="Категория записей">
+      <TabsList className="h-auto max-w-full flex-wrap" aria-label="Категория записей">
        {tabs.map(tab => (
-        <Tabs.Trigger
-         key={tab.id}
-         value={tab.id}
-         className="text-muted-foreground data-[state=active]:bg-background data-[state=active]:text-foreground focus-visible:ring-ring hover:text-foreground rounded-md px-2.5 py-1.5 text-xs font-medium outline-none focus-visible:ring-2"
-        >
+        <TabsTrigger key={tab.id} value={tab.id}>
          {tab.label}
-        </Tabs.Trigger>
+        </TabsTrigger>
        ))}
-      </Tabs.List>
+      </TabsList>
       {!network && (
        <div className="flex items-center gap-0.5">
         <TooltipLabel content="Обновить журнал">
@@ -144,9 +140,9 @@ export function DiagnosticJournal({
       )}
      </div>
      {network ? (
-      <Tabs.Content value="requests" className="outline-none" tabIndex={-1}>
+      <TabsContent value="requests" className="outline-none" tabIndex={-1}>
        <NetworkJournal available={model.available} />
-      </Tabs.Content>
+      </TabsContent>
      ) : (
       <>
        <div className="border-border flex items-center gap-2 border-b px-3 py-2">
@@ -160,7 +156,7 @@ export function DiagnosticJournal({
          disabled={!model.available}
         />
        </div>
-       <Tabs.Content value={model.tab} className="outline-none" tabIndex={-1}>
+       <TabsContent value={model.tab} className="outline-none" tabIndex={-1}>
         <div className="journal-log-scroll bg-background" role="region" aria-label="Строки журнала" tabIndex={0}>
          {visibleEntries.length ? (
           <pre className="journal-log-text">
@@ -179,7 +175,7 @@ export function DiagnosticJournal({
           </div>
          )}
         </div>
-       </Tabs.Content>
+       </TabsContent>
        <div className="border-border text-muted-foreground flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs">
         <span>{entries ? `${visibleEntries.length} из ${entries.length} записей` : 'Журнал диагностики'}</span>
         <span>Последние 48 часов</span>
@@ -187,7 +183,7 @@ export function DiagnosticJournal({
       </>
      )}
     </div>
-   </Tabs.Root>
+   </Tabs>
    {!network && phase === 'failed' && entries && (
     <p className="mt-2 text-sm" role="alert">
      Не удалось обновить журнал. Показаны ранее загруженные записи.

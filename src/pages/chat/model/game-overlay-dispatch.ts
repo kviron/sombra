@@ -75,15 +75,15 @@ export async function dispatchGameOverlayAction(
   action.type === 'gif-send'
  ) {
   scope(action.channel);
-  if (!state.gifProvider) throw new Error('GIF недоступны.');
+  if (!state.gifProvider) throw new Error('Медиа недоступны.');
   if (action.type === 'gif-search') {
    if (typeof action.query !== 'string' || Array.from(action.query).length > 80) throw new Error('Проверьте запрос.');
-   if (action.kind !== undefined && !['gif', 'clip', 'meme'].includes(action.kind))
+   if (action.kind !== undefined && !['gif', 'clip', 'meme', 'sticker'].includes(action.kind))
     throw new Error('Неизвестный тип медиа.');
    return gifService.search(action.query, action.kind);
   }
   const link = typeof action.link === 'string' && gifPublication(action.link, state.gifProvider);
-  if (!link) throw new Error('Ссылка на GIF недоступна.');
+  if (!link) throw new Error('Ссылка на медиа недоступна.');
   if (action.type === 'gif-resolve') return gifService.resolve(link);
   if (action.type === 'gif-open') {
    await openExternal(link);

@@ -1,10 +1,12 @@
-import {useRef} from 'react';
+import {useRef, useState} from 'react';
 import {Dialog} from 'radix-ui';
 import {Check, Sparkles, Upload, X} from 'lucide-react';
 import type {ProfileDecorationDoc, ProfileEffectTarget, User} from '@/shared/types';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import {ProfileCover} from '@/shared/ui/profile-cover';
 import {Button} from '@/shared/ui/button';
+import {AvatarEdit} from '@/shared/ui/avatar-edit';
+import type {PreparedProfileImage} from '@/shared/lib/image-crop';
 import {cn} from '@/shared/lib';
 import {useProfileMedia} from '../model/use-profile-media';
 import './profile-media-dialogs.css';
@@ -17,6 +19,7 @@ export function ProfileMediaDialog({
  disabled,
  pickHint,
  onPickImage,
+ onSaveImage,
  onRemove,
  onApply,
  onCatalog,
@@ -28,18 +31,21 @@ export function ProfileMediaDialog({
  disabled: boolean;
  pickHint: string;
  onPickImage: (trigger: HTMLButtonElement) => void;
+ onSaveImage: (result?: PreparedProfileImage) => Promise<void>;
  onRemove: () => Promise<void>;
  onApply: (doc: ProfileDecorationDoc | null) => Promise<void>;
  onCatalog: () => void;
  onClose: () => void;
 }) {
+ const [avatarEditing, setAvatarEditing] = useState(false);
  const heading = useRef<HTMLHeadingElement>(null);
  const model = useProfileMedia({user, target, busy, onApply, onRemove});
+ const locked = model.busy || avatarEditing;
  return (
   <Dialog.Root
    open
    onOpenChange={open => {
-    if (!open && !model.busy) onClose();
+    if (!open && !locked) onClose();
    }}
   >
    <Dialog.Portal>
@@ -60,10 +66,10 @@ export function ProfileMediaDialog({
       model.origin.current?.focus();
      }}
      onEscapeKeyDown={event => {
-      if (model.busy) event.preventDefault();
+      if (locked) event.preventDefault();
      }}
      onInteractOutside={event => {
-      if (model.busy) event.preventDefault();
+      if (locked) event.preventDefault();
      }}
     >
      <header className="flex items-start justify-between gap-4">
@@ -76,24 +82,34 @@ export function ProfileMediaDialog({
        </Dialog.Description>
       </div>
       <Dialog.Close asChild>
-       <Button type="button" variant="ghost" size="icon" disabled={model.busy} aria-label="Закрыть окно">
+       <Button type="button" variant="ghost" size="icon" disabled={locked} aria-label="Закрыть окно">
         <X />
        </Button>
       </Dialog.Close>
      </header>
      <section className={cn('profile-media-section', 'border-border grid gap-2 border-t pt-4')}>
       <h3 className="text-muted-foreground m-0 text-xs leading-[1.5] font-medium">Изображение</h3>
-      <div
-       className={cn('grid gap-3', target === 'avatar' && 'items-center min-[420px]:grid-cols-[auto_minmax(0,1fr)]')}
-      >
-       <div
-        className="profile-media-picture grid place-items-start"
-        data-kind={target}
-        data-avatar-fx-priority="profile"
-       >
-        {target === 'avatar' ? (
-         <UserAvatar user={user} size="xl" presence={false} decorative effectAsset={null} decoration={model.frame} />
-        ) : (
+      {target === 'avatar' ? (
+       <AvatarEdit
+        value={user.avatar}
+        name={user.name}
+        disabled={disabled || model.busy}
+        label="Изменить аватар"
+        onBusyChange={setAvatarEditing}
+        preview={
+         <span data-avatar-fx-priority="profile">
+          <UserAvatar user={user} size="xl" presence={false} decorative effectAsset={null} decoration={model.frame} />
+         </span>
+        }
+        onChange={(_value, result) => onSaveImage(result)}
+       />
+      ) : (
+       <div className="grid gap-3">
+        <div
+         className="profile-media-picture grid place-items-start"
+         data-kind="cover"
+         data-avatar-fx-priority="profile"
+        >
          <ProfileCover
           user={user}
           accountId={user.id}
@@ -101,45 +117,33 @@ export function ProfileMediaDialog({
           decoration={model.frame}
           effectAsset={null}
          />
-        )}
-       </div>
-       <div
-        className={cn(
-         'profile-media-picture-actions flex flex-wrap items-center gap-2',
-         target === 'avatar' && 'min-w-0'
-        )}
-       >
-        <Button
-         type="button"
-         variant="outline"
-         size="sm"
-         disabled={disabled || model.busy}
-         onClick={event => onPickImage(event.currentTarget)}
-        >
-         <Upload />
-         Загрузить
-        </Button>
-        {model.hasImage && (
+        </div>
+        <div className="profile-media-picture-actions flex flex-wrap items-center gap-2">
          <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           size="sm"
-          disabled={disabled || model.busy}
-          onClick={() => void model.remove()}
+          disabled={disabled || locked}
+          onClick={event => onPickImage(event.currentTarget)}
          >
-          Удалить
+          <Upload />
+          Загрузить
          </Button>
-        )}
-        <span
-         className={cn(
-          'profile-media-hint text-muted-foreground text-xs leading-[1.5]',
-          target === 'avatar' && 'basis-full'
+         {model.hasImage && (
+          <Button
+           type="button"
+           variant="ghost"
+           size="sm"
+           disabled={disabled || locked}
+           onClick={() => void model.remove()}
+          >
+           Удалить
+          </Button>
          )}
-        >
-         {pickHint}
-        </span>
+         <span className="text-muted-foreground text-xs">{pickHint}</span>
+        </div>
        </div>
-      </div>
+      )}
      </section>
      <section className={cn('profile-media-section', 'border-border grid gap-2 border-t pt-4')}>
       <h3 className="text-muted-foreground m-0 text-xs leading-[1.5] font-medium">
@@ -161,7 +165,7 @@ export function ProfileMediaDialog({
           className="profile-media-option relative"
           aria-pressed={pressed}
           aria-describedby={option.previewOnly ? 'avatar-frame-preview-hint' : undefined}
-          disabled={model.busy || option.previewOnly}
+          disabled={locked || option.previewOnly}
           onClick={() => void model.apply(option.doc)}
          >
           {pressed && <Check aria-hidden="true" className="text-primary absolute end-2 top-2 size-3.5" />}
@@ -200,7 +204,7 @@ export function ProfileMediaDialog({
        variant="ghost"
        size="sm"
        className="profile-media-catalog justify-self-start"
-       disabled={model.busy}
+       disabled={locked}
        onClick={onCatalog}
       >
        <Sparkles />
@@ -221,7 +225,7 @@ export function ProfileMediaDialog({
      )}
      <footer className="border-border flex items-center justify-end gap-2 border-t pt-3">
       <Dialog.Close asChild>
-       <Button type="button" variant="outline" disabled={model.busy}>
+       <Button type="button" variant="outline" disabled={locked}>
         Готово
        </Button>
       </Dialog.Close>

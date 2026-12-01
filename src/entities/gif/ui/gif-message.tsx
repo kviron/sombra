@@ -23,7 +23,7 @@ export function GifMessage({
   void open(link).catch(() => {});
  };
  return (
-  <div ref={ref} className="grid w-[260px] max-w-full gap-1">
+  <div ref={ref} className={`grid max-w-full gap-1 ${result?.kind === 'sticker' ? 'w-32' : 'w-[260px]'}`}>
    {result &&
     !brokenVideo &&
     (result.kind === 'clip' ? (
@@ -42,9 +42,11 @@ export function GifMessage({
       className="block rounded-md"
      >
       {visible ? (
-       result.kind === 'meme' && result.image ? (
+       result.image ? (
         <img
-         className="block h-auto w-full rounded-md"
+         className={
+          result.kind === 'sticker' ? 'block size-32 max-w-full object-contain' : 'block h-auto w-full rounded-md'
+         }
          src={result.image}
          alt={result.title}
          width={result.width || undefined}

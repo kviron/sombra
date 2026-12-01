@@ -1,7 +1,15 @@
 import {api} from '@/shared/api';
 import type {StickerImageResponse} from '@/shared/types';
 
-type OwnedPack = {pack: string; packId: string};
+type OwnedPack = {pack: string; packId: string; bot?: string};
+function ownedAction(
+ action: string,
+ payload: Record<string, unknown>,
+ fallback: (payload: Record<string, unknown>) => Promise<unknown>
+) {
+ const {bot, ...data} = payload;
+ return bot ? api.bot.updateStickers({bot, action, ...data}) : fallback(data);
+}
 
 /** Стикеры: картинки, публичные наборы и их установка. */
 export const stickerService = {
@@ -9,14 +17,22 @@ export const stickerService = {
  thumbnail: (payload: {sticker: string}) => api.sticker.thumbnail<StickerImageResponse>(payload),
  listPublicPacks: <T = unknown>(payload: Record<string, unknown> = {}) => api.sticker.listPublicPacks<T>(payload),
  installPublicPack: (payload: Record<string, unknown>) => api.sticker.installPublicPack(payload),
- importPack: (payload: Record<string, unknown>) => api.sticker.importPack(payload),
- renamePack: (payload: OwnedPack & {name: string}) => api.sticker.renamePack(payload),
+ importPack: (payload: Record<string, unknown>) => ownedAction('import_sticker_pack', payload, api.sticker.importPack),
+ renamePack: (payload: OwnedPack & {name: string}) =>
+  ownedAction('rename_sticker_pack', payload, api.sticker.renamePack),
  saveItem: (payload: OwnedPack & {sticker?: string; name: string; keywords: string[]; image?: string}) =>
-  api.sticker.saveItem(payload),
- removeItems: (payload: OwnedPack & {stickers: string[]}) => api.sticker.removeItems(payload),
+  ownedAction('save_sticker_item', payload, api.sticker.saveItem),
+ removeItems: (payload: OwnedPack & {stickers: string[]}) =>
+  ownedAction('remove_sticker_items', payload, api.sticker.removeItems),
  removeInstalledPack: (payload: Record<string, unknown>) => api.sticker.removeInstalledPack(payload),
  setPackPublic: (payload: Record<string, unknown>) => api.sticker.setPackPublic(payload),
  // Сервер удаляет либо один стикер, либо весь набор — различает поле `sticker`.
- remove: (payload: {group?: string; pack: string; sticker?: string}) =>
-  payload.sticker ? api.sticker.removeSticker(payload) : api.sticker.removePack(payload)
+ remove: (payload: {group?: string; pack: string; sticker?: string; bot?: string}) =>
+  payload.sticker
+   ? ownedAction(
+      'remove_sticker',
+      payload.bot ? {bot: payload.bot, sticker: payload.sticker} : payload,
+      api.sticker.removeSticker
+     )
+   : ownedAction('remove_sticker_pack', payload, api.sticker.removePack)
 };

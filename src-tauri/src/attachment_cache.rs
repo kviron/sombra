@@ -19,7 +19,7 @@ fn hash(bytes: &[u8]) -> String {
 fn key(account: &str, message: &str, meta: &Value) -> String {
     hash(&serde_json::to_vec(&(account, message, &meta["id"])).unwrap())
 }
-fn safe(path: &Path) -> bool {
+pub(crate) fn safe(path: &Path) -> bool {
     for ancestor in path.ancestors() {
         if let Ok(m) = fs::symlink_metadata(ancestor) {
             if m.file_type().is_symlink() {
@@ -36,7 +36,7 @@ fn safe(path: &Path) -> bool {
     }
     true
 }
-fn bounded_read(path: &Path, max: usize) -> Option<Vec<u8>> {
+pub(crate) fn bounded_read(path: &Path, max: usize) -> Option<Vec<u8>> {
     if !safe(path) {
         return None;
     }
@@ -82,7 +82,7 @@ fn replace_file(from: &Path, to: &Path) -> Result<(), String> {
 fn replace_file(from: &Path, to: &Path) -> Result<(), String> {
     fs::rename(from, to).map_err(|_| "Cache unavailable".into())
 }
-fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if !safe(path) {
         return Err("Cache path unavailable".into());
     }
@@ -109,6 +109,7 @@ fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 pub struct Cache {
     root: PathBuf,
+    default_root: PathBuf,
     pub account: Option<String>,
     visible: HashMap<String, Vec<Value>>,
     pub accepted: Option<Instant>,
@@ -120,6 +121,7 @@ pub struct Cache {
 impl Cache {
     pub fn new(root: PathBuf) -> Self {
         Self {
+            default_root: root.clone(),
             root,
             account: None,
             visible: HashMap::new(),
@@ -129,6 +131,20 @@ impl Cache {
             supports_attachment_metadata: false,
             limit: 1024,
         }
+    }
+    pub fn load(default_root: PathBuf) -> Self {
+        let root = crate::cache_location::load(&default_root);
+        let mut cache = Self::new(default_root);
+        cache.root = root;
+        cache
+    }
+    pub fn root(&self) -> &Path { &self.root }
+    pub fn change_directory(&mut self, parent: Option<PathBuf>) -> Result<Value, String> {
+        let root = crate::cache_location::relocate(&self.root, &self.default_root, parent.as_deref())?;
+        self.root = root;
+        // Downloads started against the previous root must not write after a migration.
+        self.revision += 1;
+        Ok(self.info())
     }
     pub fn invalidate(&mut self) {
         self.account = None;
@@ -165,7 +181,7 @@ impl Cache {
     }
     pub fn info(&self) -> Value {
         let entries = self.entries();
-        json!({"enabled":self.limit>0,"limitMiB":self.limit,"bytes":entries.iter().map(|e|e.1).sum::<u64>(),"files":entries.len()})
+        json!({"enabled":self.limit>0,"limitMiB":self.limit,"bytes":entries.iter().map(|e|e.1).sum::<u64>(),"files":entries.len(),"directory":{"path":self.root.to_string_lossy(),"custom":self.root!=self.default_root}})
     }
     pub fn clear(&mut self) {
         self.revision += 1;
@@ -438,6 +454,33 @@ mod tests {
     }
     fn state(account: &str) -> Value {
         json!({"me":{"id":account},"messages":[{"id":"m","attachment":{"id":"a","name":"a.txt","mime":"application/octet-stream","size":1}}]})
+    }
+    #[test]
+    #[cfg(windows)]
+    fn directory_change_preserves_encrypted_reads_limits_and_invalidates_old_writes() {
+        let base = std::env::temp_dir().join(format!("sombra-cache-move-{}", uuid::Uuid::new_v4()));
+        let default = base.join("app/attachment-cache");
+        let chosen = base.join("chosen");
+        fs::create_dir_all(&chosen).unwrap();
+        let mut c = Cache::load(default.clone());
+        c.accept(&state("one"));
+        c.set_limit(256).unwrap();
+        let payload = json!({"name":"a.txt","mime":"application/octet-stream","data":"eA=="});
+        c.write("m", None, &payload, c.revision);
+        let old = c.revision;
+        c.change_directory(Some(chosen)).unwrap();
+        assert_eq!(c.read("m", None).unwrap()["data"], "eA==");
+        c.write("m", None, &json!({"name":"a.txt","mime":"application/octet-stream","data":"eQ=="}), old);
+        assert_eq!(c.read("m", None).unwrap()["data"], "eA==");
+        let mut restarted = Cache::load(default);
+        restarted.accept(&state("one"));
+        assert_eq!(restarted.info()["limitMiB"], 256);
+        assert_eq!(restarted.read("m", None).unwrap()["data"], "eA==");
+        restarted.change_directory(None).unwrap();
+        assert_eq!(restarted.info()["directory"]["custom"], false);
+        assert_eq!(restarted.read("m", None).unwrap()["data"], "eA==");
+        assert!(base.is_absolute() && base.starts_with(std::env::temp_dir()) && base.file_name().unwrap().to_string_lossy().starts_with("sombra-cache-move-"));
+        let _ = fs::remove_dir_all(base);
     }
     #[test]
     #[cfg(windows)]

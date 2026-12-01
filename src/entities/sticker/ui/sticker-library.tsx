@@ -1,7 +1,9 @@
 import {Input} from '@/shared/ui/input';
+import {SettingsField} from '@/shared/ui/settings-field';
 import {cn} from '@/shared/lib/utils';
 import {useId, useRef, useState} from 'react';
-import {Dialog, Tabs} from 'radix-ui';
+import {Dialog} from 'radix-ui';
+import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/shared/ui/tabs';
 import {ScrollArea} from '@/shared/ui/scroll-area';
 import {ArrowLeft, ChevronLeft, ChevronRight, Plus, Sticker as StickerIcon, Upload, X} from 'lucide-react';
 import './sticker-catalog.css';
@@ -20,13 +22,6 @@ const tileClass = cn(
  'sticker-collection-tile',
  'grid w-full min-w-0 cursor-pointer gap-2 rounded-[12px] border border-border p-2 text-left',
  'bg-muted hover:border-ring',
- 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
-);
-
-/** Вкладка «Личное» / «Общее»: форма задаётся здесь, рамку переопределяют настройки. */
-const tabClass = cn(
- 'min-h-9 cursor-pointer rounded-[7px] px-3.5 py-1 text-sm text-muted-foreground',
- 'data-[state=active]:bg-accent data-[state=active]:text-foreground',
  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 );
 
@@ -299,6 +294,7 @@ function PublicStickerCatalog({
 }
 
 type LibraryProps = {
+ bot?: string;
  stickers: Sticker[];
  user: string;
  group?: string;
@@ -310,6 +306,7 @@ type LibraryProps = {
 
 /** Компонент только показывает: наборы, прогресс и удаление приходят из модели среза. */
 export function StickerLibrary({
+ bot,
  stickers,
  user,
  group,
@@ -319,6 +316,7 @@ export function StickerLibrary({
  refresh
 }: LibraryProps) {
  const {name, progress, error, busy, confirm, tab, adding, packs, actions} = useStickerLibrary({
+  bot,
   stickers,
   user,
   group,
@@ -332,16 +330,20 @@ export function StickerLibrary({
  const [selection, setSelection] = useState<{key: string} | {title: string} | null>(null);
  const importForm = (
   <>
-   <label className={cn('sticker-pack-name', 'grid gap-2 text-sm')}>
-    Название набора
-    <Input
-     value={name}
-     maxLength={60}
-     disabled={busy}
-     onChange={event => actions.setName(event.target.value)}
-     placeholder="Подставится из имени файла"
-    />
-   </label>
+   <SettingsField
+    label="Название набора"
+    htmlFor={`${packPanelId}-name`}
+    control={
+     <Input
+      id={`${packPanelId}-name`}
+      value={name}
+      maxLength={60}
+      disabled={busy}
+      onChange={event => actions.setName(event.target.value)}
+      placeholder="Подставится из имени файла"
+     />
+    }
+   />
    {settingsLayout ? (
     <div className="grid gap-2 rounded-lg border border-dashed p-4">
      <input
@@ -509,6 +511,7 @@ export function StickerLibrary({
      badge={activePack[1][0].packInstalled ? 'Добавлен' : activePack[1][0].packPublic ? 'Опубликован' : 'Личный'}
      items={activePack[1]}
      personal={{
+      bot,
       catalog,
       editing: editingSupported,
       refresh,
@@ -592,7 +595,7 @@ export function StickerLibrary({
      </div>
     </div>
    ) : (
-    <Tabs.Root
+    <Tabs
      value={tab}
      onValueChange={next => {
       actions.setTab(next);
@@ -613,21 +616,15 @@ export function StickerLibrary({
        Добавить свой набор
       </Button>
      </div>
-     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-sm font-semibold">Коллекция стикеров</h2>
-      <Tabs.List
-       className="sticker-collection-tabs bg-muted inline-flex gap-1 rounded-lg p-1"
-       aria-label="Коллекция стикеров"
-      >
-       <Tabs.Trigger className={tabClass} value="library">
-        Личное
-       </Tabs.Trigger>
-       <Tabs.Trigger className={tabClass} value="catalog">
-        Общее
-       </Tabs.Trigger>
-      </Tabs.List>
-     </div>
-     <Tabs.Content value="library" className="sticker-collection-panel">
+     {!bot && (
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+       <TabsList aria-label="Коллекция стикеров">
+        <TabsTrigger value="library">Личное</TabsTrigger>
+        <TabsTrigger value="catalog">Общее</TabsTrigger>
+       </TabsList>
+      </div>
+     )}
+     <TabsContent value="library" className="sticker-collection-panel">
       {feedback}
       {settingsLayout && !editingSupported && packs.length > 0 && (
        <p className="text-muted-foreground mb-3 text-xs">Редактирование стикеров доступно после обновления сервера.</p>
@@ -649,8 +646,8 @@ export function StickerLibrary({
        </div>
       )}
       {packList}
-     </Tabs.Content>
-     <Tabs.Content value="catalog" className="sticker-collection-panel">
+     </TabsContent>
+     <TabsContent value="catalog" className="sticker-collection-panel">
       {catalog ? (
        <PublicStickerCatalog key={user} user={user} refresh={refresh} settingsLayout={settingsLayout} />
       ) : (
@@ -658,8 +655,8 @@ export function StickerLibrary({
         Этот сервер пока не поддерживает общий каталог стикеров.
        </p>
       )}
-     </Tabs.Content>
-    </Tabs.Root>
+     </TabsContent>
+    </Tabs>
    )}
   </section>
  );

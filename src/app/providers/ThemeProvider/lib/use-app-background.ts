@@ -9,7 +9,7 @@ import {BACKGROUND_STORAGE_KEY, type AppBackgroundId} from './theme-context';
 
 function storedBackground(): AppBackgroundId {
  const value = localStorage.getItem(BACKGROUND_STORAGE_KEY);
- return value === 'light-beams' || value === 'custom' ? value : 'mesh';
+ return value === 'light-beams' ? value : 'mesh';
 }
 
 export function useAppBackground() {
@@ -23,7 +23,6 @@ export function useAppBackground() {
    .then(image => {
     if (!active) return;
     if (image) setBackgroundImage(URL.createObjectURL(image));
-    else if (storedBackground() === 'custom') setBackground('mesh');
    })
    .catch(() => {})
    .finally(() => {
@@ -52,7 +51,6 @@ export function useAppBackground() {
    const image = await prepareBackgroundImage(file);
    await saveBackgroundImage(image);
    setBackgroundImage(URL.createObjectURL(image));
-   setBackground('custom');
   } finally {
    setBackgroundBusy(false);
   }
@@ -63,7 +61,6 @@ export function useAppBackground() {
   try {
    await deleteBackgroundImage();
    setBackgroundImage(undefined);
-   if (storedBackground() === 'custom') setBackground('mesh');
   } finally {
    setBackgroundBusy(false);
   }

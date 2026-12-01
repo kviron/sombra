@@ -8,12 +8,14 @@ export type VoiceSettingsState = {
  preview: MediaStream | null;
  error: string;
  busy: boolean;
+ testing: 'microphone' | 'camera' | null;
 };
 
 const initialState: VoiceSettingsState = {
  preview: null,
  error: '',
- busy: false
+ busy: false,
+ testing: null
 };
 
 export const voiceSettingsStore = createStore<VoiceSettingsState>(() => initialState);
@@ -31,6 +33,7 @@ export type TestArgs = {
 
 export const voiceSettingsActions = {
  reset() {
+  voiceSettingsActions.stop();
   voiceSettingsStore.setState(initialState, true);
  },
 
@@ -39,7 +42,7 @@ export const voiceSettingsActions = {
   epoch++;
   const {preview} = voiceSettingsStore.getState();
   if (preview) stopPreview(preview);
-  voiceSettingsStore.setState({preview: null});
+  voiceSettingsStore.setState({preview: null, busy: false, testing: null});
  },
 
  /**
@@ -49,7 +52,7 @@ export const voiceSettingsActions = {
  async test({video, preferences, refreshDevices}: TestArgs) {
   voiceSettingsActions.stop();
   const token = epoch;
-  voiceSettingsStore.setState({busy: true, error: ''});
+  voiceSettingsStore.setState({busy: true, error: '', testing: video ? 'camera' : 'microphone'});
   try {
    if (!navigator.mediaDevices) throw new Error('Устройства доступны через HTTPS или localhost.');
    const stream = await (video
@@ -65,13 +68,17 @@ export const voiceSettingsActions = {
    voiceSettingsStore.setState({preview: stream});
    await refreshDevices();
   } catch (reason) {
+   if (token !== epoch) return;
    recordDesktopDiagnostic(
     video ? 'voice_camera' : 'voice_microphone',
     (reason as DOMException).name === 'NotAllowedError' ? 'device_permission' : 'device_error'
    );
-   voiceSettingsStore.setState({error: mediaError(reason)});
+   voiceSettingsStore.setState({
+    error: mediaError(reason),
+    testing: voiceSettingsStore.getState().preview ? (video ? 'camera' : 'microphone') : null
+   });
   } finally {
-   voiceSettingsStore.setState({busy: false});
+   if (token === epoch) voiceSettingsStore.setState({busy: false});
   }
  }
 };

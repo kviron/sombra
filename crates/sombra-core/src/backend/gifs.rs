@@ -26,6 +26,7 @@ pub(super) enum MediaKind {
     Gif,
     Clip,
     Meme,
+    Sticker,
 }
 
 impl MediaKind {
@@ -36,6 +37,7 @@ impl MediaKind {
                 "gif" => Ok(Self::Gif),
                 "clip" => Ok(Self::Clip),
                 "meme" => Ok(Self::Meme),
+                "sticker" => Ok(Self::Sticker),
                 _ => Err("GIF_INVALID_REQUEST".into()),
             },
             _ => Err("GIF_INVALID_REQUEST".into()),
@@ -46,6 +48,7 @@ impl MediaKind {
             Self::Gif => "gifs",
             Self::Clip => "clips",
             Self::Meme => "static-memes",
+            Self::Sticker => "stickers",
         }
     }
     fn item_type(self) -> &'static str {
@@ -53,6 +56,7 @@ impl MediaKind {
             Self::Gif => "gif",
             Self::Clip => "clip",
             Self::Meme => "static_meme",
+            Self::Sticker => "sticker",
         }
     }
     fn prefix(self) -> String {

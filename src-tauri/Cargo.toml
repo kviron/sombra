@@ -17,6 +17,7 @@ sombra-core = { path = "../crates/sombra-core" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-updater = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "gzip"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

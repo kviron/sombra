@@ -2,6 +2,7 @@ import rnnoiseWorkletUrl from '@sapphi-red/web-noise-suppressor/rnnoiseWorklet.j
 import rnnoiseWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise.wasm?url';
 import rnnoiseSimdUrl from '@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url';
 import {recordDesktopDiagnostic} from '@/shared/api/diagnostics';
+import {verifyVoiceWasm} from './voice-wasm';
 import {defaultPresentationQuality, readPresentationQuality, type PresentationQuality} from './presentation-quality';
 
 export type NoiseSuppression = 'off' | 'standard' | 'enhanced';
@@ -121,12 +122,12 @@ export async function captureVoiceStream(
   const {RnnoiseWorkletNode, loadRnnoise} = await import('@sapphi-red/web-noise-suppressor');
   const audio = new AudioContext({sampleRate: 48000});
   context = audio;
-  wasmBinary ??= loadRnnoise({url: rnnoiseWasmUrl, simdUrl: rnnoiseSimdUrl}, {signal: AbortSignal.timeout(8000)}).catch(
-   error => {
+  wasmBinary ??= loadRnnoise({url: rnnoiseWasmUrl, simdUrl: rnnoiseSimdUrl}, {signal: AbortSignal.timeout(8000)})
+   .then(verifyVoiceWasm)
+   .catch(error => {
     wasmBinary = undefined;
     throw error;
-   }
-  );
+   });
   const [binary] = await Promise.all([wasmBinary, audio.audioWorklet.addModule(rnnoiseWorkletUrl), audio.resume()]);
   const source = audio.createMediaStreamSource(stream);
   const filter = new RnnoiseWorkletNode(audio, {wasmBinary: binary, maxChannels: 1});

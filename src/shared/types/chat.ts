@@ -105,6 +105,7 @@ export type ChatState = {
   messageReferences?: boolean;
   stickerThumbnails?: boolean;
   stickerPackEditing?: boolean;
+  botStickerManagement?: boolean;
   attachmentMetadata?: boolean;
   messageAttachments?: boolean;
   /** Snapshot carries avatar hashes instead of inline pictures. */ avatarAssets?: boolean;

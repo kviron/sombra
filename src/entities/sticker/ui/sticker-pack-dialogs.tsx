@@ -1,6 +1,9 @@
+import {SettingsField} from '@/shared/ui/settings-field';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {Dialog} from 'radix-ui';
-import {Plus, Sticker as StickerIcon, Trash2, X} from 'lucide-react';
+import {Plus, Smile, Sticker as StickerIcon, Trash2, X} from 'lucide-react';
+import {Popover, PopoverTrigger, PopoverContent} from '@/shared/ui/popover';
+import {EmojiPicker} from '@/shared/ui/emoji-picker';
 import {Badge} from '@/shared/ui/badge';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
@@ -125,17 +128,19 @@ export function PackNameEditor({
       });
     }}
    >
-    <div className="grid gap-1.5">
-     <Label htmlFor="sticker-edit-pack-name">Название набора</Label>
-     <Input
-      id="sticker-edit-pack-name"
-      required
-      maxLength={maxPackNameLength}
-      value={name}
-      disabled={busy}
-      onChange={event => setName(event.target.value)}
-     />
-    </div>
+    <SettingsField
+     label={<Label htmlFor="sticker-edit-pack-name">Название набора</Label>}
+     control={
+      <Input
+       id="sticker-edit-pack-name"
+       required
+       maxLength={maxPackNameLength}
+       value={name}
+       disabled={busy}
+       onChange={event => setName(event.target.value)}
+      />
+     }
+    />
     {error && (
      <p role="alert" className="text-destructive text-sm">
       {error}
@@ -178,6 +183,7 @@ export function EmotionEditor({
  const [name, setName] = useState(item?.name ?? '');
  const [keywords, setKeywords] = useState(item?.keywords ?? []);
  const [draft, setDraft] = useState('');
+ const [emojiOpen, setEmojiOpen] = useState(false);
  const [file, setFile] = useState<File>();
  const [preview, setPreview] = useState('');
  const [fileError, setFileError] = useState('');
@@ -245,71 +251,99 @@ export function EmotionEditor({
       </Button>
      </div>
      <div className="grid gap-3">
-      <div className="grid gap-1.5">
-       <Label htmlFor="sticker-edit-name">Название</Label>
-       <Input
-        id="sticker-edit-name"
-        required
-        maxLength={maxStickerNameLength}
-        value={name}
-        disabled={busy}
-        placeholder="Например, Спасибо"
-        onChange={event => setName(event.target.value)}
-       />
-      </div>
-      <div className="grid gap-1.5">
-       <Label htmlFor="sticker-edit-keyword">Ключевые слова</Label>
-       <div className="flex items-center gap-2">
+      <SettingsField
+       label={<Label htmlFor="sticker-edit-name">Название</Label>}
+       control={
         <Input
-         id="sticker-edit-keyword"
-         className="min-w-0"
-         value={draft}
-         maxLength={maxKeywordLength}
-         disabled={busy || keywords.length >= maxKeywords}
-         placeholder="Например, благодарю"
-         aria-describedby="sticker-edit-help"
-         onChange={event => setDraft(event.target.value)}
-         onKeyDown={event => {
-          if (event.key === 'Enter') {
-           event.preventDefault();
-           addWord();
-          }
-         }}
+         id="sticker-edit-name"
+         required
+         maxLength={maxStickerNameLength}
+         value={name}
+         disabled={busy}
+         placeholder="Например, Спасибо"
+         onChange={event => setName(event.target.value)}
         />
-        <Button
-         type="button"
-         size="icon-sm"
-         variant="outline"
-         aria-label="Добавить ключевое слово"
-         disabled={busy || !draft.trim() || keywords.length >= maxKeywords}
-         onClick={addWord}
-        >
-         <Plus />
-        </Button>
-       </div>
-       {!!keywords.length && (
-        <div className="flex flex-wrap gap-1.5">
-         {keywords.map(word => (
-          <Badge key={word} variant="secondary" className="h-auto max-w-full whitespace-normal">
-           <span className="min-w-0 wrap-anywhere">{word}</span>
-           <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            disabled={busy}
-            aria-label={`Убрать ключевое слово «${word}»`}
-            onClick={() => setKeywords(words => words.filter(value => value !== word))}
-           >
-            <X />
-           </Button>
-          </Badge>
-         ))}
+       }
+      />
+      <SettingsField
+       label={<Label htmlFor="sticker-edit-keyword">Ключевые слова</Label>}
+       control={
+        <div className="flex w-full items-center gap-2">
+         <div className="relative min-w-0 flex-1">
+          <Input
+           id="sticker-edit-keyword"
+           className="min-w-0 pr-9"
+           value={draft}
+           maxLength={maxKeywordLength}
+           disabled={busy || keywords.length >= maxKeywords}
+           placeholder="Слово или эмодзи"
+           onChange={event => setDraft(event.target.value)}
+           onKeyDown={event => {
+            if (event.key === 'Enter') {
+             event.preventDefault();
+             addWord();
+            }
+           }}
+          />
+          <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
+           <PopoverTrigger asChild>
+            <Button
+             type="button"
+             variant="ghost"
+             size="icon-sm"
+             className="absolute top-0 right-0"
+             aria-label="Добавить эмодзи в ключевые слова"
+             disabled={busy || allWords.length >= maxKeywords}
+            >
+             <Smile size={18} />
+            </Button>
+           </PopoverTrigger>
+           <PopoverContent align="end" collisionPadding={16} className="z-[1060] w-[min(320px,calc(100vw-32px))] p-3">
+            <EmojiPicker
+             onSelect={emoji => {
+              if (busy || allWords.length >= maxKeywords) return;
+              setKeywords(stickerKeywords([...allWords, emoji]) ?? keywords);
+              setDraft('');
+              setEmojiOpen(false);
+             }}
+            />
+           </PopoverContent>
+          </Popover>
+         </div>
+         <Button
+          type="button"
+          size="icon-sm"
+          variant="outline"
+          aria-label="Добавить ключевое слово"
+          disabled={busy || !draft.trim() || keywords.length >= maxKeywords}
+          onClick={addWord}
+         >
+          <Plus />
+         </Button>
         </div>
-       )}
-       <p id="sticker-edit-help" className="text-muted-foreground text-xs">
-        Sombra предложит этот стикер, когда вы наберёте слово в чате.
-       </p>
-      </div>
+       }
+       footer={
+        !!keywords.length && (
+         <div className="flex flex-wrap gap-1.5">
+          {keywords.map(word => (
+           <Badge key={word} variant="secondary" className="h-auto max-w-full whitespace-normal">
+            <span className="min-w-0 wrap-anywhere">{word}</span>
+            <Button
+             type="button"
+             variant="ghost"
+             size="icon-xs"
+             disabled={busy}
+             aria-label={`Убрать ключевое слово «${word}»`}
+             onClick={() => setKeywords(words => words.filter(value => value !== word))}
+            >
+             <X />
+            </Button>
+           </Badge>
+          ))}
+         </div>
+        )
+       }
+      />
      </div>
     </div>
     {(fileError || error) && (

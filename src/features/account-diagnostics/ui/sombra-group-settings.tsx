@@ -1,5 +1,5 @@
 import {SettingsField} from '@/shared/ui/settings-field';
-import {useState} from 'react';
+import {useId, useState} from 'react';
 import {Switch} from '@/shared/ui/switch';
 import {OptionsSelect} from '@/shared/ui/select';
 import type {Group} from '@/shared/types';
@@ -16,6 +16,7 @@ export function SombraGroupSettings({
  allowAllChannels?: boolean;
  refresh: () => Promise<unknown>;
 }) {
+ const fieldId = useId();
  const [selected, setSelected] = useState('');
  const [busy, setBusy] = useState(false);
  const [error, setError] = useState('');
@@ -39,23 +40,35 @@ export function SombraGroupSettings({
  return (
   <section className="border-border mt-6 grid gap-2 border-t pt-5" aria-label="Сомбра в группе">
    <h3 className="font-semibold">Сомбра в группе</h3>
-   <label className="border-border flex min-h-11 items-center justify-between gap-4 border-b py-2 text-sm">
-    Разрешить Сомбре общаться в группе
-    <Switch
-     disabled={busy}
-     checked={installed}
-     onCheckedChange={value => void save(() => sombraGroupService.access(group.id, value === true))}
-    />
-   </label>
-   {installed && allowAllChannels && (
-    <label className="border-border flex min-h-11 items-center justify-between gap-4 border-b py-2 text-sm">
-     Отвечать без упоминания во всех каналах
+   <SettingsField
+    className="border-b py-2"
+    label="Разрешить Сомбре общаться в группе"
+    htmlFor={`${fieldId}-access`}
+    control={
      <Switch
+      id={`${fieldId}-access`}
+      aria-label="Разрешить Сомбре общаться в группе"
       disabled={busy}
-      checked={allChannels}
-      onCheckedChange={value => void save(() => sombraGroupService.allChannels(group.id, value === true))}
+      checked={installed}
+      onCheckedChange={value => void save(() => sombraGroupService.access(group.id, value === true))}
      />
-    </label>
+    }
+   />
+   {installed && allowAllChannels && (
+    <SettingsField
+     className="border-b py-2"
+     label="Отвечать без упоминания во всех каналах"
+     htmlFor={`${fieldId}-all`}
+     control={
+      <Switch
+       id={`${fieldId}-all`}
+       aria-label="Отвечать без упоминания во всех каналах"
+       disabled={busy}
+       checked={allChannels}
+       onCheckedChange={value => void save(() => sombraGroupService.allChannels(group.id, value === true))}
+      />
+     }
+    />
    )}
    {installed && !allChannels && channel && (
     <>
@@ -71,14 +84,20 @@ export function SombraGroupSettings({
        />
       }
      />
-     <label className="border-border flex min-h-11 items-center justify-between gap-4 border-b py-2 text-sm">
-      Отвечать в этом канале без упоминания
-      <Switch
-       disabled={busy}
-       checked={channel.sombraFreeResponses === true}
-       onCheckedChange={value => void save(() => sombraGroupService.channel(group.id, channel.id, value === true))}
-      />
-     </label>
+     <SettingsField
+      className="border-b py-2"
+      label="Отвечать в этом канале без упоминания"
+      htmlFor={`${fieldId}-channel`}
+      control={
+       <Switch
+        id={`${fieldId}-channel`}
+        aria-label="Отвечать в этом канале без упоминания"
+        disabled={busy}
+        checked={channel.sombraFreeResponses === true}
+        onCheckedChange={value => void save(() => sombraGroupService.channel(group.id, channel.id, value === true))}
+       />
+      }
+     />
     </>
    )}
    {error && (

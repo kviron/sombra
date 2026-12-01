@@ -90,6 +90,7 @@ export function StickerPackDetails({
  count?: number;
  onClose: () => void;
  personal?: {
+  bot?: string;
   catalog?: boolean;
   editing?: boolean;
   refresh: () => Promise<unknown>;
@@ -170,7 +171,7 @@ export function StickerPackDetails({
     : edit.type === 'save' && !edit.sticker
       ? 'Эмоция добавлена в набор.'
       : 'Эмоция сохранена.';
-  return run(() => editStickerPack(source, edit, personal.refresh), message);
+  return run(() => editStickerPack(source, edit, personal.refresh, personal.bot), message);
  }
 
  function restoreEditorFocus() {
@@ -192,7 +193,7 @@ export function StickerPackDetails({
    description: 'Уже отправленные стикеры сохранятся в переписках.',
    label: multiple ? `Удалить (${ids.length})` : 'Удалить',
    destructive: true,
-   action: () => editStickerPack(source, {type: 'remove', stickers: ids}, personal.refresh),
+   action: () => editStickerPack(source, {type: 'remove', stickers: ids}, personal.refresh, personal.bot),
    after: () => {
     setEditor(null);
     mark(ids, false);
@@ -454,7 +455,7 @@ export function StickerPackDetails({
         label: 'Удалить',
         destructive: true,
         action: async () => {
-         await removeLibraryPack(pack);
+         await removeLibraryPack(pack, personal.bot);
          await personal.refresh();
         }
        })

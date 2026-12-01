@@ -52,12 +52,7 @@ impl Backend {
     pub(super) fn bot_settings_action(&mut self, v: &Value, uid: &str) -> Result<Value, String> {
         self.bot_settings_action_inner(v, uid, false)
     }
-    fn bot_settings_action_inner(
-        &mut self,
-        v: &Value,
-        uid: &str,
-        offline: bool,
-    ) -> Result<Value, String> {
+    pub(super) fn owned_managed_bot_index(&self, v: &Value, uid: &str) -> Result<usize, String> {
         let i = self.db["bots"]
             .as_array()
             .unwrap()
@@ -75,6 +70,15 @@ impl Backend {
         {
             return Err("BOT_SETTINGS_FORBIDDEN".into());
         }
+        Ok(i)
+    }
+    fn bot_settings_action_inner(
+        &mut self,
+        v: &Value,
+        uid: &str,
+        offline: bool,
+    ) -> Result<Value, String> {
+        let i = self.owned_managed_bot_index(v, uid)?;
         let b = self.db["bots"][i].clone();
         if s(v, "op") == "get_bot_settings" {
             return self.bot_settings_dto(&b);

@@ -12,22 +12,6 @@
  height: 44px;
 }
 
-/* Данные правила срабатывают только внутри коллекции: те же classes приходят из
-   чужих срезов, где свои размеры (chat-extras.css, settings-mira.css). */
-.sticker-collection .sticker-pack-name {
- display: grid;
- gap: 8px;
- font-size: 14px;
-}
-
-.sticker-collection .sticker-pack-name input {
- width: 100%;
- min-height: 40px;
- padding: 8px;
- border: 1px solid var(--border);
- border-radius: 8px;
-}
-
 .sticker-collection .sticker-upload {
  min-height: 64px;
  margin: 0;

@@ -14,37 +14,6 @@
  margin: 12px 0 24px;
 }
 
-/* Строка опции: разделитель и отступы. */
-.notification-option {
- display: flex;
- align-items: center;
- gap: 16px;
- padding: 16px 0;
- min-height: 44px;
- border-bottom: 1px solid var(--border);
-}
-
-.notification-option > svg {
- flex-shrink: 0;
-}
-
-/* Подпись строки: `.account-modal label` делает flex, здесь нужен grid. */
-.notification-settings .notification-option label {
- display: grid;
- grid-template-columns: minmax(0, 1fr);
- gap: 4px;
- flex: 1;
- min-width: 0;
- margin: 0;
- padding: 0;
- cursor: pointer;
-}
-
-.notification-option label span {
- font-size: 13px;
- line-height: 1.5;
-}
-
 .notification-help p {
  margin: 8px 0;
 }
@@ -52,14 +21,4 @@
 /* Ошибка красится поверх общего цвета [role='alert']. */
 .notification-settings .notification-settings-error {
  margin-top: 16px;
-}
-
-@media (max-width: 760px) {
- .notification-option {
-  gap: 10px;
-  padding: 16px 0;
- }
- .notification-option > svg {
-  display: none;
- }
 }

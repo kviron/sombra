@@ -1,5 +1,5 @@
 import {SettingsField} from '@/shared/ui/settings-field';
-import {useState} from 'react';
+import {useId, useState} from 'react';
 import {Activity} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
 import {Switch} from '@/shared/ui/switch';
@@ -21,6 +21,7 @@ export function RoomDiagnosticSettings({
  roomId?: string;
 }) {
  const rooms = group.channels.filter(channel => channel.kind === 'voice');
+ const fieldId = useId();
  const [selected, setSelected] = useState('');
  const room = roomId
   ? rooms.find(channel => channel.id === roomId)
@@ -116,22 +117,34 @@ export function RoomDiagnosticSettings({
      />
     </>
    )}
-   <label className="border-border flex min-h-11 items-center justify-between gap-4 border-b py-2 text-sm">
-    Диагностика включена
-    <Switch
-     checked={Boolean(room.diagnosticsRun)}
-     disabled={busy}
-     onCheckedChange={enabled => void save(enabled === true, room.diagnosticsAllowSombra === true)}
-    />
-   </label>
-   <label className="border-border flex min-h-11 items-center justify-between gap-4 border-b py-2 text-sm">
-    Разрешить Сомбре разбирать замеры этой комнаты
-    <Switch
-     checked={room.diagnosticsAllowSombra === true}
-     disabled={busy}
-     onCheckedChange={allowed => void save(Boolean(room.diagnosticsRun), allowed === true)}
-    />
-   </label>
+   <SettingsField
+    className="border-b py-2"
+    label="Диагностика включена"
+    htmlFor={`${fieldId}-enabled`}
+    control={
+     <Switch
+      id={`${fieldId}-enabled`}
+      aria-label="Диагностика включена"
+      checked={Boolean(room.diagnosticsRun)}
+      disabled={busy}
+      onCheckedChange={enabled => void save(enabled === true, room.diagnosticsAllowSombra === true)}
+     />
+    }
+   />
+   <SettingsField
+    className="border-b py-2"
+    label="Разрешить Сомбре разбирать замеры этой комнаты"
+    htmlFor={`${fieldId}-sombra`}
+    control={
+     <Switch
+      id={`${fieldId}-sombra`}
+      aria-label="Разрешить Сомбре разбирать замеры этой комнаты"
+      checked={room.diagnosticsAllowSombra === true}
+      disabled={busy}
+      onCheckedChange={allowed => void save(Boolean(room.diagnosticsRun), allowed === true)}
+     />
+    }
+   />
    <p className="text-muted-foreground text-sm">
     Технические замеры хранятся семь дней. История доступна администраторам с правом диагностики.
    </p>

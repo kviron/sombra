@@ -69,7 +69,9 @@ export const commands = {
  cache: {
   info: <T>() => invoke<T>('attachment_cache_info'),
   setLimit: <T>(limitMiB: number) => invoke<T>('set_attachment_cache_limit', {limitMiB}),
-  clear: <T>() => invoke<T>('clear_attachment_cache')
+  clear: <T>() => invoke<T>('clear_attachment_cache'),
+  chooseDirectory: <T>() => invoke<T | null>('choose_attachment_cache_directory'),
+  resetDirectory: <T>() => invoke<T>('reset_attachment_cache_directory')
  },
 
  updates: {

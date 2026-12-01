@@ -127,9 +127,9 @@ fn clips_and_memes_have_strict_publication_links_and_distinct_formats() {
 
 #[tokio::test]
 #[ignore = "requires a configured KLIPY API key and network access"]
-async fn live_clips_and_memes_search_and_restore_from_publication() {
+async fn live_klipy_v1_media_search_and_restore_from_publication() {
     let provider = klipy::Klipy::from_env().expect("KLIPY key is required");
-    for kind in [MediaKind::Clip, MediaKind::Meme] {
+    for kind in [MediaKind::Clip, MediaKind::Meme, MediaKind::Sticker] {
         let items = provider.search("cat", kind).await.expect("media search");
         assert!(!items.is_empty(), "empty {kind:?} results");
         let first = &items[0];
@@ -142,12 +142,48 @@ async fn live_clips_and_memes_search_and_restore_from_publication() {
             .expect("available item");
         assert_eq!(restored.kind, kind);
         assert_eq!(restored.link, first.link);
-        if kind == MediaKind::Meme {
+        if matches!(kind, MediaKind::Meme | MediaKind::Sticker) {
             assert!(restored.image.is_some());
         } else {
             assert!(!restored.video.is_empty());
         }
     }
+}
+
+#[test]
+fn klipy_stickers_resolve_to_transparent_images_and_skip_untrusted_items() {
+    let response = json!({"data":{"data":[
+        {"type":"sticker","slug":"happy-cat","title":"Happy cat","file":{
+            "xs":{"webp":{"url":"https://static.klipy.com/cat-preview.webp","width":80,"height":80}},
+            "md":{
+                "jpg":{"url":"https://static.klipy.com/opaque.jpg","width":320,"height":200},
+                "webp":{"url":"https://static1.klipy.com/cat.webp","width":320,"height":200}
+            }
+        }},
+        {"type":"ad","slug":"ad"},
+        {"type":"sticker","slug":"untrusted","file":{"md":{"webp":{"url":"https://evil.test/image.webp"}}}}
+    ]}});
+    let results = klipy::native_results(MediaKind::Sticker, &response);
+    assert_eq!(results.len(), 1);
+    let sticker = &results[0];
+    assert_eq!(sticker.kind, MediaKind::Sticker);
+    assert_eq!(sticker.link, "https://klipy.com/stickers/happy-cat");
+    assert_eq!(sticker.preview, "https://static.klipy.com/cat-preview.webp");
+    assert_eq!(
+        sticker.image.as_deref(),
+        Some("https://static1.klipy.com/cat.webp")
+    );
+    assert!(sticker.video.is_empty());
+    assert_eq!((sticker.width, sticker.height), (320, 200));
+    let tracked = "https://klipy.com/stickers/happy-cat--kabcd1234";
+    assert_eq!(
+        klipy::native_resolve(tracked, &response).unwrap().link,
+        tracked
+    );
+    assert!(
+        klipy::native_resolve("https://klipy.com/stickers/happy-cat?redirect=x", &response)
+            .is_none()
+    );
 }
 
 #[test]
