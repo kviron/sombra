@@ -10,12 +10,17 @@ async fn gif_operations_require_a_user_session() {
     let owner = backend.db["users"][0]["id"].clone();
     let group = backend.db["groups"][0]["id"].clone();
     let channel = backend.db["groups"][0]["channels"][0]["id"].clone();
-    let bot = backend.bot_management(
-        &json!({"op":"create_bot","group":group,"name":"GIF Test","username":"giftest"}),
-        owner.as_str().unwrap(),
-    ).unwrap();
+    let bot = backend
+        .bot_management(
+            &json!({"op":"create_bot","group":group,"name":"GIF Test","username":"giftest"}),
+            owner.as_str().unwrap(),
+        )
+        .unwrap();
     let source = json!({"id":id(),"channel":channel,"user":owner,"text":"/ask GIF","time":super::super::now()});
-    backend.db["messages"].as_array_mut().unwrap().push(source.clone());
+    backend.db["messages"]
+        .as_array_mut()
+        .unwrap()
+        .push(source.clone());
     backend.enqueue_bots(&source).unwrap();
     let authorization = json!({"op":"bot_authorize_update","bot_token":bot["token"],"update_id":1});
     backend.request(authorization).unwrap();
@@ -34,12 +39,21 @@ async fn gif_operations_require_a_user_session() {
         let response = client.post(&url).json(&request).send().await.unwrap();
         assert_eq!(response.status(), 401);
     }
-    let response = client.post(&url)
+    let response = client
+        .post(&url)
         .bearer_auth(bot["token"].as_str().unwrap())
         .json(&json!({"op":"bot_gif_search","update_id":1,"query":"x".repeat(81)}))
-        .send().await.unwrap();
+        .send()
+        .await
+        .unwrap();
     let body: serde_json::Value = response.json().await.unwrap();
-    assert!(matches!(body["error"].as_str(), Some("GIF_DISABLED" | "GIF_INVALID_REQUEST")), "{body}");
+    assert!(
+        matches!(
+            body["error"].as_str(),
+            Some("GIF_DISABLED" | "GIF_INVALID_REQUEST")
+        ),
+        "{body}"
+    );
     server.abort();
 }
 
@@ -74,4 +88,82 @@ fn ignores_non_media_and_untrusted_urls_in_provider_results() {
     assert_eq!(gifs[0].title, "Смешно");
     assert_eq!(gifs[0].width, 320);
     assert_eq!(gifs[0].preview, "https://static.klipy.com/example.mp4");
+}
+
+#[test]
+fn clips_and_memes_have_strict_publication_links_and_distinct_formats() {
+    assert_eq!(
+        klipy::publication("https://klipy.com/clips/cheers"),
+        Some((MediaKind::Clip, "cheers"))
+    );
+    assert_eq!(
+        klipy::publication("https://klipy.com/static-memes/dr-evil"),
+        Some((MediaKind::Meme, "dr-evil"))
+    );
+    assert_eq!(
+        klipy::publication("https://klipy.com/clips/a?key=private"),
+        None
+    );
+    assert_eq!(
+        klipy::publication("https://klipy.com@evil.test/clips/a"),
+        None
+    );
+    let clips = json!({"data":{"data":[{"type":"clip","slug":"cheers--tracking-id","url":"https://klipy.com/clips/cheers","title":"Cheers","file":{"mp4":"https://static.klipy.com/cheers.mp4","webp":"https://static.klipy.com/cheers.webp"},"file_meta":{"mp4":{"width":720,"height":400}}},{"type":"ad","slug":"ad"}]}});
+    let result = klipy::native_results(MediaKind::Clip, &clips);
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].kind, MediaKind::Clip);
+    assert_eq!(result[0].width, 720);
+    assert_eq!(result[0].preview_type, "image");
+    let memes = json!({"data":{"data":[{"type":"static_meme","slug":"dr-evil","title":"Dr Evil","file":{"md":{"webp":{"url":"https://static.klipy.com/dr-evil.webp","width":300,"height":220}}}},{"type":"static_meme","slug":"bad","file":{"md":{"webp":{"url":"https://evil.test/image.webp"}}}}]}});
+    let result = klipy::native_results(MediaKind::Meme, &memes);
+    assert_eq!(result.len(), 1);
+    assert!(result[0].video.is_empty());
+    assert_eq!(
+        result[0].image.as_deref(),
+        Some("https://static.klipy.com/dr-evil.webp")
+    );
+    assert_eq!(result[0].link, "https://klipy.com/static-memes/dr-evil");
+}
+
+#[tokio::test]
+#[ignore = "requires a configured KLIPY API key and network access"]
+async fn live_clips_and_memes_search_and_restore_from_publication() {
+    let provider = klipy::Klipy::from_env().expect("KLIPY key is required");
+    for kind in [MediaKind::Clip, MediaKind::Meme] {
+        let items = provider.search("cat", kind).await.expect("media search");
+        assert!(!items.is_empty(), "empty {kind:?} results");
+        let first = &items[0];
+        assert_eq!(first.kind, kind);
+        assert!(first.width > 0 && first.height > 0);
+        let restored = provider
+            .resolve(&first.link)
+            .await
+            .expect("media resolve")
+            .expect("available item");
+        assert_eq!(restored.kind, kind);
+        assert_eq!(restored.link, first.link);
+        if kind == MediaKind::Meme {
+            assert!(restored.image.is_some());
+        } else {
+            assert!(!restored.video.is_empty());
+        }
+    }
+}
+
+#[test]
+fn tracked_meme_links_restore_without_resolving_an_unrelated_item() {
+    let response = json!({"data":{"data":[{"type":"static_meme","slug":"cat","file":{"md":{"webp":{"url":"https://static.klipy.com/cat.webp","width":300,"height":200}}}}]}});
+    let tracked = "https://klipy.com/static-memes/cat--kZuw8aCBS";
+    let item = super::native_media::native_resolve(tracked, &response).unwrap();
+    assert_eq!(item.link, tracked);
+    assert!(super::native_media::native_resolve(
+        "https://klipy.com/static-memes/dog--kZuw8aCBS",
+        &response
+    )
+    .is_none());
+    assert!(super::native_media::native_resolve(
+        "https://klipy.com/static-memes/cat--kevil",
+        &response
+    )
+    .is_none());
 }

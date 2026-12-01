@@ -2,17 +2,62 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 mod klipy;
+mod native_media;
 #[cfg(test)]
 mod tests;
 
 #[derive(Serialize)]
 pub(super) struct Gif {
+    kind: MediaKind,
     link: String,
     title: String,
     preview: String,
     video: String,
+    image: Option<String>,
+    #[serde(rename = "previewType")]
+    preview_type: &'static str,
     width: u64,
     height: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum MediaKind {
+    Gif,
+    Clip,
+    Meme,
+}
+
+impl MediaKind {
+    fn parse(value: Option<&Value>) -> Result<Self, String> {
+        match value {
+            None => Ok(Self::Gif),
+            Some(Value::String(value)) => match value.as_str() {
+                "gif" => Ok(Self::Gif),
+                "clip" => Ok(Self::Clip),
+                "meme" => Ok(Self::Meme),
+                _ => Err("GIF_INVALID_REQUEST".into()),
+            },
+            _ => Err("GIF_INVALID_REQUEST".into()),
+        }
+    }
+    fn endpoint(self) -> &'static str {
+        match self {
+            Self::Gif => "gifs",
+            Self::Clip => "clips",
+            Self::Meme => "static-memes",
+        }
+    }
+    fn item_type(self) -> &'static str {
+        match self {
+            Self::Gif => "gif",
+            Self::Clip => "clip",
+            Self::Meme => "static_meme",
+        }
+    }
+    fn prefix(self) -> String {
+        format!("https://klipy.com/{}/", self.endpoint())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -34,6 +79,7 @@ impl GifService {
     pub(super) async fn request(&self, request: &Value) -> Result<Value, String> {
         let provider = self.klipy.as_ref().ok_or("GIF_DISABLED")?;
         if request["op"] == "gif_search" {
+            let kind = MediaKind::parse(request.get("kind"))?;
             let query = request["query"]
                 .as_str()
                 .ok_or("GIF_INVALID_REQUEST")?
@@ -42,7 +88,7 @@ impl GifService {
                 return Err("GIF_INVALID_REQUEST".into());
             }
             return provider
-                .search(query)
+                .search(query, kind)
                 .await
                 .map(|items| json!({"items":items}));
         }

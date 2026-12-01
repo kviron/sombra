@@ -10,7 +10,7 @@ import {TooltipLabel} from '@/shared/ui/tooltip';
 import {tauri} from '@/shared/api';
 import type {ChatMessage, ChatState, MessagesPage} from '@/shared/types';
 import type {GameActivity, OverlayChannel} from '@/shared/types/game-overlay';
-import type {GifItem} from '@/shared/types/gifs';
+import type {GifItem, MediaKind} from '@/shared/types/gifs';
 import type {OverlayRequest} from '../../model/use-game-overlay-window';
 import {OverlayMessage} from './overlay-message';
 
@@ -59,7 +59,8 @@ export function OverlayConversation({
  const group = state.groups.find(item => item.id === channel.group);
  const sendDisabled = pending || (!draft.text.trim() && !draft.screenshot);
  const searchGifs = useCallback(
-  async (query: string) => (await request({type: 'gif-search', channel: channel.id, query})) as GifItem[],
+  async (query: string, kind: MediaKind = 'gif') =>
+   (await request({type: 'gif-search', channel: channel.id, query, kind})) as GifItem[],
   [channel.id, request]
  );
 

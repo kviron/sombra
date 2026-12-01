@@ -1,7 +1,7 @@
 import type {AttachmentDraft, AttachmentFile, ChatMessage, ChatState, MessagesPage, StickerImageResponse} from './chat';
 import type {MusicCommand, MusicTrack} from './music';
 import type {DesktopPresentationSource} from './presentation';
-import type {GifItem} from './gifs';
+import type {GifItem, MediaKind} from './gifs';
 
 export type GameActivity = {
  id: string;
@@ -76,7 +76,7 @@ export type GameOverlayIntent =
     capturedGame?: GameActivity;
    }
  | {type: 'sticker'; channel: string; sticker: string}
- | {type: 'gif-search'; channel: string; query: string}
+ | {type: 'gif-search'; channel: string; query: string; kind?: MediaKind}
  | {type: 'gif-resolve'; channel: string; link: string}
  | {type: 'gif-open'; channel: string; link: string}
  | {type: 'gif-send'; channel: string; link: string}

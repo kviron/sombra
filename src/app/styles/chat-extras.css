@@ -74,34 +74,6 @@
  line-height: 1.6;
 }
 
-/* Кадр панели экспрессий задан утилитами в expression-picker, материал —
-   .sombra-menu-surface; здесь остаются только правила её содержимого. */
-.expression-panel header {
- display: flex;
- align-items: center;
- justify-content: space-between;
- margin-bottom: 12px;
- font-size: 13px;
-}
-
-.expression-panel p {
- font-size: 13px;
- line-height: 1.6;
- margin-bottom: 16px;
-}
-
-.expression-panel small {
- display: block;
- font-size: 10px;
- margin-top: 12px;
-}
-
-.emoji-grid button {
- font-size: 25px;
- padding: 8px;
- border-radius: 8px;
-}
-
 .sticker-grid [data-slot='sticker-image'] {
  width: 72px;
  height: 72px;
@@ -213,66 +185,6 @@
   gap: 8px;
   padding: 9px;
  }
-}
-
-.expression-panel header {
- margin-bottom: 8px;
-}
-
-.expression-tabs button,
-.manage-stickers {
- min-height: 30px;
- padding: 0 8px;
- border-radius: 7px;
- font-size: 12px;
-}
-
-.expression-panel .sticker-scopes {
- margin-bottom: 8px;
-}
-
-.expression-panel select {
- width: 100%;
- min-height: 30px;
- padding: 4px 8px;
- border: 1px solid var(--border);
- border-radius: 7px;
- color: inherit;
- font-size: 12px;
-}
-
-.expression-panel .emoji-grid {
- grid-template-columns: repeat(auto-fill, minmax(32px, 1fr));
- gap: 3px;
- max-height: min(236px, 38vh);
- overflow: auto;
-}
-
-.expression-panel .emoji-grid button {
- min-height: 30px;
- padding: 0;
- font-size: 20px;
-}
-
-.expression-panel .sticker-grid {
- grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
- gap: 4px;
- margin: 8px 0;
-}
-
-.expression-panel .sticker-grid button {
- min-width: 0;
- aspect-ratio: 1;
- border-radius: 7px;
-}
-
-.expression-panel .sticker-grid [data-slot='sticker-image'] {
- width: 100%;
- height: 100%;
-}
-
-.expression-panel .sticker-grid [data-slot='sticker-image'] > img {
- padding: 4px;
 }
 
 .sticker-library .sticker-upload {

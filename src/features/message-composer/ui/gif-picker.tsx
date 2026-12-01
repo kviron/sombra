@@ -1,5 +1,5 @@
 import {gifService} from '@/entities/gif';
-import type {GifProvider} from '@/shared/types/gifs';
+import type {GifProvider, MediaKind} from '@/shared/types/gifs';
 import {Input} from '@/shared/ui/input';
 import {useGifSearch, type SearchGifs} from '../model/use-gif-search';
 
@@ -14,21 +14,23 @@ const reactions = [
 
 export function GifPicker({
  provider,
+ kind = 'gif',
  search = gifService.search,
  disabled,
  onSelect
 }: {
  provider: GifProvider;
+ kind?: MediaKind;
  search?: SearchGifs;
  disabled: boolean;
  onSelect: (link: string) => void;
 }) {
- const {query, setQuery, result} = useGifSearch(search);
+ const {query, setQuery, result} = useGifSearch(search, kind);
  return (
   <>
    <Input
-    aria-label="Поиск GIF"
-    placeholder="Поиск GIF"
+    aria-label={kind === 'clip' ? 'Поиск клипов' : kind === 'meme' ? 'Поиск мемов' : 'Поиск GIF'}
+    placeholder={`Search ${provider.name}`}
     value={query}
     maxLength={80}
     onChange={event => setQuery(event.target.value)}
@@ -49,7 +51,7 @@ export function GifPicker({
      </button>
     ))}
    </nav>
-   <div className="gif-results" aria-busy={!result} aria-label="Результаты поиска GIF">
+   <div className="gif-results" aria-busy={!result} aria-label="Результаты поиска медиа">
     {result?.items.length ? (
      <div className="gif-grid">
       {result.items.map(item => (
@@ -62,20 +64,30 @@ export function GifPicker({
         title={item.title}
         onClick={() => onSelect(item.link)}
        >
-        <video
-         className="block w-full object-cover"
-         style={{aspectRatio: item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3'}}
-         src={item.preview}
-         autoPlay
-         muted
-         loop
-         playsInline
-        />
+        {item.previewType === 'image' || item.kind === 'meme' ? (
+         <img
+          src={item.preview}
+          alt=""
+          loading="lazy"
+          className="block w-full object-cover"
+          style={{aspectRatio: item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3'}}
+         />
+        ) : (
+         <video
+          className="block w-full object-cover"
+          style={{aspectRatio: item.width > 0 && item.height > 0 ? `${item.width} / ${item.height}` : '4 / 3'}}
+          src={item.preview}
+          autoPlay
+          muted
+          loop
+          playsInline
+         />
+        )}
        </button>
       ))}
      </div>
     ) : (
-     <p role="status">{result ? result.error || 'GIF не найдены.' : 'Загружаем GIF…'}</p>
+     <p role="status">{result ? result.error || 'Ничего не найдено.' : 'Загружаем…'}</p>
     )}
    </div>
    <p className="gif-provider text-muted-foreground text-right text-xs">Powered by {provider.name}</p>

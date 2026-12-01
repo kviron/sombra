@@ -78,7 +78,9 @@ export async function dispatchGameOverlayAction(
   if (!state.gifProvider) throw new Error('GIF недоступны.');
   if (action.type === 'gif-search') {
    if (typeof action.query !== 'string' || Array.from(action.query).length > 80) throw new Error('Проверьте запрос.');
-   return gifService.search(action.query);
+   if (action.kind !== undefined && !['gif', 'clip', 'meme'].includes(action.kind))
+    throw new Error('Неизвестный тип медиа.');
+   return gifService.search(action.query, action.kind);
   }
   const link = typeof action.link === 'string' && gifPublication(action.link, state.gifProvider);
   if (!link) throw new Error('Ссылка на GIF недоступна.');

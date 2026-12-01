@@ -157,3 +157,14 @@ These additions are implemented locally. The production server remains on the mo
 - Trace display preferences control the client presentation. The server continues retaining shared message trace data. They do not constitute a permission boundary between members of the conversation. Older clients need an update to apply the new default-hidden presentation.
 
 Frontend regression check: `node scripts/check-conversation-details.mjs` uses real Sombra components in Chrome with a substituted API. It covers nested settings/invitations, emoji/avatar selection, file and clipboard cropping, focus restoration, member navigation/search/loading skeletons and the three trace modes with internal scrolling.
+
+
+## KLIPY clips and memes (prepared, not deployed)
+
+`gif_search {query,kind?:"gif"|"clip"|"meme"}` now normalizes all three media kinds through the existing authenticated service. An absent kind preserves the GIF route. `gif_resolve {link}` infers kind from strict KLIPY publication paths (`gifs`, `clips`, `static-memes`). The key stays server-side. GIFs retain the existing v2 search route, clips and memes use v1 search/trending/items.
+
+`state.gifProvider` advertises optional `kinds` and `linkPrefixes`. Clients only expose new media tabs when the server advertises them. Items retain existing fields and add `kind`, optional `image`, and `previewType` (`image` or `video`). A meme has an empty `video` plus its image URL. CDN URLs and their parameters are passed through unchanged after host validation. Search attribution suffixes are preserved in publication links when the items endpoint returns a canonical slug.
+
+Messages still contain only the public link. Media bytes load directly from the provider CDN. Clip messages require a user gesture to play and start muted; native controls allow sound. Still memes render as images. The overlay forwards the selected media kind through its existing scoped bridge. Existing installed clients continue handling GIFs.
+
+The ignored Rust test `live_clips_and_memes_search_and_restore_from_publication` can be run with a configured server-side API key to verify real search and items responses. No key or media bytes are stored in the repository.

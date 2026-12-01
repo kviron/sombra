@@ -275,25 +275,27 @@ export function ConversationInfoDialog({
       )}
       <section className="conversation-info-members" aria-label="Участники чата">
        {view === 'info' ? (
-        <div className="mt-4 flex items-center gap-2 border-t pt-3">
-         <button
-          type="button"
-          className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-2 text-left text-sm"
-          onClick={() => openMembers()}
-          ref={membersTrigger}
-         >
-          <Users size={20} />
-          <span className="flex-1">{participantCount(memberIds.length)}</span>
-          <ChevronRight size={16} />
-         </button>
-         <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={canInvite ? 'Пригласить участников' : 'Найти участника'}
-          onClick={() => (canInvite ? invite() : openMembers(true))}
-         >
-          {canInvite ? <UserPlus size={20} /> : <Search size={20} />}
-         </Button>
+        <div className="mt-4 border-t pt-3">
+         <div className="hover:bg-accent focus-within:bg-accent relative rounded-lg motion-safe:transition-colors">
+          <button
+           type="button"
+           className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg pr-14 pl-2 text-left text-sm"
+           onClick={() => openMembers()}
+           ref={membersTrigger}
+          >
+           <Users size={20} />
+           <span className="flex-1">{participantCount(memberIds.length)}</span>
+          </button>
+          <Button
+           variant="ghost"
+           size="icon-sm"
+           className="absolute top-1/2 right-1 -translate-y-1/2"
+           aria-label={canInvite ? 'Пригласить участников' : 'Найти участника'}
+           onClick={() => (canInvite ? invite() : openMembers(true))}
+          >
+           {canInvite ? <UserPlus size={20} /> : <Search size={20} />}
+          </Button>
+         </div>
         </div>
        ) : (
         <>

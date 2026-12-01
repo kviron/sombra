@@ -1,11 +1,11 @@
 import {api} from '@/shared/api/api';
-import type {GifItem} from '@/shared/types/gifs';
+import type {GifItem, MediaKind} from '@/shared/types/gifs';
 
 const pending = new Map<string, Promise<GifItem | null>>();
 
 export const gifService = {
- async search(query: string) {
-  const {items} = await api.gif.search<{items: GifItem[]}>({query});
+ async search(query: string, kind: MediaKind = 'gif') {
+  const {items} = await api.gif.search<{items: GifItem[]}>({query, kind});
   return items;
  },
  resolve(link: string) {

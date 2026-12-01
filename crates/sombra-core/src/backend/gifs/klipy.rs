@@ -4,23 +4,36 @@ use reqwest::{redirect::Policy, Client, RequestBuilder, StatusCode, Url};
 use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 
-use super::Gif;
+pub(super) use super::native_media::{native_resolve, native_results};
+use super::{Gif, MediaKind};
 
 const API: &str = "https://api.klipy.com";
 const PUBLICATION: &str = "https://klipy.com/gifs/";
 
 pub(super) fn description() -> Value {
-    json!({"name":"KLIPY","linkPrefix":PUBLICATION})
+    json!({"name":"KLIPY","linkPrefix":PUBLICATION,"kinds":["gif","clip","meme"],"linkPrefixes":{"gif":PUBLICATION,"clip":MediaKind::Clip.prefix(),"meme":MediaKind::Meme.prefix()}})
+}
+
+pub(super) fn publication(link: &str) -> Option<(MediaKind, &str)> {
+    for kind in [MediaKind::Gif, MediaKind::Clip, MediaKind::Meme] {
+        if let Some(slug) = link.strip_prefix(&kind.prefix()) {
+            if !slug.is_empty()
+                && slug.len() <= 160
+                && slug
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+            {
+                return Some((kind, slug));
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn slug(link: &str) -> Option<&str> {
-    let slug = link.strip_prefix(PUBLICATION)?;
-    (!slug.is_empty()
-        && slug.len() <= 160
-        && slug
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'))
-    .then_some(slug)
+    publication(link)
+        .filter(|(kind, _)| *kind == MediaKind::Gif)
+        .map(|(_, slug)| slug)
 }
 
 fn configured_key() -> Option<String> {
@@ -58,7 +71,33 @@ impl Klipy {
         })
     }
 
-    pub(super) async fn search(&self, query: &str) -> Result<Vec<Gif>, String> {
+    pub(super) async fn search(&self, query: &str, kind: MediaKind) -> Result<Vec<Gif>, String> {
+        if kind != MediaKind::Gif {
+            let action = if query.is_empty() {
+                "trending"
+            } else {
+                "search"
+            };
+            let mut url = Url::parse(&format!(
+                "{API}/api/v1/{}/{}/{action}",
+                self.key,
+                kind.endpoint()
+            ))
+            .map_err(|_| "GIF_UPSTREAM")?;
+            url.query_pairs_mut().extend_pairs([
+                ("locale", "ru"),
+                ("content_filter", "medium"),
+                ("page", "1"),
+                ("per_page", "24"),
+            ]);
+            if !query.is_empty() {
+                url.query_pairs_mut().append_pair("q", query);
+            }
+            return self
+                .fetch(self.client.get(url))
+                .await
+                .map(|response| native_results(kind, &response));
+        }
         let path = if query.is_empty() {
             "featured"
         } else {
@@ -81,13 +120,23 @@ impl Klipy {
     }
 
     pub(super) async fn resolve(&self, link: &str) -> Result<Option<Gif>, String> {
-        let publication = slug(link).ok_or("GIF_INVALID_REQUEST")?;
-        let mut url = Url::parse(&format!("{API}/api/v1/{}/gifs/items", self.key))
-            .map_err(|_| "GIF_UPSTREAM")?;
+        let (kind, publication) = publication(link).ok_or("GIF_INVALID_REQUEST")?;
+        let mut url = Url::parse(&format!(
+            "{API}/api/v1/{}/{}/items",
+            self.key,
+            kind.endpoint()
+        ))
+        .map_err(|_| "GIF_UPSTREAM")?;
         url.query_pairs_mut().append_pair("slugs", publication);
         let response = self.fetch(self.client.get(url)).await;
         match response {
-            Ok(value) => Ok(resolve_result(link, &value)),
+            Ok(value) => {
+                if kind == MediaKind::Gif {
+                    Ok(resolve_result(link, &value))
+                } else {
+                    Ok(native_resolve(link, &value))
+                }
+            }
             Err(error) if error == "GIF_NOT_FOUND" => Ok(None),
             Err(error) => Err(error),
         }
@@ -109,7 +158,7 @@ impl Klipy {
     }
 }
 
-fn cdn_url(value: &Value) -> Option<String> {
+pub(super) fn cdn_url(value: &Value) -> Option<String> {
     let raw = value.as_str()?;
     let url = Url::parse(raw).ok()?;
     (url.scheme() == "https"
@@ -123,7 +172,7 @@ fn cdn_url(value: &Value) -> Option<String> {
     .then(|| raw.to_owned())
 }
 
-fn title(value: &Value) -> String {
+pub(super) fn title(value: &Value) -> String {
     ["content_description", "title"]
         .into_iter()
         .filter_map(|key| value[key].as_str().map(str::trim))
@@ -146,6 +195,9 @@ pub(super) fn search_results(response: &Value) -> Vec<Gif> {
             let full = &formats["mp4"];
             let video = cdn_url(&full["url"])?;
             Some(Gif {
+                kind: MediaKind::Gif,
+                image: None,
+                preview_type: "video",
                 link: link.to_owned(),
                 title: title(value),
                 preview: cdn_url(&formats["tinymp4"]["url"]).unwrap_or_else(|| video.clone()),
@@ -170,6 +222,9 @@ fn resolve_result(link: &str, response: &Value) -> Option<Gif> {
         .find(|media| cdn_url(&media["url"]).is_some())?;
     let video = cdn_url(&full["url"])?;
     Some(Gif {
+        kind: MediaKind::Gif,
+        image: None,
+        preview_type: "video",
         link: link.to_owned(),
         title: title(value),
         preview: cdn_url(&files["xs"]["mp4"]["url"]).unwrap_or_else(|| video.clone()),
