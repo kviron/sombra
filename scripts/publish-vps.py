@@ -9,6 +9,7 @@
 
 import hashlib
 import json
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -22,7 +23,8 @@ REMOTE_ROOT = '/var/www/sombra-updates'
 
 def credentials():
     values = {}
-    for line in (ROOT / '.env').read_text(encoding='utf-8').splitlines():
+    env_file = Path(os.environ.get('SOMBRA_RELEASE_ENV_FILE', ROOT / '.env'))
+    for line in env_file.read_text(encoding='utf-8-sig').splitlines():
         line = line.strip()
         if not line or line.startswith('#') or '=' not in line:
             continue

@@ -146,9 +146,9 @@ The storage remains the existing local JSON database, not PostgreSQL or a deploy
 
 
 
-## Group conversation metadata and agent details (prepared 1 December 2026)
+## Group conversation metadata and agent details (deployed in 0.1.48)
 
-These additions are implemented locally. The production server remains on the model-catalog build recorded in `SOMBRA-SERVER.md` until deployment.
+These additions were deployed on 2 December 2026. Binary verification and rollback details are recorded in `SOMBRA-SERVER.md`.
 
 - Group `Dialog` includes optional `description`. `update_dialog {dialog,revision,name?,avatar?,description?}` is owner-only for human group dialogs with 3–10 members. Names are 1–60 characters, descriptions at most 500 characters. Raster avatar validation and revision conflicts retain the existing contract. The response is the updated dialog, including its incremented revision.
 - `invite_dialog_members {dialog,revision,members:string[]}` adds human users to an existing group dialog. Only its owner may invite. Empty selections, missing users, bots, duplicate/existing members, stale revisions and totals above 10 members are rejected atomically. The response is the updated dialog. UI candidates come from the already-visible user catalogue.
@@ -159,7 +159,7 @@ These additions are implemented locally. The production server remains on the mo
 Frontend regression check: `node scripts/check-conversation-details.mjs` uses real Sombra components in Chrome with a substituted API. It covers nested settings/invitations, emoji/avatar selection, file and clipboard cropping, focus restoration, member navigation/search/loading skeletons and the three trace modes with internal scrolling.
 
 
-## KLIPY clips and memes (prepared, not deployed)
+## KLIPY clips and memes (deployed in 0.1.48)
 
 `gif_search {query,kind?:"gif"|"clip"|"meme"}` now normalizes all three media kinds through the existing authenticated service. An absent kind preserves the GIF route. `gif_resolve {link}` infers kind from strict KLIPY publication paths (`gifs`, `clips`, `static-memes`). The key stays server-side. GIFs retain the existing v2 search route, clips and memes use v1 search/trending/items.
 
