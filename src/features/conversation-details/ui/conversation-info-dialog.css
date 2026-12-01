@@ -64,3 +64,22 @@
  font-size: 12px;
  font-weight: 400;
 }
+
+.conversation-info-view {
+ animation: conversation-info-enter 160ms ease-out;
+}
+@keyframes conversation-info-enter {
+ from {
+  opacity: 0;
+  transform: translateX(8px);
+ }
+ to {
+  opacity: 1;
+  transform: translateX(0);
+ }
+}
+@media (prefers-reduced-motion: reduce) {
+ .conversation-info-view {
+  animation: none;
+ }
+}

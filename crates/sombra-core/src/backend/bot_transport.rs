@@ -162,6 +162,9 @@ impl Backend {
         if op == "bot_authorize_update" {
             return Ok(authority);
         }
+        if op == "bot_trace_event" {
+            return self.bot_trace_event(v, ui);
+        }
         if op == "bot_typing" {
             for key in v.as_object().ok_or("BOT_OUTPUT_INVALID")?.keys() {
                 if !BOT_TYPING_KEYS.contains(&key.as_str()) {
@@ -330,6 +333,11 @@ impl Backend {
                     return Err("BOT_OUTPUT_LIMIT".into());
                 }
                 let mut m = json!({"id":id(),"channel":update["channel"],"user":b["id"],"bot_name":b["name"],"text":text,"time":now(),"revision":0});
+                if !entries.values().any(|entry| entry["message"]["botTrace"].is_array()) {
+                    if let Some(trace) = update["trace_events"].as_array().filter(|items| !items.is_empty()) {
+                        m["botTrace"] = json!(trace);
+                    }
+                }
                 if !entries.values().any(|entry| entry["message"]["botActivity"].is_array()) {
                     if let Some(steps) = update["activity_trace"].as_array().filter(|steps| !steps.is_empty()) {
                         m["botActivity"] = json!(steps);

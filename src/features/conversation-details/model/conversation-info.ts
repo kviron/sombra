@@ -6,6 +6,7 @@ import type {MemberSearchResult} from './conversation-info-rules';
 export type ConversationInfoState = {
  editing: boolean;
  name: string;
+ description: string;
  image: string;
  revision: number;
  busy: boolean;
@@ -18,6 +19,7 @@ export type ConversationInfoState = {
 const initialState: ConversationInfoState = {
  editing: false,
  name: '',
+ description: '',
  image: '',
  revision: 0,
  busy: false,
@@ -59,6 +61,7 @@ export const conversationInfoActions = {
   conversationInfoStore.setState({
    editing: true,
    name: dialog.name,
+   description: dialog.description || '',
    image: dialog.avatar || '',
    revision: dialog.revision || 0,
    error: '',
@@ -70,6 +73,12 @@ export const conversationInfoActions = {
  },
  setName(name: string) {
   conversationInfoStore.setState({name});
+ },
+ setDescription(description: string) {
+  conversationInfoStore.setState({description});
+ },
+ setError(error: string) {
+  conversationInfoStore.setState({error});
  },
  setImage(image: string) {
   conversationInfoStore.setState({image});
@@ -86,7 +95,7 @@ export const conversationInfoActions = {
 
  /** Сохранение живёт здесь, а не в компоненте: проверки прав, ревизия и ошибки — правило продукта. */
  async save({chat, editable, onSaved, isAlive, isCurrentScope, currentDialog}: SaveArgs) {
-  const {name, image, revision, busy} = conversationInfoStore.getState();
+  const {name, image, description, revision, busy} = conversationInfoStore.getState();
   const current = currentDialog();
   if (busy || !editable || !current || !onSaved) return false;
   const trimmed = name.trim();
@@ -99,7 +108,8 @@ export const conversationInfoActions = {
     dialog: current.id,
     revision,
     name: trimmed,
-    avatar: image
+    avatar: image,
+    description: description.trim()
    });
    if (!valid()) return false;
    if (result.id !== current.id || result.owner !== chat.me.id || !Number.isSafeInteger(result.revision)) {

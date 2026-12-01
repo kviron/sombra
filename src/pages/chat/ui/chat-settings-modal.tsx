@@ -6,6 +6,7 @@ import {AccountSettingsModal, accountSections} from '@/features/account-settings
 import {AttachmentCacheSettings} from '@/features/account-storage';
 import {DiagnosticsSettings, type McpSettingsModel, type VoiceDiagnosticModel} from '@/features/account-diagnostics';
 import {NotificationSettings} from '@/features/account-notifications';
+import {AiAgentSettings} from '@/features/ai-agent-settings';
 import {UpdateSettings} from '@/features/updates';
 import {StickerLibrary} from '@/entities/sticker';
 import {VoiceSettings} from '@/features/voice-room';
@@ -56,7 +57,13 @@ export function ChatSettingsModal({
    onClose={panels.actions.closeSettings}
    panelRef={panelRef}
   >
-   {panels.accountSection === 'appearance' ? (
+   {panels.accountSection === 'ai-agent' && state ? (
+    <AiAgentSettings
+     key={state.me.id}
+     preferences={state.chatPreferences}
+     onSaved={preferences => chat.actions.applyChatPreferences(state.me.id, preferences)}
+    />
+   ) : panels.accountSection === 'appearance' ? (
     appearanceSettings
    ) : panels.accountSection === 'diagnostics' ? (
     <DiagnosticsSettings

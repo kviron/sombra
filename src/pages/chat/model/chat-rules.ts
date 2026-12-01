@@ -64,7 +64,7 @@ export function isVoiceView({
 
 /** Собеседник личной переписки: второй участник диалога из двух человек. */
 export function dialogPeer(state: ChatState | null, dialog: Dialog) {
- if (!state) return undefined;
+ if (!state || dialog.members.length !== 2) return undefined;
  return state.users.find(user => user.id !== state.me.id && dialog.members.includes(user.id));
 }
 

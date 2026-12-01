@@ -47,6 +47,7 @@ export const api = {
  conversation: {
   createDialog: method('create_dialog'),
   update: method('update_dialog'),
+  invite: method('invite_dialog_members'),
   setPreferences: method('set_dialog_preferences'),
   searchMembers: method('search_conversation_members')
  },
@@ -143,7 +144,8 @@ export const api = {
   avatar: method('avatar_file'),
   cover: method('profile_cover')
  },
- notifications: {setPreferences: method('set_notification_preferences')}
+ notifications: {setPreferences: method('set_notification_preferences')},
+ aiAgent: {setPreferences: method('set_ai_agent_preferences')}
 };
 
 export type Api = typeof api;

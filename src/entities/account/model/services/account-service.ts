@@ -16,6 +16,7 @@ export const accountService = {
  changeEmail: (payload: Record<string, unknown>) => api.auth.changeEmail(payload),
  setNotificationPreferences: <T = ChatPreferences>(payload: Record<string, unknown>) =>
   api.notifications.setPreferences<T>(payload),
+ setAiAgentPreferences: (mode: string) => api.aiAgent.setPreferences<ChatPreferences>({mode}),
  uploadProfileEffect: <T = {item: ProfileEffect}>(target: ProfileEffectTarget, title: string, data: string) =>
   api.profileEffect.upload<T>({target, title, data}),
  profileEffectFile: <T = {asset: ProfileEffectAsset; data: string}>(id: string) => api.profileEffect.file<T>({id}),

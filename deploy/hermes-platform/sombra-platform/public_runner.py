@@ -623,10 +623,18 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             # Bypass SDK inline executors, hooks, middleware and global dispatcher.
                             calls = assistant_message.tool_calls
                             for call in calls:
+                                args = {}
                                 try:
-                                    result = dispatch(call.function.name, json.loads(call.function.arguments))
+                                    from .agent_trace import tool_event
+                                    args = json.loads(call.function.arguments)
+                                    tool_event(call.function.name, args, call.id)
+                                    result = dispatch(call.function.name, args)
+                                    parsed_result = json.loads(result)
+                                    tool_event(call.function.name, args, call.id, result=parsed_result,
+                                               status='error' if parsed_result.get('error') else 'complete')
                                 except Exception:
                                     result = json.dumps({'error': 'Tool denied or unavailable'})
+                                    tool_event(call.function.name, args, call.id, result={'error':'Tool denied or unavailable'}, status='error')
                                 messages.append({'role': 'tool', 'tool_call_id': call.id, 'content': result})
 
                     agent = PublicAgent(**provider, reasoning_config=reasoning_config,

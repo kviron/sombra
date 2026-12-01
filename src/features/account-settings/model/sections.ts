@@ -1,5 +1,6 @@
 import {
  Bell,
+ Bot,
  Activity,
  HardDrive,
  Mic,
@@ -19,6 +20,7 @@ import {
  */
 export type AccountSection =
  | 'profile'
+ | 'ai-agent'
  | 'security'
  | 'sessions'
  | 'voice'
@@ -37,6 +39,7 @@ export const accountSections: readonly AccountMenuItem<AccountSection>[] = [
  {id: 'updates', label: 'Обновления', icon: RefreshCw},
  {id: 'voice', label: 'Голос и видео', icon: Mic},
  {id: 'appearance', label: 'Внешний вид', icon: Palette},
+ {id: 'ai-agent', label: 'ИИ-агент', icon: Bot},
  {id: 'notifications', label: 'Уведомления', icon: Bell},
  {id: 'storage', label: 'Данные и память', icon: HardDrive},
  {id: 'profile', label: 'Учётная запись', icon: UserRound},

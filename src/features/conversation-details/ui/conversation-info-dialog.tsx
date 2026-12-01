@@ -1,15 +1,30 @@
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {Input} from '@/shared/ui/input';
-import {useEffect, useRef} from 'react';
+import {useRef, useState} from 'react';
 import {Dialog as DialogPrimitive} from 'radix-ui';
-import {Camera, ChevronRight, File, Headphones, Image, Link2, Pencil, Settings, Video, X} from 'lucide-react';
+import {
+ ArrowLeft,
+ Bell,
+ BellOff,
+ ChevronRight,
+ File,
+ Headphones,
+ Image,
+ Link2,
+ Search,
+ Settings,
+ UserPlus,
+ Users,
+ Video,
+ X
+} from 'lucide-react';
 import {type ChatMessage, type ChatState, type Dialog, type User} from '@/shared/types';
 import {conversationMaterials, type MaterialCategory} from '@/entities/message';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import {Button} from '@/shared/ui/button';
 import {peerStatus} from '@/entities/conversation';
-import {ImageCropDialog} from '@/shared/ui/image-crop-dialog';
-import {cn} from '@/shared/lib';
+import {GroupDialogSettings} from './group-dialog-settings';
+import {DialogInvite} from './dialog-invite';
 import {useConversationInfo} from '../model/use-conversation-info';
 import './conversation-info-dialog.css';
 
@@ -73,6 +88,10 @@ type Props = {
  onProfile: (id: string) => void;
  onMaterials: (category: MaterialCategory) => void;
  onSettings?: () => void;
+ onInvite?: () => void;
+ muted?: boolean;
+ notificationBusy?: boolean;
+ onToggleNotifications?: () => void;
 };
 
 /**
@@ -91,39 +110,46 @@ export function ConversationInfoDialog({
  onClose,
  onProfile,
  onMaterials,
- onSettings
+ onSettings,
+ onInvite,
+ muted,
+ notificationBusy,
+ onToggleNotifications
 }: Props) {
  const model = useConversationInfo({chat: state, channel, memberIds, dialog, onSaved});
- const {editing, name, image, busy, error, crop, memberQuery, shown, remote, hint, actions} = model;
- const picker = useRef<HTMLInputElement>(null),
-  camera = useRef<HTMLButtonElement>(null),
-  editTrigger = useRef<HTMLButtonElement>(null),
-  nameInput = useRef<HTMLInputElement>(null),
-  close = useRef<HTMLButtonElement>(null);
-
- const restoreEdit = () => requestAnimationFrame(() => editTrigger.current?.focus());
-
- // Фокус — забота интерфейса, но момент перехода задаёт модель.
- useEffect(() => {
-  if (editing) requestAnimationFrame(() => nameInput.current?.focus());
-  else restoreEdit();
- }, [editing]);
-
- function begin() {
+ const {editing, busy, crop, memberQuery, shown, remote, hint, actions} = model;
+ const [view, setView] = useState<'info' | 'members'>('info');
+ const [forceSearch, setForceSearch] = useState(false);
+ const [inviting, setInviting] = useState(false);
+ const membersTrigger = useRef<HTMLButtonElement>(null);
+ const returnFocus = useRef<HTMLElement | null>(null);
+ const restoreFocus = () => requestAnimationFrame(() => returnFocus.current?.focus());
+ const begin = () => {
+  returnFocus.current = document.activeElement as HTMLElement;
   actions.begin();
-  requestAnimationFrame(() => nameInput.current?.focus());
- }
- function cancel() {
-  actions.cancel();
-  restoreEdit();
- }
- function closeCrop() {
-  actions.setCrop(undefined);
-  requestAnimationFrame(() => camera.current?.focus());
- }
-
- const previewName = editing ? name : title,
-  previewAvatar = editing ? image : avatar;
+ };
+ const search = useRef<HTMLInputElement>(null),
+  close = useRef<HTMLButtonElement>(null);
+ const canInvite = (!!dialog && model.editable && dialog.members.length < 10 && !!onSaved) || !!onInvite;
+ const openMembers = (focus = false) => {
+  setView('members');
+  setForceSearch(focus);
+  if (focus) requestAnimationFrame(() => search.current?.focus());
+ };
+ const back = () => {
+  setView('info');
+  setForceSearch(false);
+  actions.setMemberQuery('');
+  requestAnimationFrame(() => membersTrigger.current?.focus());
+ };
+ const invite = () => {
+  returnFocus.current = document.activeElement as HTMLElement;
+  if (onInvite) onInvite();
+  else setInviting(true);
+ };
+ const cancel = actions.cancel;
+ const previewName = title,
+  previewAvatar = avatar;
 
  return (
   <DialogPrimitive.Root
@@ -131,6 +157,7 @@ export function ConversationInfoDialog({
    onOpenChange={open => {
     if (!open && !busy && !crop) {
      if (editing) cancel();
+     else if (view === 'members') back();
      else onClose();
     }
    }}
@@ -145,14 +172,23 @@ export function ConversationInfoDialog({
       close.current?.focus();
      }}
      onEscapeKeyDown={event => {
-      if (busy || crop) event.preventDefault();
+      if (busy || crop || editing || inviting) event.preventDefault();
      }}
      onInteractOutside={event => {
-      if (busy || crop || editing) event.preventDefault();
+      if (busy || crop || editing || inviting) event.preventDefault();
      }}
     >
      <header className="border-border flex items-center justify-between border-b px-4 py-3 text-sm leading-[1.5] font-semibold">
-      <span>Информация о чате</span>
+      <div className="flex items-center gap-2">
+       {view === 'members' && (
+        <Button variant="ghost" size="icon-sm" onClick={back} aria-label="Назад к информации о чате">
+         <ArrowLeft size={20} />
+        </Button>
+       )}
+       <DialogPrimitive.Title className="m-0 text-sm font-semibold">
+        {view === 'members' ? 'Участники' : 'Информация о чате'}
+       </DialogPrimitive.Title>
+      </div>
       <TooltipLabel content="Закрыть">
        <button
         ref={close}
@@ -166,208 +202,184 @@ export function ConversationInfoDialog({
        </button>
       </TooltipLabel>
      </header>
-     <div className="conversation-info-scroll overflow-auto px-5 pb-5">
-      <div className="conversation-info-identity py-6 text-center">
-       <span
-        className="conversation-info-avatar bg-card mx-auto mb-3 grid size-20 place-items-center overflow-hidden rounded-[24px] text-[28px] leading-[1.5] font-semibold"
-        aria-hidden="true"
-       >
-        {previewAvatar ? (
-         <img src={previewAvatar} alt="" className="size-full object-cover" />
-        ) : (
-         previewName
-          .trim()
-          .split(/\s+/)
-          .slice(0, 2)
-          .map(word => word[0])
-          .join('')
-          .toLocaleUpperCase('ru')
-        )}
-       </span>
-       <DialogPrimitive.Title asChild>
-        <h2 id="conversation-info-title" className="m-0 text-[22px] leading-[1.3] [overflow-wrap:anywhere]">
-         {previewName || 'Название чата'}
-        </h2>
-       </DialogPrimitive.Title>
-       <p className="text-muted-foreground mt-1.5 mb-0 text-sm leading-[1.5]">{participantCount(memberIds.length)}</p>
-       {channelLabel && (
-        <p className="conversation-info-channel text-muted-foreground mt-3 text-xs leading-[1.5]">
-         Канал: {channelLabel} · материалы только этого канала
-        </p>
-       )}
-       {model.editable && !editing && (
-        <Button
-         ref={editTrigger}
-         variant="ghost"
-         size="sm"
-         type="button"
-         className="mx-auto mt-3"
-         data-edit-dialog
-         onClick={begin}
-        >
-         <Pencil size={16} />
-         Редактировать чат
-        </Button>
-       )}
-      </div>
-      {editing && model.editable && (
-       <section
-        className={cn('conversation-info-editor', 'border-border rounded-[12px] border p-4')}
-        data-dialog-metadata-editor
-        aria-label="Редактировать чат"
-       >
-        <div className="conversation-info-edit-avatar flex flex-wrap gap-2">
-         <Button
-          ref={camera}
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          onClick={() => picker.current?.click()}
+     <div key={view} className="conversation-info-scroll conversation-info-view overflow-auto px-5 pb-5">
+      {view === 'info' && (
+       <>
+        <div className="conversation-info-identity py-6 text-center">
+         <span
+          className="conversation-info-avatar bg-card mx-auto mb-3 grid size-20 place-items-center overflow-hidden rounded-[24px] text-[28px] leading-[1.5] font-semibold"
+          aria-hidden="true"
          >
-          <Camera size={16} />
-          Изменить аватар
-         </Button>
-         {image && (
-          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => actions.setImage('')}>
-           Удалить аватар
-          </Button>
+          {previewAvatar ? (
+           <img src={previewAvatar} alt="" className="size-full object-cover" />
+          ) : (
+           previewName
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map(word => word[0])
+            .join('')
+            .toLocaleUpperCase('ru')
+          )}
+         </span>
+
+         <h2 id="conversation-info-title" className="m-0 text-[22px] leading-[1.3] [overflow-wrap:anywhere]">
+          {previewName || 'Название чата'}
+         </h2>
+
+         <p className="text-muted-foreground mt-1.5 mb-0 text-sm leading-[1.5]">{participantCount(memberIds.length)}</p>
+         {channelLabel && (
+          <p className="conversation-info-channel text-muted-foreground mt-3 text-xs leading-[1.5]">
+           Канал: {channelLabel} · материалы только этого канала
+          </p>
          )}
-         <input
-          ref={picker}
-          hidden
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          aria-label="Аватар чата"
-          onChange={event => {
-           const file = event.target.files?.[0];
-           event.target.value = '';
-           if (file) actions.setCrop(file);
-          }}
-         />
         </div>
-        <p className="conversation-info-edit-hint text-muted-foreground mt-3 mb-4 text-xs leading-[1.5]">
-         PNG, JPEG или WebP. Квадратный аватар до 256 КБ. Изменения увидят все участники после сохранения.
-        </p>
-        <label className="flex flex-col gap-2 text-sm leading-[1.5]" htmlFor="dialog-metadata-name">
-         Название чата
-         <Input
-          ref={nameInput}
-          id="dialog-metadata-name"
-          className="h-10"
-          value={name}
-          maxLength={60}
-          disabled={busy}
-          onChange={event => actions.setName(event.target.value)}
-         />
-        </label>
-        {error && (
-         <p role="alert" className="conversation-info-edit-error text-destructive mt-3 text-[13px] leading-[1.5]">
-          {error} Черновик не потерян.
-         </p>
+        {dialog?.description && (
+         <p className="mb-4 text-sm [overflow-wrap:anywhere] whitespace-pre-wrap">{dialog.description}</p>
         )}
-        <div className="conversation-info-edit-actions mt-4 flex justify-end gap-2">
-         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={cancel}>
-          Отмена
-         </Button>
-         <Button
-          type="button"
-          size="sm"
-          disabled={busy || !model.canSave}
-          onClick={() => void actions.save()}
-          data-save-dialog
-         >
-          {busy ? 'Сохранение…' : 'Сохранить'}
-         </Button>
-        </div>
-       </section>
-      )}
-      {onSettings && (
-       <button
-        className="conversation-info-settings [&>svg]:text-muted-foreground flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-[8px] border-0 bg-transparent px-2 py-2.5 text-left text-sm leading-[1.5] text-inherit [&>svg]:shrink-0 [&>svg:last-child]:ml-auto"
-        type="button"
-        onClick={onSettings}
-       >
-        <Settings size={18} />
-        Настройки группы
-        <ChevronRight size={16} />
-       </button>
-      )}
-      <ConversationMaterialRows messages={state.messages} channel={channel} onOpen={onMaterials} />
-      <section className="conversation-info-members" aria-label="Участники чата">
-       <h3 className="text-muted-foreground mt-4 mb-2 text-[13px] leading-[1.5] font-semibold">
-        Участники <span className="text-muted-foreground ml-1.5">{memberIds.length}</span>
-       </h3>
-       <label
-        className={cn(
-         'conversation-info-member-search',
-         'text-muted-foreground mt-3 flex flex-col gap-2 text-[13px] leading-[1.5]'
+        {dialog && dialog.members.length > 2 && (
+         <div className="mb-4 grid grid-cols-3 gap-2">
+          <Button
+           variant="secondary"
+           className="h-auto flex-col gap-2 py-3"
+           disabled={notificationBusy || !onToggleNotifications}
+           aria-pressed={muted}
+           onClick={onToggleNotifications}
+          >
+           {muted ? <BellOff size={20} /> : <Bell size={20} />}
+           <span className="text-xs">{muted ? 'Включить звук' : 'Уведомления'}</span>
+          </Button>
+          <Button variant="secondary" className="h-auto flex-col gap-2 py-3" disabled={!model.editable} onClick={begin}>
+           <Settings size={20} />
+           <span className="text-xs">Настройки</span>
+          </Button>
+          <Button variant="secondary" className="h-auto flex-col gap-2 py-3" disabled={!canInvite} onClick={invite}>
+           <UserPlus size={20} />
+           <span className="text-xs">Пригласить</span>
+          </Button>
+         </div>
         )}
-       >
-        Найти участника
-        <Input
-         type="search"
-         className="h-10"
-         aria-label="Поиск участников по имени, логину или email"
-         placeholder="Имя, логин или полный email"
-         value={memberQuery}
-         maxLength={128}
-         onChange={event => actions.setMemberQuery(event.target.value)}
-        />
-       </label>
-       <p
-        className="conversation-info-search-status text-muted-foreground my-2 min-h-[18px] text-xs leading-[1.5]"
-        role="status"
-        aria-live="polite"
-       >
-        {hint}
-       </p>
-       {shown.map(id => {
-        const user =
-         id === state.me.id
-          ? state.me
-          : state.users.find(item => item.id === id) || remote?.users.find(item => item.id === id);
-        return user ? (
+        {onSettings && (
          <button
-          key={id}
+          className="conversation-info-settings [&>svg]:text-muted-foreground flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-[8px] border-0 bg-transparent px-2 py-2.5 text-left text-sm leading-[1.5] text-inherit [&>svg]:shrink-0 [&>svg:last-child]:ml-auto"
           type="button"
-          className="conversation-info-member [&>svg]:text-muted-foreground flex min-h-16 w-full items-center gap-3 rounded-[8px] border-0 bg-transparent px-2 py-2 text-left [&>svg]:shrink-0"
-          onClick={() => onProfile(id)}
+          onClick={onSettings}
          >
-          <UserAvatar user={user} decorative decoration={user.decorations?.avatar} />
-          <span className="flex min-w-0 flex-1 flex-col gap-1">
-           <strong className="text-sm leading-[1.5] font-medium [overflow-wrap:anywhere]">
-            {user.name}
-            {id === state.me.id && (
-             <small className="text-muted-foreground text-xs leading-[1.5] font-normal"> · это вы</small>
-            )}
-           </strong>
-           <small
-            className="text-muted-foreground text-xs leading-[1.5] font-normal data-[online]:text-emerald-500"
-            data-online={user.online || undefined}
-           >
-            {peerStatus(user)}
-           </small>
-          </span>
+          <Settings size={18} />
+          Настройки группы
           <ChevronRight size={16} />
          </button>
-        ) : (
-         <div key={id} className="conversation-info-member is-unavailable [overflow-wrap:anywhere]">
-          Участник недоступен
-         </div>
-        );
-       })}
+        )}
+        <ConversationMaterialRows messages={state.messages} channel={channel} onOpen={onMaterials} />
+       </>
+      )}
+      <section className="conversation-info-members" aria-label="Участники чата">
+       {view === 'info' ? (
+        <div className="mt-4 flex items-center gap-2 border-t pt-3">
+         <button
+          type="button"
+          className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-2 text-left text-sm"
+          onClick={() => openMembers()}
+          ref={membersTrigger}
+         >
+          <Users size={20} />
+          <span className="flex-1">{participantCount(memberIds.length)}</span>
+          <ChevronRight size={16} />
+         </button>
+         <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={canInvite ? 'Пригласить участников' : 'Найти участника'}
+          onClick={() => (canInvite ? invite() : openMembers(true))}
+         >
+          {canInvite ? <UserPlus size={20} /> : <Search size={20} />}
+         </Button>
+        </div>
+       ) : (
+        <>
+         {(memberIds.length > 10 || forceSearch) && (
+          <label className="mt-4 flex flex-col gap-2 text-sm">
+           Найти участника
+           <Input
+            ref={search}
+            type="search"
+            aria-label="Поиск участников по имени, логину или email"
+            placeholder="Имя, логин или полный email"
+            value={memberQuery}
+            maxLength={128}
+            onChange={event => actions.setMemberQuery(event.target.value)}
+           />
+          </label>
+         )}
+         {memberQuery && (
+          <p className="text-muted-foreground my-2 text-xs" role="status" aria-live="polite">
+           {hint}
+          </p>
+         )}
+        </>
+       )}
+       {view === 'members' && model.pending ? (
+        <div className="space-y-4 py-4" role="status" aria-label="Поиск участников…">
+         {[0, 1, 2].map(item => (
+          <div key={item} className="flex items-center gap-3 motion-safe:animate-pulse">
+           <span className="bg-muted size-10 rounded-full" />
+           <div className="space-y-2">
+            <div className="bg-muted h-3 w-24 rounded" />
+            <div className="bg-muted h-3 w-36 rounded" />
+           </div>
+          </div>
+         ))}
+        </div>
+       ) : (
+        (view === 'info' ? memberIds.slice(0, 3) : shown).map(id => {
+         const user =
+          id === state.me.id
+           ? state.me
+           : state.users.find(item => item.id === id) || remote?.users.find(item => item.id === id);
+         return user ? (
+          <button
+           key={id}
+           type="button"
+           className="conversation-info-member [&>svg]:text-muted-foreground flex min-h-16 w-full items-center gap-3 rounded-[8px] border-0 bg-transparent px-2 py-2 text-left [&>svg]:shrink-0"
+           onClick={() => onProfile(id)}
+          >
+           <UserAvatar user={user} decorative decoration={user.decorations?.avatar} />
+           <span className="flex min-w-0 flex-1 flex-col gap-1">
+            <strong className="text-sm leading-[1.5] font-medium [overflow-wrap:anywhere]">
+             {user.name}
+             {id === state.me.id && (
+              <small className="text-muted-foreground text-xs leading-[1.5] font-normal"> · это вы</small>
+             )}
+            </strong>
+            <small
+             className="text-muted-foreground text-xs leading-[1.5] font-normal data-[online]:text-emerald-500"
+             data-online={user.online || undefined}
+            >
+             {peerStatus(user)}
+            </small>
+           </span>
+           <ChevronRight size={16} />
+          </button>
+         ) : (
+          <div key={id} className="conversation-info-member is-unavailable [overflow-wrap:anywhere]">
+           Участник недоступен
+          </div>
+         );
+        })
+       )}
       </section>
      </div>
-     {crop && (
-      <ImageCropDialog
-       file={crop}
-       kind="avatar"
-       onClose={closeCrop}
-       onConfirm={result => {
-        actions.setImage(result.dataUrl);
-        closeCrop();
-       }}
+     {editing && model.editable && (
+      <GroupDialogSettings model={model} onClose={actions.cancel} restoreFocus={restoreFocus} />
+     )}
+     {inviting && dialog && onSaved && (
+      <DialogInvite
+       key={`${state.me.id}:${dialog.id}`}
+       chat={state}
+       dialog={dialog}
+       onSaved={onSaved}
+       onClose={() => setInviting(false)}
+       restoreFocus={restoreFocus}
       />
      )}
     </DialogPrimitive.Content>

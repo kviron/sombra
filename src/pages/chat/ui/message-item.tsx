@@ -117,7 +117,13 @@ export const MessageItem = memo(function MessageItem({
  const header = (
   <>
    {authorHeader}
-   {m.botActivity && <BotActivityTrace activities={m.botActivity} />}
+   {(m.botActivity || m.botTrace) && (
+    <BotActivityTrace
+     activities={m.botActivity}
+     events={m.botTrace}
+     mode={state.chatPreferences?.aiAgentDetails ?? 'none'}
+    />
+   )}
   </>
  );
  const deliveryMeta = pending !== 'failed' && (

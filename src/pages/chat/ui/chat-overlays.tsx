@@ -142,6 +142,21 @@ export function ChatOverlays({
      channel={channel.id}
      dialog={home && 'members' in channel ? channel : undefined}
      onSaved={chat.actions.savedDialogMetadata}
+     muted={home && 'members' in channel ? nav.listRow(channel).preferences.muted : undefined}
+     notificationBusy={home && 'members' in channel ? nav.listRow(channel).busy : undefined}
+     onToggleNotifications={
+      home && 'members' in channel
+       ? () => void nav.actions.changeDialogPreferences(channel.id, {muted: !nav.listRow(channel).preferences.muted})
+       : undefined
+     }
+     onInvite={
+      !home && group && nav.permits(group, 'members.invite')
+       ? () => {
+          panels.actions.closeInfo();
+          panels.actions.openModal('invite');
+         }
+       : undefined
+     }
      memberIds={home && 'members' in channel ? channel.members : group?.members || []}
      avatar={home && 'members' in channel ? channel.avatar : group?.avatar}
      channelLabel={!home ? channel.name : undefined}

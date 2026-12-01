@@ -303,3 +303,43 @@ fn failed_save_rolls_back_metadata() {
     assert!(backend.request(patch(&tokens[0])).is_err());
     assert_eq!(backend.db, before);
 }
+
+#[test]
+fn description_and_invitation_are_owner_only_and_revision_checked() {
+    let (mut backend, tokens) = fixture();
+    let user = backend.db["users"][3]["id"].clone();
+    let result = backend.request(json!({"op":"update_dialog","token":tokens[0],"dialog":"group-dm","revision":0,"description":"Команда 🌑"})).unwrap();
+    assert_eq!(result["description"], "Команда 🌑");
+    let invite = json!({"op":"invite_dialog_members","token":tokens[0],"dialog":"group-dm","revision":1,"members":[user]});
+    let mut forbidden = invite.clone();
+    forbidden["token"] = json!(tokens[1]);
+    assert!(backend.request(forbidden).is_err());
+    let result = backend.request(invite.clone()).unwrap();
+    assert_eq!(result["members"].as_array().unwrap().len(), 4);
+    assert_eq!(result["revision"], 2);
+    assert!(backend.request(invite).is_err());
+    let reopened = Backend::open(backend.path.clone()).unwrap();
+    assert_eq!(reopened.db["dialogs"][0]["description"], "Команда 🌑");
+}
+
+#[test]
+fn invalid_group_invites_and_oversized_description_do_not_mutate_dialog() {
+    let (mut backend, tokens) = fixture();
+    let original = backend.db["dialogs"].clone();
+    let invite = |members: Value| json!({"op":"invite_dialog_members","token":tokens[0],"dialog":"group-dm","revision":0,"members":members});
+    let fourth = backend.db["users"][3]["id"].clone();
+    for members in [
+        json!([]),
+        json!(["missing"]),
+        json!([fourth.clone(), fourth]),
+        json!([backend.db["users"][1]["id"]]),
+        json!([42]),
+    ] {
+        assert!(backend.request(invite(members)).is_err());
+        assert_eq!(backend.db["dialogs"], original);
+    }
+    let mut invalid = patch(&tokens[0]);
+    invalid["description"] = json!("x".repeat(501));
+    assert!(backend.request(invalid).is_err());
+    assert_eq!(backend.db["dialogs"], original);
+}

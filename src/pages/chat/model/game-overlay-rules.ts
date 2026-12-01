@@ -89,6 +89,7 @@ export function projectOverlay(state: ChatState, voiceRoom?: string, selected?: 
     }),
    features: {stickerThumbnails: state.features?.stickerThumbnails},
    gifProvider: state.gifProvider,
+   chatPreferences: state.chatPreferences,
    stickerCatalogSupported: state.stickerCatalogSupported,
    readReceiptsSupported: state.readReceiptsSupported
   } satisfies ChatState

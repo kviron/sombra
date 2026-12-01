@@ -123,6 +123,7 @@ impl Backend {
                 "revision",
                 "name",
                 "avatar",
+                "description",
             ]
             .contains(&key.as_str())
         }) {
@@ -180,12 +181,84 @@ impl Backend {
             validate_dialog_avatar(avatar.as_str().ok_or(INVALID)?)?;
             updated["avatar"] = avatar.clone();
         }
-        if request.get("name").is_none() && request.get("avatar").is_none() {
+        if let Some(description) = request.get("description") {
+            let description = description.as_str().ok_or(INVALID)?.trim();
+            if description.chars().count() > 500
+                || description.chars().any(|c| c.is_control() && c != '\n')
+            {
+                return Err("Описание: до 500 символов".into());
+            }
+            updated["description"] = json!(description);
+        }
+        if request.get("name").is_none()
+            && request.get("avatar").is_none()
+            && request.get("description").is_none()
+        {
             return Err("Укажите название или аватарку диалога".into());
         }
         updated["revision"] = json!(revision.checked_add(1).ok_or(CONFLICT)?);
         self.db["dialogs"][index] = updated.clone();
         // Backend::request restores the complete previous DB on any save failure.
+        self.save()?;
+        Ok(updated)
+    }
+    pub(super) fn invite_dialog_members(
+        &mut self,
+        request: &Value,
+        uid: &str,
+    ) -> Result<Value, String> {
+        if !s(request, "bot_token").is_empty() {
+            return Err("AUTH_REQUIRED".into());
+        }
+        if request.as_object().ok_or(INVALID)?.keys().any(|key| {
+            !["op", "token", "bot_token", "dialog", "revision", "members"].contains(&key.as_str())
+        }) {
+            return Err(INVALID.into());
+        }
+        let index = arr(&self.db["dialogs"])
+            .iter()
+            .position(|d| d["id"] == request["dialog"])
+            .ok_or(FORBIDDEN)?;
+        let dialog = &self.db["dialogs"][index];
+        let mut members = dialog["members"].as_array().cloned().ok_or(FORBIDDEN)?;
+        if dialog["owner"].as_str() != Some(uid)
+            || !members.contains(&json!(uid))
+            || members.len() < 3
+        {
+            return Err(FORBIDDEN.into());
+        }
+        let revision = dialog
+            .get("revision")
+            .map_or(Some(0), Value::as_u64)
+            .ok_or(CONFLICT)?;
+        if request["revision"].as_u64() != Some(revision) {
+            return Err(CONFLICT.into());
+        }
+        let added = request["members"]
+            .as_array()
+            .filter(|items| !items.is_empty() && items.len() <= 7)
+            .ok_or(INVALID)?;
+        for member in added {
+            if member.as_str().filter(|s| !s.is_empty()).is_none()
+                || !arr(&self.db["users"])
+                    .iter()
+                    .any(|u| u["id"] == *member && u["bot"] != true)
+                || arr(&self.db["bots"]).iter().any(|b| b["id"] == *member)
+            {
+                return Err("Участник недоступен".into());
+            }
+            if members.contains(member) {
+                return Err("Участник уже в чате".into());
+            }
+            members.push(member.clone());
+        }
+        if members.len() > 10 {
+            return Err("В чате может быть до 10 участников".into());
+        }
+        let mut updated = dialog.clone();
+        updated["members"] = json!(members);
+        updated["revision"] = json!(revision.checked_add(1).ok_or(CONFLICT)?);
+        self.db["dialogs"][index] = updated.clone();
         self.save()?;
         Ok(updated)
     }

@@ -288,6 +288,8 @@ def shared_pre_tool_call(**kwargs):
     # Only a real, authorized tool start changes the typing stage; arguments never leak.
     try:
         adapter._typing_note(*tool_typing_hint(kwargs.get("tool_name")))
+        from .agent_trace import tool_event
+        tool_event(kwargs.get("tool_name"), kwargs.get("args"), kwargs.get("tool_call_id"))
     except Exception:
         pass
     return None
@@ -302,6 +304,9 @@ def shared_post_tool_call(**kwargs):
         adapter, scope, invocation_id = binding
         current = scope.get("current") if adapter._scope() is scope else None
         if isinstance(current, dict) and str(current.get("id")) == str(invocation_id):
+            from .agent_trace import tool_event
+            tool_event(kwargs.get("tool_name"), kwargs.get("args"), kwargs.get("tool_call_id"),
+                       result=kwargs.get("result"), status="error" if kwargs.get("status") in ("error", "cancelled", "blocked") else "complete")
             current.pop("typing", None)
     except Exception:
         return None

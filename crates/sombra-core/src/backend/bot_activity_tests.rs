@@ -11,6 +11,26 @@ struct Fixture {
     channel: Value,
 }
 
+#[test]
+fn tool_details_update_one_call_and_the_already_delivered_message() {
+    let mut f = fixture();
+    let event = json!({"id":"call-1","kind":"tool","name":"sombra_gif_search","status":"running","arguments":{"query":"cat"}});
+    let mut request = json!({"op":"bot_trace_event","bot_token":f.bot_token,"update_id":1,"event":event});
+    let mut foreign = request.clone();
+    foreign["bot_token"] = json!(f.other_bot_token);
+    assert!(f.b.request(foreign).is_err());
+    f.b.request(request.clone()).unwrap();
+    let reply = f.b.request(json!({"op":"bot_reply","bot_token":f.bot_token,"update_id":1,"text":"Found"})).unwrap();
+    assert_eq!(reply["botTrace"][0]["name"], "sombra_gif_search");
+    request["event"]["status"] = json!("complete");
+    request["event"]["result"] = json!({"items":[]});
+    f.b.request(request).unwrap();
+    let state = f.b.request(json!({"op":"state","token":f.owner_token})).unwrap();
+    let message = arr(&state["messages"]).into_iter().find(|m| m["id"] == reply["id"]).unwrap();
+    assert_eq!(message["botTrace"].as_array().unwrap().len(), 1);
+    assert_eq!(message["botTrace"][0]["status"], "complete");
+}
+
 /// One owner-authored pending update for the bot, plus a second bot without updates.
 fn fixture() -> Fixture {
     let path = std::env::temp_dir().join(id()).join("db.json");

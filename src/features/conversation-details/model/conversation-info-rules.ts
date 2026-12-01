@@ -75,9 +75,19 @@ export function memberSearchHint({query, supported, pending, remote, shown}: Hin
  return 'Поиск только среди участников этого чата. Email не отображается.';
 }
 
-export function canSaveDialog(name: string, image: string, dialog: Dialog | undefined) {
+export function canSaveDialog(
+ name: string,
+ image: string,
+ dialog: Dialog | undefined,
+ description = dialog?.description || ''
+) {
  const trimmed = name.trim();
- return !!trimmed && trimmed.length <= 60 && (trimmed !== dialog?.name || image !== (dialog?.avatar || ''));
+ return (
+  !!trimmed &&
+  trimmed.length <= 60 &&
+  description.length <= 500 &&
+  (trimmed !== dialog?.name || image !== (dialog?.avatar || '') || description.trim() !== (dialog?.description || ''))
+ );
 }
 
 /** Какая ошибка относится к устаревшей ревизии: тогда черновик начинается с новой. */

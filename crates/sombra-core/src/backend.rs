@@ -13,6 +13,7 @@ mod bot_decorations;
 mod bot_management;
 mod bot_model_settings;
 mod bot_transport;
+mod bot_trace;
 mod bots;
 mod chat_preferences;
 pub mod diagnostics;
@@ -1165,6 +1166,7 @@ impl Backend {
             "bot_edit",
             "bot_delete",
             "bot_typing",
+            "bot_trace_event",
             bot_decorations::OP,
             voice_diagnostics::BOT_CREATE,
             voice_diagnostics::BOT_READY,
@@ -1259,11 +1261,17 @@ impl Backend {
         if ["mark_messages_read", "message_readers"].contains(&op) {
             return self.message_reads_action(&v, uid);
         }
+        if op == "invite_dialog_members" {
+            return self.invite_dialog_members(&v, uid);
+        }
         if op == "update_dialog" {
             return self.update_dialog_metadata(&v, uid);
         }
         if ["set_notification_preferences", "set_dialog_preferences"].contains(&op) {
             return self.set_chat_preferences(&v, &u);
+        }
+        if op == "set_ai_agent_preferences" {
+            return self.set_ai_agent_preferences(&v, &u);
         }
         if op == "set_profile_birthday" {
             return self.set_profile_birthday(&v, uid);

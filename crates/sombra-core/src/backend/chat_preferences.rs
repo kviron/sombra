@@ -18,10 +18,27 @@ impl Backend {
                 }
             }
         }
-        json!({"revision": stored["revision"].as_u64().unwrap_or(0), "notifications": {
+        let mut dto = json!({"revision": stored["revision"].as_u64().unwrap_or(0), "notifications": {
             "direct": stored["notifications"]["direct"].as_bool().unwrap_or(true),
             "groups": stored["notifications"]["groups"].as_bool().unwrap_or(true)
-        }, "dialogs": dialogs})
+        }, "dialogs": dialogs});
+        if matches!(stored["aiAgentDetails"].as_str(), Some("brief" | "detailed")) {
+            dto["aiAgentDetails"] = stored["aiAgentDetails"].clone();
+        }
+        dto
+    }
+
+    pub(super) fn set_ai_agent_preferences(&mut self, request: &Value, user: &Value) -> Result<Value, String> {
+        let mode = request["mode"].as_str().ok_or("INVALID_AGENT_DETAILS")?;
+        if !["none", "brief", "detailed"].contains(&mode) { return Err("INVALID_AGENT_DETAILS".into()); }
+        let mut preferences = self.chat_preferences(user);
+        preferences["aiAgentDetails"] = json!(mode);
+        preferences["revision"] = json!(preferences["revision"].as_u64().unwrap_or(0).checked_add(1).ok_or("INVALID_AGENT_DETAILS")?);
+        let snapshot = self.db.clone();
+        let account = self.db["users"].as_array_mut().unwrap().iter_mut().find(|value| value["id"] == user["id"]).ok_or("AUTH_REQUIRED")?;
+        account["chat_preferences"] = preferences.clone();
+        if let Err(error) = self.save() { self.db = snapshot; return Err(error); }
+        Ok(preferences)
     }
 
     pub(super) fn set_chat_preferences(
@@ -105,6 +122,21 @@ mod tests {
         backend.db["dialogs"] = json!([{"id":"shared","members":[owner["id"],other["id"]]}, {"id":"outside","members":[other["id"]]}]);
         backend.save().unwrap();
         (backend, token, other_token)
+    }
+
+    #[test]
+    fn ai_agent_details_default_to_hidden_and_remain_private_and_persistent() {
+        let (mut backend, token, other_token) = fixture();
+        assert!(backend.request(json!({"op":"state","token":token})).unwrap()["chatPreferences"]["aiAgentDetails"].is_null());
+        let saved = backend.request(json!({"op":"set_ai_agent_preferences","token":token,"mode":"detailed"})).unwrap();
+        assert_eq!(saved["aiAgentDetails"], "detailed");
+        assert!(backend.request(json!({"op":"set_ai_agent_preferences","token":token,"mode":"all"})).is_err());
+        let other = backend.request(json!({"op":"state","token":other_token})).unwrap();
+        assert!(other["chatPreferences"]["aiAgentDetails"].is_null());
+        let mut reopened = Backend::open(backend.path.clone()).unwrap();
+        assert_eq!(reopened.request(json!({"op":"state","token":token})).unwrap()["chatPreferences"]["aiAgentDetails"], "detailed");
+        let reset = backend.request(json!({"op":"set_ai_agent_preferences","token":token,"mode":"none"})).unwrap();
+        assert_eq!(reset["aiAgentDetails"], "none");
     }
     fn state(backend: &mut Backend, token: &str) -> Value {
         backend

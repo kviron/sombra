@@ -5,12 +5,24 @@ import type {VoicePresence} from './voice';
 import type {GifProvider} from './gifs';
 
 export type DialogPreferences = {pinned: boolean; muted: boolean};
+export type AgentDetailMode = 'none' | 'brief' | 'detailed';
+export type BotTraceEvent = {
+ id: string;
+ kind: 'tool' | 'reasoning';
+ name?: string;
+ status?: string;
+ arguments?: unknown;
+ result?: unknown;
+ text?: string;
+};
 export type ChatPreferences = {
  revision?: number;
+ aiAgentDetails?: AgentDetailMode;
  notifications: {direct: boolean; groups: boolean};
  dialogs: Record<string, DialogPreferences>;
 };
 export type Dialog = {
+ description?: string;
  id: string;
  name: string;
  members: string[];
@@ -60,6 +72,7 @@ export type ChatMessage = {
  attachments?: MessageAttachmentMetadata[];
  bot_name?: string;
  botActivity?: string[];
+ botTrace?: BotTraceEvent[];
  reactions?: {user: string; emoji: string}[];
 };
 export type Sticker = {

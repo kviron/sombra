@@ -68,7 +68,15 @@ const mergeDialogs = (previous: Dialog[], next: Dialog[]) => {
  return uniqueById(next).map(dialog => {
   const old = previousById.get(dialog.id);
   return old && (old.revision || 0) > (dialog.revision || 0)
-   ? {...dialog, name: old.name, avatar: old.avatar, revision: old.revision}
+   ? {
+      ...dialog,
+      name: old.name,
+      avatar: old.avatar,
+      description: old.description,
+      members: old.members,
+      owner: old.owner,
+      revision: old.revision
+     }
    : dialog;
  });
 };
@@ -174,9 +182,7 @@ export const chatSnapshotActions = {
     ? {
        ...previous,
        dialogs: previous.dialogs.map(item =>
-        item.id === dialog.id && (item.revision || 0) <= (dialog.revision || 0)
-         ? {...item, name: dialog.name, avatar: dialog.avatar, owner: dialog.owner, revision: dialog.revision}
-         : item
+        item.id === dialog.id && (item.revision || 0) <= (dialog.revision || 0) ? {...item, ...dialog} : item
        )
       }
     : previous

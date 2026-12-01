@@ -1106,6 +1106,8 @@ def register(ctx):
     os.environ["SOMBRA_DM_POLICY"] = "allowlist"
     os.environ["SOMBRA_GROUP_POLICY"] = "allowlist"
     ctx.register_hook("post_tool_call", post_tool_call)
+    from .agent_trace import reasoning_event
+    ctx.register_hook("post_api_request", reasoning_event)
     ctx.register_hook("pre_tool_call", pre_tool_call)
     if shared:
         from .shared_host import bind_shared_agent_session, observe_generated_artifact
