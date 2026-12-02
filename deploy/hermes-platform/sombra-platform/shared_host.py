@@ -1340,7 +1340,8 @@ class SharedHostAdapter(SombraAdapter):
             from .sticker_drafts import run_delivery as run_sticker_drafts
             self._sticker_draft_task = asyncio.create_task(run_sticker_drafts(
                 self.broker, self.root / "sticker-drafts", self.bot_id, self._public_provider_snapshot,
-                self._semaphore, runtime_scope=self._sticker_draft_runtime_scope))
+                self._semaphore, runtime_scope=self._sticker_draft_runtime_scope,
+                allow_workspace=me.get("stickerAgentSupported") is True))
         return True
 
     async def disconnect(self):

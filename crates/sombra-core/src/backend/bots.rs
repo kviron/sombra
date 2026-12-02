@@ -649,6 +649,9 @@ impl Backend {
             self.save()?;
         }
         let b = self.db["bots"][i].clone();
+        if op == super::sticker_agent::WORKER {
+            return self.sticker_agent_worker(v, &b);
+        }
         if op == super::server_admin::HERMES_RUNTIME {
             return self.admin_hermes_runtime(&b, v);
         }
@@ -680,6 +683,7 @@ impl Backend {
             }
             if self.sticker_draft_bot(&b) {
                 capabilities["stickerDraftsSupported"] = json!(true);
+                capabilities["stickerAgentSupported"] = json!(true);
             }
             return Ok(capabilities);
         }

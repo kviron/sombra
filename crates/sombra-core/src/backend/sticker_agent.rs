@@ -1,9 +1,23 @@
 use super::{arr, s, sticker_catalog::sticker_pack_id, token_hash, validate_sticker, Backend};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::collections::BTreeMap;
 
-mod provider;
-pub(super) use provider::Provider;
+pub(super) const WORKER: &str = "bot_sticker_agent";
+const JOB_TTL: u64 = 300;
+
+#[derive(Default)]
+pub(super) struct Jobs(BTreeMap<String, Job>);
+
+struct Job {
+    owner: String,
+    pack: String,
+    session: String,
+    references: Vec<String>,
+    lease: Option<(String, String)>,
+    created: u64,
+    previews: Vec<Value>,
+    next_batch: usize,
+}
 
 const PAGE_SIZE: usize = 10;
 const MAX_TURNS: usize = 20;
@@ -44,34 +58,32 @@ fn thread_key(user: &str, pack: &str) -> String {
     token_hash(&format!("sticker-agent:{user}:{pack}"))
 }
 
-type Store = Arc<Mutex<Backend>>;
-
-pub(super) async fn start(store: Store, request: Value) -> Result<Value, String> {
-    let session = s(&request, "token").to_owned();
-    let (provider, key, job, pack, user, history, references) = {
-        let mut backend = store.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
-        let account = backend.authenticate(&session)?;
-        let user = s(&account, "id");
-        let provider = backend
-            .sticker_agent
-            .clone()
-            .ok_or("Генератор стикеров недоступен")?;
-        let pack = s(&request, "packId");
-        if pack_items(&backend, user, pack).is_empty() {
+impl Backend {
+    pub(super) fn start_sticker_agent(
+        &mut self,
+        request: &Value,
+        user: &str,
+    ) -> Result<Value, String> {
+        if !self.sticker_drafts_supported() {
+            return Err("Генератор стикеров недоступен".into());
+        }
+        self.prune_sticker_agent_jobs();
+        let pack = s(request, "packId");
+        if pack_items(self, user, pack).is_empty() {
             return Err("Личный набор не найден".into());
         }
         let key = thread_key(user, pack);
-        let job = s(&request, "requestId");
-        let prompt = s(&request, "prompt").trim();
-        if uuid::Uuid::parse_str(job).is_err() || prompt.is_empty() || prompt.chars().count() > 2000
+        let id = s(request, "requestId");
+        let prompt = s(request, "prompt").trim();
+        if uuid::Uuid::parse_str(id).is_err() || prompt.is_empty() || prompt.chars().count() > 2000
         {
             return Err("Некорректный запрос к агенту".into());
         }
-        let thread = &backend.db["sticker_agent_threads"][&key];
-        if thread["id"] == job || arr(&thread["history"]).iter().any(|turn| turn["id"] == job) {
-            return backend.sticker_agent_state(&key);
+        let thread = &self.db["sticker_agent_threads"][&key];
+        if thread["id"] == id || arr(&thread["history"]).iter().any(|turn| turn["id"] == id) {
+            return self.sticker_agent_state(&key);
         }
-        if thread["status"] == "running" {
+        if self.sticker_agent.0.values().any(|job| job.owner == user) {
             return Err("Агент уже работает над запросом".into());
         }
         let references = match request.get("references") {
@@ -88,166 +100,211 @@ pub(super) async fn start(store: Store, request: Value) -> Result<Value, String>
                 })
                 .collect::<Result<Vec<_>, _>>()?,
         };
+
         let mut history = arr(&thread["history"]);
         if !thread.is_null() {
-            history.push(
-                json!({"id":thread["id"], "prompt":thread["prompt"], "reply":thread["reply"],
-                "steps":thread["steps"]}),
-            );
+            history.push(json!({"id":thread["id"], "prompt":thread["prompt"], "reply":thread["reply"], "steps":thread["steps"]}));
         }
         if history.len() >= MAX_TURNS {
             history.remove(0);
         }
-        let mut context = history.iter().rev().take(6).cloned().collect::<Vec<_>>();
-        context.reverse();
-        context.push(json!({"prompt":prompt}));
         let previous = thread.clone();
-        if backend.db["sticker_agent_threads"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .any(|(_, thread)| thread["owner"] == user && thread["status"] == "running")
-        {
-            return Err("Агент уже работает над запросом в другом наборе".into());
-        }
-        backend.db["sticker_agent_threads"][&key] = json!({
-            "id":job, "prompt":prompt, "history":history, "status":"running", "steps":[],
+        self.db["sticker_agent_threads"][&key] = json!({
+            "id":id, "prompt":prompt, "history":history, "status":"running", "steps":[],
             "owner":user, "packId":pack
         });
-        if let Err(error) = backend.save() {
-            backend.db["sticker_agent_threads"][&key] = previous;
+        if let Err(error) = self.save() {
+            self.db["sticker_agent_threads"][&key] = previous;
             return Err(error);
         }
-        backend.state_events.notify();
-        (
-            provider,
-            key,
-            job.to_owned(),
-            pack.to_owned(),
-            user.to_owned(),
-            context,
-            references,
-        )
-    };
-    let initial = store
-        .lock()
-        .map_err(|_| "STORAGE_UNAVAILABLE")?
-        .sticker_agent_state(&key)?;
-    tokio::spawn(async move {
-        let tools = Tools {
-            store,
-            key,
-            job,
-            pack,
-            user,
-            session,
-        };
-        let result = provider.run(&tools, history, references).await;
-        let Ok(mut backend) = tools.store.lock() else {
-            return;
-        };
-        let result = result.and_then(|(reply, drafts)| {
-            tools.authorize(&backend)?;
-            let mut previews = Vec::new();
-            for mut draft in drafts {
-                let image = s(&draft, "image");
-                validate_sticker(image)?;
-                let digest = token_hash(image);
-                backend.write_sticker_asset(image, &digest)?;
-                draft.as_object_mut().unwrap().remove("image");
-                draft["asset"] = json!(digest);
-                previews.push(draft);
+        self.sticker_agent.0.insert(
+            key.clone(),
+            Job {
+                owner: user.into(),
+                pack: pack.into(),
+                session: s(request, "token").into(),
+                references,
+                lease: None,
+                created: super::now(),
+                previews: Vec::new(),
+                next_batch: 0,
+            },
+        );
+        self.sticker_agent_state(&key)
+    }
+
+    fn prune_sticker_agent_jobs(&mut self) {
+        let now = super::now();
+        let expired = self
+            .sticker_agent
+            .0
+            .iter()
+            .filter(|(_, job)| {
+                now.saturating_sub(job.created) >= JOB_TTL
+                    || self.authenticate(&job.session).is_err()
+                    || pack_items(self, &job.owner, &job.pack).is_empty()
+            })
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>();
+        for key in expired {
+            self.sticker_agent.0.remove(&key);
+            let thread = &mut self.db["sticker_agent_threads"][&key];
+            thread["status"] = json!("error");
+            thread["reply"] = json!("Запрос к агенту истёк или больше нет доступа к набору.");
+            self.state_events.notify();
+        }
+    }
+
+    pub(super) fn sticker_agent_worker(
+        &mut self,
+        request: &Value,
+        bot: &Value,
+    ) -> Result<Value, String> {
+        const DENIED: &str = "STICKER_DRAFT_FORBIDDEN";
+        if !self.sticker_draft_bot(bot) {
+            return Err(DENIED.into());
+        }
+        self.prune_sticker_agent_jobs();
+        let worker = s(bot, "token_hash");
+        if request["action"] == "claim" {
+            if self.sticker_agent.0.values().any(|job| job.lease.is_some()) {
+                return Ok(json!({"draft":null}));
             }
-            Ok((reply, previews))
-        });
-        let thread = &mut backend.db["sticker_agent_threads"][&tools.key];
-        match result {
-            Ok((reply, previews)) => {
-                thread["reply"] = json!(reply);
-                thread["status"] = json!(if previews.is_empty() {
+            let Some((key, job)) = self
+                .sticker_agent
+                .0
+                .iter_mut()
+                .min_by_key(|(_, job)| job.created)
+            else {
+                return Ok(json!({"draft":null}));
+            };
+            let lease = super::id();
+            job.lease = Some((token_hash(&lease), worker.into()));
+            let thread = &self.db["sticker_agent_threads"][key];
+            return Ok(
+                json!({"draft":{"id":thread["id"], "job":key, "owner":job.owner,
+                "lease":lease, "prompt":thread["prompt"],"references":job.references,"history":thread["history"]}}),
+            );
+        }
+        let key = s(request, "job");
+        let job = self
+            .sticker_agent
+            .0
+            .get(key)
+            .filter(|job| {
+                job.lease.as_ref().is_some_and(|(hash, bot)| {
+                    bot == worker && hash == &token_hash(s(request, "lease"))
+                })
+            })
+            .ok_or(DENIED)?;
+        let items = pack_items(self, &job.owner, &job.pack);
+        match s(request, "action") {
+            "authorize" => Ok(json!({"ok":true})),
+            "page" => Ok(pack_page(
+                &job.pack,
+                &items,
+                request["cursor"].as_u64().unwrap_or(0) as usize,
+            )),
+            "reference" => {
+                let item = items
+                    .into_iter()
+                    .find(|item| item["id"] == request["sticker"])
+                    .ok_or(DENIED)?;
+                Ok(
+                    json!({"id":item["id"], "name":item["name"],"keywords":item["keywords"],"image":self.sticker_image(item)?}),
+                )
+            }
+            "step" => {
+                let name = s(request, "name");
+                let status = s(request, "status");
+                if !matches!(
+                    name,
+                    "tool_search"
+                        | "tool_call · read_sticker_pack"
+                        | "tool_call · inspect_stickers"
+                        | "Генерация изображения"
+                ) || !matches!(status, "running" | "done" | "error")
+                {
+                    return Err("STICKER_DRAFT_INVALID".into());
+                }
+                let steps = self.db["sticker_agent_threads"][key]["steps"]
+                    .as_array_mut()
+                    .ok_or(DENIED)?;
+                if steps.len() < 80 {
+                    steps.push(json!({"name":name,"status":status}));
+                    self.state_events.notify();
+                }
+                Ok(json!({"ok":true}))
+            }
+            "finish" => {
+                let previous = self.db["sticker_agent_threads"][key].clone();
+                let failed = request["error"] == true;
+                let reply = s(request, "text");
+                let mut previews = job.previews.clone();
+                let batch = request["batch"].as_u64().unwrap_or(0) as usize;
+                if !failed && batch < job.next_batch {
+                    return Ok(json!({"ok":true}));
+                }
+                if !failed && batch != job.next_batch {
+                    return Err("STICKER_DRAFT_INVALID".into());
+                }
+                if !failed {
+                    let drafts = request["drafts"]
+                        .as_array()
+                        .filter(|drafts| drafts.len() <= 10 && previews.len() + drafts.len() <= 20)
+                        .ok_or("STICKER_DRAFT_INVALID")?;
+                    for draft in drafts {
+                        let name = s(draft, "name").trim();
+                        if name.is_empty() || name.chars().count() > 40 {
+                            return Err("STICKER_DRAFT_INVALID".into());
+                        }
+                        let keywords = super::parse_sticker_keywords(&draft["keywords"])?;
+                        if keywords.is_empty() {
+                            return Err("STICKER_DRAFT_INVALID".into());
+                        }
+                        let target = draft["targetId"]
+                            .as_str()
+                            .map(|id| items.iter().find(|item| item["id"] == id).ok_or(DENIED))
+                            .transpose()?;
+                        let image = super::sticker_drafts::output_image(s(draft, "image"))?;
+                        let asset = token_hash(&image);
+                        self.write_sticker_asset(&image, &asset)?;
+                        previews.push(json!({"name":name,"keywords":keywords,"asset":asset,
+                            "targetId":target.map(|item| &item["id"]), "targetName":target.map(|item| &item["name"])}));
+                    }
+                }
+                if !failed && request["more"] == true {
+                    let job = self.sticker_agent.0.get_mut(key).ok_or(DENIED)?;
+                    job.previews = previews;
+                    job.next_batch += 1;
+                    return Ok(json!({"ok":true}));
+                }
+                let thread = &mut self.db["sticker_agent_threads"][key];
+                thread["status"] = json!(if failed {
+                    "error"
+                } else if previews.is_empty() {
                     "answer"
                 } else {
                     "review"
                 });
-                thread["drafts"] = json!(previews);
+                thread["reply"] = json!(if failed {
+                    "Генерация стикеров не завершилась. Попробуйте ещё раз.".into()
+                } else if reply.trim().is_empty() {
+                    "Посмотрите готовые варианты. Сохранить их в набор?".into()
+                } else {
+                    reply.chars().take(2000).collect::<String>()
+                });
+                thread["drafts"] = json!(if failed { Vec::new() } else { previews });
+                if let Err(error) = self.save() {
+                    self.db["sticker_agent_threads"][key] = previous;
+                    return Err(error);
+                }
+                self.sticker_agent.0.remove(key);
+                self.state_events.notify();
+                Ok(json!({"ok":true}))
             }
-            Err(error) => {
-                thread["reply"] = json!(error);
-                thread["status"] = json!("error");
-            }
+            _ => Err("STICKER_DRAFT_INVALID".into()),
         }
-        if backend.save().is_err() {
-            let thread = &mut backend.db["sticker_agent_threads"][&tools.key];
-            thread["status"] = json!("error");
-            thread["reply"] = json!("Не удалось сохранить черновики");
-            thread.as_object_mut().unwrap().remove("drafts");
-        }
-        backend.state_events.notify();
-    });
-    Ok(initial)
-}
-
-pub(super) struct Tools {
-    store: Store,
-    key: String,
-    job: String,
-    pack: String,
-    user: String,
-    session: String,
-}
-
-impl Tools {
-    fn authorize(&self, backend: &Backend) -> Result<(), String> {
-        let account = backend.authenticate(&self.session)?;
-        let thread = &backend.db["sticker_agent_threads"][&self.key];
-        if account["id"] != self.user
-            || thread["id"] != self.job
-            || thread["status"] != "running"
-            || pack_items(backend, &self.user, &self.pack).is_empty()
-        {
-            return Err("Доступ к запросу или набору потерян".into());
-        }
-        Ok(())
-    }
-
-    fn authorize_request(&self) -> Result<(), String> {
-        let backend = self.store.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
-        self.authorize(&backend)
-    }
-
-    fn step(&self, name: &str, status: &str) -> Result<(), String> {
-        let mut backend = self.store.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
-        let thread = &mut backend.db["sticker_agent_threads"][&self.key];
-        if thread["id"] != self.job || thread["status"] != "running" {
-            return Err("Запрос завершён".into());
-        }
-        thread["steps"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"name":name,"status":status}));
-        backend.state_events.notify();
-        Ok(())
-    }
-
-    fn page(&self, offset: usize) -> Result<Value, String> {
-        let backend = self.store.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
-        Ok(pack_page(
-            &self.pack,
-            &pack_items(&backend, &self.user, &self.pack),
-            offset,
-        ))
-    }
-
-    fn reference(&self, reference: &str) -> Result<(Value, String), String> {
-        let sticker = reference
-            .strip_prefix("sombra:sticker:")
-            .unwrap_or(reference);
-        let backend = self.store.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
-        let item = pack_items(&backend, &self.user, &self.pack)
-            .into_iter()
-            .find(|item| item["id"] == sticker)
-            .ok_or("Стикер отсутствует в текущем наборе")?;
-        Ok(((*item).clone(), backend.sticker_image(item)?))
     }
 }
 
@@ -420,6 +477,83 @@ mod tests {
         assert_eq!(pack_page("pack", &[], 0)["total"], 0);
     }
 
+    #[test]
+    fn configured_worker_uses_a_lease_for_pack_access_and_previews() {
+        let dir = std::env::temp_dir().join(format!("sombra-agent-worker-{}", super::super::id()));
+        let mut backend = Backend::open(dir.join("db.json")).unwrap();
+        let account = backend
+            .request(json!({"op":"register","email":"worker@example.test",
+            "name":"Test","password":"strong-password"}))
+            .unwrap();
+        let session = s(&account, "token");
+        let account = backend.authenticate(session).unwrap();
+        let user = s(&account, "id");
+        let bot = json!({"id":"worker","enabled":true,"token_hash":token_hash("worker-token")});
+        backend.sticker_drafts.bot_id = Some("worker".into());
+        backend.db["bots"].as_array_mut().unwrap().push(bot.clone());
+        backend
+            .import_sticker_pack(
+                &json!({"pack":"Рокси","stickers":[{"name":"Привет","image":IMAGE}]}),
+                user,
+            )
+            .unwrap();
+        let pack = backend.personal_pack_id(user, "Рокси").unwrap();
+        let request_id = super::super::id();
+        let request = json!({"op":"sticker_agent_start","token":session,"requestId":request_id,
+                             "packId":pack,"prompt":"Новое выражение"});
+        assert_eq!(backend.request(request).unwrap()["status"], "running");
+        let claim = json!({"action":"claim"});
+        assert!(backend
+            .sticker_agent_worker(&claim, &json!({"id":"foreign","enabled":true}))
+            .is_err());
+        let draft = backend.sticker_agent_worker(&claim, &bot).unwrap()["draft"].clone();
+        assert_eq!(draft["id"], request_id);
+        assert!(backend.sticker_agent_worker(&claim, &bot).unwrap()["draft"].is_null());
+        let scoped =
+            |action: &str| json!({"action":action,"job":draft["job"],"lease":draft["lease"]});
+        let mut forged = scoped("page");
+        forged["lease"] = json!("foreign");
+        assert!(backend.sticker_agent_worker(&forged, &bot).is_err());
+        let page = backend.sticker_agent_worker(&scoped("page"), &bot).unwrap();
+        assert_eq!(page["total"], 1);
+        let mut reference = scoped("reference");
+        reference["sticker"] = json!("foreign");
+        assert!(backend.sticker_agent_worker(&reference, &bot).is_err());
+        reference["sticker"] = page["stickers"][0]["id"].clone();
+        assert_eq!(
+            backend.sticker_agent_worker(&reference, &bot).unwrap()["image"],
+            IMAGE
+        );
+        let mut step = scoped("step");
+        step["name"] = json!("Генерация изображения");
+        step["status"] = json!("done");
+        backend.sticker_agent_worker(&step, &bot).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let image = format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(png.into_inner())
+        );
+        let mut finish = scoped("finish");
+        finish["drafts"] = json!([{"name":"Злость","keywords":["злость"],"image":image}]);
+        backend.sticker_agent_worker(&finish, &bot).unwrap();
+        assert_eq!(pack_items(&backend, user, &pack).len(), 1);
+        assert!(backend.sticker_agent_worker(&finish, &bot).is_err());
+        let state = backend
+            .sticker_agent_state(&thread_key(user, &pack))
+            .unwrap();
+        assert_eq!(state["status"], "review");
+        assert_eq!(state["steps"][0]["status"], "done");
+        assert!(state["drafts"][0]["image"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/webp"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[tokio::test]
     async fn review_is_scoped_to_the_current_draft_and_retries_are_idempotent() {
         let dir = std::env::temp_dir().join(format!("sombra-sticker-agent-{}", super::super::id()));
@@ -481,23 +615,6 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1]["name"], "Злость");
         let sticker = s(rows[0], "id").to_owned();
-        let tools = Tools {
-            store: Arc::new(Mutex::new(backend)),
-            key: key.clone(),
-            job: "new".into(),
-            pack: pack.clone(),
-            user: user.into(),
-            session: token.clone(),
-        };
-        let reference = format!("sombra:sticker:{sticker}");
-        let images = provider::inspect_stickers(&tools, &[json!(reference)]).unwrap();
-        assert_eq!(images[0]["type"], "input_text");
-        assert_eq!(
-            images[1],
-            json!({"type":"input_image", "image_url":IMAGE, "detail":"low"})
-        );
-        assert!(provider::inspect_stickers(&tools, &[json!("sombra:sticker:outside")]).is_err());
-        let mut backend = tools.store.lock().unwrap();
         backend.db["sticker_agent_threads"][&key] = json!({"id":"duplicate","status":"review","owner":user,"packId":pack,
             "drafts":[{"name":"Привет","keywords":["другие"],"asset":asset}]});
         let result = confirm(&mut backend, user, "duplicate").unwrap();

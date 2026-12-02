@@ -297,7 +297,7 @@ pub struct Backend {
     diagnostics: Arc<diagnostics::Diagnostics>,
     presence: std::collections::HashMap<String, u64>,
     state_events: state_events::Events,
-    sticker_agent: Option<sticker_agent::Provider>,
+    sticker_agent: sticker_agent::Jobs,
     bot_typing: Vec<Value>,
     human_typing: std::collections::HashMap<String, (String, u64)>,
     profile_effect_draft_bot_id: Option<String>,
@@ -340,7 +340,7 @@ impl Backend {
             diagnostics: Arc::default(),
             presence: Default::default(),
             state_events: Default::default(),
-            sticker_agent: sticker_agent::Provider::configured()?,
+            sticker_agent: sticker_agent::Jobs::default(),
             bot_typing: Vec::new(),
             human_typing: Default::default(),
             profile_effect_draft_bot_id: profile_effect_drafts::configured_bot(),
@@ -930,7 +930,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"klipyManaged":self.admin_klipy_key().is_some(),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"stickerAgent":self.sticker_agent.is_some(),"stickerDrafts":self.sticker_drafts_supported(),"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"stickerAgentTurns":self.sticker_agent_summaries(uid),"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"klipyManaged":self.admin_klipy_key().is_some(),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"stickerAgent":self.sticker_drafts_supported(),"stickerDrafts":self.sticker_drafts_supported(),"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"stickerAgentTurns":self.sticker_agent_summaries(uid),"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -1214,6 +1214,7 @@ impl Backend {
             return Ok(json!({"token":token,"user":self.public_for(&u,s(&u,"id"))}));
         }
         if [
+            sticker_agent::WORKER,
             "bot_poll",
             "bot_message",
             "bot_get_me",
@@ -1457,6 +1458,7 @@ impl Backend {
     if op=="friend_accept" {if rows[i]["to"]!=uid{return Err("Заявку принимает получатель".into())}rows[i]["accepted"]=json!(true);}else{rows.remove(i);}
    },
    "import_sticker_pack"=>return self.import_sticker_pack(&v,uid),
+   "sticker_agent_start"=>return self.start_sticker_agent(&v,uid),
    "sticker_agent_state"|"sticker_agent_confirm"|"sticker_agent_seen"=>return self.sticker_agent_request(&v,uid),
    "list_public_sticker_packs" | "set_sticker_pack_public" | "install_public_sticker_pack" | "remove_installed_sticker_pack" | "rename_sticker_pack" | "save_sticker_item" | "remove_sticker_items" => return self.sticker_catalog_request(&v, uid),
    "remove_sticker"|"remove_sticker_pack"=>return self.remove_sticker_request(&v,uid),
@@ -2369,9 +2371,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
             Ok(state.gifs.with_credential(backend.admin_klipy_key()))
         };
         let gif_provider = (operation == "state").then(|| configured_gifs().ok().and_then(|gifs| gifs.provider())).flatten();
-        let result = if operation == "sticker_agent_start" {
-            Ok(sticker_agent::start(Arc::clone(&state.backend), request).await)
-        } else if mail::IS_DELIVERY.contains(&operation) {
+        let result = if mail::IS_DELIVERY.contains(&operation) {
             Ok(mail::deliver(Arc::clone(&state.backend), request).await)
         } else if operation == server_metrics::READ {
             let authorize = || -> Result<Option<u64>, String> {

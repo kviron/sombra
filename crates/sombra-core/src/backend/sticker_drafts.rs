@@ -77,7 +77,7 @@ impl Draft {
     }
 }
 
-fn output_image(data: &str) -> Result<String, String> {
+pub(super) fn output_image(data: &str) -> Result<String, String> {
     let encoded = data.strip_prefix("data:image/png;base64,").ok_or(INVALID)?;
     if encoded.len() > 13 * 1024 * 1024 {
         return Err(INVALID.into());
