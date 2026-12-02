@@ -15,6 +15,7 @@ import type {
  IntegrationPatch
 } from '@/shared/types/server-settings';
 import {serverSettingsService} from '../model/services/server-settings-service';
+import {HermesAdmin} from './hermes-admin';
 import {ServerMailSettings} from './server-mail-settings';
 import {ServerMetrics} from './server-metrics';
 import {ServerUsers} from './server-users';
@@ -398,6 +399,7 @@ function HermesSettings({
 }
 
 export function ServerSettings() {
+ const [tab, setTab] = useState('dashboard');
  const [data, setData] = useState<AdminIntegrations>();
  const [error, setError] = useState('');
  const [retry, setRetry] = useState(0);
@@ -440,7 +442,7 @@ export function ServerSettings() {
  );
 
  return (
-  <Tabs defaultValue="dashboard" className="min-w-0 gap-5">
+  <Tabs value={tab} onValueChange={setTab} className="min-w-0 gap-5">
    <div className="overflow-x-auto border-b pb-1">
     <TabsList variant="line" aria-label="Разделы настроек сервера">
      <TabsTrigger value="dashboard">Дашборд</TabsTrigger>
@@ -495,8 +497,9 @@ export function ServerSettings() {
    <TabsContent value="users" forceMount className="data-[state=inactive]:hidden">
     <ServerUsers />
    </TabsContent>
-   <TabsContent value="agent" forceMount className="data-[state=inactive]:hidden">
+   <TabsContent value="agent" forceMount className="grid gap-4 data-[state=inactive]:hidden">
     {data ? <HermesSettings hermes={data.hermes} onSaved={setData} /> : loadStatus}
+    {tab === 'agent' && <HermesAdmin />}
    </TabsContent>
   </Tabs>
  );
