@@ -78,7 +78,6 @@ export type GameOverlayIntent =
  | {type: 'sticker'; channel: string; sticker: string}
  | {type: 'gif-search'; channel: string; query: string; kind?: MediaKind}
  | {type: 'gif-resolve'; channel: string; link: string}
- | {type: 'gif-open'; channel: string; link: string}
  | {type: 'gif-send'; channel: string; link: string}
  | {type: 'sticker-image'; id: string; variant: 'original' | 'thumbnail'}
  | {type: 'presentation-sources'; room: string}

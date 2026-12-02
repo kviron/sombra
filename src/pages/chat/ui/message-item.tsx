@@ -54,8 +54,7 @@ export const MessageItem = memo(function MessageItem({
  onRetry,
  readOnly = false,
  renderAttachment,
- resolveGif,
- openGif
+ resolveGif
 }: {
  message: ChatMessage;
  previous?: ChatMessage;
@@ -71,7 +70,6 @@ export const MessageItem = memo(function MessageItem({
  readOnly?: boolean;
  renderAttachment?: (attachment: MessageAttachmentMetadata) => ReactNode;
  resolveGif?: ResolveGif;
- openGif?: (link: string) => Promise<void>;
 } & {state: MessageRowState; refresh: () => Promise<unknown>; onError: (message: string) => void}) {
  const model = useMessageItem({
   message: m,
@@ -283,7 +281,7 @@ export const MessageItem = memo(function MessageItem({
         ) : invitation ? (
          <span>Голосовой канал недоступен</span>
         ) : gif && state.gifProvider ? (
-         <GifMessage key={gif} link={gif} source={state.gifProvider.name} resolve={resolveGif} open={openGif} />
+         <GifMessage key={gif} link={gif} source={state.gifProvider.name} resolve={resolveGif} />
         ) : (
          m.text && <MessageText text={m.text} mentions={m.mentions} />
         )}

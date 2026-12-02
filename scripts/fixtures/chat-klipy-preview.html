@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ru" class="dark">
+ <meta charset="utf-8" />
+ <title>Проверка медиа Klipy в диалоге</title>
+ <style>
+  #transcript {
+   display: flex;
+   flex-direction: column;
+   height: 320px;
+   width: 560px;
+  }
+ </style>
+ <div id="transcript"></div>
+ <output id="result">Проверка…</output>
+ <script type="module">
+  import '@/app/styles/index.css';
+  import '@/pages/chat/ui/chat.css';
+  import {createElement as h} from 'react';
+  import {createRoot} from 'react-dom/client';
+  import {ChatTranscript} from '@/pages/chat/ui/chat-transcript';
+  import {gifService} from '@/entities/gif';
+  import {TooltipProvider} from '@/shared/ui/tooltip';
+
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  async function until(predicate) {
+   const deadline = performance.now() + 5000;
+   let value;
+   while (!(value = predicate())) {
+    if (performance.now() > deadline) throw Error('Timed out: ' + String(predicate));
+    await delay(20);
+   }
+   return value;
+  }
+
+  const me = {id: 'klipy-test-user', name: 'Автор'};
+  const channel = {id: 'klipy-test-dialog', name: 'Klipy', members: [me.id]};
+  const base = 'https://klipy.com/';
+  const kinds = ['gif', 'clip', 'meme', 'sticker', 'missing', 'error'];
+  const links = Object.fromEntries(kinds.map(kind => [kind, base + 'media/' + kind]));
+  const gifProvider = {name: 'Klipy', linkPrefix: base + 'media/'};
+  const media = Object.fromEntries(kinds.map(kind => [kind, Promise.withResolvers()]));
+  const originalResolve = gifService.resolve;
+  const originalPlay = HTMLMediaElement.prototype.play;
+  let played = 0;
+  HTMLMediaElement.prototype.play = async function () {
+   if (this.closest('[data-slot="clip-card"]')) played++;
+  };
+  gifService.resolve = link => media[link.split('/').at(-1)].promise;
+  const image =
+   'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="100" height="180"><rect width="100" height="180" fill="purple"/></svg>';
+  const items = Object.fromEntries(
+   kinds.map(kind => [
+    kind,
+    kind === 'missing'
+     ? null
+     : {
+        kind: kind === 'error' ? 'meme' : kind,
+        link: links[kind],
+        title: kind,
+        ...(kind === 'clip'
+         ? {video: 'data:video/mp4,', preview: image, previewType: 'image'}
+         : {image: kind === 'error' ? 'data:image/png,invalid' : image}),
+        width: kind === 'clip' ? 350 : 100,
+        height: kind === 'clip' ? 190 : 180
+       }
+   ])
+  );
+  const entries = [
+   ...Array.from({length: 12}, (_, index) => ['plain-' + index, 'Обычное сообщение ' + index]),
+   ...kinds.map(kind => [kind, links[kind]]),
+   ['end', 'Последнее сообщение']
+  ];
+  const visibleMessages = entries.map(([id, text], index) => ({
+   id,
+   channel: channel.id,
+   user: me.id,
+   text,
+   time: 86400 + index * 400
+  }));
+  const state = {
+   me,
+   users: [me],
+   dialogs: [channel],
+   groups: [],
+   bots: [],
+   stickers: [],
+   gifProvider,
+   messages: visibleMessages
+  };
+  const nav = {channel, home: true, title: channel.name};
+  const messages = {visibleMessages, jumpTarget: '', search: '', history: {}, actions: {}, outbox: {}};
+  const chat = {
+   actions: {
+    refresh: async () => {},
+    setError: error => {
+     throw Error(error);
+    }
+   }
+  };
+  const bookmark = 'sombra-chat-scroll-v1:' + JSON.stringify([me.id, channel.id]);
+  const report = document.getElementById('result');
+  const app = createRoot(document.getElementById('transcript'));
+  const row = id => document.querySelector('[data-message-id="' + id + '"]');
+  const metrics = viewport => ({
+   scroll: viewport.scrollTop,
+   max: viewport.scrollHeight - viewport.clientHeight,
+   end: row('end').getBoundingClientRect().bottom - viewport.getBoundingClientRect().bottom,
+   spacer: document.querySelector('[data-message-scroller-spacer]').offsetHeight
+  });
+  const clickState = node => {
+   if (!node) throw Error('Expected Klipy state is missing');
+   if (node.closest('a[href]')) throw Error('Klipy state opens a link: ' + node.closest('a').textContent);
+   node.click();
+  };
+
+  try {
+   // Reopen a dialog saved while its trailing Klipy rows were only loading.
+   localStorage.setItem(bookmark, JSON.stringify({id: 'error', offset: -3}));
+   app.render(h(TooltipProvider, null, h(ChatTranscript, {chat, state, nav, messages})));
+   await until(() => row('missing')?.textContent.includes('Загрузка'));
+   const viewport = document.querySelector('.message-scroll');
+   await delay(180);
+   const cold = metrics(viewport);
+   const loadingLink = [...row('missing').querySelectorAll('a,span')].find(node => node.textContent === 'Загрузка…');
+   if (!loadingLink) throw Error('Loading state missing');
+   const linksFound = [loadingLink.closest('a[href]')?.getAttribute('href')].filter(Boolean);
+
+   // Resolve tail rows first, then scroll back while the earlier previews continue loading.
+   for (const kind of ['missing', 'error', 'sticker']) media[kind].resolve(items[kind]);
+   await until(() => row('error').textContent.includes('Медиа недоступно'));
+   await delay(100);
+   const early = metrics(viewport);
+   viewport.dispatchEvent(new WheelEvent('wheel', {deltaY: -120, bubbles: true}));
+   viewport.scrollTop -= 150;
+   await delay(50);
+   const target = [...viewport.querySelectorAll('[data-message-id]')].find(
+    element => element.getBoundingClientRect().bottom > viewport.getBoundingClientRect().top
+   );
+   const readingY = target.getBoundingClientRect().top;
+   for (const kind of ['gif', 'clip', 'meme']) media[kind].resolve(items[kind]);
+   await until(() => viewport.scrollHeight - viewport.clientHeight > early.max);
+   await delay(180);
+   const settled = metrics(viewport);
+   const tailSpace = settled.spacer;
+   const readingAfter = target.getBoundingClientRect().top;
+   viewport.scrollTop = viewport.scrollHeight;
+   await delay(100);
+   const bottom = metrics(viewport);
+   if (cold.spacer > 1 || early.spacer > 1 || tailSpace > 1 || bottom.end < -25)
+    throw Error('Empty space after Klipy: ' + JSON.stringify({cold, early, settled, bottom, readingY, readingAfter}));
+   if (Math.abs(readingAfter - readingY) > 1)
+    throw Error('Reading position shifted: ' + JSON.stringify({cold, early, settled, bottom, readingY, readingAfter}));
+   for (const kind of ['gif', 'meme', 'sticker']) {
+    row(kind).scrollIntoView({block: 'center'});
+    await until(() => row(kind).querySelector('img'));
+    clickState(row(kind).querySelector('img'));
+   }
+   clickState(
+    [...row('missing').querySelectorAll('a,span')].find(node => node.textContent.startsWith('Медиа недоступно'))
+   );
+   clickState(
+    [...row('error').querySelectorAll('a,span')].find(node => node.textContent.startsWith('Медиа недоступно'))
+   );
+   if (linksFound.length) throw Error('Loading state opens a link: ' + linksFound);
+   row('clip').scrollIntoView({block: 'center'});
+   await until(() => row('clip').querySelector('[data-slot="clip-card"] button'));
+   const controls = row('clip').querySelectorAll('[data-slot="clip-card"] button');
+   if (controls.length !== 2) throw Error('Missing clip playback controls');
+   controls[1].click();
+   if (controls[1].getAttribute('aria-pressed') !== 'true')
+    await until(() => controls[1].getAttribute('aria-pressed') === 'true');
+   const beforePlay = played;
+   controls[0].click();
+   if (played <= beforePlay) throw Error('Clip does not play from its button');
+   report.textContent = 'OK';
+  } catch (error) {
+   report.textContent = String(error);
+   throw error;
+  } finally {
+   gifService.resolve = originalResolve;
+   HTMLMediaElement.prototype.play = originalPlay;
+   app.unmount();
+   localStorage.removeItem(bookmark);
+  }
+ </script>
+</html>

@@ -359,7 +359,7 @@ function TranscriptBookmark({
  historyError: string;
  jumpTarget: string;
 }) {
- const {scrollToMessage} = useMessageScroller();
+ const {scrollToEnd, scrollToMessage} = useMessageScroller();
  const {end} = useMessageScrollerScrollable();
  const [pending, setPending] = useState(() => readBookmark(storageKey));
  const hasTarget = pending && messages.some(message => message.id === pending.id);
@@ -402,14 +402,19 @@ function TranscriptBookmark({
    // Measure after React has committed the row and the fonts have settled its line heights.
    void document.fonts.ready.then(() => {
     if (!current()) return;
-    const row = rows.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(pending.id)}"]`);
-    if (!row || !scrollToMessage(pending.id, {align: 'start', behavior: 'instant'})) return;
-    if (pending.offset !== null)
-     root.scrollBy({
-      top: row.getBoundingClientRect().top - root.getBoundingClientRect().top - pending.offset,
-      behavior: 'instant'
-     });
-    cancel();
+    const list = rows.current;
+    const row = list?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(pending.id)}"]`);
+    const content = list?.parentElement;
+    if (!row || !content) return;
+    const padding = Number.parseFloat(getComputedStyle(content).paddingBlockStart) || 0;
+    const offset = pending.offset ?? padding;
+    const top = root.scrollTop + row.getBoundingClientRect().top - root.getBoundingClientRect().top - offset;
+    // A cold bookmark may be beyond the real end while previews are still loading.
+    const restored =
+     top >= root.scrollHeight - root.clientHeight - 1
+      ? scrollToEnd({behavior: 'instant'})
+      : scrollToMessage(pending.id, {align: 'start', behavior: 'instant', scrollMargin: offset - padding});
+    if (restored) cancel();
    });
   } else if (!historyError)
    void chatHistoryActions.findMessage(channel, pending.id, current).then(
@@ -428,7 +433,7 @@ function TranscriptBookmark({
     }
    );
   return () => request.abort();
- }, [channel, pending, hasTarget, historyError, jumpTarget, rows, viewport, scrollToMessage, storageKey]);
+ }, [channel, pending, hasTarget, historyError, jumpTarget, rows, viewport, scrollToEnd, scrollToMessage, storageKey]);
 
  useEffect(() => {
   const root = viewport.current;
