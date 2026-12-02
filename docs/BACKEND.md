@@ -195,3 +195,12 @@ The server permits these operations only for the human account identified by `SO
 - `admin_request_password_reset {user_id}` requests delivery of a password reset email. The operation returns 503 when delivery is unavailable.
 
 Successful administrative mutations are recorded in the private database audit log with the actor ID, action, target ID and timestamp. The log retains the latest 500 entries.
+
+### Серверные интеграции для суперадмина
+
+- `state.features.serverAdministration` выдаётся для текущей пользовательской сессии. Права определяет серверное окружение, а не поля запроса.
+- `admin_integrations` возвращает статусы ключей, публичные идентификаторы моделей управляемых провайдеров и последние 50 записей журнала. `admin_save_integration` принимает `integration` (`klipy`, `yandex`, `hermes`) и новый `credential` или `useDefaultCredential: true`. Для Hermes также передаются `providerId`, `models`, `defaultModel`, `reasoning` и `active`. Возвращается обновлённый перечень. Значения ключей не возвращаются.
+- `admin_check_integration` проверяет уже сохранённое подключение. Ответ — `status` (`connected`, `failed`, `unavailable`) и Unix-время `checkedAt`. Операции требуют cookie суперадмина. Без сессии — 401, без прав — 403.
+- `bot_get_admin_hermes_runtime` предназначен серверному плагину Sombra. Для него нужны отдельный секрет `link` и Bearer-токен только того бота, который назначен в окружении. Ответ с маршрутом и его ключом доступен исключительно этому серверному соединению.
+
+См. [развёртывание раздела «Сервер»](DEPLOY.md#раздел-сервер).

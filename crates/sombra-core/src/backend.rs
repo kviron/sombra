@@ -293,6 +293,8 @@ pub struct Backend {
     profile_effect_draft_bot_id: Option<String>,
     voice_diagnostics: voice_diagnostics::Sessions,
     superadmin_id: Option<String>,
+    admin_hermes_bot_id: Option<String>,
+    admin_hermes_link: Option<String>,
 }
 impl Backend {
     pub fn open(path: PathBuf) -> Result<Self, String> {
@@ -330,6 +332,8 @@ impl Backend {
             profile_effect_draft_bot_id: profile_effect_drafts::configured_bot(),
             voice_diagnostics: voice_diagnostics::Sessions::configured(),
             superadmin_id: server_admin::configured_id("SOMBRA_SUPERADMIN_ID"),
+            admin_hermes_bot_id: server_admin::configured_id("SOMBRA_HERMES_ADMIN_BOT_ID"),
+            admin_hermes_link: server_admin::configured_link(),
         };
         if b.db["sessions"].is_null() {
             b.db["sessions"] = json!([]);
@@ -408,7 +412,14 @@ impl Backend {
     fn save(&mut self) -> Result<(), String> {
         self.normalize_read_sequences()?;
         let tmp = self.path.with_extension("tmp");
-        let mut file = std::fs::File::create(&tmp).map_err(|_| "STORAGE_UNAVAILABLE")?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp).map_err(|_| "STORAGE_UNAVAILABLE")?;
         std::io::Write::write_all(
             &mut file,
             &serde_json::to_vec_pretty(&self.db).map_err(|_| "STORAGE_UNAVAILABLE")?,
@@ -901,7 +912,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"klipyManaged":self.admin_klipy_key().is_some(),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -1180,6 +1191,7 @@ impl Backend {
             "bot_message",
             "bot_get_me",
             "bot_get_stickers",
+            server_admin::HERMES_RUNTIME,
             "bot_register_commands",
             "bot_get_updates",
             "bot_ack",
@@ -1207,6 +1219,9 @@ impl Backend {
         .contains(&op)
         {
             return self.bot_worker(&v);
+        }
+        if matches!(op, server_admin::READ | server_admin::SAVE) {
+            return self.admin_integration_action(&v);
         }
         if matches!(
             op,
@@ -2308,8 +2323,28 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 .unwrap_or("Browser"));
         }
         let max_age = session_lifetime(request["remember_me"].as_bool().unwrap_or(false));
-        let gif_provider = (operation == "state").then(|| state.gifs.provider()).flatten();
-        let result = if matches!(operation, "gif_search" | "gif_resolve" | "bot_gif_search" | "bot_gif_resolve") {
+        let configured_gifs = || -> Result<gifs::GifService, String> {
+            let backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
+            Ok(state.gifs.with_credential(backend.admin_klipy_key()))
+        };
+        let gif_provider = (operation == "state").then(|| configured_gifs().ok().and_then(|gifs| gifs.provider())).flatten();
+        let result = if operation == server_admin::CHECK {
+            let prepare = || -> Result<server_admin::Probe, String> {
+                let backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
+                backend.admin_prepare_probe(&request, &state.gifs)
+            };
+            let authorize = || -> Result<(), String> {
+                let backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
+                backend.require_superadmin(s(&request, "token")).map(|_| ())
+            };
+            Ok(match prepare() {
+                Ok(probe) => {
+                    let result = probe.check().await;
+                    authorize().map(|()| result)
+                }
+                Err(error) => Err(error),
+            })
+        } else if matches!(operation, "gif_search" | "gif_resolve" | "bot_gif_search" | "bot_gif_resolve") {
             let authorize = || -> Result<(), String> {
                 let mut backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
                 if operation.starts_with("bot_") {
@@ -2323,7 +2358,10 @@ pub fn api_router(backend: Backend) -> axum::Router {
             let mut gif_request = request.clone();
             gif_request["op"] = json!(operation.strip_prefix("bot_").unwrap_or(operation));
             Ok(match authorize() {
-                Ok(()) => state.gifs.request(&gif_request).await.and_then(|data| authorize().map(|()| data)),
+                Ok(()) => match configured_gifs() {
+                    Ok(gifs) => gifs.request(&gif_request).await.and_then(|data| authorize().map(|()| data)),
+                    Err(error) => Err(error),
+                },
                 Err(error) => Err(error),
             })
         } else if operation == "sticker_thumbnail" {
@@ -2420,6 +2458,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 "AUTH_REQUIRED" => (StatusCode::UNAUTHORIZED, "authentication", error),
                 server_admin::FORBIDDEN => (StatusCode::FORBIDDEN, "authorization", error),
                 server_admin_users::MAIL_UNAVAILABLE => (StatusCode::SERVICE_UNAVAILABLE, "mail_unavailable", error),
+                server_admin::UNAVAILABLE => (StatusCode::SERVICE_UNAVAILABLE, "upstream", error),
                 "GIF_RATE_LIMIT" => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
                 "GIF_DISABLED" => (StatusCode::SERVICE_UNAVAILABLE, "upstream", error),
                 "GIF_UPSTREAM" => (StatusCode::BAD_GATEWAY, "upstream", error),
@@ -2919,3 +2958,6 @@ mod social_tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
+
+#[cfg(test)]
+mod server_admin_tests;

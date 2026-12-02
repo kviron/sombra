@@ -3,7 +3,7 @@ import threading
 import unittest
 from types import SimpleNamespace
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from yandex_stream_helper import CHUNK, Provider, server, track_metadata
 
@@ -52,6 +52,39 @@ class ResolverTests(unittest.TestCase):
         rows = provider.resolve({'owner': 'example', 'kind': '1'}, 1000)
         self.assertEqual([len(batch) for batch in calls], [100] * 9 + [98])
         self.assertEqual([row['id'] for row in rows], [str(i) for i in ids[:1000] if i not in (5, 7, 'bad')])
+
+    def test_managed_token_is_request_scoped_and_checked(self):
+        def provider(track):
+            return SimpleNamespace(status=lambda: True, chunk=lambda *_: (track, 3))
+
+        fallback = provider(b'old')
+        calls = []
+        def configure(token):
+            calls.append(token)
+            return provider(b'new' if token == 'managed-token' else b'rot')
+
+        with server(fallback, 0, configure=configure) as app:
+            thread = threading.Thread(target=app.serve_forever, daemon=True)
+            thread.start()
+            base = f'http://127.0.0.1:{app.server_port}'
+            try:
+                def load(path, token=None):
+                    headers = {} if token is None else {'X-Sombra-Yandex-Token': token}
+                    with urlopen(Request(base + path, headers=headers), timeout=3) as response:
+                        return response.status, response.read()
+                chunk = f'/chunk?id=1&offset=0&limit={CHUNK}'
+                self.assertEqual(load('/status', 'managed-token'), (204, b''))
+                self.assertEqual(load(chunk, 'managed-token'), (206, b'new'))
+                self.assertEqual(load(chunk, 'rotated-token'), (206, b'rot'))
+                self.assertEqual(load(chunk), (206, b'old'))
+                self.assertEqual(calls, ['managed-token', 'rotated-token'])
+                with self.assertRaises(HTTPError) as malformed:
+                    load('/status', 'bad://token')
+                self.assertEqual(malformed.exception.code, 400)
+                malformed.exception.close()
+            finally:
+                app.shutdown()
+                thread.join(timeout=3)
 
     def test_http_shape_and_bounds(self):
         def resolve(query, limit):

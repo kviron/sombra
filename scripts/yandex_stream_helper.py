@@ -24,7 +24,7 @@ CHUNK = 262144
 MAX_RESOLVE_TRACKS = 1000
 METADATA_BATCH_SIZE = 100
 RESOLVE_TIMEOUT = 16
-URL_IN_TEXT = re.compile(r'https?://[^\s"\']+')
+MANAGED_TOKEN = re.compile(r'[A-Za-z0-9._+/=-]{1,512}')
 
 
 def track_metadata(track):
@@ -38,8 +38,7 @@ def track_metadata(track):
 
 def diagnostic(reason, error):
     """One bounded line per failure: the operator needs the cause, never a URL or token."""
-    text = URL_IN_TEXT.sub('<url>', str(error))[:160].replace('\n', ' ')
-    print(f'music {reason}: {type(error).__name__}: {text}', file=sys.stderr, flush=True)
+    print(f'music {reason}: {type(error).__name__}', file=sys.stderr, flush=True)
 
 
 def https(url):
@@ -52,6 +51,10 @@ class Provider:
         self.client = Client(token)
         self.lock = threading.Lock()
         self.links = OrderedDict()
+
+    def status(self):
+        status = self.client.account_status(timeout=6)
+        return bool(status and status.account and status.account.uid and status.account.service_available)
 
     def resolve(self, query, limit):
         if 'id' in query:
@@ -135,8 +138,23 @@ class Provider:
         raise ValueError('Provider unavailable')
 
 
-def server(provider, port):
+def server(provider, port, configure=None):
     slots = threading.BoundedSemaphore(4)
+    provider_lock = threading.Lock()
+    managed = None
+
+    def request_provider(token):
+        nonlocal managed
+        if token is None:
+            if provider is None:
+                raise ValueError('Missing local token')
+            return provider
+        if configure is None or not MANAGED_TOKEN.fullmatch(token):
+            raise ValueError('Invalid managed token')
+        with provider_lock:
+            if managed is None or token != managed[0]:
+                managed = (token, configure(token))
+            return managed[1]
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -152,8 +170,16 @@ def server(provider, port):
             except ValueError:
                 self.send_error(400)
                 return
+            token = self.headers.get('X-Sombra-Yandex-Token')
+            if token is not None and (len(self.headers.get_all('X-Sombra-Yandex-Token')) != 1
+                                      or not MANAGED_TOKEN.fullmatch(token) or configure is None):
+                self.send_error(400)
+                return
+            if parsed.path == '/status' and not parsed.query:
+                self.status(token)
+                return
             if parsed.path == '/resolve':
-                self.resolve(query)
+                self.resolve(query, token)
                 return
             if parsed.path != '/chunk' or set(query) != {'id', 'offset', 'limit'} or not TRACK_ID.fullmatch(query['id']) or query['limit'] != str(CHUNK) or not re.fullmatch(r'0|[1-9][0-9]{0,7}', query['offset']):
                 self.send_error(404)
@@ -167,7 +193,7 @@ def server(provider, port):
                 self.send_error(503)
                 return
             try:
-                audio, total = provider.chunk(query['id'], offset)
+                audio, total = request_provider(token).chunk(query['id'], offset)
             except Exception as error:
                 diagnostic('chunk failed', error)
                 self.send_error(502)
@@ -185,7 +211,24 @@ def server(provider, port):
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-        def resolve(self, query):
+        def status(self, token):
+            if token is None and provider is None:
+                self.send_error(404)
+                return
+            if not slots.acquire(blocking=False):
+                self.send_error(503)
+                return
+            try:
+                connected = request_provider(token).status()
+            except Exception:
+                connected = False
+            finally:
+                slots.release()
+            self.send_response(204 if connected else 502)
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+
+        def resolve(self, query, token):
             limit = query.pop('limit', '')
             if not re.fullmatch(r'[1-9][0-9]{0,3}', limit) or int(limit) > MAX_RESOLVE_TRACKS:
                 self.send_error(400)
@@ -201,7 +244,7 @@ def server(provider, port):
                 self.send_error(503)
                 return
             try:
-                body = json.dumps({'tracks': provider.resolve(query, int(limit))}, ensure_ascii=False).encode()
+                body = json.dumps({'tracks': request_provider(token).resolve(query, int(limit))}, ensure_ascii=False).encode()
             except Exception as error:
                 diagnostic('resolve failed', error)
                 self.send_error(502)
@@ -224,10 +267,11 @@ if __name__ == '__main__':
     ns = args.parse_args()
     try:
         credentials = os.environ.get('CREDENTIALS_DIRECTORY')
-        token = (Path(credentials) / 'yandex-token').read_text().strip() if credentials else os.environ['PLUGINS_LAVASRC_YANDEXMUSIC_ACCESSTOKEN']
-        if not token:
-            raise ValueError('Missing secret')
-        with server(Provider(token), ns.port) as app:
+        path = Path(credentials) / 'yandex-token' if credentials else None
+        token = (path.read_text().strip() if path is not None and path.is_file()
+                 else os.environ.get('PLUGINS_LAVASRC_YANDEXMUSIC_ACCESSTOKEN', ''))
+        provider = Provider(token) if token else None
+        with server(provider, ns.port, configure=Provider) as app:
             print(f'music helper listening on 127.0.0.1:{ns.port}', file=sys.stderr, flush=True)
             app.serve_forever()
     except KeyboardInterrupt:

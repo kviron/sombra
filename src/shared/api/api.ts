@@ -73,6 +73,11 @@ export const api = {
   remove: method('friend_remove')
  },
  gif: {search: method('gif_search'), resolve: method('gif_resolve')},
+ serverSettings: {
+  integrations: method('admin_integrations'),
+  saveIntegration: method('admin_save_integration'),
+  checkIntegration: method('admin_check_integration')
+ },
  sticker: {
   image: method('sticker_image'),
   thumbnail: method('sticker_thumbnail'),

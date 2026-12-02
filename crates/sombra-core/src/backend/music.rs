@@ -401,6 +401,7 @@ pub(super) struct StreamHelper {
     client: reqwest::Client,
     inflight: Arc<tokio::sync::Semaphore>,
     resolving: Arc<tokio::sync::Semaphore>,
+    admin_token: Option<reqwest::header::HeaderValue>,
 }
 
 impl StreamHelper {
@@ -423,7 +424,36 @@ impl StreamHelper {
             client,
             inflight: Arc::new(tokio::sync::Semaphore::new(8)),
             resolving: Arc::new(tokio::sync::Semaphore::new(2)),
+            admin_token: None,
         })
+    }
+
+    fn with_admin_token(mut self, token: Option<&str>) -> Self {
+        self.admin_token = token.and_then(|value| {
+            let mut value = reqwest::header::HeaderValue::from_str(value).ok()?;
+            value.set_sensitive(true);
+            Some(value)
+        });
+        self
+    }
+
+    fn get(&self, url: Url) -> reqwest::RequestBuilder {
+        let request = self.client.get(url);
+        if let Some(token) = &self.admin_token {
+            request.header("X-Sombra-Yandex-Token", token.clone())
+        } else {
+            request
+        }
+    }
+
+    pub(super) async fn check_connection(&self) -> &'static str {
+        let mut url = self.endpoint.clone();
+        url.set_path("/status");
+        match self.get(url).send().await.map(|response| response.status()) {
+            Ok(reqwest::StatusCode::NO_CONTENT) => "connected",
+            Ok(reqwest::StatusCode::NOT_FOUND) => "unavailable",
+            _ => "failed",
+        }
     }
 
     pub(super) async fn resolve(
@@ -452,9 +482,7 @@ impl StreamHelper {
             }
             query.append_pair("limit", &limit.to_string());
         }
-        let mut response = self
-            .client
-            .get(url)
+        let mut response = self.get(url)
             .timeout(Duration::from_secs(18))
             .send()
             .await
@@ -501,7 +529,7 @@ impl StreamHelper {
             .append_pair("id", provider_id)
             .append_pair("offset", &offset.to_string())
             .append_pair("limit", &CHUNK_BYTES.to_string());
-        let mut response = self.client.get(url).send().await.map_err(stream_error)?;
+        let mut response = self.get(url).send().await.map_err(stream_error)?;
         if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
             return Err(STREAM_OFFSET.into());
         }
@@ -735,6 +763,7 @@ pub(super) struct Music {
     catalog: Catalog,
     private: Option<PrivateTrack>,
     stream: Option<StreamHelper>,
+    managed_credentials: bool,
     rooms: HashMap<String, Playback>,
 }
 
@@ -774,6 +803,7 @@ impl Music {
             catalog,
             private,
             stream,
+            managed_credentials: std::env::var("MINES_YANDEX_MANAGED_TOKEN").as_deref() == Ok("1"),
             ..Self::default()
         })
     }
@@ -885,6 +915,15 @@ impl Backend {
         Ok(group_room)
     }
 
+    pub(super) fn music_helper(&self) -> Option<StreamHelper> {
+        let token = self.music_managed_credential_supported().then(|| self.admin_yandex_token()).flatten();
+        self.music.stream.clone().map(|helper| helper.with_admin_token(token))
+    }
+
+    pub(super) fn music_managed_credential_supported(&self) -> bool {
+        self.music.managed_credentials && self.music.stream.is_some()
+    }
+
     pub(super) fn prepare_music_add(
         &mut self,
         v: &Value,
@@ -899,7 +938,7 @@ impl Backend {
         let Some(input) = YandexInput::parse(s(v, "url")) else {
             return Ok(None);
         };
-        let Some(helper) = self.music.stream.clone() else {
+        let Some(helper) = self.music_helper() else {
             return Ok(None);
         };
         if !group_room || room != APPROVED_ROOM {
@@ -959,11 +998,7 @@ impl Backend {
         if !self.authorize_music_room(room, s(&user, "id"), &session)? || room != APPROVED_ROOM {
             return Err("MUSIC_ROOM_FORBIDDEN".into());
         }
-        let helper = self
-            .music
-            .stream
-            .as_ref()
-            .ok_or("MUSIC_FILE_NOT_AVAILABLE")?;
+        let helper = self.music_helper().ok_or("MUSIC_FILE_NOT_AVAILABLE")?;
         let playback = self
             .music
             .rooms
@@ -985,13 +1020,36 @@ impl Backend {
             .as_u64()
             .filter(|&n| n < MAX_STREAM_AUDIO)
             .ok_or(STREAM_OFFSET)?;
-        Ok((helper.clone(), provider_id, offset))
+        Ok((helper, provider_id, offset))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn admin_music_probe_uses_the_selected_credential_only_on_loopback() {
+        use axum::{http::{HeaderMap, StatusCode}, routing::get, Router};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let helper = StreamHelper::configured(&format!("http://{addr}/chunk")).unwrap();
+        let app = Router::new().route("/status", get(|headers: HeaderMap| async move {
+            match headers.get("x-sombra-yandex-token").and_then(|value| value.to_str().ok()) {
+                None => StatusCode::NOT_FOUND,
+                Some("test-rotated-token") => StatusCode::NO_CONTENT,
+                Some(_) => StatusCode::BAD_GATEWAY,
+            }
+        }));
+        let worker = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        assert_eq!(helper.check_connection().await, "unavailable");
+        assert_eq!(helper.clone().with_admin_token(Some("bad-token")).check_connection().await, "failed");
+        assert_eq!(helper.clone().with_admin_token(Some("test-rotated-token")).check_connection().await, "connected");
+        assert_eq!(helper.check_connection().await, "unavailable");
+        worker.abort();
+    }
+
     use std::time::Duration;
 
     const FIXTURE_URL: &str = "http://127.0.0.1:8765/test.wav";

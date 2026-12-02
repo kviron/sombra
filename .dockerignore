@@ -16,3 +16,6 @@
 !src-tauri/src/**
 !deploy/
 !deploy/**
+!scripts/
+scripts/*
+!scripts/yandex_stream_helper.py

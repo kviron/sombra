@@ -639,6 +639,9 @@ impl Backend {
             self.save()?;
         }
         let b = self.db["bots"][i].clone();
+        if op == super::server_admin::HERMES_RUNTIME {
+            return self.admin_hermes_runtime(&b, v);
+        }
         if op == "bot_get_stickers" {
             if b["legacy"] == true { return Err("AUTH_REQUIRED".into()); }
             if v.as_object().ok_or("BOT_STICKERS_INVALID")?.keys().any(|key| !["op", "token", "bot_token"].contains(&key.as_str())) {
