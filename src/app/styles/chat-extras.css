@@ -105,20 +105,6 @@
  font-size: 11px;
 }
 
-.friends-page nav {
- display: flex;
- gap: 8px;
- flex-wrap: wrap;
- border-bottom: 1px solid var(--border);
- padding-bottom: 20px;
-}
-
-.friends-page nav button {
- padding: 9px 16px;
- border-radius: 9px;
- font-size: 13px;
-}
-
 .friend-row strong {
  font-size: 13px;
 }
@@ -174,9 +160,6 @@
 @media (max-width: 760px) {
  .friends-page {
   padding: 4px;
- }
- .friends-page nav button {
-  padding: 8px;
  }
  .profile .avatar {
   display: none;
