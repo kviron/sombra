@@ -32,7 +32,7 @@ pub(super) fn is_builtin_sticker(sticker: &Value) -> bool {
 fn pack_id(owner: &str, pack: &str) -> String {
     token_hash(&format!("personal-sticker-pack:{owner}:{pack}"))
 }
-fn sticker_pack_id(sticker: &Value) -> Option<String> {
+pub(super) fn sticker_pack_id(sticker: &Value) -> Option<String> {
     let pack = s(sticker, "pack");
     let owner = s(sticker, "owner");
     (!pack.is_empty() && !owner.is_empty() && s(sticker, "group").is_empty()).then(|| {

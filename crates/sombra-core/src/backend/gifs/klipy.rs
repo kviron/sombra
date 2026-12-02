@@ -51,7 +51,7 @@ pub(super) fn slug(link: &str) -> Option<&str> {
         .map(|(_, slug)| slug)
 }
 
-fn configured_key() -> Option<String> {
+pub(super) fn configured_key() -> Option<String> {
     ["KLIPY_API_KEY", "KLIPPY_API_KEY"]
         .into_iter()
         .filter_map(|name| std::env::var(name).ok())
@@ -71,8 +71,21 @@ pub(super) struct Klipy {
 }
 
 impl Klipy {
+    #[cfg(test)]
     pub(super) fn from_env() -> Option<Self> {
-        let key = configured_key()?;
+        Self::new(configured_key()?)
+    }
+
+    pub(super) fn with_credential(mut self, key: &str) -> Self {
+        self.key = key.to_owned();
+        self
+    }
+
+    pub(super) fn configured(&self) -> bool {
+        !self.key.is_empty()
+    }
+
+    pub(super) fn new(key: String) -> Option<Self> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let client = Client::builder()
             .redirect(Policy::none())

@@ -13,10 +13,24 @@ const REPORT_PER_MINUTE: usize = 60;
 pub fn operation(name: &str) -> &'static str {
     const OPERATIONS: &[&str] = &[
         "login",
+        "mail_auth_status",
+        "mail_request_code",
+        "mail_code_login",
+        "mail_request_reset",
+        "mail_reset_password",
+        "admin_mail_settings",
+        "admin_save_mail_settings",
+        "admin_send_test_mail",
         "register",
         "me",
         "sessions",
         "revoke_session",
+        "admin_list_users",
+        "admin_user_details",
+        "admin_update_user",
+        "admin_set_user_blocked",
+        "admin_revoke_user_session",
+        "admin_request_password_reset",
         "logout",
         "logout_all",
         "change_email",
@@ -85,6 +99,12 @@ pub fn operation(name: &str) -> &'static str {
         "bot_set_user_decoration",
         "create_profile_effect_draft",
         "get_profile_effect_draft",
+        "create_sticker_draft",
+        "get_sticker_draft",
+        "apply_sticker_draft",
+        "bot_claim_sticker_draft",
+        "bot_authorize_sticker_draft",
+        "bot_finish_sticker_draft",
         "bot_claim_profile_effect_draft",
         "bot_finish_profile_effect_draft",
         "get_bot_tool_users",
@@ -135,6 +155,11 @@ pub fn operation(name: &str) -> &'static str {
         "dialog_call_decline",
         "dialog_call_cancel",
         "diagnostics_recent",
+        "admin_integrations",
+        "admin_server_metrics",
+        "admin_save_integration",
+        "admin_check_integration",
+        "bot_get_admin_hermes_runtime",
         "voice_diag_join",
         "voice_diag_submit",
         "voice_diag_cancel",
@@ -298,10 +323,16 @@ impl Event {
 struct History {
     events: VecDeque<Event>,
     report_times: VecDeque<Instant>,
+    last_server_failure: Option<(u64, u16)>,
 }
 
 impl History {
     fn push(&mut self, event: Event) {
+        if let Some(status) = event.status.filter(|&status| status >= 500) {
+            if event.source == "server" {
+                self.last_server_failure = Some((event.time, status));
+            }
+        }
         if self.events.len() == MAX_EVENTS {
             self.events.pop_front();
         }
@@ -344,6 +375,7 @@ impl Diagnostics {
                     | "voice_poll"
                     | "voice_signal"
                     | "bot_poll"
+                    | "admin_server_metrics"
             )
         {
             return;
@@ -372,6 +404,10 @@ impl Diagnostics {
     pub(super) fn recent(&self) -> Result<Value, String> {
         let history = self.history.lock().map_err(|_| "DIAGNOSTICS_UNAVAILABLE")?;
         Ok(json!({"events": history.events}))
+    }
+
+    pub(super) fn last_server_failure(&self) -> Option<(u64, u16)> {
+        self.history.lock().ok()?.last_server_failure
     }
 
     pub(super) fn report(&self, value: &Value) -> Result<Value, String> {

@@ -14,14 +14,31 @@ const method =
  */
 export const api = {
  state: {load: method('state')},
+ serverAdminUsers: {
+  list: method('admin_list_users'),
+  details: method('admin_user_details'),
+  update: method('admin_update_user'),
+  setBlocked: method('admin_set_user_blocked'),
+  revokeSession: method('admin_revoke_user_session'),
+  requestPasswordReset: method('admin_request_password_reset')
+ },
  auth: {
   me: method('me'),
   login: (payload: Payload = {}) => authenticate('login', payload),
+  mailStatus: method('mail_auth_status'),
+  requestCode: method('mail_request_code'),
+  loginWithCode: (payload: Payload = {}) => authenticate('mail_code_login', payload),
+  requestPasswordReset: method('mail_request_reset'),
   register: (payload: Payload = {}) => authenticate('register', payload),
   logout: () => logout(),
   logoutAll: method('logout_all'),
   changePassword: method('change_password'),
   changeEmail: method('change_email')
+ },
+ serverMail: {
+  settings: method('admin_mail_settings'),
+  save: method('admin_save_mail_settings'),
+  test: method('admin_send_test_mail')
  },
  user: {
   updateProfile: method('update_profile'),
@@ -73,12 +90,21 @@ export const api = {
   remove: method('friend_remove')
  },
  gif: {search: method('gif_search'), resolve: method('gif_resolve')},
+ serverSettings: {
+  integrations: method('admin_integrations'),
+  metrics: method('admin_server_metrics'),
+  saveIntegration: method('admin_save_integration'),
+  checkIntegration: method('admin_check_integration')
+ },
  sticker: {
   image: method('sticker_image'),
   thumbnail: method('sticker_thumbnail'),
   listPublicPacks: method('list_public_sticker_packs'),
   installPublicPack: method('install_public_sticker_pack'),
   importPack: method('import_sticker_pack'),
+  createDraft: method('create_sticker_draft'),
+  getDraft: method('get_sticker_draft'),
+  applyDraft: method('apply_sticker_draft'),
   removeInstalledPack: method('remove_installed_sticker_pack'),
   removeSticker: method('remove_sticker'),
   renamePack: method('rename_sticker_pack'),

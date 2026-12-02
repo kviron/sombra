@@ -7,6 +7,7 @@ import {
  Monitor,
  Palette,
  RefreshCw,
+ Server,
  ShieldCheck,
  Sticker,
  UserRound,
@@ -29,7 +30,8 @@ export type AccountSection =
  | 'notifications'
  | 'storage'
  | 'diagnostics'
- | 'appearance';
+ | 'appearance'
+ | 'server';
 
 /** Пункт меню настроек: id, подпись и иконка. */
 export type AccountMenuItem<T extends string = string> = {id: T; label: string; icon: LucideIcon};
@@ -46,5 +48,6 @@ export const accountSections: readonly AccountMenuItem<AccountSection>[] = [
  {id: 'security', label: 'Пароль и безопасность', icon: ShieldCheck},
  {id: 'sessions', label: 'Активные сеансы', icon: Monitor},
  {id: 'stickers', label: 'Стикеры', icon: Sticker},
- {id: 'diagnostics', label: 'Диагностика', icon: Activity}
+ {id: 'diagnostics', label: 'Диагностика', icon: Activity},
+ {id: 'server', label: 'Сервер', icon: Server}
 ];

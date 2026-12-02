@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 
 from gateway.config import Platform
 from gateway.platforms.base import BasePlatformAdapter
-from . import room_diagnostics, voice_diagnostics
+from . import admin_runtime, room_diagnostics, voice_diagnostics
 from hermes_cli.commands import is_gateway_known_command
 from . import decorations
 from .sticker_reactions import Reactions, LiveCatalog, STICKER_CONTEXT, STICKER_REPLY
@@ -157,15 +157,14 @@ def apply_session_model_settings(adapter, source, settings):
 
     The pinned SDK consumes a session-scoped ``conversation.model_override`` in
     ``_resolve_session_agent_runtime`` / ``_apply_session_model_override`` and the
-    ``conversation.reasoning_override`` typed by ``/reasoning``. Only the in-memory
-    ``SessionState`` of the source's own session key is touched: no global config,
-    no profile write, no api_key/base_url, no ``--global`` and no Telegram session.
+    ``conversation.reasoning_override`` typed by ``/reasoning``.
     """
     runner = getattr(adapter, "gateway_runner", None)
     if runner is None:
         return False
     platform = getattr(source, "platform", None)
-    if platform is not None and str(getattr(platform, "value", platform)).lower() != "sombra":
+    platform_id = str(getattr(platform, "value", platform)).lower()
+    if platform is not None and platform_id != "sombra":
         return False
     key = ""
     resolver = getattr(runner, "_session_key_for_source", None)
@@ -183,17 +182,16 @@ def apply_session_model_settings(adapter, source, settings):
                 key = ""
     if not isinstance(key, str) or not key:
         return False
+    legacy_overrides = getattr(runner, "_session_model_overrides", None)
+    conversation = None
     try:
         peek = getattr(runner, "_peek_session_state", None)
         state = peek(key) if callable(peek) else None
         if state is None:
             make = getattr(runner, "_session_state", None)
-            if not callable(make):
-                return False
-            state = make(key)
+            if callable(make):
+                state = make(key)
         conversation = getattr(state, "conversation", None)
-        if conversation is None:
-            return False
     except Exception:
         return False
     settings = settings if isinstance(settings, dict) else DEFAULT_MODEL_SETTINGS
@@ -201,10 +199,17 @@ def apply_session_model_settings(adapter, source, settings):
     model = (raw_model if isinstance(raw_model, str) and MODEL_ID.fullmatch(raw_model)
              and "://" not in raw_model and not raw_model.startswith(("sk-", "sk_", "eyJ")) else "")
     try:
-        # Backend settings are authoritative for the Sombra turn; clear the projection
-        # when the owner restores the default so no stale override survives.
-        setattr(conversation, "model_override", {"model": model} if model else None)
-        setattr(conversation, "reasoning_override", reasoning_projection(settings.get("reasoning")))
+        override = {"model": model} if model else None
+        if conversation is not None:
+            conversation.model_override = override
+            conversation.reasoning_override = reasoning_projection(settings.get("reasoning"))
+        elif isinstance(legacy_overrides, dict):
+            if override:
+                legacy_overrides[key] = override
+            else:
+                legacy_overrides.pop(key, None)
+        else:
+            return False
     except Exception:
         return False
     return True
@@ -338,6 +343,7 @@ class SharedHostAdapter(SombraAdapter):
         self._poll_task = None
         self._voice_diag_task = None
         self._room_diag_task = None
+        self._sticker_draft_task = None
         self._poll_healthy = False
         self._task_channels = {}
         self.voice_diag_supported = False
@@ -357,6 +363,8 @@ class SharedHostAdapter(SombraAdapter):
         self._model_settings = dict(DEFAULT_MODEL_SETTINGS)
         self._model_settings_at = 0.0
         self._model_settings_error = ""
+        self._admin_route = None
+        self._admin_route_at = None
         self._model_owner_id = ""
         self._registered_commands = False
         self._command_registration_supported = False
@@ -831,6 +839,34 @@ class SharedHostAdapter(SombraAdapter):
                 self._model_settings = dict(DEFAULT_MODEL_SETTINGS)
         return self._model_settings
 
+    async def _refresh_admin_route(self):
+        link = self.env.get("SOMBRA_HERMES_ADMIN_LINK")
+        if not link or len(link) < 32 or not admin_runtime.SECRET.fullmatch(link):
+            return None
+        current = time.monotonic()
+        if self._admin_route_at is None or current - self._admin_route_at >= MODEL_SETTINGS_TTL:
+            self._admin_route_at = current
+            try:
+                result = await self.broker.acall("bot_get_admin_hermes_runtime", link=link)
+                self._admin_route = admin_runtime.validate_route(result.get("route"))
+            except Exception:
+                self._admin_route = None
+                log.warning("Sombra operator model route unavailable; Sombra profile defaults selected")
+        return self._admin_route
+
+    def _invocation_admin_route(self):
+        scope = self._scope()
+        return scope.get("admin_route") if scope else None
+
+    def _public_provider(self):
+        return admin_runtime.public_provider(self._invocation_admin_route())
+
+    @asynccontextmanager
+    async def _sticker_draft_runtime_scope(self):
+        route = await self._refresh_admin_route()
+        async with self._public_runtime_scope():
+            yield lambda: admin_runtime.public_provider(route)
+
     def _apply_model_settings(self, source=None):
         """Project the cached backend selection onto THIS Sombra session before dispatch."""
         if source is None:
@@ -842,6 +878,17 @@ class SharedHostAdapter(SombraAdapter):
         if self.current and getattr(event, "platform_update_id", None) == self.current["id"]:
             if not event.allow_gateway_control:
                 event.channel_prompt = "\n\n".join(filter(None, (event.channel_prompt, STICKER_CONTEXT, GIF_CONTEXT)))
+            route = self._invocation_admin_route()
+            if route:
+                from agent.credential_pool import CredentialPool
+
+                settings = admin_runtime.selection(route, self._model_settings)
+                pool = CredentialPool(provider=route["provider"], entries=[])
+                with admin_runtime.bind_gateway_turn(
+                    self.gateway_runner, event.source, event.message_id, {**route, "model": settings["model"]},
+                    reasoning_projection(settings["reasoning"]), pool,
+                ):
+                    return await super().handle_message(event)
             try:
                 self._apply_model_settings(getattr(event, "source", None))
             except Exception:
@@ -1090,6 +1137,8 @@ class SharedHostAdapter(SombraAdapter):
 
     async def _configured_default_route(self):
         """Configured Hermes default for the clean Sombra profile (no credentials/URLs)."""
+        if route := self._admin_route:
+            return route["model"], route["provider"]
         try:
             async with self._public_runtime_scope():
                 from hermes_cli.config import load_config
@@ -1104,6 +1153,8 @@ class SharedHostAdapter(SombraAdapter):
 
     async def _model_variants(self):
         """Authenticated SDK catalog for the owner's read-only ``/model`` listing."""
+        if route := self._admin_route:
+            return [{"provider": route["provider"], "models": route["models"]}]
         try:
             async with self._public_runtime_scope():
                 from hermes_cli.config import load_config
@@ -1259,9 +1310,11 @@ class SharedHostAdapter(SombraAdapter):
                                                            get_persona=lambda: protected_persona(self.env.get("SOMBRA_SOUL_FILE"), self.profile),
                                                            provider_snapshot=self._public_provider_snapshot,
                                                            platform_context=HINT + "\n\n" + STICKER_CONTEXT + "\n\n" + GIF_CONTEXT,
-                                                           model_settings=self._public_model_settings)
+                                                           model_settings=self._public_model_settings,
+                                                           resolve_provider=self._public_provider)
             except ImportError:
                 log.warning("Sombra public AI runner unavailable; local help/reset only")
+        await self._refresh_admin_route()
         await self._publish_model_catalog()
         self._connected = True
         log.warning("Sombra SHARED HOST enabled by explicit operator acknowledgement: trusted tools can access host/Telegram-readable files; logical profile separation is NOT a sandbox")
@@ -1270,10 +1323,16 @@ class SharedHostAdapter(SombraAdapter):
             self._voice_diag_task = asyncio.create_task(voice_diagnostics.run_delivery(self.broker))
         if me.get("roomDiagnosticsSupported") is True:
             self._room_diag_task = asyncio.create_task(room_diagnostics.run_delivery(self.broker))
+        if me.get("stickerDraftsSupported") is True:
+            from .sticker_drafts import run_delivery as run_sticker_drafts
+            self._sticker_draft_task = asyncio.create_task(run_sticker_drafts(
+                self.broker, self.root / "sticker-drafts", self.bot_id, self._public_provider_snapshot,
+                self._semaphore, runtime_scope=self._sticker_draft_runtime_scope))
         return True
 
     async def disconnect(self):
         self._connected = False
+        self._admin_route = self._admin_route_at = None
         if self._poll_task:
             self._poll_task.cancel()
         tasks = [*self._tasks.values(), *getattr(self, "_session_tasks", {}).values()]
@@ -1281,6 +1340,8 @@ class SharedHostAdapter(SombraAdapter):
             tasks.append(self._voice_diag_task)
         if self._room_diag_task:
             tasks.append(self._room_diag_task)
+        if self._sticker_draft_task:
+            tasks.append(self._sticker_draft_task)
         if self._poll_task:
             tasks.append(self._poll_task)
         for task in tasks:
@@ -1301,7 +1362,7 @@ class SharedHostAdapter(SombraAdapter):
     def _public_model_settings(self):
         """Snapshot handed to the restricted public runner's provider construction."""
         settings = self._model_settings if isinstance(self._model_settings, dict) else {}
-        return {"model": settings.get("model") or "", "reasoning": settings.get("reasoning") or ""}
+        return admin_runtime.selection(self._invocation_admin_route(), settings)
 
     def classify_text(self, update, bot_handle=None):
         return super().classify_text(update, bot_handle or self.bot_handle)
@@ -1319,6 +1380,10 @@ class SharedHostAdapter(SombraAdapter):
         try:
             async with self._semaphore:
                 scope["trusted"] = canonical.get("access", {}).get("trusted") is True
+                previous_route = self._admin_route
+                scope["admin_route"] = await self._refresh_admin_route()
+                if previous_route != self._admin_route:
+                    await self._publish_model_catalog()
                 if voice_diagnostics.command_matches(update.get("message", {}).get("text"), self.bot_handle):
                     await self._public_ingest(update, canonical, local_response=voice_diagnostics.invite_response)
                     return
@@ -1361,6 +1426,7 @@ class SharedHostAdapter(SombraAdapter):
                     else:
                         await self._public_ingest(update, canonical)
         finally:
+            scope.pop("admin_route", None)
             INVOCATION.reset(token)
 
     async def _poll(self):

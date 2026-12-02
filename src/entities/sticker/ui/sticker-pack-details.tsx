@@ -88,7 +88,7 @@ export function StickerPackDetails({
  items: Sticker[];
  badge: string;
  count?: number;
- onClose: () => void;
+ onClose?: () => void;
  personal?: {
   bot?: string;
   catalog?: boolean;
@@ -115,7 +115,7 @@ export function StickerPackDetails({
  const confirmTrigger = useRef<HTMLElement>(null);
  const addButton = useRef<HTMLButtonElement>(null);
  const selectionButton = useRef<HTMLButtonElement>(null);
- const collapseButton = useRef<HTMLButtonElement>(null);
+ const heading = useRef<HTMLHeadingElement>(null);
  const source = items[0];
  const pack = source?.pack;
  const installed = !!source?.packInstalled;
@@ -176,7 +176,7 @@ export function StickerPackDetails({
 
  function restoreEditorFocus() {
   const trigger = dialogTrigger.current;
-  (trigger?.isConnected ? trigger : (addButton.current ?? collapseButton.current))?.focus({preventScroll: true});
+  (trigger?.isConnected ? trigger : (addButton.current ?? heading.current))?.focus({preventScroll: true});
  }
 
  function openConfirmation(options: Confirmation) {
@@ -232,11 +232,17 @@ export function StickerPackDetails({
  }
 
  return (
-  <section id={id} aria-label={title} className="settings-sticker-card grid min-w-0 gap-4 rounded-xl border p-4">
+  <section
+   id={id}
+   aria-label={title}
+   className={cn('grid min-w-0 gap-4', onClose && 'settings-sticker-card rounded-xl border p-4')}
+  >
    <div className="flex items-start justify-between gap-2">
     <div className="grid min-w-0 gap-1">
      <div className="flex flex-wrap items-center gap-2">
-      <h3 className="min-w-0 text-sm font-semibold wrap-anywhere">{title}</h3>
+      <h3 ref={heading} tabIndex={-1} className="min-w-0 text-sm font-semibold wrap-anywhere">
+       {title}
+      </h3>
       {editable && (
        <Button
         type="button"
@@ -257,17 +263,11 @@ export function StickerPackDetails({
      </div>
      <p className="text-muted-foreground text-xs">{count} шт.</p>
     </div>
-    <Button
-     ref={collapseButton}
-     type="button"
-     size="icon-sm"
-     variant="ghost"
-     aria-label="Свернуть набор"
-     disabled={busy}
-     onClick={onClose}
-    >
-     <X />
-    </Button>
+    {onClose && (
+     <Button type="button" size="icon-sm" variant="ghost" aria-label="Свернуть набор" disabled={busy} onClick={onClose}>
+      <X />
+     </Button>
+    )}
    </div>
    <div className="flex flex-wrap items-center gap-2">
     <Input
@@ -309,7 +309,7 @@ export function StickerPackDetails({
          setEditor('new');
         }}
        >
-        <Plus /> Добавить эмоцию
+        <Plus /> {onClose ? 'Добавить эмоцию' : 'Добавить'}
        </Button>
       )}
      </>
@@ -527,7 +527,7 @@ export function StickerPackDetails({
         const trigger = confirmTrigger.current;
         (trigger?.isConnected && !trigger.matches(':disabled')
          ? trigger
-         : (selectionButton.current ?? collapseButton.current)
+         : (selectionButton.current ?? heading.current)
         )?.focus({preventScroll: true});
        }}
       >

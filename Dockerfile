@@ -11,6 +11,7 @@ FROM scratch AS server-export
 COPY --from=server-build /app/target/release/mines-server /mines-server
 COPY deploy/mines.service deploy/mines.env deploy/Caddyfile.native /deploy/
 COPY deploy/hermes-platform /hermes-platform/
+COPY scripts/yandex_stream_helper.py /deploy/
 
 FROM caddy:2 AS gateway
 COPY deploy/Caddyfile /etc/caddy/Caddyfile

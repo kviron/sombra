@@ -3,6 +3,7 @@ import {Input} from '@/shared/ui/input';
 import {Dialog as RadixDialog} from 'radix-ui';
 import {Checkbox} from '@/shared/ui/checkbox';
 import {Switch} from '@/shared/ui/switch';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
 import {X} from 'lucide-react';
 import type {ChatState, Group, GroupPermission} from '@/shared/types';
 import {GROUP_PERMISSION_CATALOG} from '@/entities/group';
@@ -59,28 +60,21 @@ export function GroupRolesPanel({id, group, state, onClose, refresh, onError, on
  } = useGroupRoles({group, state, refresh, onError, onBusyChange});
 
  return (
-  <section id={id} className={cn('group-roles-panel', 'flex min-h-0 flex-1 flex-col overflow-hidden')} aria-busy={busy}>
-   <nav
-    className={cn('group-roles-tabs', 'border-border flex flex-wrap gap-2 border-b px-4 py-2')}
-    aria-label="Разделы ролей"
-   >
-    <Button
-     type="button"
-     variant={tab === 'roles' ? 'secondary' : 'ghost'}
-     aria-pressed={tab === 'roles'}
-     onClick={() => setTab('roles')}
-    >
-     Роли и права
-    </Button>
-    <Button
-     type="button"
-     variant={tab === 'members' ? 'secondary' : 'ghost'}
-     aria-pressed={tab === 'members'}
-     onClick={() => setTab('members')}
-    >
-     Участники · {current.members.length}
-    </Button>
-   </nav>
+  <Tabs
+   id={id}
+   value={tab}
+   onValueChange={value => {
+    if (value === 'roles' || value === 'members') setTab(value);
+   }}
+   className="group-roles-panel min-h-0 flex-1 gap-0 overflow-hidden"
+   aria-busy={busy}
+  >
+   <div className="group-roles-tabs border-border shrink-0 border-b px-4 py-2">
+    <TabsList className="h-auto max-w-full flex-wrap" aria-label="Разделы ролей">
+     <TabsTrigger value="roles">Роли и права</TabsTrigger>
+     <TabsTrigger value="members">Участники · {current.members.length}</TabsTrigger>
+    </TabsList>
+   </div>
    <div className={cn('group-roles-body', 'settings-panel min-h-0 overflow-auto overscroll-contain px-6 pt-4 pb-6')}>
     <section className={cn('gs-policy', 'border-border mb-5 border-b pb-5')}>
      <div className={cn('gs-policy-row', 'mb-2 flex items-center justify-between gap-5')}>
@@ -131,116 +125,115 @@ export function GroupRolesPanel({id, group, state, onClose, refresh, onError, on
      Обычные действия участника (читать/писать/голос/свои сообщения) не меняются. Приглашение по email и доступ к коду
      требуют права приглашать участников. Назначение ролей — только владелец.
     </p>
-    {tab === 'roles' ? (
-     <>
-      <div className={cn('gr-role-picker', 'mb-4 flex items-end gap-3')}>
-       <label>
-        Роль
-        <OptionsSelect
-         value={selected}
-         onValueChange={choose}
-         label="Выбрать роль"
-         disabled={busy}
-         options={[
-          {value: 'owner', label: 'Владелец'},
-          ...roleOptions,
-          ...(selected === '__new' ? [{value: '__new', label: 'Новая роль'}] : [])
-         ]}
-        />
-       </label>
-       {owner && (
-        <Button type="button" variant="outline" disabled={busy || roles.length >= 32} onClick={create}>
-         Создать роль
+    <TabsContent value="roles">
+     <div className={cn('gr-role-picker', 'mb-4 flex items-end gap-3')}>
+      <label>
+       Роль
+       <OptionsSelect
+        value={selected}
+        onValueChange={choose}
+        label="Выбрать роль"
+        disabled={busy}
+        options={[
+         {value: 'owner', label: 'Владелец'},
+         ...roleOptions,
+         ...(selected === '__new' ? [{value: '__new', label: 'Новая роль'}] : [])
+        ]}
+       />
+      </label>
+      {owner && (
+       <Button type="button" variant="outline" disabled={busy || roles.length >= 32} onClick={create}>
+        Создать роль
+       </Button>
+      )}
+     </div>
+     {selected !== 'owner' && selected !== 'member' && (
+      <label className={cn('gr-name', 'mb-4 grid gap-1.5')}>
+       Название роли
+       <Input
+        value={name}
+        maxLength={40}
+        disabled={!editable || busy}
+        onChange={event => setName(event.target.value)}
+        placeholder="От 1 до 40 символов"
+       />
+      </label>
+     )}
+     {selected === 'member' && (
+      <p className="gr-note">Роль «Участник» обязательна: её нельзя изменить или удалить. Управленческих прав нет.</p>
+     )}
+     {!role && selected !== 'owner' && selected !== '__new' && (
+      <p className="gr-error">Эта роль удалена. Выберите другую роль; несохранённые изменения остались в форме.</p>
+     )}
+     <div
+      className={cn('gr-matrix-scroll', 'border-border max-w-full overflow-auto rounded-[10px] border')}
+      tabIndex={0}
+      aria-label="Таблица прав с горизонтальной прокруткой"
+     >
+      <table className="gr-matrix">
+       <thead>
+        <tr>
+         <th scope="col">Действие</th>
+         <th scope="col">Владелец</th>
+         <th scope="col">{selected === 'owner' ? 'Владелец' : name || 'Новая роль'}</th>
+         <th scope="col">Участник</th>
+        </tr>
+       </thead>
+       <tbody>
+        {GROUP_PERMISSION_CATALOG.map(section => (
+         <FragmentRows
+          key={section.group}
+          section={section}
+          selected={selected}
+          permissions={permissions}
+          editable={editable && !busy}
+          membersCanInvite={current.membersCanInvite === true}
+          onToggle={toggle}
+         />
+        ))}
+        <tr>
+         <th scope="row">
+          Управление и назначение ролей<small>Только владелец, не передаётся ролям.</small>
+         </th>
+         <td>Да</td>
+         <td>{selected === 'owner' ? 'Да' : '—'}</td>
+         <td>—</td>
+        </tr>
+       </tbody>
+      </table>
+     </div>
+     {owner && selected !== 'member' && selected !== 'owner' && role && (
+      <div className={cn('gr-delete', 'border-border bg-card mt-4 rounded-[8px] border p-3')}>
+       {confirmDelete ? (
+        <>
+         <p>Удалить роль «{role.name}»? Все её участники получат роль «Участник».</p>
+         <Button
+          type="button"
+          variant="destructive"
+
+          disabled={busy}
+          onClick={() =>
+           void run('delete_group_role', {role: selected}, () => {
+            clearDirty();
+            choose('member');
+           })
+          }
+         >
+          Да, удалить роль
+         </Button>
+         <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmDelete(false)}>
+          Отмена
+         </Button>
+        </>
+       ) : (
+        <Button type="button" variant="destructive" disabled={busy} onClick={() => setConfirmDelete(true)}>
+         Удалить роль
         </Button>
        )}
       </div>
-      {selected !== 'owner' && selected !== 'member' && (
-       <label className={cn('gr-name', 'mb-4 grid gap-1.5')}>
-        Название роли
-        <Input
-         value={name}
-         maxLength={40}
-         disabled={!editable || busy}
-         onChange={event => setName(event.target.value)}
-         placeholder="От 1 до 40 символов"
-        />
-       </label>
-      )}
-      {selected === 'member' && (
-       <p className="gr-note">Роль «Участник» обязательна: её нельзя изменить или удалить. Управленческих прав нет.</p>
-      )}
-      {!role && selected !== 'owner' && selected !== '__new' && (
-       <p className="gr-error">Эта роль удалена. Выберите другую роль; несохранённые изменения остались в форме.</p>
-      )}
-      <div
-       className={cn('gr-matrix-scroll', 'border-border max-w-full overflow-auto rounded-[10px] border')}
-       tabIndex={0}
-       aria-label="Таблица прав с горизонтальной прокруткой"
-      >
-       <table className="gr-matrix">
-        <thead>
-         <tr>
-          <th scope="col">Действие</th>
-          <th scope="col">Владелец</th>
-          <th scope="col">{selected === 'owner' ? 'Владелец' : name || 'Новая роль'}</th>
-          <th scope="col">Участник</th>
-         </tr>
-        </thead>
-        <tbody>
-         {GROUP_PERMISSION_CATALOG.map(section => (
-          <FragmentRows
-           key={section.group}
-           section={section}
-           selected={selected}
-           permissions={permissions}
-           editable={editable && !busy}
-           membersCanInvite={current.membersCanInvite === true}
-           onToggle={toggle}
-          />
-         ))}
-         <tr>
-          <th scope="row">
-           Управление и назначение ролей<small>Только владелец, не передаётся ролям.</small>
-          </th>
-          <td>Да</td>
-          <td>{selected === 'owner' ? 'Да' : '—'}</td>
-          <td>—</td>
-         </tr>
-        </tbody>
-       </table>
-      </div>
-      {owner && selected !== 'member' && selected !== 'owner' && role && (
-       <div className={cn('gr-delete', 'border-border bg-card mt-4 rounded-[8px] border p-3')}>
-        {confirmDelete ? (
-         <>
-          <p>Удалить роль «{role.name}»? Все её участники получат роль «Участник».</p>
-          <Button
-           type="button"
-           variant="destructive"
-
-           disabled={busy}
-           onClick={() =>
-            void run('delete_group_role', {role: selected}, () => {
-             clearDirty();
-             choose('member');
-            })
-           }
-          >
-           Да, удалить роль
-          </Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmDelete(false)}>
-           Отмена
-          </Button>
-         </>
-        ) : (
-         <Button type="button" variant="destructive" disabled={busy} onClick={() => setConfirmDelete(true)}>
-          Удалить роль
-         </Button>
-        )}
-       </div>
-      )}
-     </>
-    ) : (
+     )}
+    </TabsContent>
+    <TabsContent value="members">
      <div className={cn('gr-members', 'grid gap-2')}>
       {members.map(user => {
        const assigned = current.memberRoles?.[user.id] || 'member';
@@ -318,7 +311,7 @@ export function GroupRolesPanel({id, group, state, onClose, refresh, onError, on
        </div>
       )}
      </div>
-    )}
+    </TabsContent>
    </div>
    <footer className={cn('group-roles-footer', 'border-border shrink-0 border-t px-4 py-3')}>
     {error && (
@@ -362,7 +355,7 @@ export function GroupRolesPanel({id, group, state, onClose, refresh, onError, on
      )}
     </div>
    </footer>
-  </section>
+  </Tabs>
  );
 }
 function FragmentRows({

@@ -1,5 +1,4 @@
-import {useState, type MouseEvent} from 'react';
-import {openExternal} from '@/shared/api';
+import {useState} from 'react';
 import {ClipCard} from './clip-card';
 import {gifService} from '../model/services/gif-service';
 import {useGifPreview, type ResolveGif} from '../model/use-gif-preview';
@@ -7,75 +6,51 @@ import {useGifPreview, type ResolveGif} from '../model/use-gif-preview';
 export function GifMessage({
  link,
  source,
- resolve = gifService.resolve,
- open = openExternal
+ resolve = gifService.resolve
 }: {
  link: string;
  source: string;
  resolve?: ResolveGif;
- open?: (link: string) => Promise<void>;
 }) {
  const {ref, visible, result} = useGifPreview(link, resolve);
- const [brokenVideo, setBrokenVideo] = useState(false);
- const unavailable = result === null || brokenVideo;
- const onOpen = (event: MouseEvent<HTMLAnchorElement>) => {
-  event.preventDefault();
-  void open(link).catch(() => {});
- };
+ const [brokenMedia, setBrokenMedia] = useState(false);
+ const unavailable = result === null || brokenMedia;
+ const sticker = result?.kind === 'sticker';
+ const aspectRatio = sticker
+  ? '1'
+  : result && result.width > 0 && result.height > 0
+    ? `${result.width} / ${result.height}`
+    : '4 / 3';
+ const onError = () => setBrokenMedia(true);
  return (
-  <div ref={ref} className={`grid max-w-full gap-1 ${result?.kind === 'sticker' ? 'w-32' : 'w-[260px]'}`}>
-   {result &&
-    !brokenVideo &&
-    (result.kind === 'clip' ? (
-     visible ? (
-      <ClipCard item={result} onError={() => setBrokenVideo(true)} />
-     ) : (
-      <div style={{aspectRatio: `${result.width || 1} / ${result.height || 1}`}} />
-     )
-    ) : (
-     <a
-      href={link}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label={`${result.title || 'GIF'} · ${source}`}
-      onClick={onOpen}
-      className="block rounded-md"
-     >
-      {visible ? (
-       result.image ? (
-        <img
-         className={
-          result.kind === 'sticker' ? 'block size-32 max-w-full object-contain' : 'block h-auto w-full rounded-md'
-         }
-         src={result.image}
-         alt={result.title}
-         width={result.width || undefined}
-         height={result.height || undefined}
-         onError={() => setBrokenVideo(true)}
-        />
-       ) : (
-        <video
-         className="block h-auto w-full rounded-md"
-         src={result.video}
-         width={result.width || undefined}
-         height={result.height || undefined}
-         aria-label={result.title}
-         autoPlay
-         muted
-         loop
-         playsInline
-         onError={() => setBrokenVideo(true)}
-        />
-       )
+  <div ref={ref} className={`grid max-w-full ${sticker ? 'w-32' : 'w-[260px]'}`}>
+   {result && !unavailable ? (
+    <div className="relative min-w-0" style={{aspectRatio}}>
+     {visible &&
+      (result.kind === 'clip' ? (
+       <ClipCard item={result} className="absolute inset-0" onError={onError} />
+      ) : result.image ? (
+       <img
+        className="absolute inset-0 block size-full rounded-md object-contain"
+        src={result.image}
+        alt={result.title || source}
+        onError={onError}
+       />
       ) : (
-       <div style={{aspectRatio: `${result.width || 1} / ${result.height || 1}`}} />
-      )}
-     </a>
-    ))}
-   {(!result || brokenVideo) && (
-    <a href={link} target="_blank" rel="noopener noreferrer" className="text-xs underline" onClick={onOpen}>
-     {unavailable ? `Медиа недоступно · ${source}` : 'Загрузка…'}
-    </a>
+       <video
+        className="absolute inset-0 block size-full rounded-md object-contain"
+        src={result.video}
+        aria-label={result.title || source}
+        autoPlay
+        muted
+        loop
+        playsInline
+        onError={onError}
+       />
+      ))}
+    </div>
+   ) : (
+    <span className="text-muted-foreground text-xs">{unavailable ? `Медиа недоступно · ${source}` : 'Загрузка…'}</span>
    )}
   </div>
  );

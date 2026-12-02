@@ -33,6 +33,7 @@ export function AvatarEdit({
  const trigger = useRef<HTMLButtonElement>(null);
  const root = useRef<HTMLDivElement>(null);
  const picker = useRef<HTMLInputElement>(null);
+ const openEmojiAfterMenu = useRef(false);
  const alive = useRef(true);
  const operation = useRef(false);
  const notify = useRef(onBusyChange);
@@ -169,7 +170,18 @@ export function AvatarEdit({
        </span>
       </Button>
      </DropdownMenuTrigger>
-     <DropdownMenuContent align="start" className="z-[1450]">
+     <DropdownMenuContent
+      align="start"
+      className="z-[1450]"
+      onCloseAutoFocus={event => {
+       if (!openEmojiAfterMenu.current) return;
+       openEmojiAfterMenu.current = false;
+       if (!alive.current) return;
+       // The exit animation keeps the menu's focus trap alive until this event.
+       event.preventDefault();
+       setChoosingEmoji(true);
+      }}
+     >
       <DropdownMenuItem onSelect={() => picker.current?.click()}>
        <Image />
        Фото с диска
@@ -181,10 +193,7 @@ export function AvatarEdit({
       <DropdownMenuItem
        onSelect={() => {
         setError('');
-        // Let the menu restore focus before the popover moves it into the picker.
-        requestAnimationFrame(() => {
-         if (alive.current) setChoosingEmoji(true);
-        });
+        openEmojiAfterMenu.current = true;
        }}
       >
        <Smile />

@@ -1,7 +1,7 @@
 ﻿{$MINES_DOMAIN} {
     @compress not path /api/events
     encode @compress zstd gzip
-    @api path /api /api/events
+    @api path /api /api/events /api/recover
     handle @api {
         reverse_proxy backend:3847
     }

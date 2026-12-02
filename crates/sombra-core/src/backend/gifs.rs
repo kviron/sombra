@@ -72,16 +72,31 @@ pub(super) struct GifService {
 impl GifService {
     pub(super) fn from_env() -> Self {
         Self {
-            klipy: klipy::Klipy::from_env(),
+            klipy: klipy::Klipy::new(klipy::configured_key().unwrap_or_default()),
         }
     }
 
+    pub(super) fn configured_in_env() -> bool {
+        klipy::configured_key().is_some()
+    }
+
+    pub(super) fn with_credential(&self, credential: Option<&str>) -> Self {
+        let Some(key) = credential else { return self.clone() };
+        Self {
+            klipy: self.klipy.clone().map(|provider| provider.with_credential(key)),
+        }
+    }
+
+    fn active(&self) -> Option<&klipy::Klipy> {
+        self.klipy.as_ref().filter(|provider| provider.configured())
+    }
+
     pub(super) fn provider(&self) -> Option<Value> {
-        self.klipy.as_ref().map(|_| klipy::description())
+        self.active().map(|_| klipy::description())
     }
 
     pub(super) async fn request(&self, request: &Value) -> Result<Value, String> {
-        let provider = self.klipy.as_ref().ok_or("GIF_DISABLED")?;
+        let provider = self.active().ok_or("GIF_DISABLED")?;
         if request["op"] == "gif_search" {
             let kind = MediaKind::parse(request.get("kind"))?;
             let query = request["query"]

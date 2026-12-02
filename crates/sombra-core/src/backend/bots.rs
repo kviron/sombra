@@ -92,7 +92,7 @@ impl Backend {
             user["bot"] = json!(true);
             user["username"] = bot["username"].clone();
             user["active"] = json!(bot["enabled"] != false);
-            for key in ["email", "salt", "hash"] {
+            for key in ["email", "salt", "hash", "blocked_password_hash"] {
                 user.as_object_mut().unwrap().remove(key);
             }
             self.db["sessions"]
@@ -639,6 +639,9 @@ impl Backend {
             self.save()?;
         }
         let b = self.db["bots"][i].clone();
+        if op == super::server_admin::HERMES_RUNTIME {
+            return self.admin_hermes_runtime(&b, v);
+        }
         if op == "bot_get_stickers" {
             if b["legacy"] == true { return Err("AUTH_REQUIRED".into()); }
             if v.as_object().ok_or("BOT_STICKERS_INVALID")?.keys().any(|key| !["op", "token", "bot_token"].contains(&key.as_str())) {
@@ -659,6 +662,9 @@ impl Backend {
                 capabilities["voiceDiagnosticsSupported"] = json!(true);
                 capabilities["roomDiagnosticsSupported"] = json!(true);
             }
+            if self.sticker_draft_bot(&b) {
+                capabilities["stickerDraftsSupported"] = json!(true);
+            }
             return Ok(capabilities);
         }
         if op == "bot_poll" || op == "bot_message" {
@@ -678,6 +684,9 @@ impl Backend {
             self.db["messages"].as_array_mut().unwrap().push(json!({"id":id(),"channel":b["channel"],"user":b["id"],"bot_name":b["name"],"text":text,"time":now(),"mentions":mentions}));
             self.save()?;
             return Ok(json!({"ok":true}));
+        }
+        if matches!(op, super::sticker_drafts::CLAIM | super::sticker_drafts::AUTHORIZE | super::sticker_drafts::FINISH) {
+            return self.sticker_draft_worker(v, &b);
         }
         if matches!(
             op,

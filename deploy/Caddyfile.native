@@ -1,5 +1,5 @@
 api.example.com {
-    @api path /api /api/events /health
+    @api path /api /api/events /api/recover /health
     handle @api {
         reverse_proxy 127.0.0.1:3847
     }

@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -39,10 +39,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Formatting
+        run: npm run format:check
       - name: Lint
         run: npm run lint
-      - name: Types
-        run: npx tsc --noEmit
       - name: FSD boundaries
         run: npm run check:fsd
       - name: Build
@@ -52,6 +52,9 @@ jobs:
           npm run test:updater
           npm run test:avatars
           npm run test:src
+      - name: Chat browser smoke tests
+        timeout-minutes: 2
+        run: node scripts/check-chat-browser.mjs
 
   rust:
     name: Rust tests

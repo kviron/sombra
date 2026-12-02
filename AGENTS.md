@@ -12,6 +12,7 @@
 Правила, которые уже действуют в проекте:
 
 - Версию меняют сразу в трёх местах: корневой `Cargo.toml` (`[workspace.package]`), `src-tauri/tauri.conf.json`, `package.json`.
+- Изменения в релизных ветках объединяют через pull request. Тег выпуска ставят на коммит слияния после успешного CI для pull request.
 - Клиент не должен знать секретов: ключи подписи и SSH-доступ лежат вне репозитория (`release-secrets/`, `.env`), оба пути в `.gitignore`.
 - Схему базы и операции API меняют вместе с тестами (`cargo test`), фронтенд — вместе с `npx tsc --noEmit`.
 - Линтер и форматтер: `npm run lint` (ESLint, должен проходить без ошибок; предупреждения — это долг, а не блокер), `npm run lint:fix`, `npm run format` / `npm run format:check` (Prettier). Весь код (`src/**/*.{ts,tsx,css}`, `scripts/**/*.mjs`, корневые `*.mjs` и `*.json`) отформатирован Prettier целиком, поэтому проверка `format:check` должна проходить без изменений. Правила и стиль — в `eslint.config.js`, `.prettierrc.json`, `.editorconfig`.

@@ -36,8 +36,19 @@ mod music;
 mod profile_covers;
 mod profile_decorations;
 mod profile_effect_drafts;
+mod server_admin;
+mod server_admin_users;
+#[cfg(test)]
+mod server_admin_users_tests;
+mod server_metrics;
+mod mail;
+#[cfg(test)]
+mod mail_tests;
 mod state_events;
 mod sticker_catalog;
+mod sticker_drafts;
+#[cfg(test)]
+mod sticker_draft_tests;
 mod sticker_thumbnails;
 mod voice_diagnostics;
 mod room_diagnostics;
@@ -287,7 +298,12 @@ pub struct Backend {
     bot_typing: Vec<Value>,
     human_typing: std::collections::HashMap<String, (String, u64)>,
     profile_effect_draft_bot_id: Option<String>,
+    sticker_drafts: sticker_drafts::Drafts,
     voice_diagnostics: voice_diagnostics::Sessions,
+    superadmin_id: Option<String>,
+    admin_hermes_bot_id: Option<String>,
+    admin_hermes_link: Option<String>,
+    mail: mail::Mail,
 }
 impl Backend {
     pub fn open(path: PathBuf) -> Result<Self, String> {
@@ -323,7 +339,12 @@ impl Backend {
             bot_typing: Vec::new(),
             human_typing: Default::default(),
             profile_effect_draft_bot_id: profile_effect_drafts::configured_bot(),
+            sticker_drafts: Default::default(),
             voice_diagnostics: voice_diagnostics::Sessions::configured(),
+            superadmin_id: server_admin::configured_id("SOMBRA_SUPERADMIN_ID"),
+            admin_hermes_bot_id: server_admin::configured_id("SOMBRA_HERMES_ADMIN_BOT_ID"),
+            admin_hermes_link: server_admin::configured_link(),
+            mail: Default::default(),
         };
         if b.db["sessions"].is_null() {
             b.db["sessions"] = json!([]);
@@ -402,7 +423,14 @@ impl Backend {
     fn save(&mut self) -> Result<(), String> {
         self.normalize_read_sequences()?;
         let tmp = self.path.with_extension("tmp");
-        let mut file = std::fs::File::create(&tmp).map_err(|_| "STORAGE_UNAVAILABLE")?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp).map_err(|_| "STORAGE_UNAVAILABLE")?;
         std::io::Write::write_all(
             &mut file,
             &serde_json::to_vec_pretty(&self.db).map_err(|_| "STORAGE_UNAVAILABLE")?,
@@ -434,7 +462,7 @@ impl Backend {
             .ok_or("AUTH_REQUIRED")?;
         arr(&self.db["users"])
             .into_iter()
-            .find(|u| u["id"] == session["user_id"] && u["bot"] != true)
+            .find(|u| u["id"] == session["user_id"] && u["bot"] != true && u["blocked"] != true)
             .ok_or("AUTH_REQUIRED".into())
     }
     fn touch_presence(&mut self, uid: &str) {
@@ -895,7 +923,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"stateEvents":true,"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"klipyManaged":self.admin_klipy_key().is_some(),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"stickerDrafts":self.sticker_drafts_supported(),"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -1105,6 +1133,12 @@ impl Backend {
     }
     fn action(&mut self, v: Value) -> Result<Value, String> {
         let op = s(&v, "op");
+        if mail::IS_ACTION.contains(&op) {
+            return self.mail_action(&v);
+        }
+        if server_admin_users::OPS.contains(&op) {
+            return self.admin_users_action(&v);
+        }
         if op == "login" || op == "register" {
             if self.retry_at > now() {
                 return Err("Слишком много попыток. Подождите минуту".into());
@@ -1134,7 +1168,7 @@ impl Backend {
             } else {
                 let candidate = arr(&self.db["users"])
                     .into_iter()
-                    .find(|u| u["email"] == email && u["bot"] != true);
+                    .find(|u| u["email"] == email && u["bot"] != true && u["blocked"] != true);
                 let salt = candidate
                     .as_ref()
                     .map(|u| s(u, "salt"))
@@ -1171,6 +1205,7 @@ impl Backend {
             "bot_message",
             "bot_get_me",
             "bot_get_stickers",
+            server_admin::HERMES_RUNTIME,
             "bot_register_commands",
             "bot_get_updates",
             "bot_ack",
@@ -1189,6 +1224,9 @@ impl Backend {
             room_diagnostics_analysis::COMPLETE,
             profile_effect_drafts::CLAIM,
             profile_effect_drafts::FINISH,
+            sticker_drafts::CLAIM,
+            sticker_drafts::AUTHORIZE,
+            sticker_drafts::FINISH,
             bot_model_settings::OWNER_OP,
             "bot_get_settings",
             "bot_publish_model_catalog",
@@ -1199,11 +1237,17 @@ impl Backend {
         {
             return self.bot_worker(&v);
         }
+        if matches!(op, server_admin::READ | server_admin::SAVE) {
+            return self.admin_integration_action(&v);
+        }
         if matches!(
             op,
             profile_effect_drafts::CREATE | profile_effect_drafts::GET
         ) {
             return self.profile_effect_draft_user(&v);
+        }
+        if matches!(op, sticker_drafts::CREATE | sticker_drafts::GET | sticker_drafts::APPLY) {
+            return self.sticker_draft_human(&v);
         }
         let u = self.authenticate(s(&v, "token"))?;
         let uid = s(&u, "id");
@@ -1319,7 +1363,9 @@ impl Backend {
     let expected=B64.decode(s(&u,"hash")).map_err(|_|"Invalid password hash")?;
     pbkdf2::verify(pbkdf2::PBKDF2_HMAC_SHA256,NonZeroU32::new(600_000).unwrap(),s(&u,"salt").as_bytes(),s(&v,"current_password").as_bytes(),&expected).map_err(|_|"Неверный текущий пароль")?;
     if arr(&self.db["users"]).iter().any(|x|x["id"]!=uid&&x["email"]==email){return Err("Эта почта уже зарегистрирована".into())}
-    self.db["users"].as_array_mut().unwrap().iter_mut().find(|x|x["id"]==uid).unwrap()["email"]=json!(email);
+    let user=self.db["users"].as_array_mut().unwrap().iter_mut().find(|x|x["id"]==uid).unwrap();
+    if user["email"]!=email{user["mail_epoch"]=json!(id());}
+    user["email"]=json!(email);
    },
    "change_password"=>{let password=s(&v,"password");if !(8..=256).contains(&password.len()){return Err("Пароль: 8–256 символов".into())}let expected=B64.decode(s(&u,"hash")).map_err(|_|"Invalid password hash")?;pbkdf2::verify(pbkdf2::PBKDF2_HMAC_SHA256,NonZeroU32::new(600_000).unwrap(),s(&u,"salt").as_bytes(),s(&v,"current_password").as_bytes(),&expected).map_err(|_|"Неверный текущий пароль")?;let salt=id();let user=self.db["users"].as_array_mut().unwrap().iter_mut().find(|x|x["id"]==uid).unwrap();user["salt"]=json!(salt);user["hash"]=json!(hash(password,&salt));self.db["sessions"].as_array_mut().unwrap().retain(|x|x["user_id"]!=uid);},
    "state"=>return Ok(self.state_with(&u,v["sticker_assets"]==true,v["avatar_assets"]==true)),
@@ -2245,6 +2291,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
         diagnostics: Arc<diagnostics::Diagnostics>,
         sticker_thumbnails: Arc<sticker_thumbnails::StickerThumbnailQueue>,
         gifs: gifs::GifService,
+        metrics: Arc<server_metrics::Metrics>,
     }
 
     fn response(status: StatusCode, body: Value) -> Response {
@@ -2291,7 +2338,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
             .and_then(|header| header.strip_prefix("Bearer "))
             .unwrap_or(""));
         let operation = diagnostics::operation(s(&request, "op"));
-        let starts_session = matches!(operation, "login" | "register");
+        let starts_session = matches!(operation, "login" | "register" | "mail_code_login");
         if starts_session {
             request["device"] = json!(headers
                 .get("user-agent")
@@ -2299,8 +2346,45 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 .unwrap_or("Browser"));
         }
         let max_age = session_lifetime(request["remember_me"].as_bool().unwrap_or(false));
-        let gif_provider = (operation == "state").then(|| state.gifs.provider()).flatten();
-        let result = if matches!(operation, "gif_search" | "gif_resolve" | "bot_gif_search" | "bot_gif_resolve") {
+        let configured_gifs = || -> Result<gifs::GifService, String> {
+            let backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
+            Ok(state.gifs.with_credential(backend.admin_klipy_key()))
+        };
+        let gif_provider = (operation == "state").then(|| configured_gifs().ok().and_then(|gifs| gifs.provider())).flatten();
+        let result = if mail::IS_DELIVERY.contains(&operation) {
+            Ok(mail::deliver(Arc::clone(&state.backend), request).await)
+        } else if operation == server_metrics::READ {
+            let authorize = || -> Result<Option<u64>, String> {
+                let backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
+                backend.require_superadmin(s(&request, "token"))?;
+                Ok(backend.hermes_metrics_heartbeat())
+            };
+            Ok(match authorize() {
+                Ok(_) => {
+                    let host = state.metrics.host().await;
+                    authorize().map(|heartbeat| {
+                        state.metrics.report(host, heartbeat, state.diagnostics.last_server_failure(), now())
+                    })
+                }
+                Err(error) => Err(error),
+            })
+        } else if operation == server_admin::CHECK {
+            let prepare = || -> Result<server_admin::Probe, String> {
+                let backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
+                backend.admin_prepare_probe(&request, &state.gifs)
+            };
+            let authorize = || -> Result<(), String> {
+                let backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
+                backend.require_superadmin(s(&request, "token")).map(|_| ())
+            };
+            Ok(match prepare() {
+                Ok(probe) => {
+                    let result = probe.check().await;
+                    authorize().map(|()| result)
+                }
+                Err(error) => Err(error),
+            })
+        } else if matches!(operation, "gif_search" | "gif_resolve" | "bot_gif_search" | "bot_gif_resolve") {
             let authorize = || -> Result<(), String> {
                 let mut backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
                 if operation.starts_with("bot_") {
@@ -2314,7 +2398,10 @@ pub fn api_router(backend: Backend) -> axum::Router {
             let mut gif_request = request.clone();
             gif_request["op"] = json!(operation.strip_prefix("bot_").unwrap_or(operation));
             Ok(match authorize() {
-                Ok(()) => state.gifs.request(&gif_request).await.and_then(|data| authorize().map(|()| data)),
+                Ok(()) => match configured_gifs() {
+                    Ok(gifs) => gifs.request(&gif_request).await.and_then(|data| authorize().map(|()| data)),
+                    Err(error) => Err(error),
+                },
                 Err(error) => Err(error),
             })
         } else if operation == "sticker_thumbnail" {
@@ -2409,6 +2496,14 @@ pub fn api_router(backend: Backend) -> axum::Router {
             }
             Ok(Err(error)) => match error.as_str() {
                 "AUTH_REQUIRED" => (StatusCode::UNAUTHORIZED, "authentication", error),
+                server_admin::FORBIDDEN => (StatusCode::FORBIDDEN, "authorization", error),
+                server_admin_users::MAIL_UNAVAILABLE => (StatusCode::SERVICE_UNAVAILABLE, "mail_unavailable", error),
+                server_admin::UNAVAILABLE => (StatusCode::SERVICE_UNAVAILABLE, "upstream", error),
+                "STICKER_DRAFT_FORBIDDEN" => (StatusCode::FORBIDDEN, "authorization", error),
+                "STICKER_DRAFT_NOT_FOUND" => (StatusCode::NOT_FOUND, "not_found", error),
+                "STICKER_DRAFT_BUSY" => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
+                mail::UPSTREAM => (StatusCode::BAD_GATEWAY, "mail_delivery", error),
+                mail::RATE_LIMIT => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
                 "GIF_RATE_LIMIT" => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
                 "GIF_DISABLED" => (StatusCode::SERVICE_UNAVAILABLE, "upstream", error),
                 "GIF_UPSTREAM" => (StatusCode::BAD_GATEWAY, "upstream", error),
@@ -2492,6 +2587,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
     }
 
     let state = ApiState {
+        metrics: Arc::new(server_metrics::Metrics::new(&backend.path)),
         diagnostics: Arc::clone(&backend.diagnostics),
         backend: Arc::new(Mutex::new(backend)),
         sticker_thumbnails: Arc::default(),
@@ -2538,6 +2634,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
             }),
         )
         .route("/api", post(request))
+        .route("/api/recover", get(mail::recovery_page))
         .route("/health", get(|| async { "Mines ready" }))
         .layer(axum::extract::DefaultBodyLimit::max(15 * 1024 * 1024))
         .with_state(state)
@@ -2908,3 +3005,6 @@ mod social_tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
+
+#[cfg(test)]
+mod server_admin_tests;

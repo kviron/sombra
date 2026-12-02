@@ -98,6 +98,7 @@ export type ChatState = {
  gifProvider?: GifProvider;
  features?: {
   stateEvents?: boolean;
+  serverAdministration?: boolean;
   voiceDiagnostics?: boolean;
   voiceRoomDiagnostics?: boolean;
   voiceRoomDiagnosticsExtended?: boolean;
@@ -106,6 +107,7 @@ export type ChatState = {
   messageReferences?: boolean;
   stickerThumbnails?: boolean;
   stickerPackEditing?: boolean;
+  stickerDrafts?: boolean;
   botStickerManagement?: boolean;
   attachmentMetadata?: boolean;
   messageAttachments?: boolean;

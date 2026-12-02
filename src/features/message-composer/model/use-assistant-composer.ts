@@ -24,6 +24,7 @@ import {
 import {formatter, suggestionAdapter, threadMessages} from './assistant-composer';
 
 export type AssistantComposerProps = {
+ promptOnly?: boolean;
  onMentionInserted?: (mention: {userId: string; start: number; end: number}, text: string) => void;
  state: ChatState;
  channel: string;

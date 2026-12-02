@@ -92,9 +92,6 @@
 }
 
 /* Токены меню: окно живёт в «менюшной» палитре, а не в теме приложения. */
-/* Кнопки вкладок и подпись видимости остаются в CSS: hover обязан перебивать
-   aria-pressed, а порядок одинаковых по весу утилит в слое этого не гарантирует. */
-.profile-effect-tabs button,
 .profile-effect-visibility button {
  min-height: 44px;
  padding: 0 8px;
@@ -105,23 +102,10 @@
  font-size: 14px;
 }
 
-.profile-effect-tabs button {
- min-height: 36px;
- padding: 4px 14px;
- border-radius: 7px;
-}
-
-.profile-effect-tabs button[aria-pressed='true'] {
- color: var(--primary);
- font-weight: 600;
-}
-
-.profile-effect-tabs button:hover:not(:disabled),
 .profile-effect-visibility button:hover:not(:disabled) {
  color: var(--primary);
 }
 
-.profile-effect-tabs button:disabled,
 .profile-effect-visibility button:disabled {
  cursor: default;
  opacity: 0.6;

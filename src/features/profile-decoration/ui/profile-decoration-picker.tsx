@@ -2,13 +2,14 @@ import {Input} from '@/shared/ui/input';
 import {useRef} from 'react';
 import {Dialog} from 'radix-ui';
 import {ScrollArea} from '@/shared/ui/scroll-area';
-import {Check, Plus, Upload, X} from 'lucide-react';
+import {Check, Upload, X} from 'lucide-react';
 import {type ProfileDecorationDoc, type ProfileEffect, type ProfileEffectAsset, type User} from '@/shared/types';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import {ProfileEffectImage} from '@/shared/ui/profile-effect-image';
 import {ProfileCover} from '@/shared/ui/profile-cover';
 import {Button} from '@/shared/ui/button';
 import {Textarea} from '@/shared/ui/textarea';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
 import {cn} from '@/shared/lib';
 import {useProfileDecorationPicker} from '../model/use-profile-decoration-picker';
 import type {DecorationChoice, MediaTarget} from '../model/profile-decoration';
@@ -198,7 +199,14 @@ export function ProfileDecorationPicker({
      }}
     >
      <ScrollArea viewportClassName="max-h-[calc(100dvh_-_34px)]">
-      <div className={cn('profile-effects-body', 'grid gap-5 p-6')}>
+      <Tabs
+       value={view}
+       onValueChange={value => {
+        if (value === 'personal' || value === 'catalog' || value === 'create' || value === 'upload')
+         actions.switchView(value);
+       }}
+       className="profile-effects-body grid gap-5 p-6"
+      >
        <header className="flex items-start justify-between gap-3">
         <div>
          <Dialog.Title ref={heading} tabIndex={-1} className="m-0 text-2xl leading-[1.2] font-[650]">
@@ -216,54 +224,23 @@ export function ProfileDecorationPicker({
          </Button>
         </Dialog.Close>
        </header>
-       <div className={cn('profile-effect-toolbar', 'flex flex-wrap items-center justify-between gap-2')}>
-        <div
-         className={cn('profile-effect-tabs', 'flex gap-1 rounded-[10px] p-1')}
-         role="group"
-         aria-label="Коллекция эффектов"
-        >
-         <button
-          type="button"
-          aria-pressed={view === 'personal'}
-          disabled={busy}
-          onClick={() => actions.switchView('personal')}
-         >
-          Личное
-         </button>
-         <button
-          type="button"
-          aria-pressed={view === 'catalog'}
-          disabled={busy}
-          onClick={() => actions.switchView('catalog')}
-         >
-          Общее
-         </button>
-        </div>
-        <div className={cn('profile-effect-actions', 'flex flex-wrap items-center gap-2')}>
-         {draftsSupported && (
-          <Button
-           type="button"
-           variant="ghost"
-           aria-pressed={view === 'create'}
-           disabled={busy}
-           onClick={() => actions.switchView('create')}
-          >
-           Создать эффект
-          </Button>
-         )}
-         <Button
-          type="button"
-          variant="outline"
-          aria-pressed={view === 'upload'}
-          disabled={busy}
-          onClick={() => actions.switchView('upload')}
-         >
-          <Plus aria-hidden="true" />
-          Добавить свою GIF
-         </Button>
-        </div>
-       </div>
-       {view === 'upload' ? (
+       <TabsList className="h-auto max-w-full flex-wrap" aria-label="Разделы эффектов профиля">
+        <TabsTrigger value="personal" disabled={busy}>
+         Личное
+        </TabsTrigger>
+        <TabsTrigger value="catalog" disabled={busy}>
+         Общее
+        </TabsTrigger>
+        {draftsSupported && (
+         <TabsTrigger value="create" disabled={busy}>
+          Создать эффект
+         </TabsTrigger>
+        )}
+        <TabsTrigger value="upload" disabled={busy}>
+         Добавить свою GIF
+        </TabsTrigger>
+       </TabsList>
+       <TabsContent value="upload">
         <form
          className={cn('profile-effect-form', 'grid min-w-0 gap-2')}
          onSubmit={event => {
@@ -329,7 +306,8 @@ export function ProfileDecorationPicker({
           )}
          </footer>
         </form>
-       ) : view === 'create' ? (
+       </TabsContent>
+       <TabsContent value="create">
         <form
          className={cn('profile-effect-form', 'grid min-w-0 gap-2')}
          onSubmit={event => {
@@ -403,57 +381,62 @@ export function ProfileDecorationPicker({
           )}
          </footer>
         </form>
-       ) : (
-        <>
-         <div
-          className={cn('profile-effect-options', 'grid grid-cols-3 gap-3')}
-          role="group"
-          aria-label={target === 'avatar' ? 'Рамки аватара' : 'Эффекты обложки'}
-         >
-          {items.map(({choice: item, kind, record}) => renderCard(item, kind, record))}
-         </div>
-         {!catalogSupported && view === 'catalog' && (
-          <p className={cn('profile-effect-state', note, 'text-muted-foreground')} role="status">
-           Этот сервер пока не поддерживает общий каталог. Готовые эффекты доступны в разделе «Личное».
-          </p>
+       </TabsContent>
+       {(['personal', 'catalog'] as const).map(collection => (
+        <TabsContent key={collection} value={collection}>
+         {view === collection && (
+          <>
+           <div
+            className={cn('profile-effect-options', 'grid grid-cols-3 gap-3')}
+            role="group"
+            aria-label={target === 'avatar' ? 'Рамки аватара' : 'Эффекты обложки'}
+           >
+            {items.map(({choice: item, kind, record}) => renderCard(item, kind, record))}
+           </div>
+           {!catalogSupported && view === 'catalog' && (
+            <p className={cn('profile-effect-state', note, 'text-muted-foreground')} role="status">
+             Этот сервер пока не поддерживает общий каталог. Готовые эффекты доступны в разделе «Личное».
+            </p>
+           )}
+           {pageLoading && (
+            <p className={cn('profile-effect-state', note, 'text-muted-foreground')} role="status">
+             Загружаем эффекты…
+            </p>
+           )}
+           {pageError && (
+            <div className={cn('profile-effect-state', note, 'text-muted-foreground')} role="alert">
+             {pageError}{' '}
+             <Button type="button" variant="outline" disabled={busy} onClick={actions.retry}>
+              Повторить
+             </Button>
+            </div>
+           )}
+           {catalogSupported && !pageLoading && !pageError && !effectsCount && (
+            <p className={cn('profile-effect-state', note, 'text-muted-foreground')}>
+             {view === 'catalog'
+              ? 'В каталоге пока нет эффектов для этого раздела.'
+              : 'Здесь появятся созданные вами эффекты и эффекты, которые вы примените из каталога.'}
+            </p>
+           )}
+           {page.nextOffset !== null && (
+            <Button type="button" variant="outline" disabled={busy || pageLoading} onClick={actions.loadMore}>
+             Показать ещё
+            </Button>
+           )}
+           <footer className="flex flex-wrap justify-end gap-2">
+            <Dialog.Close asChild>
+             <Button type="button" variant="ghost" disabled={busy}>
+              Отмена
+             </Button>
+            </Dialog.Close>
+            <Button type="button" disabled={busy || !canApply} onClick={actions.apply}>
+             Применить
+            </Button>
+           </footer>
+          </>
          )}
-         {pageLoading && (
-          <p className={cn('profile-effect-state', note, 'text-muted-foreground')} role="status">
-           Загружаем эффекты…
-          </p>
-         )}
-         {pageError && (
-          <div className={cn('profile-effect-state', note, 'text-muted-foreground')} role="alert">
-           {pageError}{' '}
-           <Button type="button" variant="outline" disabled={busy} onClick={actions.retry}>
-            Повторить
-           </Button>
-          </div>
-         )}
-         {catalogSupported && !pageLoading && !pageError && !effectsCount && (
-          <p className={cn('profile-effect-state', note, 'text-muted-foreground')}>
-           {view === 'catalog'
-            ? 'В каталоге пока нет эффектов для этого раздела.'
-            : 'Здесь появятся созданные вами эффекты и эффекты, которые вы примените из каталога.'}
-          </p>
-         )}
-         {page.nextOffset !== null && (
-          <Button type="button" variant="outline" disabled={busy || pageLoading} onClick={actions.loadMore}>
-           Показать ещё
-          </Button>
-         )}
-         <footer className="flex flex-wrap justify-end gap-2">
-          <Dialog.Close asChild>
-           <Button type="button" variant="ghost" disabled={busy}>
-            Отмена
-           </Button>
-          </Dialog.Close>
-          <Button type="button" disabled={busy || !canApply} onClick={actions.apply}>
-           Применить
-          </Button>
-         </footer>
-        </>
-       )}
+        </TabsContent>
+       ))}
        {error && (
         <p className={cn('profile-effect-error', note)} role="alert">
          {error}
@@ -464,7 +447,7 @@ export function ProfileDecorationPicker({
          {notice}
         </p>
        )}
-      </div>
+      </Tabs>
      </ScrollArea>
     </Dialog.Content>
    </Dialog.Portal>

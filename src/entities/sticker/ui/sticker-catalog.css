@@ -69,3 +69,29 @@
   font-size: 20px;
  }
 }
+
+.sticker-pack-workspace {
+ width: min(1048px, calc(100vw - 40px));
+ height: min(720px, calc(100dvh - 40px));
+ grid-template-columns: 248px minmax(0, 1fr);
+ grid-template-rows: 56px minmax(0, 1fr);
+}
+
+.sticker-pack-workspace[data-sticker-settings-dialog] {
+ background-color: var(--background);
+}
+
+@media (max-width: 760px) {
+ .sticker-pack-workspace {
+  width: min(1048px, calc(100vw - 24px));
+  height: min(720px, calc(100dvh - 24px));
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 56px minmax(0, min-content) minmax(0, 1fr);
+ }
+
+ .sticker-pack-navigation {
+  max-height: min(156px, 30dvh);
+  border-right: 0;
+  border-bottom-width: 1px;
+ }
+}

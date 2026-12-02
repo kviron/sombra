@@ -82,9 +82,6 @@ export function OverlayMessage({
    onError={noError}
    userName={id => state.users.find(user => user.id === id)?.name || 'Участник'}
    resolveGif={resolveGif}
-   openGif={async link => {
-    await request({type: 'gif-open', channel: message.channel, link});
-   }}
    renderAttachment={attachment => (
     <OverlayImage key={attachment.id} message={message} attachment={attachment} request={request} />
    )}

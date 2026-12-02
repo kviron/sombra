@@ -2,7 +2,7 @@ import {conversationService} from '@/entities/conversation';
 import {gifPublication, gifService} from '@/entities/gif';
 import {messageService} from '@/entities/message';
 import {stickerService} from '@/entities/sticker';
-import {openExternal, tauri} from '@/shared/api';
+import {tauri} from '@/shared/api';
 import type {GameOverlayAction, OverlayNotice} from '@/shared/types/game-overlay';
 import {overlayDestination, projectOverlay, sombraUser, visibleOverlayChannel} from './game-overlay-rules';
 import {overlayVoiceAction} from './game-overlay-voice-actions';
@@ -68,12 +68,7 @@ export async function dispatchGameOverlayAction(
   scope(action.channel);
   return select(action.channel);
  }
- if (
-  action.type === 'gif-search' ||
-  action.type === 'gif-resolve' ||
-  action.type === 'gif-open' ||
-  action.type === 'gif-send'
- ) {
+ if (action.type === 'gif-search' || action.type === 'gif-resolve' || action.type === 'gif-send') {
   scope(action.channel);
   if (!state.gifProvider) throw new Error('Медиа недоступны.');
   if (action.type === 'gif-search') {
@@ -85,10 +80,6 @@ export async function dispatchGameOverlayAction(
   const link = typeof action.link === 'string' && gifPublication(action.link, state.gifProvider);
   if (!link) throw new Error('Ссылка на медиа недоступна.');
   if (action.type === 'gif-resolve') return gifService.resolve(link);
-  if (action.type === 'gif-open') {
-   await openExternal(link);
-   return;
-  }
   const response = await messageService.send<{id?: string}>({channel: action.channel, text: link});
   ensureSession();
   void refresh().catch(() => {});
