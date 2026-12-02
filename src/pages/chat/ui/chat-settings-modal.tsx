@@ -9,7 +9,7 @@ import {NotificationSettings} from '@/features/account-notifications';
 import {AiAgentSettings} from '@/features/ai-agent-settings';
 import {UpdateSettings} from '@/features/updates';
 import {StickerLibrary} from '@/entities/sticker';
-import {ServerSettings, ServerUsers} from '@/features/server-settings';
+import {ServerMailSettings, ServerSettings, ServerUsers} from '@/features/server-settings';
 import {StickerAiPanel} from './sticker-ai-panel';
 import {VoiceSettings} from '@/features/voice-room';
 import type {Voice} from '@/features/voice-room';
@@ -91,6 +91,7 @@ export function ChatSettingsModal({
    ) : accountSection === 'server' && serverAdministration ? (
     <ServerSettings key={state?.me.id}>
      <ServerUsers />
+     <ServerMailSettings />
     </ServerSettings>
    ) : panels.accountSection === 'stickers' && state ? (
     <StickerLibrary

@@ -25,11 +25,20 @@ export const api = {
  auth: {
   me: method('me'),
   login: (payload: Payload = {}) => authenticate('login', payload),
+  mailStatus: method('mail_auth_status'),
+  requestCode: method('mail_request_code'),
+  loginWithCode: (payload: Payload = {}) => authenticate('mail_code_login', payload),
+  requestPasswordReset: method('mail_request_reset'),
   register: (payload: Payload = {}) => authenticate('register', payload),
   logout: () => logout(),
   logoutAll: method('logout_all'),
   changePassword: method('change_password'),
   changeEmail: method('change_email')
+ },
+ serverMail: {
+  settings: method('admin_mail_settings'),
+  save: method('admin_save_mail_settings'),
+  test: method('admin_send_test_mail')
  },
  user: {
   updateProfile: method('update_profile'),

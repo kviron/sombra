@@ -158,7 +158,7 @@ async function perform<T>(op: string, payload: Record<string, unknown>): Promise
   requireCurrentState(stateSequence, sessionScope);
   return hydrated;
  }
- if (op === 'login' || op === 'register' || op === 'logout') {
+ if (op === 'login' || op === 'register' || op === 'mail_code_login' || op === 'logout') {
   resetAttachmentCacheAccess();
   attachmentRequests.clear();
  }
@@ -260,7 +260,7 @@ async function browserRaw<T>(op: string, data: Record<string, unknown> = {}): Pr
  }
  return result.data as T;
 }
-export async function authenticate(op: 'login' | 'register', data: Record<string, unknown>) {
+export async function authenticate(op: 'login' | 'register' | 'mail_code_login', data: Record<string, unknown>) {
  const result = await request<{token?: string; user: User}>(op, {
   ...data,
   device: tauri.isTauri() ? 'Sombra · ' + navigator.platform : navigator.userAgent

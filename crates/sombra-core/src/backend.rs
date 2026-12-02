@@ -41,6 +41,9 @@ mod server_admin_users;
 #[cfg(test)]
 mod server_admin_users_tests;
 mod server_metrics;
+mod mail;
+#[cfg(test)]
+mod mail_tests;
 mod state_events;
 mod sticker_catalog;
 mod sticker_drafts;
@@ -300,6 +303,7 @@ pub struct Backend {
     superadmin_id: Option<String>,
     admin_hermes_bot_id: Option<String>,
     admin_hermes_link: Option<String>,
+    mail: mail::Mail,
 }
 impl Backend {
     pub fn open(path: PathBuf) -> Result<Self, String> {
@@ -340,6 +344,7 @@ impl Backend {
             superadmin_id: server_admin::configured_id("SOMBRA_SUPERADMIN_ID"),
             admin_hermes_bot_id: server_admin::configured_id("SOMBRA_HERMES_ADMIN_BOT_ID"),
             admin_hermes_link: server_admin::configured_link(),
+            mail: Default::default(),
         };
         if b.db["sessions"].is_null() {
             b.db["sessions"] = json!([]);
@@ -1128,6 +1133,9 @@ impl Backend {
     }
     fn action(&mut self, v: Value) -> Result<Value, String> {
         let op = s(&v, "op");
+        if mail::IS_ACTION.contains(&op) {
+            return self.mail_action(&v);
+        }
         if server_admin_users::OPS.contains(&op) {
             return self.admin_users_action(&v);
         }
@@ -1355,7 +1363,9 @@ impl Backend {
     let expected=B64.decode(s(&u,"hash")).map_err(|_|"Invalid password hash")?;
     pbkdf2::verify(pbkdf2::PBKDF2_HMAC_SHA256,NonZeroU32::new(600_000).unwrap(),s(&u,"salt").as_bytes(),s(&v,"current_password").as_bytes(),&expected).map_err(|_|"Неверный текущий пароль")?;
     if arr(&self.db["users"]).iter().any(|x|x["id"]!=uid&&x["email"]==email){return Err("Эта почта уже зарегистрирована".into())}
-    self.db["users"].as_array_mut().unwrap().iter_mut().find(|x|x["id"]==uid).unwrap()["email"]=json!(email);
+    let user=self.db["users"].as_array_mut().unwrap().iter_mut().find(|x|x["id"]==uid).unwrap();
+    if user["email"]!=email{user["mail_epoch"]=json!(id());}
+    user["email"]=json!(email);
    },
    "change_password"=>{let password=s(&v,"password");if !(8..=256).contains(&password.len()){return Err("Пароль: 8–256 символов".into())}let expected=B64.decode(s(&u,"hash")).map_err(|_|"Invalid password hash")?;pbkdf2::verify(pbkdf2::PBKDF2_HMAC_SHA256,NonZeroU32::new(600_000).unwrap(),s(&u,"salt").as_bytes(),s(&v,"current_password").as_bytes(),&expected).map_err(|_|"Неверный текущий пароль")?;let salt=id();let user=self.db["users"].as_array_mut().unwrap().iter_mut().find(|x|x["id"]==uid).unwrap();user["salt"]=json!(salt);user["hash"]=json!(hash(password,&salt));self.db["sessions"].as_array_mut().unwrap().retain(|x|x["user_id"]!=uid);},
    "state"=>return Ok(self.state_with(&u,v["sticker_assets"]==true,v["avatar_assets"]==true)),
@@ -2328,7 +2338,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
             .and_then(|header| header.strip_prefix("Bearer "))
             .unwrap_or(""));
         let operation = diagnostics::operation(s(&request, "op"));
-        let starts_session = matches!(operation, "login" | "register");
+        let starts_session = matches!(operation, "login" | "register" | "mail_code_login");
         if starts_session {
             request["device"] = json!(headers
                 .get("user-agent")
@@ -2341,7 +2351,9 @@ pub fn api_router(backend: Backend) -> axum::Router {
             Ok(state.gifs.with_credential(backend.admin_klipy_key()))
         };
         let gif_provider = (operation == "state").then(|| configured_gifs().ok().and_then(|gifs| gifs.provider())).flatten();
-        let result = if operation == server_metrics::READ {
+        let result = if mail::IS_DELIVERY.contains(&operation) {
+            Ok(mail::deliver(Arc::clone(&state.backend), request).await)
+        } else if operation == server_metrics::READ {
             let authorize = || -> Result<Option<u64>, String> {
                 let backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
                 backend.require_superadmin(s(&request, "token"))?;
@@ -2490,6 +2502,8 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 "STICKER_DRAFT_FORBIDDEN" => (StatusCode::FORBIDDEN, "authorization", error),
                 "STICKER_DRAFT_NOT_FOUND" => (StatusCode::NOT_FOUND, "not_found", error),
                 "STICKER_DRAFT_BUSY" => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
+                mail::UPSTREAM => (StatusCode::BAD_GATEWAY, "mail_delivery", error),
+                mail::RATE_LIMIT => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
                 "GIF_RATE_LIMIT" => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
                 "GIF_DISABLED" => (StatusCode::SERVICE_UNAVAILABLE, "upstream", error),
                 "GIF_UPSTREAM" => (StatusCode::BAD_GATEWAY, "upstream", error),
@@ -2620,6 +2634,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
             }),
         )
         .route("/api", post(request))
+        .route("/api/recover", get(mail::recovery_page))
         .route("/health", get(|| async { "Mines ready" }))
         .layer(axum::extract::DefaultBodyLimit::max(15 * 1024 * 1024))
         .with_state(state)

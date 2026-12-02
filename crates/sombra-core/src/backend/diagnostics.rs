@@ -13,6 +13,14 @@ const REPORT_PER_MINUTE: usize = 60;
 pub fn operation(name: &str) -> &'static str {
     const OPERATIONS: &[&str] = &[
         "login",
+        "mail_auth_status",
+        "mail_request_code",
+        "mail_code_login",
+        "mail_request_reset",
+        "mail_reset_password",
+        "admin_mail_settings",
+        "admin_save_mail_settings",
+        "admin_send_test_mail",
         "register",
         "me",
         "sessions",

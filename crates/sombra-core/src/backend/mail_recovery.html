@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Восстановление пароля · Sombra</title>
+<style>
+ :root { color-scheme: light dark; font: 16px system-ui, sans-serif }
+ body { margin: 0; min-height: 100vh; display: grid; place-items: center }
+ main { box-sizing: border-box; width: min(100%, 28rem); padding: 1.5rem }
+ label { display: grid; gap: .4rem; margin-block: 1rem }
+ input, button { font: inherit; padding: .6rem }
+ button { width: 100%; margin-top: .5rem }
+</style>
+<main>
+ <strong>Sombra</strong>
+ <h1>Восстановление пароля</h1>
+ <form hidden>
+  <label>Новый пароль
+   <input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="256" required>
+  </label>
+  <label>Повторите пароль
+   <input type="password" name="confirmation" autocomplete="new-password" required>
+  </label>
+  <button type="submit">Сохранить пароль</button>
+ </form>
+ <p role="status">Откройте ссылку из письма или запросите новую в Sombra.</p>
+</main>
+<script nonce="__SCRIPT_NONCE__">
+ const form = document.querySelector('form');
+ const button = form.querySelector('button');
+ const status = document.querySelector('[role=status]');
+ const token = new URLSearchParams(location.hash.slice(1)).get('token');
+ if (token) history.replaceState(null, '', location.pathname);
+ if (token && /^[0-9a-f-]{72}$/i.test(token)) {
+  form.hidden = false;
+  status.textContent = '';
+  form.addEventListener('submit', async event => {
+   event.preventDefault();
+   const data = new FormData(form);
+   const password = data.get('password');
+   if (password !== data.get('confirmation')) {
+    status.textContent = 'Пароли не совпадают.';
+    return;
+   }
+   button.disabled = true;
+   status.textContent = '';
+   try {
+    const response = await fetch('/api', {
+     method: 'POST',
+     headers: {'Content-Type': 'application/json'},
+     body: JSON.stringify({op: 'mail_reset_password', reset_token: token, password}),
+     signal: AbortSignal.timeout(15000)
+    });
+    const result = await response.json();
+    if (!response.ok || !result.data?.ok) {
+     status.textContent = result.error || 'Не удалось сохранить пароль. Попробуйте ещё раз.';
+     return;
+    }
+    form.reset();
+    form.hidden = true;
+    status.textContent = 'Пароль изменён. Войдите в Sombra с новым паролем.';
+   } catch {
+    status.textContent = 'Не удалось связаться с Sombra. Попробуйте ещё раз.';
+   } finally {
+    button.disabled = false;
+   }
+  });
+ }
+</script>
+</html>

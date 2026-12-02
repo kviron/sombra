@@ -11,7 +11,7 @@ pub(super) const OPS: &[&str] = &[
 pub(super) const MAIL_UNAVAILABLE: &str = "ADMIN_MAIL_UNAVAILABLE";
 const PAGE_SIZE: usize = 25;
 
-fn email(value: &Value) -> Result<String, String> {
+pub(super) fn validated_email(value: &Value) -> Result<String, String> {
     let invalid = "Введите корректную электронную почту";
     let email = value.as_str().ok_or(invalid)?.trim().to_lowercase();
     let (local, domain) = email.split_once('@').ok_or(invalid)?;
@@ -54,7 +54,7 @@ fn profile_patch(profile: &Value) -> Result<serde_json::Map<String, Value>, Stri
                 }
                 json!(name)
             }
-            "email" => json!(email(value)?),
+            "email" => json!(validated_email(value)?),
             "bio" => {
                 let bio = value
                     .as_str()
@@ -107,7 +107,7 @@ impl Backend {
             return Err("Сначала разблокируйте пользователя".into());
         }
         let mut target = self.admin_public_user(target);
-        target["email"] = json!(email(&target["email"])?);
+        target["email"] = json!(validated_email(&target["email"])?);
         Ok(target)
     }
 
@@ -180,10 +180,11 @@ impl Backend {
                         return Err("Эта почта уже зарегистрирована".into());
                     }
                 }
-                self.db["users"][index]
-                    .as_object_mut()
-                    .unwrap()
-                    .extend(patch);
+                let row = &mut self.db["users"][index];
+                if patch.get("email").is_some_and(|email| *email != row["email"]) {
+                    row["mail_epoch"] = json!(id());
+                }
+                row.as_object_mut().unwrap().extend(patch);
                 operation
             }
             "admin_set_user_blocked" => {
@@ -200,6 +201,7 @@ impl Backend {
                     if let Some(hash) = account.remove("hash") {
                         account.entry("blocked_password_hash").or_insert(hash);
                     }
+                    account.insert("mail_epoch".into(), json!(id()));
                     self.db["sessions"]
                         .as_array_mut()
                         .unwrap()

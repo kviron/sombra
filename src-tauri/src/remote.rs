@@ -420,7 +420,7 @@ impl Remote {
         let op = request["op"].as_str().unwrap_or_default().to_owned();
         if matches!(
             op.as_str(),
-            "logout" | "logout_all" | "change_password" | "login" | "register"
+            "logout" | "logout_all" | "change_password" | "login" | "register" | "mail_code_login"
         ) {
             let mut cache = self.cache.lock().map_err(|_| "Cache unavailable")?;
             cache.invalidate();
@@ -444,6 +444,7 @@ impl Remote {
                 | "change_password"
                 | "login"
                 | "register"
+                | "mail_code_login"
         ) {
             Some(self.requests.lock().await)
         } else {
@@ -588,7 +589,7 @@ pub async fn remote_api(
     }
     let name = request["op"].as_str().unwrap_or_default();
     let mcp = app.state::<crate::mcp::McpState>();
-    if matches!(name, "login" | "register" | "logout" | "logout_all" | "change_password") {
+    if matches!(name, "login" | "register" | "mail_code_login" | "logout" | "logout_all" | "change_password") {
         mcp.stop();
     }
     let name = operation(name);
@@ -668,6 +669,46 @@ mod tests {
         assert_eq!(rows[0]["status"], 400);
         assert!(rows[0]["durationMs"].is_u64());
         assert!(!rows.to_string().contains("private-"));
+        server.abort();
+        let _ = server.await;
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    #[cfg(windows)]
+    async fn email_code_login_persists_the_new_cookie_and_invalidates_the_old_scope() {
+        use axum::{Json, http::{HeaderMap, StatusCode}, routing::post};
+        let app = axum::Router::new().route("/api", post(|headers: HeaderMap, Json(request): Json<Value>| async move {
+            if request["op"] == "mail_code_login" {
+                return (
+                    StatusCode::OK,
+                    [("set-cookie", "mines_session=mail-fixture; HttpOnly; SameSite=Strict")],
+                    Json(json!({"data":{"user":{"id":"mail-fixture"}}})),
+                );
+            }
+            assert_eq!(headers["cookie"], "mines_session=mail-fixture");
+            (
+                StatusCode::OK,
+                [("cache-control", "no-store")],
+                Json(json!({"data":{"user":{"id":"mail-fixture"}}})),
+            )
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/api", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let session_path = root.join("session.dpapi");
+        let mut remote = Remote::new(session_path.clone()).unwrap();
+        remote.endpoint = endpoint.clone();
+        let previous = remote.generation.load(std::sync::atomic::Ordering::SeqCst);
+        let result = remote.request(json!({"op":"mail_code_login","code":"012345"})).await.unwrap();
+        assert_eq!(result["user"]["id"], "mail-fixture");
+        assert_ne!(remote.generation.load(std::sync::atomic::Ordering::SeqCst), previous);
+        assert_eq!(crate::session_storage::load(&session_path), "mines_session=mail-fixture");
+        drop(remote);
+        let mut restored = Remote::new(session_path).unwrap();
+        restored.endpoint = endpoint;
+        assert_eq!(restored.request(json!({"op":"me"})).await.unwrap()["user"]["id"], "mail-fixture");
         server.abort();
         let _ = server.await;
         let _ = fs::remove_dir_all(root);
