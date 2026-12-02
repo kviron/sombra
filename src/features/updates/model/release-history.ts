@@ -1,3 +1,5 @@
+import bundledSnapshot from './release-history.snapshot.json' with {type: 'json'};
+
 export const releasesPage = 'https://github.com/kviron/sombra/releases';
 const apiUrl = 'https://api.github.com/repos/kviron/sombra/releases';
 const CACHE_MS = 5 * 60 * 1000;
@@ -11,6 +13,7 @@ type GithubRelease = {
  published_at?: unknown;
  draft?: unknown;
  prerelease?: unknown;
+ body?: unknown;
 };
 type ReleasePage = {releases: Release[]; hasMore: boolean};
 
@@ -18,7 +21,10 @@ export function releaseUrl(tag: string) {
  return releasesPage + '/tag/' + encodeURIComponent(tag);
 }
 
-export function createReleaseHistory(request: typeof fetch = (...args) => fetch(...args)) {
+export function createReleaseHistory(
+ request: typeof fetch = (...args) => fetch(...args),
+ snapshot: readonly GithubRelease[] = bundledSnapshot
+) {
  const pages = new Map<number, {expires: number; result: Promise<ReleasePage>}>();
  const bodies = new Map<number, {expires: number; result: Promise<string>}>();
  async function get(url: string) {
@@ -46,8 +52,9 @@ export function createReleaseHistory(request: typeof fetch = (...args) => fetch(
  return {
   list(page: number) {
    return cached(pages, page, async () => {
-    const response = await get(apiUrl + '?per_page=' + PAGE_SIZE + '&page=' + page);
-    const payload: unknown = await response.json();
+    const offset = (page - 1) * PAGE_SIZE;
+    const response = snapshot.length ? null : await get(apiUrl + '?per_page=' + PAGE_SIZE + '&page=' + page);
+    const payload: unknown = response ? await response.json() : snapshot.slice(offset, offset + PAGE_SIZE);
     if (!Array.isArray(payload)) throw new Error('Некорректный список релизов GitHub.');
     const releases: Release[] = [];
     for (const item of payload as (GithubRelease | null)[]) {
@@ -69,13 +76,17 @@ export function createReleaseHistory(request: typeof fetch = (...args) => fetch(
       prerelease: item.prerelease === true
      });
     }
-    return {releases, hasMore: /;\s*rel="next"/.test(response.headers.get('Link') ?? '')};
+    const hasMore = response
+     ? /;\s*rel="next"/.test(response.headers.get('Link') ?? '')
+     : snapshot.length > offset + PAGE_SIZE;
+    return {releases, hasMore};
    });
   },
   notes(id: number) {
    return cached(bodies, id, async () => {
-    const response = await get(apiUrl + '/' + id);
-    const payload: unknown = await response.json();
+    const payload: unknown = snapshot.length
+     ? snapshot.find(item => item.id === id)
+     : await (await get(apiUrl + '/' + id)).json();
     if (!payload || typeof payload !== 'object') throw new Error('Некорректные заметки GitHub.');
     return 'body' in payload && typeof payload.body === 'string' ? payload.body.trim() : '';
    });

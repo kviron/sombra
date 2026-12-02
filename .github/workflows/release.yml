@@ -119,6 +119,19 @@ jobs:
           key: windows-release
           cache-on-failure: true
       - run: npm ci
+      - name: Bundle release history
+        uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        with:
+          script: |
+            const { writeFileSync } = require('node:fs');
+            const releases = await github.paginate(github.rest.repos.listReleases, { ...context.repo, per_page: 100 });
+            const current = releases.find(release => release.id === Number(process.env.RELEASE_ID));
+            if (!current || current.tag_name !== process.env.TAG) throw new Error('Current release is missing');
+            const snapshot = [current, ...releases.filter(release => !release.draft && release.id !== current.id)]
+              .map(({ id, tag_name, name, published_at, prerelease, body }) => ({ id, tag_name, name, published_at, prerelease, body }));
+            writeFileSync('src/features/updates/model/release-history.snapshot.json', JSON.stringify(snapshot));
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
