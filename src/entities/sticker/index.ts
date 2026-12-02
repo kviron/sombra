@@ -7,3 +7,5 @@ export * from './ui/sticker-library';
 export {StickerImage} from './ui/sticker-image';
 
 export {StickerImageTransport} from './model/sticker-image-transport';
+
+export {prepareReference, stickerReferenceTypes} from './model/sticker-reference';

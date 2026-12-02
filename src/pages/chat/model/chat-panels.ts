@@ -13,6 +13,7 @@ export type ChatPanelsState = {
  settings: boolean;
  profileEditor: boolean;
  accountSection: AccountSection;
+ stickerAgentDestination: {packId: string; sequence: number} | null;
  modal: string;
  name: string;
  selected: string[];
@@ -35,6 +36,7 @@ const initialState: ChatPanelsState = {
  settings: false,
  profileEditor: false,
  accountSection: 'profile',
+ stickerAgentDestination: null,
  modal: '',
  name: '',
  selected: [],
@@ -60,7 +62,20 @@ export const chatPanelsActions = {
   chatPanelsStore.setState(initialState, true);
  },
  openSettings(section: AccountSection) {
-  chatPanelsStore.setState({accountSection: section, settings: true, profileEditor: false});
+  chatPanelsStore.setState({
+   accountSection: section,
+   settings: true,
+   profileEditor: false,
+   stickerAgentDestination: null
+  });
+ },
+ openStickerAgent(packId: string) {
+  chatPanelsStore.setState(state => ({
+   accountSection: 'stickers',
+   settings: true,
+   profileEditor: false,
+   stickerAgentDestination: {packId, sequence: (state.stickerAgentDestination?.sequence ?? 0) + 1}
+  }));
  },
  openProfileEditor() {
   chatPanelsStore.setState({settings: true, profileEditor: true});
@@ -69,10 +84,10 @@ export const chatPanelsActions = {
   chatPanelsStore.setState({profileEditor: false});
  },
  closeSettings() {
-  chatPanelsStore.setState({settings: false, profileEditor: false});
+  chatPanelsStore.setState({settings: false, profileEditor: false, stickerAgentDestination: null});
  },
  setAccountSection(accountSection: AccountSection) {
-  chatPanelsStore.setState({accountSection});
+  chatPanelsStore.setState({accountSection, stickerAgentDestination: null});
  },
  /** Общее окно действий: черновик каждый раз начинается пустым. */
  openModal(modal: string, channelKind: string) {

@@ -3,6 +3,7 @@ import type {Channel, Group} from './group';
 import type {User} from './user';
 import type {VoicePresence} from './voice';
 import type {GifProvider} from './gifs';
+import type {StickerAgentSummary} from './sticker-agent';
 
 export type DialogPreferences = {pinned: boolean; muted: boolean};
 export type AgentDetailMode = 'none' | 'brief' | 'detailed';
@@ -98,6 +99,7 @@ export type ChatState = {
  gifProvider?: GifProvider;
  features?: {
   stateEvents?: boolean;
+  stickerAgent?: boolean;
   serverAdministration?: boolean;
   voiceDiagnostics?: boolean;
   voiceRoomDiagnostics?: boolean;
@@ -137,6 +139,7 @@ export type ChatState = {
  /** Каналы, у которых история длиннее снапшота. */
  historyTruncated?: string[];
  stickers: Sticker[];
+ stickerAgentTurns?: StickerAgentSummary[];
  friends: Friend[];
  bots: Bot[];
  voicePresence?: Record<string, VoicePresence[]>;

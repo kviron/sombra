@@ -115,6 +115,12 @@ export const api = {
   removePack: method('remove_sticker_pack'),
   setPackPublic: method('set_sticker_pack_public')
  },
+ stickerAgent: {
+  state: method('sticker_agent_state'),
+  start: method('sticker_agent_start'),
+  confirm: method('sticker_agent_confirm'),
+  seen: method('sticker_agent_seen')
+ },
  bot: {
   stickers: method('get_bot_stickers'),
   updateStickers: method('manage_bot_stickers'),

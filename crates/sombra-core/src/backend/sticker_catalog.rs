@@ -271,7 +271,7 @@ impl Backend {
                 }
             }
             "rename_sticker_pack" | "save_sticker_item" | "remove_sticker_items" => {
-                return self.edit_personal_sticker_pack(v, uid, id);
+                return self.edit_personal_sticker_pack(v, uid, id, true);
             }
             _ => return Err("UNKNOWN_OPERATION".into()),
         }
@@ -279,11 +279,12 @@ impl Backend {
         Ok(json!({"ok":true}))
     }
 
-    fn edit_personal_sticker_pack(
+    pub(super) fn edit_personal_sticker_pack(
         &mut self,
         v: &Value,
         uid: &str,
         id: &str,
+        persist: bool,
     ) -> Result<Value, String> {
         let pack = s(v, "pack");
         if self.personal_pack_id(uid, pack).as_deref() != Some(id) {
@@ -360,7 +361,7 @@ impl Backend {
                     return Err("Добавьте хотя бы одно ключевое слово".into());
                 }
                 if v.get("sticker").is_none() {
-                    return self.import_sticker_pack(&json!({"pack":pack,"stickers":[{"name":name,"keywords":keywords,"image":v["image"]}]}), uid);
+                    return self.store_sticker_pack(&json!({"pack":pack,"stickers":[{"name":name,"keywords":keywords,"image":v["image"]}]}), uid, persist);
                 }
                 let index = items
                     .iter()
@@ -409,7 +410,9 @@ impl Backend {
             }
             _ => unreachable!(),
         }
-        self.save()?;
+        if persist {
+            self.save()?;
+        }
         Ok(json!({"ok":true}))
     }
 }

@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState, type ClipboardEvent, type FormEvent} from 'react';
 import {ImagePlus, Send, X} from 'lucide-react';
-import {stickerService} from '@/entities/sticker';
+import {prepareReference, stickerReferenceTypes, stickerService} from '@/entities/sticker';
 import {AssistantComposer} from '@/features/message-composer';
 import type {ChatState} from '@/shared/types';
 import type {StickerDraft} from '@/shared/types/sticker-draft';
@@ -8,7 +8,6 @@ import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {SettingsField} from '@/shared/ui/settings-field';
 
-const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const statusText = {
  queued: 'Запрос в очереди',
  running: 'Агент создаёт стикеры',
@@ -23,27 +22,6 @@ const errors: Record<string, string> = {
 };
 const message = (error: unknown) =>
  (error instanceof Error && (errors[error.message] || error.message)) || 'Не удалось выполнить запрос.';
-
-async function prepareReference(file: File) {
- if (!imageTypes.includes(file.type) || file.size > 8 * 1024 * 1024)
-  throw new Error('Референс должен быть изображением PNG, JPEG или WebP до 8 МБ.');
- const bitmap = await createImageBitmap(file);
- try {
-  const scale = Math.min(1, 768 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Не удалось подготовить изображение.');
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  const image = canvas.toDataURL('image/webp', 0.82);
-  if (!image.startsWith('data:image/webp;base64,') || image.length > 350000)
-   throw new Error('Не удалось сжать референс до 256 КБ.');
-  return image;
- } finally {
-  bitmap.close();
- }
-}
 
 type Turn = {prompt: string; draft: StickerDraft; name: string};
 type Props = {
@@ -130,7 +108,7 @@ export function StickerAiPanel({state, target, onSaved}: Props) {
  }
 
  function paste(event: ClipboardEvent<HTMLTextAreaElement>) {
-  const files = Array.from(event.clipboardData.files).filter(file => imageTypes.includes(file.type));
+  const files = Array.from(event.clipboardData.files).filter(file => stickerReferenceTypes.includes(file.type));
   if (!files.length) return;
   event.preventDefault();
   void attach(files);
@@ -244,7 +222,7 @@ export function StickerAiPanel({state, target, onSaved}: Props) {
    <input
     ref={picker}
     type="file"
-    accept={imageTypes.join(',')}
+    accept={stickerReferenceTypes.join(',')}
     multiple
     hidden
     onChange={event => {

@@ -146,7 +146,11 @@ pub(crate) fn client() -> Result<reqwest::Client, reqwest::Error> {
 
 pub(crate) fn endpoint(api: &str) -> Result<reqwest::Url, String> {
     let mut url = reqwest::Url::parse(api).map_err(|_| "Invalid state stream endpoint")?;
-    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+    let local_debug = cfg!(debug_assertions) && api == "http://127.0.0.1:3847/api";
+    if (url.scheme() != "https" && !local_debug)
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return Err("State stream requires HTTPS".into());
     }
     url.set_path(&format!("{}/events", url.path().trim_end_matches('/')));

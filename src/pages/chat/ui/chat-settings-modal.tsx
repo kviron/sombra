@@ -11,6 +11,7 @@ import {UpdateSettings} from '@/features/updates';
 import {StickerLibrary} from '@/entities/sticker';
 import {ServerSettings} from '@/features/server-settings';
 import {StickerAiPanel} from './sticker-ai-panel';
+import {StickerAgentPanel} from './sticker-agent-panel';
 import {VoiceSettings} from '@/features/voice-room';
 import type {Voice} from '@/features/voice-room';
 import type {ChatState} from '@/shared/types';
@@ -111,11 +112,17 @@ export function ChatSettingsModal({
     <ServerSettings key={state?.me.id} />
    ) : panels.accountSection === 'stickers' && state ? (
     <StickerLibrary
-     key={state.me.id}
+     key={`${state.me.id}:${panels.stickerAgentDestination?.sequence ?? 0}`}
      stickers={state.stickers}
      user={state.me.id}
      catalog={state.stickerCatalogSupported}
      editingSupported={state.features?.stickerPackEditing}
+     initialAiPackId={panels.stickerAgentDestination?.packId}
+     renderPackAgent={
+      state.features?.stickerAgent
+       ? packId => <StickerAgentPanel key={packId} state={state} packId={packId} />
+       : undefined
+     }
      renderAiDrafts={
       state.features?.stickerDrafts
        ? (target, onSaved) => <StickerAiPanel state={state} target={target} onSaved={onSaved} />
