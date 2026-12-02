@@ -2,6 +2,8 @@ import asyncio
 import base64
 import importlib
 import json
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
@@ -25,7 +27,10 @@ class StickerDraftTests(unittest.TestCase):
             with self.subTest(existing=existing):
                 self.run_sticker_turn(existing)
 
-    def run_sticker_turn(self, existing):
+    def test_runtime_scope_closes_before_reporting_a_failure(self):
+        self.run_sticker_turn(False, fail=True)
+
+    def run_sticker_turn(self, existing, *, fail=False):
         payload = {
             "id": "draft", "owner": "owner", "lease": "lease", "prompt": "same character, happy",
             "references": [REFERENCE], "explicitReferences": int(not existing),
@@ -33,6 +38,15 @@ class StickerDraftTests(unittest.TestCase):
             "pack": {"name": "Fox", "items": ([{"name": "Sleeping fox", "imageIndex": 0}] if existing else [])},
         }
         authorized, completed, generated = [], [], []
+        profile = ContextVar("fixture_profile", default="routing")
+
+        @asynccontextmanager
+        async def runtime_scope():
+            token = profile.set("sombra")
+            try:
+                yield
+            finally:
+                profile.reset(token)
 
         async def broker(operation, **fields):
             if operation == "bot_claim_sticker_draft":
@@ -44,11 +58,13 @@ class StickerDraftTests(unittest.TestCase):
                 authorized.append(scope)
                 return {"ok": True}
             self.assertEqual(operation, "bot_finish_sticker_draft")
+            self.assertEqual(profile.get(), "routing")
             completed.append(fields)
             return {"status": "ready"}
 
         class Agent:
             def __init__(self, **options):
+                assert profile.get() == "sombra"
                 self.tools = []
                 self.valid_tool_names = set()
 
@@ -84,10 +100,20 @@ class StickerDraftTests(unittest.TestCase):
             return {"image_generate": runner.ConfinedTool(lambda args: None, render, {"name": "image_generate"})}
 
         def callback_factory(**kwargs):
+            self.assertEqual(profile.get(), "sombra")
+            if fail:
+                raise RuntimeError("fixture cannot create an agent")
             return runner.create_public_callback(
                 **kwargs, agent_class=Agent, registry=SimpleNamespace(get_entry=lambda name: None),
                 resolve_provider=lambda: {"provider": "fixture", "model": "fixture"},
             )
+
+        async def run(root):
+            await delivery.deliver(
+                SimpleNamespace(acall=broker), root, "bot", {},
+                runtime_scope=runtime_scope, callback_factory=callback_factory,
+            )
+            self.assertEqual(profile.get(), "routing")
 
         with (TemporaryDirectory() as temporary,
               patch.object(runner, "sdk_public_wrappers", side_effect=mock_image_tools),
@@ -98,10 +124,12 @@ class StickerDraftTests(unittest.TestCase):
                   "hermes_cli.config": SimpleNamespace(load_config=lambda: {}),
               })):
             root = Path(temporary).resolve()
-            asyncio.run(delivery.deliver(
-                SimpleNamespace(acall=broker), root, "bot", {}, callback_factory=callback_factory,
-            ))
+            asyncio.run(run(root))
             self.assertEqual(list(root.iterdir()), [])
+        if fail:
+            self.assertEqual(generated, [])
+            self.assertEqual(completed, [{"id": "draft", "lease": "lease", "error": True}])
+            return
         self.assertEqual(len(generated), 1)
         self.assertGreaterEqual(len(authorized), 4)
         self.assertEqual(completed, [{"id": "draft", "lease": "lease", "text": "Готово.", "images": [REFERENCE]}])

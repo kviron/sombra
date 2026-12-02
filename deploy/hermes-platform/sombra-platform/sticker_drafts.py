@@ -11,7 +11,8 @@ FORMATS = {"data:image/png;base64,": ("image/png", ".png"), "data:image/webp;bas
 MAX_OUTPUT = 10 * 1024 * 1024
 
 
-async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, callback_factory=create_public_callback):
+async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_scope,
+                  callback_factory=create_public_callback):
     response = await broker.acall("bot_claim_sticker_draft")
     draft = response.get("draft")
     if not draft:
@@ -46,20 +47,21 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, callback_
                 paths.append(str(name))
                 types.append(mime)
             output = root / "output"
-            callback = callback_factory(
-                authorize=authorize, artifact_base=root, sticker_workspace=True,
-                provider_snapshot={"image": provider_snapshot.get("image"), "video": None},
-            )
             previous = []
             if draft["previousPrompt"] and draft["previousAnswer"]:
                 previous = [{"role": "user", "content": draft["previousPrompt"]},
                             {"role": "assistant", "content": draft["previousAnswer"]}]
-            result = await callback({
-                "authority": authority, "update": {"message": {"text": draft["prompt"]}},
-                "sticker_pack": draft["pack"], "media_urls": paths, "media_types": types,
-                "explicit_sticker_references": draft["explicitReferences"],
-                "artifact_dir": str(output),
-            }, previous)
+            async with runtime_scope():
+                callback = callback_factory(
+                    authorize=authorize, artifact_base=root, sticker_workspace=True,
+                    provider_snapshot={"image": provider_snapshot.get("image"), "video": None},
+                )
+                result = await callback({
+                    "authority": authority, "update": {"message": {"text": draft["prompt"]}},
+                    "sticker_pack": draft["pack"], "media_urls": paths, "media_types": types,
+                    "explicit_sticker_references": draft["explicitReferences"],
+                    "artifact_dir": str(output),
+                }, previous)
             if result["text"] == GENERIC_ERROR:
                 raise RuntimeError("Sticker agent unavailable")
             images, total = [], 0
@@ -77,11 +79,11 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, callback_
         await broker.acall("bot_finish_sticker_draft", **scope, error=True)
 
 
-async def run_delivery(broker, artifact_base, bot_id, provider_snapshot, semaphore):
+async def run_delivery(broker, artifact_base, bot_id, provider_snapshot, semaphore, *, runtime_scope):
     while True:
         try:
             async with semaphore:
-                await deliver(broker, artifact_base, bot_id, provider_snapshot)
+                await deliver(broker, artifact_base, bot_id, provider_snapshot, runtime_scope=runtime_scope)
         except Exception:
             log.warning("Sombra sticker draft processing unavailable")
         await asyncio.sleep(3)
