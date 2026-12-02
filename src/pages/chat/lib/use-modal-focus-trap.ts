@@ -30,10 +30,10 @@ export function useModalFocusTrap({active, busy, onEscape}: Options) {
     return;
    if (event.key === 'Escape' && !busy) escape.current();
    if (event.key === 'Tab' && dialog) {
-    const items = Array.from(
-     dialog.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select,a[href]')
+    const items = Array.from(dialog.querySelectorAll<HTMLElement>('button,input,textarea,select,a[href],[tabindex]'));
+    const visible = items.filter(
+     item => item.tabIndex >= 0 && !item.matches(':disabled') && item.getClientRects().length > 0
     );
-    const visible = items.filter(item => item.getClientRects().length > 0);
     const first = visible[0],
      last = visible.at(-1);
     if (event.shiftKey && document.activeElement === first) {
