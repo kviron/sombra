@@ -2,6 +2,7 @@ import {
  Bell,
  Bot,
  Activity,
+ Gamepad2,
  HardDrive,
  Mic,
  Monitor,
@@ -25,6 +26,7 @@ export type AccountSection =
  | 'security'
  | 'sessions'
  | 'voice'
+ | 'overlay'
  | 'updates'
  | 'stickers'
  | 'notifications'
@@ -40,6 +42,7 @@ export type AccountMenuItem<T extends string = string> = {id: T; label: string; 
 export const accountSections: readonly AccountMenuItem<AccountSection>[] = [
  {id: 'updates', label: 'Обновления', icon: RefreshCw},
  {id: 'voice', label: 'Голос и видео', icon: Mic},
+ {id: 'overlay', label: 'Оверлей', icon: Gamepad2},
  {id: 'appearance', label: 'Внешний вид', icon: Palette},
  {id: 'ai-agent', label: 'ИИ-агент', icon: Bot},
  {id: 'notifications', label: 'Уведомления', icon: Bell},

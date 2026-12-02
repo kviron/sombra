@@ -1,5 +1,27 @@
 import type {ChatState, User} from '@/shared/types';
-import type {GameActivity, OverlayChannel} from '@/shared/types/game-overlay';
+import type {GameActivity, GameOverlayStatus, OverlayChannel} from '@/shared/types/game-overlay';
+
+const overlayParticipantsKey = 'sombra-overlay-participants-only-when-open';
+
+export function readOverlayParticipantsOnlyWhenOpen(storage?: Pick<Storage, 'getItem'>) {
+ try {
+  return (storage ?? localStorage).getItem(overlayParticipantsKey) === 'true';
+ } catch {
+  return false;
+ }
+}
+
+export function writeOverlayParticipantsOnlyWhenOpen(value: boolean, storage?: Pick<Storage, 'setItem'>) {
+ try {
+  (storage ?? localStorage).setItem(overlayParticipantsKey, String(value));
+ } catch {
+  // Keep the setting usable during this session if storage is unavailable.
+ }
+}
+
+export function showOverlayParticipants(mode: GameOverlayStatus['mode'] | undefined, onlyWhenOpen: boolean) {
+ return mode === 'interactive' || (mode === 'passive' && !onlyWhenOpen);
+}
 
 export function sombraUser(state: ChatState) {
  return state.bots.find(bot => bot.builtInSombra && bot.enabled !== false)?.id;
