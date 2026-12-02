@@ -39,6 +39,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Formatting
+        run: npm run format:check
       - name: Lint
         run: npm run lint
       - name: Types
@@ -52,6 +54,8 @@ jobs:
           npm run test:updater
           npm run test:avatars
           npm run test:src
+      - name: Chat browser smoke tests
+        run: node scripts/check-chat-browser.mjs
 
   rust:
     name: Rust tests
