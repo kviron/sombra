@@ -37,6 +37,9 @@ mod profile_covers;
 mod profile_decorations;
 mod profile_effect_drafts;
 mod server_admin;
+mod server_admin_users;
+#[cfg(test)]
+mod server_admin_users_tests;
 mod state_events;
 mod sticker_catalog;
 mod sticker_thumbnails;
@@ -437,7 +440,7 @@ impl Backend {
             .ok_or("AUTH_REQUIRED")?;
         arr(&self.db["users"])
             .into_iter()
-            .find(|u| u["id"] == session["user_id"] && u["bot"] != true)
+            .find(|u| u["id"] == session["user_id"] && u["bot"] != true && u["blocked"] != true)
             .ok_or("AUTH_REQUIRED".into())
     }
     fn touch_presence(&mut self, uid: &str) {
@@ -1108,6 +1111,9 @@ impl Backend {
     }
     fn action(&mut self, v: Value) -> Result<Value, String> {
         let op = s(&v, "op");
+        if server_admin_users::OPS.contains(&op) {
+            return self.admin_users_action(&v);
+        }
         if op == "login" || op == "register" {
             if self.retry_at > now() {
                 return Err("Слишком много попыток. Подождите минуту".into());
@@ -1137,7 +1143,7 @@ impl Backend {
             } else {
                 let candidate = arr(&self.db["users"])
                     .into_iter()
-                    .find(|u| u["email"] == email && u["bot"] != true);
+                    .find(|u| u["email"] == email && u["bot"] != true && u["blocked"] != true);
                 let salt = candidate
                     .as_ref()
                     .map(|u| s(u, "salt"))
@@ -2413,6 +2419,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
             Ok(Err(error)) => match error.as_str() {
                 "AUTH_REQUIRED" => (StatusCode::UNAUTHORIZED, "authentication", error),
                 server_admin::FORBIDDEN => (StatusCode::FORBIDDEN, "authorization", error),
+                server_admin_users::MAIL_UNAVAILABLE => (StatusCode::SERVICE_UNAVAILABLE, "mail_unavailable", error),
                 "GIF_RATE_LIMIT" => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
                 "GIF_DISABLED" => (StatusCode::SERVICE_UNAVAILABLE, "upstream", error),
                 "GIF_UPSTREAM" => (StatusCode::BAD_GATEWAY, "upstream", error),

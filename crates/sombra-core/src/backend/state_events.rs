@@ -96,6 +96,8 @@ pub(super) fn may_change_state(op: &str) -> bool {
         "state"
             | "me"
             | "sessions"
+            | "admin_list_users"
+            | "admin_user_details"
             | "diagnostics_recent"
             | "diagnostics_report"
             | "avatar_file"

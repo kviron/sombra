@@ -182,3 +182,16 @@ KLIPY stickers use `gif_search {query,kind:"sticker"}` and resolve through the s
 Messages still contain only the public link. Media bytes load directly from the provider CDN. Clip messages require a user gesture to play and start muted; native controls allow sound. Still memes render as images. The overlay forwards the selected media kind through its existing scoped bridge. Existing installed clients continue handling GIFs.
 
 The ignored Rust test `live_clips_and_memes_search_and_restore_from_publication` can be run with a configured server-side API key to verify real search and items responses. No key or media bytes are stored in the repository.
+
+## Superadmin account operations
+
+The server permits these operations only for the human account identified by `SOMBRA_SUPERADMIN_ID`. Missing sessions return 401 and other accounts receive 403.
+
+- `admin_list_users {query?,offset?}` searches names and email addresses. It returns up to 25 human accounts with `previousOffset` and `nextOffset`.
+- `admin_user_details {user_id}` returns the account card and active session metadata. Account cards include email and birthday for the superadmin. Password material and session tokens are excluded.
+- `admin_update_user {user_id,profile}` accepts a nonempty patch of `name`, `email`, `bio` and `birthday`. A null birthday clears it. Email changes are normalized and must be unique.
+- `admin_set_user_blocked {user_id,blocked}` removes all existing sessions when blocking. The account cannot sign in until unblocked and must then start a new session. The superadmin cannot block their own account.
+- `admin_revoke_user_session {user_id,session_id}` ends one session of the selected account. Session revocation also terminates its SSE connection.
+- `admin_request_password_reset {user_id}` requests delivery of a password reset email. The operation returns 503 when delivery is unavailable.
+
+Successful administrative mutations are recorded in the private database audit log with the actor ID, action, target ID and timestamp. The log retains the latest 500 entries.

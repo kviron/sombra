@@ -5,7 +5,7 @@ fn days_before_year(year: u64) -> u64 {
     previous * 365 + previous / 4 - previous / 100 + previous / 400
 }
 
-fn valid_birthday(date: &str) -> bool {
+pub(super) fn valid_birthday(date: &str) -> bool {
     let bytes = date.as_bytes();
     if bytes.len() != 10
         || bytes[4] != b'-'
