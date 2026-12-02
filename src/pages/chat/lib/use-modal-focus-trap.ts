@@ -24,7 +24,7 @@ export function useModalFocusTrap({active, busy, onEscape}: Options) {
    if (
     event.defaultPrevented ||
     document.querySelector(
-     '[data-profile-editor-dialog],[data-image-crop-dialog],[data-sticker-settings-dialog],.sticker-collection-modal,.sticker-preview-dialog'
+     '[data-profile-editor-dialog],[data-image-crop-dialog],[data-sticker-settings-dialog],[data-server-user-dialog],.sticker-collection-modal,.sticker-preview-dialog'
     )
    )
     return;

@@ -1,8 +1,9 @@
-import {useEffect, useId, useState, type FormEvent, type ReactNode} from 'react';
+import {useEffect, useId, useState, type FormEvent} from 'react';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {OptionsSelect} from '@/shared/ui/select';
 import {SettingsField} from '@/shared/ui/settings-field';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
 import type {
  AdminIntegrations,
  CredentialStatus,
@@ -14,7 +15,9 @@ import type {
  IntegrationPatch
 } from '@/shared/types/server-settings';
 import {serverSettingsService} from '../model/services/server-settings-service';
+import {ServerMailSettings} from './server-mail-settings';
 import {ServerMetrics} from './server-metrics';
+import {ServerUsers} from './server-users';
 
 const sources: Record<CredentialStatus, string> = {
  managed: 'Задан в приложении',
@@ -373,7 +376,7 @@ function HermesSettings({
  const [selected, setSelected] = useState<HermesProviderId>(hermes.activeProvider || 'openai');
  const provider = hermes.providers.find(value => value.id === selected);
  return (
-  <section className="grid gap-3 border-t pt-4" aria-label="Hermes">
+  <section className="grid gap-3" aria-label="Hermes">
    <h2 className="text-sm font-semibold">Hermes</h2>
    <SettingsField
     label="Провайдер"
@@ -394,7 +397,7 @@ function HermesSettings({
  );
 }
 
-export function ServerSettings({children}: {children?: ReactNode}) {
+export function ServerSettings() {
  const [data, setData] = useState<AdminIntegrations>();
  const [error, setError] = useState('');
  const [retry, setRetry] = useState(0);
@@ -414,63 +417,87 @@ export function ServerSettings({children}: {children?: ReactNode}) {
   };
  }, [retry]);
 
- return (
-  <div className="grid gap-6">
-   <ServerMetrics />
-   {children}
-   {!data ? (
-    error ? (
-     <div className="grid justify-items-start gap-2">
-      <p role="alert" className="text-destructive text-sm">
-       {error}
-      </p>
-      <Button
-       variant="outline"
-       size="sm"
-       onClick={() => {
-        setError('');
-        setRetry(value => value + 1);
-       }}
-      >
-       Повторить
-      </Button>
-     </div>
-    ) : (
-     <p role="status" className="text-muted-foreground text-sm">
-      Загрузка настроек сервера…
-     </p>
-    )
-   ) : (
-    <>
-     <CredentialIntegration name="KLIPY" integration="klipy" status={data.klipy.credential} onSaved={setData} />
-     <HermesSettings hermes={data.hermes} onSaved={setData} />
-     <section className="border-t pt-4">
-      <CredentialIntegration
-       name="Яндекс Музыка"
-       integration="yandex"
-       status={data.yandex.credential}
-       onSaved={setData}
-       editable={data.yandex.managedSupported}
-       checkable={data.yandex.helperConfigured}
-      />
-     </section>
-     {data.audit.length > 0 && (
-      <details className="border-t pt-4">
-       <summary className="cursor-pointer text-sm font-semibold">Журнал изменений</summary>
-       <ul className="text-muted-foreground mt-2 grid gap-2 text-sm">
-        {data.audit.map((entry, index) => (
-         <li key={entry.time + '-' + index} className="wrap-anywhere">
-          <time dateTime={new Date(entry.time * 1000).toISOString()}>{time(entry.time)}</time>
-          {' · '}
-          {entry.action === 'integration_updated' ? 'Настройки интеграции' : entry.action} ·{' '}
-          {providerNames[entry.target as HermesProviderId] ?? entry.target} · {entry.actor}
-         </li>
-        ))}
-       </ul>
-      </details>
-     )}
-    </>
-   )}
+ const loadStatus = error ? (
+  <div className="grid justify-items-start gap-2">
+   <p role="alert" className="text-destructive text-sm">
+    {error}
+   </p>
+   <Button
+    variant="outline"
+    size="sm"
+    onClick={() => {
+     setError('');
+     setRetry(value => value + 1);
+    }}
+   >
+    Повторить
+   </Button>
   </div>
+ ) : (
+  <p role="status" className="text-muted-foreground text-sm">
+   Загрузка настроек сервера…
+  </p>
+ );
+
+ return (
+  <Tabs defaultValue="dashboard" className="min-w-0 gap-5">
+   <div className="overflow-x-auto border-b pb-1">
+    <TabsList variant="line" aria-label="Разделы настроек сервера">
+     <TabsTrigger value="dashboard">Дашборд</TabsTrigger>
+     <TabsTrigger value="mail">Почта</TabsTrigger>
+     <TabsTrigger value="integrations">Интеграции</TabsTrigger>
+     <TabsTrigger value="users">Пользователи</TabsTrigger>
+     <TabsTrigger value="agent">Агент</TabsTrigger>
+    </TabsList>
+   </div>
+   <TabsContent value="dashboard" forceMount className="grid gap-4 data-[state=inactive]:hidden">
+    <ServerMetrics />
+    {!data
+     ? loadStatus
+     : data.audit.length > 0 && (
+        <details>
+         <summary className="cursor-pointer text-sm font-semibold">Журнал изменений</summary>
+         <ul className="text-muted-foreground mt-2 grid gap-2 text-sm">
+          {data.audit.map((entry, index) => (
+           <li key={entry.time + '-' + index} className="wrap-anywhere">
+            <time dateTime={new Date(entry.time * 1000).toISOString()}>{time(entry.time)}</time>
+            {' · '}
+            {entry.action === 'integration_updated' ? 'Настройки интеграции' : entry.action} ·{' '}
+            {providerNames[entry.target as HermesProviderId] ?? entry.target} · {entry.actor}
+           </li>
+          ))}
+         </ul>
+        </details>
+       )}
+   </TabsContent>
+   <TabsContent value="mail" forceMount className="data-[state=inactive]:hidden">
+    <ServerMailSettings />
+   </TabsContent>
+   <TabsContent value="integrations" forceMount className="grid gap-4 data-[state=inactive]:hidden">
+    {data ? (
+     <>
+      <CredentialIntegration name="KLIPY" integration="klipy" status={data.klipy.credential} onSaved={setData} />
+      <section className="border-t pt-4">
+       <CredentialIntegration
+        name="Яндекс Музыка"
+        integration="yandex"
+        status={data.yandex.credential}
+        onSaved={setData}
+        editable={data.yandex.managedSupported}
+        checkable={data.yandex.helperConfigured}
+       />
+      </section>
+     </>
+    ) : (
+     loadStatus
+    )}
+   </TabsContent>
+   <TabsContent value="users" forceMount className="data-[state=inactive]:hidden">
+    <ServerUsers />
+   </TabsContent>
+   <TabsContent value="agent" forceMount className="data-[state=inactive]:hidden">
+    {data ? <HermesSettings hermes={data.hermes} onSaved={setData} /> : loadStatus}
+   </TabsContent>
+  </Tabs>
  );
 }

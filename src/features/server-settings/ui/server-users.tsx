@@ -1,10 +1,13 @@
-import {useEffect, useId, useState, type FormEvent} from 'react';
+import {useEffect, useId, useRef, useState, type FormEvent} from 'react';
+import {ChevronLeft, ChevronRight, X} from 'lucide-react';
+import {Dialog} from 'radix-ui';
 import {Badge} from '@/shared/ui/badge';
 import {Button} from '@/shared/ui/button';
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Input} from '@/shared/ui/input';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {Textarea} from '@/shared/ui/textarea';
-import type {AdminUserDetails, AdminUserPage, AdminUserPatch} from '@/shared/types/server-admin-users';
+import type {AdminUser, AdminUserDetails, AdminUserPage, AdminUserPatch} from '@/shared/types/server-admin-users';
 import {serverAdminUsersService as service} from '../model/services/server-admin-users-service';
 
 const fields = ['name', 'email', 'bio', 'birthday'] as const;
@@ -19,9 +22,18 @@ function errorMessage(reason: unknown) {
 
 type Confirmation = {kind: 'block'} | {kind: 'session'; id: string} | {kind: 'reset'};
 
-function UserCard({details, onChanged}: {details: AdminUserDetails; onChanged: () => void}) {
+function UserCard({
+ details,
+ busy,
+ setBusy,
+ onChanged
+}: {
+ details: AdminUserDetails;
+ busy: boolean;
+ setBusy: (busy: boolean) => void;
+ onChanged: () => void;
+}) {
  const [{user, sessions}, setDetails] = useState(details);
- const [busy, setBusy] = useState(false);
  const [error, setError] = useState('');
  const [notice, setNotice] = useState('');
  const [confirm, setConfirm] = useState<Confirmation>();
@@ -91,10 +103,10 @@ function UserCard({details, onChanged}: {details: AdminUserDetails; onChanged: (
  }
 
  return (
-  <div className="grid min-w-0 gap-4 rounded-lg border p-4">
+  <div className="grid min-w-0 gap-4">
    <div className="flex flex-wrap items-start justify-between gap-2">
     <div className="min-w-0">
-     <h4 className="font-medium wrap-anywhere">{user.name}</h4>
+     <h3 className="font-medium wrap-anywhere">{user.name}</h3>
      <p className="text-muted-foreground text-xs">Регистрация {formatTime(user.created_at)}</p>
     </div>
     {user.superadmin && <Badge variant="outline">Суперадмин</Badge>}
@@ -183,7 +195,7 @@ function UserCard({details, onChanged}: {details: AdminUserDetails; onChanged: (
     </div>
    </form>
    <div className="grid gap-2 border-t pt-3">
-    <h5 className="text-sm font-medium">Активные сеансы</h5>
+    <h3 className="text-sm font-medium">Активные сеансы</h3>
     {sessions.length ? (
      sessions.map(session => (
       <div key={session.id} className="flex flex-wrap items-center justify-between gap-2">
@@ -251,8 +263,10 @@ export function ServerUsers() {
  const [revision, setRevision] = useState(0);
  const [page, setPage] = useState<AdminUserPage>();
  const [listError, setListError] = useState('');
- const [selection, setSelection] = useState<{id: string}>();
- const selected = selection?.id;
+ const [selection, setSelection] = useState<AdminUser>();
+ const [busy, setBusy] = useState(false);
+ const opener = useRef<HTMLButtonElement | null>(null);
+ const search = useRef<HTMLInputElement>(null);
  const [details, setDetails] = useState<AdminUserDetails>();
  const [detailsError, setDetailsError] = useState('');
  const fieldId = useId();
@@ -303,6 +317,13 @@ export function ServerUsers() {
   setOffset(next);
  }
 
+ function openUser(user: AdminUser, trigger: HTMLButtonElement | null) {
+  opener.current = trigger;
+  setDetails(undefined);
+  setDetailsError('');
+  setSelection(user);
+ }
+
  return (
   <section className="grid gap-3" aria-labelledby={fieldId + '-title'}>
    <h3 id={fieldId + '-title'} className="text-base font-semibold">
@@ -313,6 +334,7 @@ export function ServerUsers() {
     htmlFor={fieldId + '-search'}
     control={
      <Input
+      ref={search}
       id={fieldId + '-search'}
       type="search"
       value={query}
@@ -334,35 +356,60 @@ export function ServerUsers() {
      Загрузка пользователей…
     </p>
    ) : page.users.length ? (
-    <ul className="grid max-h-56 gap-1 overflow-y-auto" aria-label="Зарегистрированные пользователи">
-     {page.users.map(user => (
-      <li key={user.id}>
-       <Button
-        type="button"
-        variant={selected === user.id ? 'secondary' : 'ghost'}
-        className="h-auto min-h-8 w-full justify-start py-2 text-left whitespace-normal"
-        aria-current={selected === user.id ? 'true' : undefined}
-        onClick={() => {
-         if (selected === user.id && !detailsError) return;
-         setDetails(undefined);
-         setDetailsError('');
-         setSelection({id: user.id});
-        }}
-       >
-        <span className="min-w-0 flex-1 wrap-anywhere">
-         <span className="font-medium">{user.name}</span>
-         <span className="text-muted-foreground ml-2 text-xs">{user.email}</span>
-        </span>
-        {user.blocked && <Badge variant="outline">Заблокирован</Badge>}
-       </Button>
-      </li>
-     ))}
-    </ul>
+    <div className="overflow-x-auto rounded-lg border">
+     <table className="w-full text-left text-sm" aria-labelledby={fieldId + '-title'}>
+      <thead className="bg-muted/50 text-muted-foreground">
+       <tr>
+        <th scope="col" className="px-3 py-2 font-medium">
+         Имя
+        </th>
+        <th scope="col" className="px-3 py-2 font-medium">
+         Почта
+        </th>
+        <th scope="col" className="px-3 py-2 font-medium">
+         Статус
+        </th>
+       </tr>
+      </thead>
+      <tbody>
+       {page.users.map(user => (
+        <tr
+         key={user.id}
+         className="hover:bg-muted/50 focus-within:bg-muted/50 cursor-pointer border-t"
+         onClick={event => openUser(user, event.currentTarget.querySelector('button'))}
+        >
+         <th scope="row" className="p-0 font-medium">
+          <button
+           type="button"
+           aria-haspopup="dialog"
+           className="focus-visible:outline-ring block w-full cursor-pointer px-3 py-2.5 text-left wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2"
+          >
+           {user.name}
+          </button>
+         </th>
+         <td className="text-muted-foreground px-3 py-2.5 wrap-anywhere">{user.email}</td>
+         <td className="px-3 py-2.5">
+          {user.blocked ? (
+           <Badge variant="destructive">Заблокирован</Badge>
+          ) : user.superadmin ? (
+           <Badge variant="outline">Суперадмин</Badge>
+          ) : (
+           <span className="text-muted-foreground">Активен</span>
+          )}
+         </td>
+        </tr>
+       ))}
+      </tbody>
+     </table>
+    </div>
    ) : (
     <p className="text-muted-foreground text-sm">Пользователи не найдены.</p>
    )}
    {page && (page.previousOffset !== null || page.nextOffset !== null) && (
-    <div className="flex gap-2">
+    <nav className="flex flex-wrap items-center justify-end gap-2" aria-label="Страницы пользователей">
+     <span className="text-muted-foreground mr-auto text-xs">
+      {offset + 1}–{offset + page.users.length}
+     </span>
      <Button
       type="button"
       size="sm"
@@ -370,6 +417,7 @@ export function ServerUsers() {
       disabled={page.previousOffset === null}
       onClick={() => changePage(page.previousOffset ?? offset)}
      >
+      <ChevronLeft />
       Назад
      </Button>
      <Button
@@ -380,22 +428,73 @@ export function ServerUsers() {
       onClick={() => changePage(page.nextOffset ?? offset)}
      >
       Далее
+      <ChevronRight />
      </Button>
-    </div>
+    </nav>
    )}
-   {detailsError ? (
-    <p role="alert" className="text-destructive text-sm">
-     {detailsError}
-    </p>
-   ) : details ? (
-    <UserCard key={details.user.id} details={details} onChanged={() => setRevision(value => value + 1)} />
-   ) : (
-    selected && (
-     <p role="status" className="text-muted-foreground text-sm">
-      Загрузка карточки…
-     </p>
-    )
-   )}
+   <Dialog.Root
+    open={!!selection}
+    onOpenChange={open => {
+     if (!open && !busy) setSelection(undefined);
+    }}
+   >
+    <Dialog.Portal>
+     <DialogBackdrop className="z-[110]" />
+     <DialogSurface
+      data-server-user-dialog
+      aria-describedby={undefined}
+      className="text-foreground fixed top-1/2 left-1/2 z-[111] flex max-h-[calc(100dvh-32px)] w-[min(640px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border"
+      onCloseAutoFocus={event => {
+       event.preventDefault();
+       (opener.current?.isConnected ? opener.current : search.current)?.focus();
+      }}
+     >
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3">
+       <Dialog.Title className="text-sm font-semibold">Настройки пользователя</Dialog.Title>
+       <Dialog.Close asChild>
+        <Button
+         type="button"
+         variant="ghost"
+         size="icon-sm"
+         aria-label="Закрыть настройки пользователя"
+         disabled={busy}
+        >
+         <X />
+        </Button>
+       </Dialog.Close>
+      </header>
+      <div className="overflow-y-auto overscroll-contain p-4">
+       {detailsError ? (
+        <div className="grid justify-items-start gap-2">
+         <p role="alert" className="text-destructive text-sm">
+          {detailsError}
+         </p>
+         <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => selection && openUser({...selection}, opener.current)}
+         >
+          Повторить
+         </Button>
+        </div>
+       ) : details ? (
+        <UserCard
+         key={details.user.id}
+         details={details}
+         busy={busy}
+         setBusy={setBusy}
+         onChanged={() => setRevision(value => value + 1)}
+        />
+       ) : (
+        <p role="status" className="text-muted-foreground text-sm">
+         Загрузка настроек · {selection?.name}
+        </p>
+       )}
+      </div>
+     </DialogSurface>
+    </Dialog.Portal>
+   </Dialog.Root>
   </section>
  );
 }
