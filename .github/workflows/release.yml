@@ -126,9 +126,9 @@ jobs:
         with:
           script: |
             const { writeFileSync } = require('node:fs');
+            const { data: current } = await github.rest.repos.getRelease({ ...context.repo, release_id: Number(process.env.RELEASE_ID) });
+            if (current.tag_name !== process.env.TAG) throw new Error('Current release tag does not match');
             const releases = await github.paginate(github.rest.repos.listReleases, { ...context.repo, per_page: 100 });
-            const current = releases.find(release => release.id === Number(process.env.RELEASE_ID));
-            if (!current || current.tag_name !== process.env.TAG) throw new Error('Current release is missing');
             const snapshot = [current, ...releases.filter(release => !release.draft && release.id !== current.id)]
               .map(({ id, tag_name, name, published_at, prerelease, body }) => ({ id, tag_name, name, published_at, prerelease, body }));
             writeFileSync('src/features/updates/model/release-history.snapshot.json', JSON.stringify(snapshot));
