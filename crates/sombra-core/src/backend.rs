@@ -37,6 +37,7 @@ mod profile_covers;
 mod profile_decorations;
 mod profile_effect_drafts;
 mod server_admin;
+mod hermes_queue;
 mod server_admin_users;
 #[cfg(test)]
 mod server_admin_users_tests;
@@ -303,6 +304,7 @@ pub struct Backend {
     superadmin_id: Option<String>,
     admin_hermes_bot_id: Option<String>,
     admin_hermes_link: Option<String>,
+    hermes_queue: hermes_queue::HermesQueue,
     mail: mail::Mail,
 }
 impl Backend {
@@ -344,6 +346,7 @@ impl Backend {
             superadmin_id: server_admin::configured_id("SOMBRA_SUPERADMIN_ID"),
             admin_hermes_bot_id: server_admin::configured_id("SOMBRA_HERMES_ADMIN_BOT_ID"),
             admin_hermes_link: server_admin::configured_link(),
+            hermes_queue: hermes_queue::HermesQueue::default(),
             mail: Default::default(),
         };
         if b.db["sessions"].is_null() {
@@ -1206,6 +1209,7 @@ impl Backend {
             "bot_get_me",
             "bot_get_stickers",
             server_admin::HERMES_RUNTIME,
+            hermes_queue::WORKER,
             "bot_register_commands",
             "bot_get_updates",
             "bot_ack",
@@ -1236,6 +1240,9 @@ impl Backend {
         .contains(&op)
         {
             return self.bot_worker(&v);
+        }
+        if matches!(op, hermes_queue::READ | hermes_queue::ACTION) {
+            return self.admin_hermes_queue_action(&v);
         }
         if matches!(op, server_admin::READ | server_admin::SAVE) {
             return self.admin_integration_action(&v);

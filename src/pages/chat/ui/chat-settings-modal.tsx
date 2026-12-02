@@ -9,12 +9,14 @@ import {NotificationSettings} from '@/features/account-notifications';
 import {AiAgentSettings} from '@/features/ai-agent-settings';
 import {UpdateSettings} from '@/features/updates';
 import {StickerLibrary} from '@/entities/sticker';
-import {ServerMailSettings, ServerSettings, ServerUsers} from '@/features/server-settings';
+import {ServerSettings} from '@/features/server-settings';
 import {StickerAiPanel} from './sticker-ai-panel';
 import {VoiceSettings} from '@/features/voice-room';
 import type {Voice} from '@/features/voice-room';
 import type {ChatState} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
+import {SettingsField} from '@/shared/ui/settings-field';
+import {Switch} from '@/shared/ui/switch';
 import type {ChatPanelsModel} from '../model/use-chat-panels';
 import type {ChatStateModel} from '../model/use-chat-state';
 
@@ -25,6 +27,8 @@ type Props = {
  call: Voice;
  panelRef: RefObject<HTMLDivElement | null>;
  appearanceSettings: ReactNode;
+ participantsOnlyWhenOpen: boolean;
+ onParticipantsOnlyWhenOpenChange: (value: boolean) => void;
  mcp: McpSettingsModel;
  voiceDiagnostic: VoiceDiagnosticModel;
 };
@@ -37,6 +41,8 @@ export function ChatSettingsModal({
  call,
  panelRef,
  appearanceSettings,
+ participantsOnlyWhenOpen,
+ onParticipantsOnlyWhenOpenChange,
  mcp,
  voiceDiagnostic
 }: Props) {
@@ -68,6 +74,19 @@ export function ChatSettingsModal({
     />
    ) : panels.accountSection === 'appearance' ? (
     appearanceSettings
+   ) : accountSection === 'overlay' ? (
+    <SettingsField
+     className="border-b py-3"
+     label="Показывать список участников только в открытом оверлее"
+     htmlFor="overlay-participants-only-when-open"
+     control={
+      <Switch
+       id="overlay-participants-only-when-open"
+       checked={participantsOnlyWhenOpen}
+       onCheckedChange={onParticipantsOnlyWhenOpenChange}
+      />
+     }
+    />
    ) : panels.accountSection === 'diagnostics' ? (
     <DiagnosticsSettings
      mcp={mcp}
@@ -89,10 +108,7 @@ export function ChatSettingsModal({
    ) : panels.accountSection === 'voice' ? (
     <VoiceSettings voice={call} />
    ) : accountSection === 'server' && serverAdministration ? (
-    <ServerSettings key={state?.me.id}>
-     <ServerUsers />
-     <ServerMailSettings />
-    </ServerSettings>
+    <ServerSettings key={state?.me.id} />
    ) : panels.accountSection === 'stickers' && state ? (
     <StickerLibrary
      key={state.me.id}

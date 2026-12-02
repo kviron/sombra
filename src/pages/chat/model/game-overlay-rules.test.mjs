@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {projectOverlay, overlayDestination} from './game-overlay-rules.ts';
+import {
+ overlayDestination,
+ projectOverlay,
+ readOverlayParticipantsOnlyWhenOpen,
+ showOverlayParticipants,
+ writeOverlayParticipantsOnlyWhenOpen
+} from './game-overlay-rules.ts';
 
 const room = {id: 'raid', name: 'Рейд', kind: 'voice'};
 const context = {id: 'medieval-dynasty', name: 'Medieval Dynasty', platform: 'windows', windowMode: 'borderless'};
@@ -56,4 +62,27 @@ test('game context is attached only at the destination of the built-in assistant
  assert.deepEqual(overlayDestination(state, 'raid', 'lina-dm', 'lina-dm', context), {channel: 'lina-dm'});
  assert.deepEqual(overlayDestination(state, 'raid', 'lina-dm', 'raid', context), {channel: 'raid'});
  assert.equal(overlayDestination(state, 'raid', 'lina-dm', 'other-dm', context), null);
+});
+
+test('voice participants follow the preference when the overlay opens and closes', () => {
+ for (const onlyWhenOpen of [false, true]) {
+  assert.equal(showOverlayParticipants(undefined, onlyWhenOpen), false);
+  assert.equal(showOverlayParticipants('hidden', onlyWhenOpen), false);
+  assert.equal(showOverlayParticipants('passive', onlyWhenOpen), !onlyWhenOpen);
+  assert.equal(showOverlayParticipants('interactive', onlyWhenOpen), true);
+  assert.equal(showOverlayParticipants('passive', onlyWhenOpen), !onlyWhenOpen);
+ }
+});
+
+test('voice participant preference defaults off and persists both switch positions', () => {
+ const values = new Map();
+ const storage = {
+  getItem: key => values.get(key) ?? null,
+  setItem: (key, value) => values.set(key, value)
+ };
+ assert.equal(readOverlayParticipantsOnlyWhenOpen(storage), false);
+ writeOverlayParticipantsOnlyWhenOpen(true, storage);
+ assert.equal(readOverlayParticipantsOnlyWhenOpen(storage), true);
+ writeOverlayParticipantsOnlyWhenOpen(false, storage);
+ assert.equal(readOverlayParticipantsOnlyWhenOpen(storage), false);
 });

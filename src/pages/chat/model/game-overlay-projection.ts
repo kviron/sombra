@@ -7,13 +7,14 @@ export type OverlayBridgeOptions = {
  state: ChatState | null;
  voice: Voice;
  music: RoomMusicModel;
+ participantsOnlyWhenOpen: boolean;
  volumeForUser: (user: string) => number;
  setUserVolume: (user: string, value: number) => void;
  refresh: () => Promise<unknown>;
 };
 
 export function overlayProjection(
- {state, voice, music, volumeForUser}: OverlayBridgeOptions,
+ {state, voice, music, participantsOnlyWhenOpen, volumeForUser}: OverlayBridgeOptions,
  channel?: string
 ): GameOverlaySnapshot | null {
  if (!state) return null;
@@ -35,6 +36,7 @@ export function overlayProjection(
  };
  return {
   ...projection,
+  participantsOnlyWhenOpen,
   selected: projection.channels.some(item => item.id === channel) ? channel : undefined,
   voice: overlayVoice,
   music: room && {

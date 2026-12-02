@@ -313,11 +313,7 @@ impl Backend {
         })
     }
 
-    pub(super) fn admin_hermes_runtime(
-        &self,
-        bot: &Value,
-        request: &Value,
-    ) -> Result<Value, String> {
+    pub(super) fn require_admin_hermes_bot(&self, bot: &Value, request: &Value) -> Result<(), String> {
         if bot["legacy"] == true
             || !self
                 .admin_hermes_bot_id
@@ -330,6 +326,11 @@ impl Backend {
         {
             return Err(FORBIDDEN.into());
         }
+        Ok(())
+    }
+
+    pub(super) fn admin_hermes_runtime(&self, bot: &Value, request: &Value) -> Result<Value, String> {
+        self.require_admin_hermes_bot(bot, request)?;
         let hermes = &self.db[KEY]["hermes"];
         let provider = s(hermes, "activeProvider");
         let Some(url) = provider_url(provider) else {

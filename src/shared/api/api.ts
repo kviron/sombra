@@ -93,6 +93,8 @@ export const api = {
  serverSettings: {
   integrations: method('admin_integrations'),
   metrics: method('admin_server_metrics'),
+  hermesQueue: method('admin_hermes_queue'),
+  hermesAction: method('admin_hermes_action'),
   saveIntegration: method('admin_save_integration'),
   checkIntegration: method('admin_check_integration')
  },

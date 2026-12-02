@@ -8,6 +8,9 @@ html.game-overlay-window,
  background: transparent;
 }
 .game-overlay-layout {
+ --overlay-edge: clamp(8px, 2.4vw, 36px);
+ --overlay-top: clamp(44px, 6vh, 52px);
+ --overlay-bottom: calc(var(--overlay-edge) + 52px);
  position: relative;
  width: 100%;
  height: 100%;
@@ -60,22 +63,75 @@ html.game-overlay-window,
 }
 .game-overlay-voice {
  position: absolute;
- top: clamp(8px, 6vh, 52px);
- left: clamp(8px, 2.4vw, 36px);
+ top: var(--overlay-top);
+ left: var(--overlay-edge);
  width: min(240px, calc(100% - 16px));
- padding: 12px;
+ max-height: calc(100% - var(--overlay-top) - var(--overlay-bottom));
+ overflow: auto;
 }
 .game-overlay-voice .voice-channel-participants {
- margin-left: 7px;
+ margin: 0;
+ padding: 4px;
+ border: 0;
+ border-radius: 8px;
+ background: color-mix(in srgb, var(--card) 74%, transparent);
+}
+.game-overlay-roster {
+ top: var(--overlay-edge);
+ display: grid;
+ justify-items: start;
+ gap: 4px;
+ max-height: calc(100% - 2 * var(--overlay-edge));
+ margin: 0;
+ padding: 0;
+ overflow: hidden;
+ color: #fff;
+ pointer-events: none;
+}
+.game-overlay-roster li {
+ display: flex;
+ align-items: center;
+ gap: 8px;
+ max-width: 100%;
+ padding: 4px 9px 4px 4px;
+ border-radius: 7px;
+ background: rgb(0 0 0 / 32%);
+ font-size: 13px;
+ font-weight: 600;
+ text-shadow:
+  0 1px 3px #000,
+  0 0 4px #0009;
+}
+.game-overlay-roster li > span:last-child {
+ overflow: hidden;
+ text-overflow: ellipsis;
+ white-space: nowrap;
+}
+.game-overlay-controls:not([hidden]) {
+ position: absolute;
+ right: 0;
+ bottom: var(--overlay-edge);
+ left: 0;
+ display: flex;
+ width: fit-content;
+ max-width: calc(100% - 16px);
+ flex-wrap: wrap;
+ justify-content: center;
+ gap: 4px;
+ margin-inline: auto;
+ padding: 5px;
+}
+.game-overlay-controls > button {
+ width: 36px;
 }
 .game-overlay-chat {
  position: absolute;
- top: clamp(8px, 6vh, 52px);
- right: clamp(8px, 2.4vw, 36px);
+ top: var(--overlay-top);
+ right: var(--overlay-edge);
  display: flex;
  flex-direction: column;
  width: min(412px, calc(100% - 16px));
- max-height: calc(100% - clamp(16px, 12vh, 104px));
+ max-height: calc(100% - var(--overlay-top) - var(--overlay-bottom));
  overflow: auto;
  background: color-mix(in srgb, var(--background) 91%, transparent);
 }
@@ -133,15 +189,21 @@ html.game-overlay-window,
 .game-overlay-notice {
  position: absolute;
  z-index: 20;
- right: clamp(8px, 2.4vw, 36px);
- bottom: clamp(8px, 2.4vw, 36px);
+ right: var(--overlay-edge);
+ bottom: var(--overlay-edge);
+}
+.game-overlay-layout[data-interactive='true'] .game-overlay-notice {
+ bottom: var(--overlay-bottom);
 }
 .game-overlay-notice .direct-message-toast {
  width: min(322px, calc(100vw - 16px));
 }
-@media (max-width: 680px) {
+@media (max-width: 720px) {
  .game-overlay-layout[data-interactive='true'] .game-overlay-voice {
-  display: none;
+  width: calc(35% - var(--overlay-edge));
+ }
+ .game-overlay-voice ~ .game-overlay-chat {
+  width: min(412px, calc(65% - var(--overlay-edge) - 8px));
  }
 }
 

@@ -104,6 +104,8 @@ pub(super) fn may_change_state(op: &str) -> bool {
             | "admin_mail_settings"
             | "diagnostics_recent"
             | "admin_integrations"
+            | "admin_hermes_queue"
+            | "bot_hermes_queue"
             | "admin_server_metrics"
             | "admin_check_integration"
             | "bot_get_admin_hermes_runtime"

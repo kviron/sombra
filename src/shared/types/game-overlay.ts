@@ -58,6 +58,7 @@ export type OverlayMusic = {
 export type GameOverlaySnapshot = {
  state: ChatState;
  channels: OverlayChannel[];
+ participantsOnlyWhenOpen: boolean;
  selected?: string;
  voice?: OverlayVoice;
  music?: OverlayMusic;

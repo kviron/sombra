@@ -7,9 +7,10 @@ import {DirectMessageToast, MESSAGE_NOTIFICATION_DURATION_MS} from '@/features/n
 import {tauri} from '@/shared/api';
 import {Button} from '@/shared/ui/button';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
+import {showOverlayParticipants} from '../../model/game-overlay-rules';
 import {useGameOverlayWindow} from '../../model/use-game-overlay-window';
 import {OverlayConversation, type OverlayDraft, type OverlayHistory} from './overlay-conversation';
-import {OverlayVoicePanel} from './overlay-voice';
+import {OverlayVoiceControls, OverlayVoiceList} from './overlay-voice';
 import {OverlayCursor} from './overlay-cursor';
 import './game-overlay.css';
 
@@ -28,6 +29,7 @@ export function GameOverlay() {
  const account = snapshot?.state.me.id;
  const gameId = status?.game?.id;
  const interactive = status?.mode === 'interactive';
+ const showParticipants = showOverlayParticipants(status?.mode, snapshot?.participantsOnlyWhenOpen ?? false);
  const room = snapshot?.channels.find(channel => channel.kind === 'room');
  const assistant = snapshot?.channels.find(channel => channel.kind === 'assistant');
  const selected = snapshot?.channels.find(channel => channel.id === snapshot.selected);
@@ -130,10 +132,9 @@ export function GameOverlay() {
       <kbd>Esc</kbd>
      </div>
     )}
-    {snapshot?.voice && room && (
-     <OverlayVoicePanel
+    {showParticipants && snapshot?.voice && room && (
+     <OverlayVoiceList
       voice={snapshot.voice}
-      music={snapshot.music}
       state={snapshot.state}
       title={room.name}
       interactive={interactive}
@@ -152,15 +153,6 @@ export function GameOverlay() {
          <strong className="min-w-0 truncate text-sm">{active?.name || 'Оверлей Sombra'}</strong>
         </>
        )}
-       <Button
-        className="ml-auto"
-        variant="ghost"
-        size="icon-sm"
-        aria-label="Закрыть оверлей"
-        onClick={() => void tauri.commands.gameOverlay.close()}
-       >
-        <X size={16} />
-       </Button>
       </header>
       <Tabs
        orientation="horizontal"
@@ -223,6 +215,36 @@ export function GameOverlay() {
        </TabsContent>
       </Tabs>
      </section>
+    )}
+    {(interactive || snapshot?.voice) && (
+     <div
+      className="game-overlay-controls game-overlay-panel"
+      role="group"
+      aria-label="Управление оверлеем"
+      hidden={!interactive}
+     >
+      {snapshot?.voice && (
+       <OverlayVoiceControls
+        key={snapshot.voice.room}
+        voice={snapshot.voice}
+        music={snapshot.music}
+        interactive={interactive}
+        request={request}
+        onError={setActionError}
+       />
+      )}
+      {interactive && (
+       <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Закрыть оверлей"
+        title="Закрыть оверлей"
+        onClick={() => void tauri.commands.gameOverlay.close().catch(reason => setActionError(String(reason)))}
+       >
+        <X size={16} />
+       </Button>
+      )}
+     </div>
     )}
     {notice && (
      <aside ref={card} className="game-overlay-notice" aria-label="Новое сообщение">

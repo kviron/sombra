@@ -1,6 +1,7 @@
 import {createStore} from 'zustand/vanilla';
 import {parseMusicLimit} from '@/shared/lib/music-command';
 import {musicService} from './services/music-service';
+import {readRoomMusicVolume, saveRoomMusicVolume} from './room-music-volume';
 import {
  commandFailureMessage,
  commandProblem,
@@ -31,7 +32,7 @@ export type RoomMusicState = {
 const initialState: RoomMusicState = {
  room: undefined,
  reading: null,
- volume: 65,
+ volume: readRoomMusicVolume(),
  blocked: false,
  unavailable: false,
  privateAudio: undefined,
@@ -82,6 +83,7 @@ export const roomMusicActions = {
 
  setVolume(volume: number) {
   roomMusicStore.setState({volume});
+  saveRoomMusicVolume(volume);
  },
  setBlocked(blocked: boolean) {
   roomMusicStore.setState({blocked});

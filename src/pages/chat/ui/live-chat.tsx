@@ -18,6 +18,7 @@ import {useChatCalls} from '../model/use-chat-calls';
 import {useChatMessages} from '../model/use-chat-messages';
 import {useChatContacts} from '../model/use-chat-contacts';
 import {useGameOverlayBridge} from '../model/use-game-overlay-bridge';
+import {readOverlayParticipantsOnlyWhenOpen, writeOverlayParticipantsOnlyWhenOpen} from '../model/game-overlay-rules';
 import {useMcpBridge} from '../model/use-mcp-bridge';
 import {musicRoomOf} from '../model/chat-rules';
 import {ChatSidebar, ChatServerRail} from './chat-sidebar';
@@ -86,10 +87,12 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
   incomingCall: !!calls.incoming,
   music: roomMusic
  });
+ const [participantsOnlyWhenOpen, setParticipantsOnlyWhenOpen] = useState(readOverlayParticipantsOnlyWhenOpen);
  const offerOverlay = useGameOverlayBridge({
   state: chat.state,
   voice: call,
   music: roomMusic,
+  participantsOnlyWhenOpen,
   volumeForUser: calls.volumeForUser,
   setUserVolume: calls.setUserVolume,
   refresh: chat.actions.refresh
@@ -324,6 +327,11 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
       call={call}
       panelRef={settingsMotion}
       appearanceSettings={appearanceSettings}
+      participantsOnlyWhenOpen={participantsOnlyWhenOpen}
+      onParticipantsOnlyWhenOpenChange={value => {
+       setParticipantsOnlyWhenOpen(value);
+       writeOverlayParticipantsOnlyWhenOpen(value);
+      }}
       mcp={mcp}
       voiceDiagnostic={voiceDiagnostic}
      />

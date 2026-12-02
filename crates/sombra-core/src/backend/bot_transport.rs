@@ -81,8 +81,10 @@ impl Backend {
             return Err("BOT_SOURCE_UNAVAILABLE".into());
         }
         let sender = s(&u["sender"], "id");
-        let human = arr(&self.db["users"])
+        let human = self.db["users"]
+            .as_array()
             .into_iter()
+            .flatten()
             .find(|x| x["id"] == sender && x["bot"] != true && x["active"] != false)
             .ok_or("BOT_SOURCE_UNAVAILABLE")?;
         if b["enabled"] == false
@@ -91,8 +93,10 @@ impl Backend {
         {
             return Err("BOT_SOURCE_UNAVAILABLE".into());
         }
-        let source = arr(&self.db["messages"])
+        let source = self.db["messages"]
+            .as_array()
             .into_iter()
+            .flatten()
             .find(|m| {
                 m["id"] == u["message"]["id"]
                     && m["user"] == sender
@@ -101,7 +105,7 @@ impl Backend {
             })
             .ok_or("BOT_SOURCE_UNAVAILABLE")?;
         if source["text"] != u["message"]["text"]
-            || !attachments::message_attachments(&source)
+            || !attachments::message_attachments(source)
                 .iter()
                 .map(|m| s(m, "id"))
                 .eq(attachments::message_attachments(&u["message"])

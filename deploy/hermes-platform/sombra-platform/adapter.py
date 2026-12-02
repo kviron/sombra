@@ -530,6 +530,7 @@ class SombraAdapter(BasePlatformAdapter):
                 if not event_text.strip():
                     event_text = "Пользователь отправил вложение без подписи."
             self.current["turn_context"] = turn_context
+            self.current["source"] = source
             event = MessageEvent(text=event_text, source=source, user_id=self.actor,
                                  message_id=ident(message), media_urls=media, media_types=types, message_type=kind,
                                  platform_update_id=update_id, metadata={}, allow_gateway_control=text_class == "native")
@@ -549,6 +550,9 @@ class SombraAdapter(BasePlatformAdapter):
             await self.broker.acall("runtime_end_invocation", update_id=update_id, outcome="complete")
             self.current["lease"] = False
         except BaseException:
+            if await self._was_stopped(update_id):
+                self.journal.state(update_id, "CANCELLED")
+                return
             # Do not admit another source while old SDK background work could still be alive.
             self._halted = True
             logger.error("Sombra invocation %s UNCERTAIN: admission halted; manual effect check and explicit reenqueue required", update_id)
@@ -572,6 +576,9 @@ class SombraAdapter(BasePlatformAdapter):
                         pass
             self._prompts = {}
             self.current = None
+
+    async def _was_stopped(self, update_id):
+        return False
 
     async def _inbound_media(self, update):
         if not update.get("message", {}).get("attachment"):
