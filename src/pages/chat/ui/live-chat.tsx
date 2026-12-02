@@ -2,6 +2,7 @@ import {ResizableHandle, ResizablePanel, ResizablePanelGroup} from '@/shared/ui/
 import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {AttachmentDropZone} from '@/features/message-composer';
 import {useDirectMessageNotifications, useNotificationActivation} from '@/features/notifications';
+import {useStickerAgentNotifications} from '@/features/sticker-agent';
 import {useRoomMusic, useVoice, VoicePlayback} from '@/features/voice-room';
 import {useRoomVoiceDiagnostics, useVoiceDiagnostic, VoiceDiagnosticIndicator} from '@/features/account-diagnostics';
 import type {ForwardDestination} from '@/features/message-actions';
@@ -14,6 +15,7 @@ import {useModalFocusTrap} from '../lib/use-modal-focus-trap';
 import {useChatState} from '../model/use-chat-state';
 import {useChatNavigation} from '../model/use-chat-navigation';
 import {useChatPanels} from '../model/use-chat-panels';
+import {chatPanelsActions} from '../model/chat-panels';
 import {useChatCalls} from '../model/use-chat-calls';
 import {useChatMessages} from '../model/use-chat-messages';
 import {useChatContacts} from '../model/use-chat-contacts';
@@ -139,6 +141,10 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
  const activateNotification = useNotificationActivation(chat.state, (next, route) => {
   chat.actions.applyState(next);
   panels.actions.closeOverlays();
+  if ('stickerPack' in route) {
+   chatPanelsActions.openStickerAgent(route.stickerPack);
+   return;
+  }
   messages.actions.setSearch('');
   chat.actions.clearError();
   messages.actions.setPendingJump({channel: route.channel, message: route.message || ''});
@@ -152,6 +158,14 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
   onActivate: activateNotification,
   offerOverlay
  });
+ useStickerAgentNotifications(
+  chat.state?.features?.stickerAgent ? chat.state.me.id : undefined,
+  chat.state?.stickerAgentTurns,
+  packId => {
+   panels.actions.closeOverlays();
+   chatPanelsActions.openStickerAgent(packId);
+  }
+ );
 
  useLayoutEffect(() => {
   const composer = composerRef.current;

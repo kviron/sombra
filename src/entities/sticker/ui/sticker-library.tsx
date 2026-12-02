@@ -324,6 +324,8 @@ type LibraryProps = {
  settingsLayout?: boolean;
  editingSupported?: boolean;
  refresh: () => Promise<unknown>;
+ initialAiPackId?: string;
+ renderPackAgent?: (packId: string) => ReactNode;
  renderAiDrafts?: (
   target: {packId: string; name: string} | null,
   onSaved: (pack: string) => Promise<void>
@@ -340,7 +342,9 @@ export function StickerLibrary({
  settingsLayout,
  editingSupported,
  refresh,
- renderAiDrafts
+ renderAiDrafts,
+ initialAiPackId,
+ renderPackAgent
 }: LibraryProps) {
  const {name, progress, error, busy, confirm, tab, adding, packs, actions} = useStickerLibrary({
   bot,
@@ -355,7 +359,9 @@ export function StickerLibrary({
  const archivePicker = useRef<HTMLInputElement>(null);
  const [chosen, setChosen] = useState<File[]>([]);
  const packPanelId = useId();
- const [selection, setSelection] = useState<{key: string} | {title: string} | null>(null);
+ const [selection, setSelection] = useState<{key: string; openAi?: boolean} | {title: string} | null>(() =>
+  initialAiPackId ? {key: initialAiPackId, openAi: true} : null
+ );
 
  function openImport() {
   if (adding) return;
@@ -565,6 +571,7 @@ export function StickerLibrary({
   />
  );
  const workspaceAiTarget = adding ? null : aiTarget;
+ const packAgent = workspaceAiTarget && renderPackAgent?.(workspaceAiTarget.packId);
  const workspaceContent = adding ? (
   <div className="sticker-collection-import grid gap-4">
    <h3 className="text-sm font-semibold">Импорт набора</h3>
@@ -769,21 +776,25 @@ export function StickerLibrary({
       (opener?.isConnected ? opener : addTrigger.current)?.focus({preventScroll: true});
      }}
     >
-     {renderAiDrafts && workspaceAiTarget !== undefined ? (
-      <Tabs key={adding ? 'new' : aiTarget?.packId} defaultValue="pack">
+     {workspaceAiTarget !== undefined && (packAgent || renderAiDrafts) ? (
+      <Tabs
+       key={adding ? 'new' : aiTarget?.packId}
+       defaultValue={packAgent && selection && 'key' in selection && selection.openAi ? 'ai' : 'pack'}
+      >
        <TabsList aria-label="Редактор стикерпака">
         <TabsTrigger value="pack">{adding ? 'Импорт' : 'Стикеры'}</TabsTrigger>
         <TabsTrigger value="ai">Создать через ИИ</TabsTrigger>
        </TabsList>
        <TabsContent value="pack">{workspaceContent}</TabsContent>
-       <TabsContent value="ai" forceMount className="data-[state=inactive]:hidden">
-        {renderAiDrafts(workspaceAiTarget, async pack => {
-         await refresh();
-         if (adding) {
-          setSelection({title: pack});
-          actions.backToPacks();
-         }
-        })}
+       <TabsContent value="ai" forceMount={packAgent ? undefined : true} className="data-[state=inactive]:hidden">
+        {packAgent ||
+         renderAiDrafts?.(workspaceAiTarget, async pack => {
+          await refresh();
+          if (adding) {
+           setSelection({title: pack});
+           actions.backToPacks();
+          }
+         })}
        </TabsContent>
       </Tabs>
      ) : (

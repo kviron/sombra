@@ -44,15 +44,33 @@ use tauri::{Emitter, Manager};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Target {
+pub struct MessageTarget {
     pub account: String,
     pub channel: String,
     pub message: String,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StickerAgentTarget {
+    account: String,
+    sticker_pack: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Target {
+    Message(MessageTarget),
+    StickerAgent(StickerAgentTarget),
+}
+
 impl Target {
     fn validate(&self) -> Result<(), String> {
-        if [&self.account, &self.channel, &self.message].into_iter().all(|id| {
+        let ids: &[&str] = match self {
+            Self::Message(target) => &[&target.account, &target.channel, &target.message],
+            Self::StickerAgent(target) => &[&target.account, &target.sticker_pack],
+        };
+        if ids.iter().all(|id| {
             !id.is_empty() && id.len() <= 128
                 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
         }) {
@@ -443,15 +461,19 @@ mod tests {
 
     #[test]
     fn target_is_bounded_typed_data_not_a_url() {
-        let target = Target { account: "user-1".into(), channel: "legacy_DM-2".into(), message: "a".repeat(128) };
-        assert!(target.validate().is_ok());
-        assert_eq!(serde_json::from_str::<Target>(&serde_json::to_string(&target).unwrap()).unwrap(), target);
+        let target = MessageTarget { account: "user-1".into(), channel: "legacy_DM-2".into(), message: "a".repeat(128) };
+        let message = Target::Message(target.clone());
+        assert!(message.validate().is_ok());
+        assert_eq!(serde_json::from_str::<Target>(&serde_json::to_string(&message).unwrap()).unwrap(), message);
         for invalid in ["", "../main", "https://example.com", "has space", "a:b", "用户", &"x".repeat(129)] {
             let mut bad = target.clone();
             bad.channel = invalid.into();
-            assert!(bad.validate().is_err(), "accepted {invalid:?}");
+            assert!(Target::Message(bad).validate().is_err(), "accepted {invalid:?}");
         }
         assert!(serde_json::from_str::<Target>(r#"{"account":"a","channel":"c","message":"m","url":"x"}"#).is_err());
+        let sticker: Target = serde_json::from_str(r#"{"account":"a","stickerPack":"pack-id"}"#).unwrap();
+        assert!(sticker.validate().is_ok());
+        assert!(serde_json::from_str::<Target>(r#"{"account":"a","stickerPack":"pack-id","channel":"c"}"#).is_err());
     }
 
     #[test]
@@ -466,9 +488,9 @@ mod tests {
     #[test]
     fn pending_target_is_latest_and_consumed_once() {
         let pending = NotificationTargets::default();
-        let first = Target { account: "a".into(), channel: "c".into(), message: "one".into() };
-        let latest = Target { message: "two".into(), ..first.clone() };
-        *pending.0.lock().unwrap() = Some(first);
+        let first = MessageTarget { account: "a".into(), channel: "c".into(), message: "one".into() };
+        let latest = Target::Message(MessageTarget { message: "two".into(), ..first.clone() });
+        *pending.0.lock().unwrap() = Some(Target::Message(first));
         *pending.0.lock().unwrap() = Some(latest.clone());
         assert_eq!(pending.0.lock().unwrap().take(), Some(latest));
         assert_eq!(pending.0.lock().unwrap().take(), None);
