@@ -5,6 +5,7 @@ pub(super) const ACTION: &str = "admin_hermes_action";
 pub(super) const WORKER: &str = "bot_hermes_queue";
 const INVALID: &str = "ADMIN_HERMES_INVALID";
 const BUSY: &str = "ADMIN_HERMES_BUSY";
+const WORKER_CONFLICT: &str = "ADMIN_HERMES_WORKER_CONFLICT";
 const HEARTBEAT_TTL: u64 = 20;
 const ACTION_TTL: u64 = 300;
 
@@ -194,7 +195,8 @@ impl Backend {
         }
         let at = now();
         let claim = request["claim"].as_u64();
-        let authorized_claim = claim.is_some_and(|update_id| {
+        let active = request["active"].as_u64();
+        let authorized_update = |update_id| {
             self.db["bot_updates"].as_array().is_some_and(|updates| {
                 updates.iter().any(|update| {
                     update["bot"] == bot["id"]
@@ -203,9 +205,21 @@ impl Backend {
                         && self.invocation_authority(bot, update).is_ok()
                 })
             })
-        });
+        };
+        let authorized_claim = claim.is_some_and(authorized_update);
+        let authorized_active = active.is_some_and(authorized_update);
         let queue = &mut self.hermes_queue;
         if queue.instance != instance {
+            let restarting = queue
+                .operation
+                .as_ref()
+                .is_some_and(|op| op.state == "restarting" && op.pending(at));
+            if queue.heartbeat != 0
+                && at.saturating_sub(queue.heartbeat) <= HEARTBEAT_TTL
+                && !restarting
+            {
+                return Err(WORKER_CONFLICT.into());
+            }
             if let Some(op) = &mut queue.operation {
                 if op.pending(at) {
                     op.state = if op.state == "restarting" {
@@ -236,6 +250,9 @@ impl Backend {
             }
         }
         let busy = queue.operation.as_ref().is_some_and(|op| op.pending(at));
+        if queue.running.is_none() && authorized_active && !busy {
+            queue.running = active;
+        }
         let admitted =
             authorized_claim && !busy && (queue.running.is_none() || queue.running == claim);
         if admitted {

@@ -351,6 +351,7 @@ class SharedHostAdapter(SombraAdapter):
         self._task_channels = {}
         self._task_updates = {}
         self._active_key = None
+        self._running_update = None
         self._queue_supported = False
         self._queue_lock = asyncio.Lock()
         self._queue_operation_task = None
@@ -1392,8 +1393,12 @@ class SharedHostAdapter(SombraAdapter):
         return bool(re.fullmatch(r"(?:@" + handle + r"\s+)?/stop(?:@" + handle + r")?",
                                  str(message.get("text", "")).strip(), re.IGNORECASE | re.ASCII))
 
-    def _was_stopped(self, update_id):
-        return (self._scope() or {}).get("cancelled_update") == update_id
+    async def _was_stopped(self, update_id):
+        scope = self._scope() or {}
+        if scope.get("cancelled_update") == update_id:
+            return True
+        pending = scope.get("cancel_pending")
+        return bool(pending and pending[0] == update_id and await asyncio.shield(pending[1]))
 
     def _is_settings_update(self, update):
         handles = "(?:hermes|" + re.escape(self.bot_handle) + ")"
@@ -1408,7 +1413,8 @@ class SharedHostAdapter(SombraAdapter):
             try:
                 return await self.broker.acall(
                     "bot_hermes_queue", link=self.env["SOMBRA_HERMES_ADMIN_LINK"],
-                    instance=_context_module.worker_instance, idle=self._active_key is None, **args,
+                    instance=_context_module.worker_instance, active=self._running_update,
+                    idle=self._active_key is None, **args,
                 )
             except BrokerRejected as error:
                 if error.code != "ADMIN_FORBIDDEN":
@@ -1423,21 +1429,43 @@ class SharedHostAdapter(SombraAdapter):
             return False
         scope = self._scopes[key]
         update_id = self._task_updates[key]
-        if scope.get("cancelled_update") != update_id:
+        pending = scope.get("cancel_pending")
+        if pending and pending[0] == update_id:
+            return await asyncio.shield(pending[2])
+        if scope.get("cancelled_update") == update_id:
+            return True
+
+        loop = asyncio.get_running_loop()
+        committed, stopped = loop.create_future(), loop.create_future()
+        scope["cancel_pending"] = (update_id, committed, stopped)
+        success = False
+        try:
+            # Fence outputs and replay on the backend before tearing down the local turn.
+            await self.broker.acall("bot_ack", update_id=update_id, cancelled=True)
             scope["cancelled_update"] = update_id
+            committed.set_result(True)
             try:
                 source = (scope.get("current") or {}).get("source")
                 if source is not None:
                     runner = self.gateway_runner
                     session = runner._session_key_for_source(source)
-                    await runner._interrupt_and_clear_session(
-                        session, source, interrupt_reason="/stop", invalidation_reason="sombra_stop",
-                    )
-                    await self.cancel_session_processing(session)
+                    try:
+                        await runner._interrupt_and_clear_session(
+                            session, source, interrupt_reason="/stop", invalidation_reason="sombra_stop",
+                        )
+                    finally:
+                        await self.cancel_session_processing(session)
+                success = True
+            except Exception:
+                log.warning("Sombra cancelled the update but Hermes session cleanup failed")
             finally:
                 task.cancel()
-        await self.broker.acall("bot_ack", update_id=update_id, cancelled=True)
-        return True
+            return success
+        finally:
+            if not committed.done():
+                committed.set_result(False)
+            stopped.set_result(success)
+            scope.pop("cancel_pending", None)
 
     async def _stop_chat_turn(self, update, canonical):
         key, scope = self._new_scope(canonical)
@@ -1456,6 +1484,8 @@ class SharedHostAdapter(SombraAdapter):
                 if await self._cancel_scope(key):
                     await asyncio.wait({task}, timeout=3)
                     status = "Задача остановлена." if task.done() else "Задача отменена. Hermes завершает остановку."
+                else:
+                    status = "Hermes не подтвердил остановку задачи."
             payload = {"update_id": update_id, "response_key": response_key, "text": status}
             journal.part(update_id, response_key, payload)
         await self.broker.acall("bot_reply", **payload)
@@ -1470,8 +1500,11 @@ class SharedHostAdapter(SombraAdapter):
                 key = self._active_key
                 if key is not None:
                     task = self._tasks[key]
-                    if await self._cancel_scope(key):
+                    if not task.done():
+                        success = await self._cancel_scope(key)
                         await asyncio.wait({task})
+                        if not success:
+                            raise RuntimeError("The gateway did not confirm the stop")
                 await self._queue_exchange(operationId=operation_id, result="complete")
             elif operation["action"] == "restart":
                 from gateway.restart import is_gateway_supervisor_process
@@ -1496,8 +1529,10 @@ class SharedHostAdapter(SombraAdapter):
                 try:
                     if not (await self._queue_exchange(claim=update_id)).get("admitted"):
                         return
+                    self._running_update = update_id
                     await self._execute_scope(scope, update, canonical)
                 finally:
+                    self._running_update = None
                     self._active_key = None
                     await self._queue_exchange(release=update_id)
         finally:
@@ -1724,7 +1759,7 @@ class SharedHostAdapter(SombraAdapter):
             await self.broker.acall("bot_ack", update_id=update_id)
             self.journal.state(update_id, "ACKED")
         except BaseException:
-            if self._was_stopped(update_id):
+            if await self._was_stopped(update_id):
                 self.journal.state(update_id, "CANCELLED")
                 return
             self._halted = True

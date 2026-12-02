@@ -206,8 +206,8 @@ fn managed_hermes_route_requires_designated_bot_and_separate_link() {
 
 #[test]
 fn hermes_queue_prioritizes_chat_stop_cancels_waiting_and_checks_worker_reconnect() {
-    let (mut backend, _, actor, admin, _) = fixture();
-    backend.superadmin_id = Some(actor);
+    let (mut backend, path, actor, admin, _) = fixture();
+    backend.superadmin_id = Some(actor.clone());
     let group = backend.db["groups"][0]["id"].clone();
     let channel = backend.db["groups"][0]["channels"][0]["id"].clone();
     let bot = backend
@@ -271,6 +271,28 @@ fn hermes_queue_prioritizes_chat_stop_cancels_waiting_and_checks_worker_reconnec
         true
     );
 
+    let mut restarted = Backend::open(path.clone()).unwrap();
+    restarted.superadmin_id = Some(actor);
+    restarted.admin_hermes_bot_id = backend.admin_hermes_bot_id.clone();
+    restarted.admin_hermes_link = backend.admin_hermes_link.clone();
+    backend = restarted;
+    assert_eq!(
+        backend.request(worker(json!({"active":999}))).unwrap()["running"],
+        Value::Null
+    );
+    assert_eq!(
+        backend.request(worker(json!({"active":1}))).unwrap()["running"],
+        1
+    );
+    assert_eq!(
+        backend
+            .request(worker(
+                json!({"instance":next_instance,"idle":true,"claim":2})
+            ))
+            .unwrap_err(),
+        "ADMIN_HERMES_WORKER_CONFLICT"
+    );
+
     let snapshot = backend.request(read.clone()).unwrap();
     assert_eq!(snapshot["running"][0]["id"], 1);
     assert_eq!(snapshot["waiting"][0]["id"], 2);
@@ -295,11 +317,20 @@ fn hermes_queue_prioritizes_chat_stop_cancels_waiting_and_checks_worker_reconnec
             .unwrap_err(),
         "BOT_SOURCE_UNAVAILABLE"
     );
-    backend
-        .request(json!({
-            "op":"bot_ack","bot_token":bot["token"],"update_id":1,"cancelled":true
-        }))
-        .unwrap();
+    let cancel = json!({"op":"bot_ack","bot_token":bot["token"],"update_id":1,"cancelled":true});
+    let blocked_save = path.with_extension("tmp");
+    std::fs::create_dir(&blocked_save).unwrap();
+    assert_eq!(
+        backend.request(cancel.clone()).unwrap_err(),
+        "STORAGE_UNAVAILABLE"
+    );
+    assert_eq!(
+        backend.request(read.clone()).unwrap()["running"][0]["id"],
+        1
+    );
+    std::fs::remove_dir(&blocked_save).unwrap();
+    let acknowledged = backend.request(cancel.clone()).unwrap();
+    assert_eq!(backend.request(cancel).unwrap(), acknowledged);
     backend
         .request(worker(
             json!({"release":1,"operationId":stop_id,"result":"complete"}),
@@ -327,6 +358,31 @@ fn hermes_queue_prioritizes_chat_stop_cancels_waiting_and_checks_worker_reconnec
     let online = backend.request(read).unwrap();
     assert_eq!(online["operation"]["status"], "complete");
     assert_eq!(online["status"], "online");
+
+    // Fill the normal queue without writing the same fixture 1000 times.
+    let mut task = backend.db["bot_updates"][1].clone();
+    task["done"] = json!(false);
+    task["source_cancelled"] = json!(false);
+    backend.db["bot_updates"] = json!((1..=1000)
+        .map(|id| {
+            let mut queued = task.clone();
+            queued["update_id"] = json!(id);
+            queued
+        })
+        .collect::<Vec<_>>());
+    backend.db["bots"][0]["seq"] = json!(1000);
+    let send = |text| json!({"op":"message","token":admin,"channel":channel,"text":text});
+    assert!(backend
+        .request(send("@hermes overflow"))
+        .unwrap_err()
+        .starts_with("BOT_QUEUE_FULL"));
+    backend.request(send("/stop@hermes")).unwrap();
+    let priority = backend
+        .request(json!({
+            "op":"bot_get_updates","bot_token":bot["token"],"include_stops":true,"after":1000
+        }))
+        .unwrap();
+    assert_eq!(priority["stops"][0]["update_id"], 1001);
 }
 
 #[test]

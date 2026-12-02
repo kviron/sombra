@@ -509,9 +509,9 @@ impl Backend {
                     command = json!({"name":name,"args":args.trim()});
                 }
             }
-            if arr(&b["commands"]).contains(&json!("stop"))
-                && super::hermes_queue::stop_command(message, s(b, "username"))
-            {
+            let supports_stop = arr(&b["commands"]).contains(&json!("stop"));
+            let stop = supports_stop && super::hermes_queue::stop_command(message, s(b, "username"));
+            if stop {
                 command = json!({"name":"stop","args":""});
             }
             let mention = text
@@ -561,11 +561,16 @@ impl Backend {
             {
                 continue;
             }
-            if arr(&self.db["bot_updates"])
-                .iter()
-                .filter(|u| u["bot"] == b["id"] && u["done"] != true)
+            // A full model queue must leave room for a bounded set of interrupt commands.
+            let capacity = if stop { 16 } else { 1000 };
+            if self.db["bot_updates"].as_array().into_iter().flatten()
+                .filter(|u| {
+                    u["bot"] == b["id"]
+                        && u["done"] != true
+                        && ((supports_stop && super::hermes_queue::stop_command(&u["message"], s(b, "username"))) == stop)
+                })
                 .count()
-                >= 1000
+                >= capacity
             {
                 return Err("BOT_QUEUE_FULL: retry later; pending updates are retained".into());
             }
@@ -778,11 +783,18 @@ impl Backend {
             .position(|u| u["bot"] == b["id"] && u["update_id"] == v["update_id"])
             .ok_or("BOT_SOURCE_UNAVAILABLE")?;
         if op == "bot_ack" {
-            self.bot_followup_ack(i, ui);
+            let cancelled = v["cancelled"] == true;
+            if cancelled && self.db["bot_updates"][ui]["done"] == true && self.db["bot_updates"][ui]["source_cancelled"] == true {
+                return Ok(json!({"ok":true,"ack":b["ack"].as_u64().unwrap_or(0)}));
+            }
+            let prior = cancelled.then(|| (self.db.clone(), self.bot_typing.clone()));
+            if !cancelled {
+                self.bot_followup_ack(i, ui);
+            }
             self.bot_typing
                 .retain(|t| !(t["bot"] == b["id"] && t["update_id"] == v["update_id"]));
             self.db["bot_updates"][ui]["done"] = json!(true);
-            if v["cancelled"] == true {
+            if cancelled {
                 self.db["bot_updates"][ui]["source_cancelled"] = json!(true);
             }
             if let Some(update) = self.db["bot_updates"][ui].as_object_mut() {
@@ -796,7 +808,13 @@ impl Backend {
                 .map(|n| n - 1)
                 .unwrap_or(b["seq"].as_u64().unwrap_or(0));
             self.db["bots"][i]["ack"] = json!(ack);
-            self.save()?;
+            if let Err(error) = self.save() {
+                if let Some((db, typing)) = prior {
+                    self.db = db;
+                    self.bot_typing = typing;
+                }
+                return Err(error);
+            }
             return Ok(json!({"ok":true,"ack":ack}));
         }
         if ["bot_get_settings", "bot_update_self", "bot_react"].contains(&op) {

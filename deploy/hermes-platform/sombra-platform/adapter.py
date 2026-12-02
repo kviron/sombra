@@ -550,7 +550,7 @@ class SombraAdapter(BasePlatformAdapter):
             await self.broker.acall("runtime_end_invocation", update_id=update_id, outcome="complete")
             self.current["lease"] = False
         except BaseException:
-            if self._was_stopped(update_id):
+            if await self._was_stopped(update_id):
                 self.journal.state(update_id, "CANCELLED")
                 return
             # Do not admit another source while old SDK background work could still be alive.
@@ -577,7 +577,7 @@ class SombraAdapter(BasePlatformAdapter):
             self._prompts = {}
             self.current = None
 
-    def _was_stopped(self, update_id):
+    async def _was_stopped(self, update_id):
         return False
 
     async def _inbound_media(self, update):
