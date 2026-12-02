@@ -89,6 +89,9 @@ fn sticker_draft_creation_and_pack_continuation_are_private_and_retryable() {
         .clone();
     let authorizes = json!({"op":"bot_authorize_sticker_draft","bot_token":bot["token"],"id":draft["id"],"lease":lease});
     assert_eq!(b.request(authorizes.clone()).unwrap()["ok"], true);
+    let queued = b
+        .request(create(&other, Value::Null, json!("Новый набор"), json!([])))
+        .unwrap();
     let own_session = b.db["sessions"]
         .as_array()
         .unwrap()
@@ -102,6 +105,10 @@ fn sticker_draft_creation_and_pack_continuation_are_private_and_retryable() {
         b.request(authorizes).unwrap_err(),
         "STICKER_DRAFT_FORBIDDEN"
     );
+    let claimed = b
+        .request(json!({"op":"bot_claim_sticker_draft","bot_token":bot["token"]}))
+        .unwrap();
+    assert_eq!(claimed["draft"]["id"], queued["id"]);
     drop(b);
     let _ = std::fs::remove_dir_all(dir);
 }

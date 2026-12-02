@@ -92,7 +92,7 @@ impl Backend {
             user["bot"] = json!(true);
             user["username"] = bot["username"].clone();
             user["active"] = json!(bot["enabled"] != false);
-            for key in ["email", "salt", "hash"] {
+            for key in ["email", "salt", "hash", "blocked_password_hash"] {
                 user.as_object_mut().unwrap().remove(key);
             }
             self.db["sessions"]

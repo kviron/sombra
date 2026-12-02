@@ -188,6 +188,16 @@ async fn http_admin_users_are_private_validated_audited_and_revoke_sessions() {
             .0,
         200
     );
+    let blocked_db: Value = serde_json::from_slice(&std::fs::read(&f.path).unwrap()).unwrap();
+    let blocked = arr(&blocked_db["users"])
+        .into_iter()
+        .find(|user| user["id"] == f.target["id"])
+        .unwrap();
+    assert!(
+        blocked["hash"].is_null(),
+        "older releases must also reject the password"
+    );
+    assert!(blocked["blocked_password_hash"].is_string());
     assert!(
         tokio::time::timeout(std::time::Duration::from_secs(3), events.chunk())
             .await

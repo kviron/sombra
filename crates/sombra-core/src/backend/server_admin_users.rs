@@ -193,14 +193,22 @@ impl Backend {
                 if blocked && self.is_superadmin(target) {
                     return Err("Учётную запись суперадмина нельзя заблокировать".into());
                 }
-                self.db["users"][index]["blocked"] = json!(blocked);
+                let account = self.db["users"][index].as_object_mut().unwrap();
+                account.insert("blocked".into(), json!(blocked));
                 if blocked {
+                    // A rollback binary must not be able to log in with a blocked password.
+                    if let Some(hash) = account.remove("hash") {
+                        account.entry("blocked_password_hash").or_insert(hash);
+                    }
                     self.db["sessions"]
                         .as_array_mut()
                         .unwrap()
                         .retain(|row| row["user_id"] != target_id);
                     "admin_block_user"
                 } else {
+                    if let Some(hash) = account.remove("blocked_password_hash") {
+                        account.insert("hash".into(), hash);
+                    }
                     "admin_unblock_user"
                 }
             }

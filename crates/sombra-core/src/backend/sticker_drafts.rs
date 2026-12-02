@@ -141,12 +141,32 @@ impl Backend {
             .collect()
     }
 
-    fn sticker_draft_session_current(&self, draft: &Draft, at: u64) -> bool {
+    fn sticker_draft_access_current(&self, draft: &Draft, at: u64) -> bool {
         arr(&self.db["sessions"]).iter().any(|session| {
             session["user_id"] == draft.owner
                 && session["token_hash"] == draft.session
                 && session_active(session, at)
-        })
+        }) && draft
+            .pack_id
+            .as_deref()
+            .is_none_or(|id| !self.sticker_draft_pack(&draft.owner, id).is_empty())
+    }
+
+    fn prune_sticker_drafts(&mut self, at: u64) {
+        self.sticker_drafts
+            .items
+            .retain(|draft| draft.created + RETENTION_SECONDS > at);
+        for index in 0..self.sticker_drafts.items.len() {
+            let draft = &self.sticker_drafts.items[index];
+            if matches!(draft.outcome, Outcome::Pending)
+                && (draft.status(at) == "failed" || !self.sticker_draft_access_current(draft, at))
+            {
+                let draft = &mut self.sticker_drafts.items[index];
+                draft.references.clear();
+                draft.lease = None;
+                draft.outcome = Outcome::Failed;
+            }
+        }
     }
 
     pub(super) fn sticker_draft_human(&mut self, request: &Value) -> Result<Value, String> {
@@ -204,8 +224,8 @@ impl Backend {
                     Ok::<String, &str>(image.to_owned())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
+            self.prune_sticker_drafts(at);
             let items = &mut self.sticker_drafts.items;
-            items.retain(|d| d.created + RETENTION_SECONDS > at);
             if items.len() >= 48
                 || items.iter().filter(|d| d.owner == owner).count() >= 8
                 || items
@@ -302,9 +322,7 @@ impl Backend {
         let at = now();
         let bot_hash = s(bot, "token_hash");
         if request["op"] == CLAIM {
-            self.sticker_drafts
-                .items
-                .retain(|d| d.created + RETENTION_SECONDS > at);
+            self.prune_sticker_drafts(at);
             // The one configured worker owns only one lease at a time.
             if self
                 .sticker_drafts
@@ -314,13 +332,12 @@ impl Backend {
             {
                 return Ok(json!({"draft":null}));
             }
-            let Some(position) = self.sticker_drafts.items.iter().position(|d| {
-                d.status(at) == "queued"
-                    && self.sticker_draft_session_current(d, at)
-                    && d.pack_id
-                        .as_deref()
-                        .is_none_or(|id| !self.sticker_draft_pack(&d.owner, id).is_empty())
-            }) else {
+            let Some(position) = self
+                .sticker_drafts
+                .items
+                .iter()
+                .position(|draft| draft.status(at) == "queued")
+            else {
                 return Ok(json!({"draft":null}));
             };
             let draft = &self.sticker_drafts.items[position];
@@ -378,11 +395,7 @@ impl Backend {
                             && *hash == token_hash(s(request, "lease"))
                             && worker == bot_hash
                     })
-                    && self.sticker_draft_session_current(draft, at)
-                    && draft
-                        .pack_id
-                        .as_deref()
-                        .is_none_or(|id| !self.sticker_draft_pack(&draft.owner, id).is_empty())
+                    && self.sticker_draft_access_current(draft, at)
             })
             .ok_or(FORBIDDEN)?;
         if request["op"] == AUTHORIZE {
