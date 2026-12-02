@@ -9,6 +9,7 @@ import {NotificationSettings} from '@/features/account-notifications';
 import {AiAgentSettings} from '@/features/ai-agent-settings';
 import {UpdateSettings} from '@/features/updates';
 import {StickerLibrary} from '@/entities/sticker';
+import {ServerSettings} from '@/features/server-settings';
 import {VoiceSettings} from '@/features/voice-room';
 import type {Voice} from '@/features/voice-room';
 import type {ChatState} from '@/shared/types';
@@ -39,6 +40,7 @@ export function ChatSettingsModal({
  voiceDiagnostic
 }: Props) {
  const accountSection = panels.accountSection;
+ const serverAdministration = state?.features?.serverAdministration === true;
  useLayoutEffect(() => {
   if (panelRef.current) panelRef.current.scrollTop = 0;
  }, [accountSection, panelRef]);
@@ -49,7 +51,7 @@ export function ChatSettingsModal({
  return (
   <AccountSettingsModal
    me={state?.me}
-   sections={accountSections}
+   sections={serverAdministration ? accountSections : accountSections.filter(item => item.id !== 'server')}
    section={panels.accountSection}
    onSection={panels.actions.setAccountSection}
    onEditProfile={panels.actions.openOwnProfile}
@@ -85,6 +87,8 @@ export function ChatSettingsModal({
     <AttachmentCacheSettings key={state?.me.id || 'loading'} ready={!!state} onChanged={chat.actions.refresh} />
    ) : panels.accountSection === 'voice' ? (
     <VoiceSettings voice={call} />
+   ) : accountSection === 'server' && serverAdministration ? (
+    <ServerSettings key={state?.me.id} />
    ) : panels.accountSection === 'stickers' && state ? (
     <StickerLibrary
      key={state.me.id}

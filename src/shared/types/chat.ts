@@ -98,6 +98,7 @@ export type ChatState = {
  gifProvider?: GifProvider;
  features?: {
   stateEvents?: boolean;
+  serverAdministration?: boolean;
   voiceDiagnostics?: boolean;
   voiceRoomDiagnostics?: boolean;
   voiceRoomDiagnosticsExtended?: boolean;

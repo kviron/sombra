@@ -36,6 +36,7 @@ mod music;
 mod profile_covers;
 mod profile_decorations;
 mod profile_effect_drafts;
+mod server_admin;
 mod state_events;
 mod sticker_catalog;
 mod sticker_thumbnails;
@@ -288,6 +289,7 @@ pub struct Backend {
     human_typing: std::collections::HashMap<String, (String, u64)>,
     profile_effect_draft_bot_id: Option<String>,
     voice_diagnostics: voice_diagnostics::Sessions,
+    superadmin_id: Option<String>,
 }
 impl Backend {
     pub fn open(path: PathBuf) -> Result<Self, String> {
@@ -324,6 +326,7 @@ impl Backend {
             human_typing: Default::default(),
             profile_effect_draft_bot_id: profile_effect_drafts::configured_bot(),
             voice_diagnostics: voice_diagnostics::Sessions::configured(),
+            superadmin_id: server_admin::configured_id("SOMBRA_SUPERADMIN_ID"),
         };
         if b.db["sessions"].is_null() {
             b.db["sessions"] = json!([]);
@@ -895,7 +898,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"stateEvents":true,"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -2409,6 +2412,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
             }
             Ok(Err(error)) => match error.as_str() {
                 "AUTH_REQUIRED" => (StatusCode::UNAUTHORIZED, "authentication", error),
+                server_admin::FORBIDDEN => (StatusCode::FORBIDDEN, "authorization", error),
                 "GIF_RATE_LIMIT" => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
                 "GIF_DISABLED" => (StatusCode::SERVICE_UNAVAILABLE, "upstream", error),
                 "GIF_UPSTREAM" => (StatusCode::BAD_GATEWAY, "upstream", error),
