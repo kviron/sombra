@@ -40,11 +40,15 @@ class StickerDraftTests(unittest.TestCase):
         authorized, completed, generated = [], [], []
         profile = ContextVar("fixture_profile", default="routing")
 
+        def resolve_provider():
+            self.assertEqual(profile.get(), "sombra")
+            return {"provider": "fixture", "model": "managed-fixture"}
+
         @asynccontextmanager
         async def runtime_scope():
             token = profile.set("sombra")
             try:
-                yield
+                yield resolve_provider
             finally:
                 profile.reset(token)
 
@@ -65,6 +69,7 @@ class StickerDraftTests(unittest.TestCase):
         class Agent:
             def __init__(self, **options):
                 assert profile.get() == "sombra"
+                assert options["model"] == "managed-fixture"
                 self.tools = []
                 self.valid_tool_names = set()
 
@@ -101,11 +106,11 @@ class StickerDraftTests(unittest.TestCase):
 
         def callback_factory(**kwargs):
             self.assertEqual(profile.get(), "sombra")
+            self.assertIs(kwargs["resolve_provider"], resolve_provider)
             if fail:
                 raise RuntimeError("fixture cannot create an agent")
             return runner.create_public_callback(
                 **kwargs, agent_class=Agent, registry=SimpleNamespace(get_entry=lambda name: None),
-                resolve_provider=lambda: {"provider": "fixture", "model": "fixture"},
             )
 
         async def run(root):

@@ -51,10 +51,11 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
             if draft["previousPrompt"] and draft["previousAnswer"]:
                 previous = [{"role": "user", "content": draft["previousPrompt"]},
                             {"role": "assistant", "content": draft["previousAnswer"]}]
-            async with runtime_scope():
+            async with runtime_scope() as resolve_provider:
                 callback = callback_factory(
                     authorize=authorize, artifact_base=root, sticker_workspace=True,
                     provider_snapshot={"image": provider_snapshot.get("image"), "video": None},
+                    resolve_provider=resolve_provider,
                 )
                 result = await callback({
                     "authority": authority, "update": {"message": {"text": draft["prompt"]}},

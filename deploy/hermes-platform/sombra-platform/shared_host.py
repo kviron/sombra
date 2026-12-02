@@ -859,10 +859,13 @@ class SharedHostAdapter(SombraAdapter):
         return scope.get("admin_route") if scope else None
 
     def _public_provider(self):
-        from .public_runner import existing_provider
-        route = self._invocation_admin_route()
-        return ({**admin_runtime.provider_kwargs(route), "sombra_managed_credentials": True}
-                if route else existing_provider())
+        return admin_runtime.public_provider(self._invocation_admin_route())
+
+    @asynccontextmanager
+    async def _sticker_draft_runtime_scope(self):
+        route = await self._refresh_admin_route()
+        async with self._public_runtime_scope():
+            yield lambda: admin_runtime.public_provider(route)
 
     def _apply_model_settings(self, source=None):
         """Project the cached backend selection onto THIS Sombra session before dispatch."""
@@ -1324,7 +1327,7 @@ class SharedHostAdapter(SombraAdapter):
             from .sticker_drafts import run_delivery as run_sticker_drafts
             self._sticker_draft_task = asyncio.create_task(run_sticker_drafts(
                 self.broker, self.root / "sticker-drafts", self.bot_id, self._public_provider_snapshot,
-                self._semaphore, runtime_scope=self._public_runtime_scope))
+                self._semaphore, runtime_scope=self._sticker_draft_runtime_scope))
         return True
 
     async def disconnect(self):

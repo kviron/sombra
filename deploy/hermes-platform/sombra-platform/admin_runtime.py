@@ -46,6 +46,13 @@ def provider_kwargs(route):
     return {name: route[name] for name in ('provider', 'api_key', 'base_url', 'api_mode', 'model')}
 
 
+def public_provider(route):
+    if route:
+        return {**provider_kwargs(route), 'sombra_managed_credentials': True}
+    from .public_runner import existing_provider
+    return existing_provider()
+
+
 def keep_managed_credentials(agent):
     # The pinned SDK otherwise replaces an explicit key with a different key from the profile .env.
     agent._try_refresh_env_client_credentials = lambda: False
