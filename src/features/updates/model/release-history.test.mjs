@@ -27,3 +27,28 @@ test('fetches public release rows first and requests notes only on demand', asyn
  await api.notes(42);
  assert.equal(calls.length, 2);
 });
+
+test('ships paginated release notes that work with an exhausted GitHub API quota', async () => {
+ let requests = 0;
+ const snapshot = Array.from({length: 13}, (_, index) => ({
+  id: 100 - index,
+  tag_name: `v0.1.${52 - index}`,
+  body: `Notes for release ${52 - index}`
+ }));
+ const api = createReleaseHistory(async () => {
+  requests++;
+  return new Response(null, {status: 403, headers: {'X-RateLimit-Remaining': '0'}});
+ }, snapshot);
+ const first = await api.list(1);
+ assert.equal(first.releases[0].tag, 'v0.1.52');
+ assert.equal(first.releases.length, 12);
+ assert.equal(first.hasMore, true);
+ const second = await api.list(2);
+ assert.deepEqual(
+  second.releases.map(row => row.tag),
+  ['v0.1.40']
+ );
+ assert.equal(second.hasMore, false);
+ assert.equal(await api.notes(88), 'Notes for release 40');
+ assert.equal(requests, 0);
+});
