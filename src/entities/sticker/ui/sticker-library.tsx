@@ -11,6 +11,7 @@ import {Button} from '@/shared/ui/button';
 import type {Sticker} from '@/shared/types';
 import {StickerImage} from './sticker-image';
 import {StickerPackDetails} from './sticker-pack-details';
+import {StickerPackWorkspace} from './sticker-pack-workspace';
 import {catalogPageSize} from '../model/sticker-catalog';
 import {useStickerLibrary} from '../model/use-sticker-library';
 import {useStickerCatalog} from '../model/use-sticker-catalog';
@@ -56,7 +57,6 @@ function StickerPackPreview({
     items={pack.stickers}
     count={pack.count}
     badge={pack.owner === user ? 'Ваш набор' : pack.installed ? 'Добавлен' : 'В каталоге'}
-    onClose={onClose}
     footer={
      <>
       {pack.owner === user ? (
@@ -171,14 +171,16 @@ export function SentSticker({
  );
 }
 
-function PackArt({stickers}: {stickers: Sticker[]}) {
+function PackArt({stickers, single}: {stickers: Sticker[]; single?: boolean}) {
  return (
   <span
    className="sticker-collection-art bg-muted text-muted-foreground grid min-h-[72px] auto-cols-[minmax(0,1fr)] grid-flow-col place-items-center gap-1 rounded-[8px] p-2"
    aria-hidden="true"
   >
    {stickers.length ? (
-    stickers.slice(0, 4).map(sticker => <StickerImage className="h-14 w-full" key={sticker.id} sticker={sticker} />)
+    stickers
+     .slice(0, single ? 1 : 4)
+     .map(sticker => <StickerImage className="h-14 w-full" key={sticker.id} sticker={sticker} />)
    ) : (
     <StickerIcon />
    )}
@@ -189,18 +191,16 @@ function PackArt({stickers}: {stickers: Sticker[]}) {
 function PublicStickerCatalog({
  user,
  refresh,
- settingsLayout
+ settingsLayout,
+ onAdd
 }: {
  user: string;
  refresh: () => Promise<unknown>;
  settingsLayout?: boolean;
+ onAdd?: () => void;
 }) {
  const {packs, next, offset, busy, error, preview, actions} = useStickerCatalog({user, refresh, paged: settingsLayout});
  const trigger = useRef<HTMLButtonElement | null>(null);
- function closePreview() {
-  actions.closePreview();
-  if (settingsLayout) trigger.current?.focus({preventScroll: true});
- }
  return (
   <section
    aria-label="Публичные наборы"
@@ -218,15 +218,14 @@ function PublicStickerCatalog({
       type="button"
       variant={preview === pack.id ? 'secondary' : 'outline'}
       className="grid h-auto min-w-0 justify-stretch p-2 text-left whitespace-normal"
-      aria-expanded={settingsLayout ? preview === pack.id : undefined}
+      aria-haspopup="dialog"
       disabled={settingsLayout && busy}
       onClick={event => {
        trigger.current = event.currentTarget;
-       if (settingsLayout && preview === pack.id) closePreview();
-       else actions.openPreview(pack.id);
+       actions.openPreview(pack.id);
       }}
      >
-      <PackArt stickers={pack.stickers} />
+      <PackArt stickers={pack.stickers} single={settingsLayout} />
       <span className="sticker-collection-label">
        <strong className="block text-sm [overflow-wrap:anywhere]">{pack.name}</strong>
        <small className="text-muted-foreground block text-xs [overflow-wrap:anywhere]">
@@ -278,17 +277,40 @@ function PublicStickerCatalog({
      </Button>
     )
    )}
-   {preview && (
-    <StickerPackPreview
-     user={user}
-     id={preview}
-     key={preview}
-     inline={settingsLayout}
-     trigger={trigger}
-     onClose={closePreview}
-     refresh={() => actions.refreshInstalled(preview)}
-    />
-   )}
+   {preview &&
+    (settingsLayout && onAdd ? (
+     <StickerPackWorkspace
+      title="Общий каталог"
+      packs={packs}
+      selected={preview}
+      onSelect={actions.openPreview}
+      onAdd={() => {
+       actions.closePreview();
+       onAdd();
+      }}
+      onClose={actions.closePreview}
+      restoreFocus={() => trigger.current?.focus({preventScroll: true})}
+     >
+      <StickerPackPreview
+       key={preview}
+       id={preview}
+       user={user}
+       inline
+       trigger={trigger}
+       onClose={actions.closePreview}
+       refresh={() => actions.refreshInstalled(preview)}
+      />
+     </StickerPackWorkspace>
+    ) : (
+     <StickerPackPreview
+      key={preview}
+      id={preview}
+      user={user}
+      trigger={trigger}
+      onClose={actions.closePreview}
+      refresh={() => actions.refreshInstalled(preview)}
+     />
+    ))}
   </section>
  );
 }
@@ -322,12 +344,35 @@ export function StickerLibrary({
   group,
   refresh
  });
+ const settingsWorkspace = !!settingsLayout && !bot && !group;
  const addTrigger = useRef<HTMLButtonElement>(null);
  const packTrigger = useRef<HTMLButtonElement>(null);
  const archivePicker = useRef<HTMLInputElement>(null);
  const [chosen, setChosen] = useState<File[]>([]);
  const packPanelId = useId();
  const [selection, setSelection] = useState<{key: string} | {title: string} | null>(null);
+
+ function openImport() {
+  if (adding) return;
+  setChosen([]);
+  actions.beginImport();
+ }
+
+ async function uploadPack() {
+  const pack = await actions.upload(chosen);
+  if (!pack) return;
+  setChosen([]);
+  setSelection({title: pack});
+  actions.backToPacks();
+  if (!settingsWorkspace) requestAnimationFrame(() => addTrigger.current?.focus({preventScroll: true}));
+ }
+
+ function closeWorkspace() {
+  setSelection(null);
+  setChosen([]);
+  actions.backToPacks();
+ }
+
  const importForm = (
   <>
    <SettingsField
@@ -407,17 +452,18 @@ export function StickerLibrary({
   </>
  );
  const packColumns = 'grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,180px),1fr))] items-start gap-3';
- const activePack = packs.find(
-  ([key, items]) =>
-   selection &&
-   ('key' in selection ? key === selection.key : items[0].owner === user && items[0].pack === selection.title)
- );
+ const activePack =
+  packs.find(
+   ([key, items]) =>
+    selection &&
+    ('key' in selection ? key === selection.key : items[0].owner === user && items[0].pack === selection.title)
+  ) ?? (settingsWorkspace && selection ? packs[0] : undefined);
  const selectedPack = activePack?.[0];
  function packLabel(items: Sticker[]) {
   const source = items[0];
   return (
    <>
-    <PackArt stickers={items} />
+    <PackArt stickers={items} single={settingsWorkspace} />
     <span className="sticker-collection-label">
      <strong className="block text-sm wrap-anywhere">{source.pack || 'Без набора'}</strong>
      <small className="text-muted-foreground block text-xs wrap-anywhere">
@@ -482,6 +528,32 @@ export function StickerLibrary({
    </>
   );
  }
+ const packDetails = activePack && (
+  <StickerPackDetails
+   key={activePack[0]}
+   id={packPanelId}
+   title={activePack[1][0].pack || 'Без набора'}
+   badge={activePack[1][0].packInstalled ? 'Добавлен' : activePack[1][0].packPublic ? 'Опубликован' : 'Личный'}
+   items={activePack[1]}
+   personal={{
+    bot,
+    catalog,
+    editing: editingSupported,
+    refresh,
+    legacyBusy: busy,
+    onRename: () => setSelection({key: activePack[0]}),
+    legacyRemove: sticker => actions.remove(sticker.pack ?? '', sticker)
+   }}
+   onClose={
+    settingsWorkspace
+     ? undefined
+     : () => {
+        setSelection(null);
+        packTrigger.current?.focus({preventScroll: true});
+       }
+   }
+  />
+ );
  const packList = settingsLayout ? (
   <div className="grid gap-4">
    <div className={packColumns}>
@@ -491,40 +563,20 @@ export function StickerLibrary({
       type="button"
       variant={key === selectedPack ? 'secondary' : 'outline'}
       className="grid h-auto min-w-0 justify-stretch p-2 text-left whitespace-normal"
-      aria-expanded={key === selectedPack}
-      aria-controls={key === selectedPack ? packPanelId : undefined}
+      aria-haspopup={settingsWorkspace ? 'dialog' : undefined}
+      aria-expanded={settingsWorkspace ? undefined : key === selectedPack}
+      aria-controls={!settingsWorkspace && key === selectedPack ? packPanelId : undefined}
       onClick={event => {
        packTrigger.current = event.currentTarget;
        actions.cancelRemove();
-       setSelection(key === selectedPack ? null : {key});
+       setSelection(!settingsWorkspace && key === selectedPack ? null : {key});
       }}
      >
       {packLabel(items)}
      </Button>
     ))}
    </div>
-   {activePack && (
-    <StickerPackDetails
-     key={activePack[0]}
-     id={packPanelId}
-     title={activePack[1][0].pack || 'Без набора'}
-     badge={activePack[1][0].packInstalled ? 'Добавлен' : activePack[1][0].packPublic ? 'Опубликован' : 'Личный'}
-     items={activePack[1]}
-     personal={{
-      bot,
-      catalog,
-      editing: editingSupported,
-      refresh,
-      legacyBusy: busy,
-      onRename: () => setSelection({key: activePack[0]}),
-      legacyRemove: sticker => actions.remove(sticker.pack ?? '', sticker)
-     }}
-     onClose={() => {
-      setSelection(null);
-      packTrigger.current?.focus({preventScroll: true});
-     }}
-    />
-   )}
+   {!settingsWorkspace && packDetails}
   </div>
  ) : (
   <div className={group ? undefined : packColumns}>
@@ -556,7 +608,7 @@ export function StickerLibrary({
   );
  return (
   <section className="sticker-library sticker-collection">
-   {adding ? (
+   {adding && !settingsWorkspace ? (
     <div className="sticker-collection-import grid gap-3">
      {settingsLayout && <h2 className="text-sm font-semibold">Добавить свой набор</h2>}
      {importForm}
@@ -576,19 +628,7 @@ export function StickerLibrary({
        Назад к наборам
       </Button>
       {settingsLayout && (
-       <Button
-        type="button"
-        disabled={busy || !chosen.length}
-        onClick={() => {
-         void actions.upload(chosen).then(pack => {
-          if (!pack) return;
-          setChosen([]);
-          setSelection({title: pack});
-          actions.backToPacks();
-          requestAnimationFrame(() => addTrigger.current?.focus({preventScroll: true}));
-         });
-        }}
-       >
+       <Button type="button" disabled={busy || !chosen.length} onClick={() => void uploadPack()}>
         Импортировать набор
        </Button>
       )}
@@ -602,26 +642,41 @@ export function StickerLibrary({
       if (settingsLayout) setSelection(null);
      }}
     >
-     <div className="sticker-collection-toolbar mb-6 flex flex-wrap items-center justify-between gap-3 border-b pb-4">
-      <div className="flex items-start gap-2">
-       <StickerIcon aria-hidden="true" className="text-muted-foreground size-4" />
-       <div>
-        <strong>Свой набор</strong>
-        <p className="text-muted-foreground text-xs">Загрузите ZIP-архив или изображения.</p>
+     {!settingsWorkspace && (
+      <div className="sticker-collection-toolbar mb-6 flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+       <div className="flex items-start gap-2">
+        <StickerIcon aria-hidden="true" className="text-muted-foreground size-4" />
+        <div>
+         <strong>Свой набор</strong>
+         <p className="text-muted-foreground text-xs">Загрузите ZIP-архив или изображения.</p>
+        </div>
        </div>
+       <Button ref={addTrigger} type="button" variant="outline" disabled={busy} onClick={openImport}>
+        <Plus /> Добавить свой набор
+       </Button>
       </div>
-
-      <Button ref={addTrigger} type="button" variant="outline" disabled={busy} onClick={actions.beginImport}>
-       <Plus />
-       Добавить свой набор
-      </Button>
-     </div>
+     )}
      {!bot && (
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
        <TabsList aria-label="Коллекция стикеров">
         <TabsTrigger value="library">Личное</TabsTrigger>
         <TabsTrigger value="catalog">Общее</TabsTrigger>
        </TabsList>
+       {settingsWorkspace && (
+        <Button
+         ref={addTrigger}
+         type="button"
+         variant="outline"
+         size="sm"
+         aria-haspopup="dialog"
+         onClick={() => {
+          packTrigger.current = null;
+          openImport();
+         }}
+        >
+         <Plus /> Добавить стикерпак
+        </Button>
+       )}
       </div>
      )}
      <TabsContent value="library" className="sticker-collection-panel">
@@ -649,7 +704,16 @@ export function StickerLibrary({
      </TabsContent>
      <TabsContent value="catalog" className="sticker-collection-panel">
       {catalog ? (
-       <PublicStickerCatalog key={user} user={user} refresh={refresh} settingsLayout={settingsLayout} />
+       <PublicStickerCatalog
+        key={user}
+        user={user}
+        refresh={refresh}
+        settingsLayout={settingsWorkspace}
+        onAdd={() => {
+         packTrigger.current = null;
+         openImport();
+        }}
+       />
       ) : (
        <p className="sticker-collection-empty text-muted-foreground text-sm">
         Этот сервер пока не поддерживает общий каталог стикеров.
@@ -657,6 +721,44 @@ export function StickerLibrary({
       )}
      </TabsContent>
     </Tabs>
+   )}
+   {settingsWorkspace && (adding || selection !== null) && (
+    <StickerPackWorkspace
+     title="Редактор стикерпаков"
+     packs={packs.map(([id, items]) => ({id, name: items[0].pack || 'Без набора'}))}
+     selected={adding ? null : selectedPack}
+     busy={busy}
+     onSelect={key => {
+      setSelection({key});
+      setChosen([]);
+      actions.backToPacks();
+      actions.cancelRemove();
+     }}
+     onAdd={openImport}
+     onClose={closeWorkspace}
+     restoreFocus={() => {
+      const opener = packTrigger.current;
+      (opener?.isConnected ? opener : addTrigger.current)?.focus({preventScroll: true});
+     }}
+    >
+     {adding ? (
+      <div className="sticker-collection-import grid gap-4">
+       <h3 className="text-sm font-semibold">Импорт набора</h3>
+       {importForm}
+       {feedback}
+       <Button
+        type="button"
+        className="justify-self-start"
+        disabled={busy || !chosen.length}
+        onClick={() => void uploadPack()}
+       >
+        Импортировать набор
+       </Button>
+      </div>
+     ) : (
+      (packDetails ?? <p className="text-muted-foreground text-sm">Пока нет личных наборов.</p>)
+     )}
+    </StickerPackWorkspace>
    )}
   </section>
  );
