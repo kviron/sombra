@@ -1,3 +1,16 @@
+export type HermesQueueAction = 'stop_all' | 'restart';
+export type HermesQueueTask = {id: number; sender: string; chat: string; createdAt: number};
+export type HermesQueueSnapshot = {
+ status: 'unconfigured' | 'offline' | 'online';
+ running: HermesQueueTask[];
+ waiting: HermesQueueTask[];
+ operation: {
+  id: string;
+  action: HermesQueueAction;
+  status: 'pending' | 'restarting' | 'complete' | 'failed';
+ } | null;
+};
+
 export type CredentialStatus = 'managed' | 'environment' | 'missing';
 export type HermesProviderId = 'openai' | 'openrouter' | 'xai';
 export type HermesReasoning = '' | 'low' | 'medium' | 'high';

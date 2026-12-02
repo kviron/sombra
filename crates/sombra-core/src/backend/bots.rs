@@ -509,6 +509,11 @@ impl Backend {
                     command = json!({"name":name,"args":args.trim()});
                 }
             }
+            if arr(&b["commands"]).contains(&json!("stop"))
+                && super::hermes_queue::stop_command(message, s(b, "username"))
+            {
+                command = json!({"name":"stop","args":""});
+            }
             let mention = text
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '@'))
                 .any(|word| word.eq_ignore_ascii_case(&format!("@{}", s(b, "username"))));
@@ -642,6 +647,9 @@ impl Backend {
         if op == super::server_admin::HERMES_RUNTIME {
             return self.admin_hermes_runtime(&b, v);
         }
+        if op == super::hermes_queue::WORKER {
+            return self.hermes_worker_queue(&b, v);
+        }
         if op == "bot_get_stickers" {
             if b["legacy"] == true { return Err("AUTH_REQUIRED".into()); }
             if v.as_object().ok_or("BOT_STICKERS_INVALID")?.keys().any(|key| !["op", "token", "bot_token"].contains(&key.as_str())) {
@@ -661,6 +669,9 @@ impl Backend {
             if b["legacy"] != true && self.voice_diagnostics.accepts(s(&b, "id")) {
                 capabilities["voiceDiagnosticsSupported"] = json!(true);
                 capabilities["roomDiagnosticsSupported"] = json!(true);
+            }
+            if self.admin_hermes_bot_id.as_deref() == Some(s(&b, "id")) && self.admin_hermes_link.is_some() {
+                capabilities["hermesQueueSupported"] = json!(true);
             }
             if self.sticker_draft_bot(&b) {
                 capabilities["stickerDraftsSupported"] = json!(true);
@@ -720,16 +731,13 @@ impl Backend {
         if op == "bot_get_updates" {
             let after = v["after"].as_u64().unwrap_or(0);
             let limit = v["limit"].as_u64().unwrap_or(50).clamp(1, 50) as usize;
-            let updates = arr(&self.db["bot_updates"])
-                .into_iter()
-                .filter(|u| {
-                    u["bot"] == b["id"]
-                        && u["done"] != true
-                        && u["update_id"].as_u64().unwrap_or(0) > after
-                        && self.invocation_authority(&b, u).is_ok()
-                })
-                .take(limit)
-                .map(|mut u| {
+            let include_stops = v["include_stops"] == true;
+            let pending = self.db["bot_updates"].as_array().expect("bot updates initialized");
+            let eligible = |u: &&Value| {
+                u["bot"] == b["id"] && u["done"] != true && self.invocation_authority(&b, u).is_ok()
+            };
+            let is_stop = |u: &&Value| super::hermes_queue::stop_command(&u["message"], s(&b, "username"));
+            let project = |mut u: Value| {
                     for k in [
                         "bot",
                         "done",
@@ -745,9 +753,20 @@ impl Backend {
                         u.as_object_mut().unwrap().remove(k);
                     }
                     u
-                })
+            };
+            let updates = pending.iter()
+                .filter(|u| u["update_id"].as_u64().unwrap_or(0) > after && (!include_stops || !is_stop(u)))
+                .filter(eligible)
+                .take(limit)
+                .cloned()
+                .map(project)
                 .collect::<Vec<_>>();
-            return Ok(json!({"updates":updates,"ack":b["ack"].as_u64().unwrap_or(0)}));
+            let mut response = json!({"updates":updates,"ack":b["ack"].as_u64().unwrap_or(0)});
+            if include_stops {
+                let stops = pending.iter().filter(is_stop).filter(eligible).take(50).cloned().map(project).collect::<Vec<_>>();
+                response["stops"] = json!(stops);
+            }
+            return Ok(response);
         }
         if op == super::bot_model_settings::OWNER_OP {
             return self.bot_owner_update_settings(v, &b);
@@ -763,6 +782,9 @@ impl Backend {
             self.bot_typing
                 .retain(|t| !(t["bot"] == b["id"] && t["update_id"] == v["update_id"]));
             self.db["bot_updates"][ui]["done"] = json!(true);
+            if v["cancelled"] == true {
+                self.db["bot_updates"][ui]["source_cancelled"] = json!(true);
+            }
             if let Some(update) = self.db["bot_updates"][ui].as_object_mut() {
                 update.remove("activity_trace");
             }

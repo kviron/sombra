@@ -506,6 +506,7 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
             loop = asyncio.get_running_loop()
             deadline = time.monotonic() + 120
             cancelled = threading.Event()
+            active_agents = []
 
             async def reauthorize():
                 fresh = await authorize(copy.deepcopy(frozen))
@@ -684,6 +685,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         skip_background_review=True, save_trajectories=False, checkpoints_enabled=False,
                         verbose_logging=False, quiet_mode=True, session_id='sombra-public-'+uuid.uuid4().hex,
                         platform='sombra', chat_id=original[2], cwd=str(root), fallback_model={})
+                    active_agents.append(agent)
+                    guard()
                     if managed_credentials:
                         from .admin_runtime import keep_managed_credentials
                         keep_managed_credentials(agent)
@@ -749,8 +752,13 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                 return await asyncio.shield(worker)
             except asyncio.CancelledError:
                 cancelled.set()
-                # Cancellation cannot kill a Python thread. Retain the public slot
-                # until its bounded turn actually stops; do not overlap a new actor.
+                if active_agents:
+                    from agent.interrupt_compat import request_hard_interrupt
+                    try:
+                        request_hard_interrupt(active_agents[0], "/stop")
+                    except Exception as error:
+                        log_public_failure(error)
+                # Retain the public slot until the executor actually exits.
                 await asyncio.shield(worker)
                 raise
     return callback

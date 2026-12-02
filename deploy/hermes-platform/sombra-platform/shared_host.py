@@ -14,6 +14,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from uuid import uuid4
 import re
 import secrets
 import shlex
@@ -42,6 +43,8 @@ log = logging.getLogger(__name__)
 _context_module = sys.modules.setdefault("_sombra_platform_invocation_context_v1", types.ModuleType("_sombra_platform_invocation_context_v1"))
 if not hasattr(_context_module, "invocation"):
     _context_module.invocation = contextvars.ContextVar("sombra_platform_invocation", default=None)
+if not hasattr(_context_module, "worker_instance"):
+    _context_module.worker_instance = str(uuid4())
 INVOCATION = _context_module.invocation
 if not hasattr(_context_module, "sessions"):
     _context_module.sessions = {}
@@ -346,6 +349,11 @@ class SharedHostAdapter(SombraAdapter):
         self._sticker_draft_task = None
         self._poll_healthy = False
         self._task_channels = {}
+        self._task_updates = {}
+        self._active_key = None
+        self._queue_supported = False
+        self._queue_lock = asyncio.Lock()
+        self._queue_operation_task = None
         self.voice_diag_supported = False
         self._locks = []
         self._semaphore = asyncio.Semaphore(1)  # Bound Sombra work only; never alter Telegram's global concurrency.
@@ -489,7 +497,8 @@ class SharedHostAdapter(SombraAdapter):
 
     def authorize(self):
         scope = self._scope()
-        if scope is None or not self.current or self._halted:
+        if (scope is None or not self.current or self._halted
+                or scope.get("cancelled_update") == self.current["id"]):
             raise SafetyError("No live invocation-bound Sombra authority")
         canonical = self.broker.call("bot_authorize_update", update_id=self.current["id"])
         if (str(canonical.get("update_id")) != str(self.current["id"])
@@ -1265,7 +1274,7 @@ class SharedHostAdapter(SombraAdapter):
         # Shared Hermes registry supplies the names which the public Sombra runner supports.
         names = ("help", "reset", "new", "clear", "model")
         requested = [name for name in names if is_gateway_known_command(name)]
-        requested.extend(("sombra_confirm", "sombra_answer"))
+        requested.extend(("stop", "sombra_confirm", "sombra_answer"))
         if self.voice_diag_supported:
             requested.append("diag")
         try:
@@ -1294,6 +1303,9 @@ class SharedHostAdapter(SombraAdapter):
             raise SafetyError("Current privacy-mode Sombra bot identity required")
         await self._refresh_model_settings(me=me, force=True)
         self.voice_diag_supported = me.get("voiceDiagnosticsSupported") is True
+        link = self.env.get("SOMBRA_HERMES_ADMIN_LINK", "")
+        self._queue_supported = bool(me.get("hermesQueueSupported") is True
+                                     and len(link) >= 32 and admin_runtime.SECRET.fullmatch(link))
         await self._register_supported_commands(me)
         try:
             await self.broker.acall("bot_get_updates", limit=1)
@@ -1336,6 +1348,8 @@ class SharedHostAdapter(SombraAdapter):
         if self._poll_task:
             self._poll_task.cancel()
         tasks = [*self._tasks.values(), *getattr(self, "_session_tasks", {}).values()]
+        if self._queue_operation_task:
+            tasks.append(self._queue_operation_task)
         if self._voice_diag_task:
             tasks.append(self._voice_diag_task)
         if self._room_diag_task:
@@ -1370,64 +1384,176 @@ class SharedHostAdapter(SombraAdapter):
     def _is_control_text(self, update):
         return self.classify_text(update)[0] == "control"
 
+    def _is_stop_update(self, update):
+        message = update.get("message", {})
+        if message.get("attachment") or message.get("attachments"):
+            return False
+        handle = re.escape(self.bot_handle)
+        return bool(re.fullmatch(r"(?:@" + handle + r"\s+)?/stop(?:@" + handle + r")?",
+                                 str(message.get("text", "")).strip(), re.IGNORECASE | re.ASCII))
+
+    def _was_stopped(self, update_id):
+        return (self._scope() or {}).get("cancelled_update") == update_id
+
     def _is_settings_update(self, update):
         handles = "(?:hermes|" + re.escape(self.bot_handle) + ")"
         text = str(update.get("message", {}).get("text", ""))
         return bool(re.fullmatch(r"(?:@" + handles + r"[ \t]+)?/settings(?:@" + handles + r")?[ \t]*", text))
 
-    async def _run_scope(self, scope, update, canonical):
-        token = INVOCATION.set((self, scope, str(update["update_id"])))
+
+    async def _queue_exchange(self, **args):
+        if not self._queue_supported:
+            return {"admitted": True}
+        async with self._queue_lock:
+            try:
+                return await self.broker.acall(
+                    "bot_hermes_queue", link=self.env["SOMBRA_HERMES_ADMIN_LINK"],
+                    instance=_context_module.worker_instance, idle=self._active_key is None, **args,
+                )
+            except BrokerRejected as error:
+                if error.code != "ADMIN_FORBIDDEN":
+                    raise
+                self._queue_supported = False
+                log.warning("Sombra operator queue authorization unavailable")
+                return {"admitted": True}
+
+    async def _cancel_scope(self, key):
+        task = self._tasks.get(key)
+        if task is None or task.done():
+            return False
+        scope = self._scopes[key]
+        update_id = self._task_updates[key]
+        if scope.get("cancelled_update") != update_id:
+            scope["cancelled_update"] = update_id
+            try:
+                source = (scope.get("current") or {}).get("source")
+                if source is not None:
+                    runner = self.gateway_runner
+                    session = runner._session_key_for_source(source)
+                    await runner._interrupt_and_clear_session(
+                        session, source, interrupt_reason="/stop", invalidation_reason="sombra_stop",
+                    )
+                    await self.cancel_session_processing(session)
+            finally:
+                task.cancel()
+        await self.broker.acall("bot_ack", update_id=update_id, cancelled=True)
+        return True
+
+    async def _stop_chat_turn(self, update, canonical):
+        key, scope = self._new_scope(canonical)
+        journal = scope["journal"]
+        update_id = update["update_id"]
+        response_key = "stop_status"
+        journal.begin(update_id, digest(update))
+        row = journal.db.execute("SELECT payload FROM parts WHERE update_id=? AND key=?",
+                                 (str(update_id), response_key)).fetchone()
+        if row:
+            payload = json.loads(row[0])
+        else:
+            status = "В этом чате нет вашей выполняющейся задачи."
+            if key == self._active_key and self._task_updates[key] < update_id:
+                task = self._tasks[key]
+                if await self._cancel_scope(key):
+                    await asyncio.wait({task}, timeout=3)
+                    status = "Задача остановлена." if task.done() else "Задача отменена. Hermes завершает остановку."
+            payload = {"update_id": update_id, "response_key": response_key, "text": status}
+            journal.part(update_id, response_key, payload)
+        await self.broker.acall("bot_reply", **payload)
+        journal.delivered(update_id, response_key)
+        await self.broker.acall("bot_ack", update_id=update_id)
+        journal.state(update_id, "ACKED")
+
+    async def _apply_queue_operation(self, operation):
+        operation_id = operation["id"]
+        try:
+            if operation["action"] == "stop_all":
+                key = self._active_key
+                if key is not None:
+                    task = self._tasks[key]
+                    if await self._cancel_scope(key):
+                        await asyncio.wait({task})
+                await self._queue_exchange(operationId=operation_id, result="complete")
+            elif operation["action"] == "restart":
+                from gateway.restart import is_gateway_supervisor_process
+
+                if not is_gateway_supervisor_process():
+                    raise RuntimeError("The gateway is not supervised")
+                response = await self._queue_exchange(operationId=operation_id, result="restarting")
+                if (response.get("operation") or {}).get("id") != operation_id:
+                    return
+                if not self.gateway_runner.request_restart(detached=False, via_service=True):
+                    raise RuntimeError("The gateway is already restarting")
+        except Exception:
+            log.warning("Sombra Hermes queue operation failed")
+            await self._queue_exchange(operationId=operation_id, result="failed")
+
+    async def _run_scope(self, key, scope, update, canonical):
+        update_id = update["update_id"]
+        token = INVOCATION.set((self, scope, str(update_id)))
         try:
             async with self._semaphore:
-                scope["trusted"] = canonical.get("access", {}).get("trusted") is True
-                previous_route = self._admin_route
-                scope["admin_route"] = await self._refresh_admin_route()
-                if previous_route != self._admin_route:
-                    await self._publish_model_catalog()
-                if voice_diagnostics.command_matches(update.get("message", {}).get("text"), self.bot_handle):
-                    await self._public_ingest(update, canonical, local_response=voice_diagnostics.invite_response)
-                    return
-                scope["model_request"] = None
-                source = update.get("message", {}).get("text", "")
-                # Metadata lookup has no model access and no delivery authority. Sending
-                # still goes through _public_ingest/_authorize/_part for this invocation.
-                reactions = await self._sticker_catalog.snapshot(self.broker.acall)
-                scope["sticker_catalog"] = reactions
-                slug, explicit = reactions.select(source)
-                scope["sticker_reaction"] = slug
-                if explicit:
-                    async def sticker_response(adapter, request):
-                        if slug:
-                            return {"sticker": slug, "media": []}
-                        return {"text": "Не нашла такой стикер в моей текущей библиотеке.", "media": []}
-                    await self._public_ingest(update, canonical, local_response=sticker_response)
-                elif reactions.capability_question(
-                    source, recent_sticker=time.monotonic() - scope.get("last_sticker_at", float("-inf")) < 120
-                ):
-                    async def sticker_capability_response(adapter, request):
-                        return {"text": STICKER_REPLY if reactions.names else "В моей текущей библиотеке нет доступных стикеров. Попробуй позже.", "media": []}
-                    await self._public_ingest(update, canonical, local_response=sticker_capability_response)
-                elif self._is_frame_update(update):
-                    # Any normal user may decorate their OWN profile; the backend applies the
-                    # document to this update's sender. No cookie, no model, one-shot nonce.
-                    await self._public_ingest(update, canonical, local_response=self._frame_local_response)
-                elif self._is_settings_update(update):
-                    from .native_tools import settings_response
-                    await self._public_ingest(update, canonical, local_response=settings_response)
-                elif self._is_model_update(update):
-                    # Both owner and non-owner get an honest local read-only status; no SDK
-                    # /model session switch is ever dispatched from chat.
-                    await self._prepare_model_request(update, canonical)
-                    await self._public_ingest(update, canonical, local_response=self._model_local_response)
+                self._active_key = key
+                try:
+                    if not (await self._queue_exchange(claim=update_id)).get("admitted"):
+                        return
+                    await self._execute_scope(scope, update, canonical)
+                finally:
+                    self._active_key = None
+                    await self._queue_exchange(release=update_id)
+        finally:
+            scope.pop("cancelled_update", None)
+            INVOCATION.reset(token)
+
+    async def _execute_scope(self, scope, update, canonical):
+        try:
+            scope["trusted"] = canonical.get("access", {}).get("trusted") is True
+            previous_route = self._admin_route
+            scope["admin_route"] = await self._refresh_admin_route()
+            if previous_route != self._admin_route:
+                await self._publish_model_catalog()
+            if voice_diagnostics.command_matches(update.get("message", {}).get("text"), self.bot_handle):
+                await self._public_ingest(update, canonical, local_response=voice_diagnostics.invite_response)
+                return
+            scope["model_request"] = None
+            source = update.get("message", {}).get("text", "")
+            # Metadata lookup has no model access and no delivery authority. Sending
+            # still goes through _public_ingest/_authorize/_part for this invocation.
+            reactions = await self._sticker_catalog.snapshot(self.broker.acall)
+            scope["sticker_catalog"] = reactions
+            slug, explicit = reactions.select(source)
+            scope["sticker_reaction"] = slug
+            if explicit:
+                async def sticker_response(adapter, request):
+                    if slug:
+                        return {"sticker": slug, "media": []}
+                    return {"text": "Не нашла такой стикер в моей текущей библиотеке.", "media": []}
+                await self._public_ingest(update, canonical, local_response=sticker_response)
+            elif reactions.capability_question(
+                source, recent_sticker=time.monotonic() - scope.get("last_sticker_at", float("-inf")) < 120
+            ):
+                async def sticker_capability_response(adapter, request):
+                    return {"text": STICKER_REPLY if reactions.names else "В моей текущей библиотеке нет доступных стикеров. Попробуй позже.", "media": []}
+                await self._public_ingest(update, canonical, local_response=sticker_capability_response)
+            elif self._is_frame_update(update):
+                # Any normal user may decorate their OWN profile; the backend applies the
+                # document to this update's sender. No cookie, no model, one-shot nonce.
+                await self._public_ingest(update, canonical, local_response=self._frame_local_response)
+            elif self._is_settings_update(update):
+                from .native_tools import settings_response
+                await self._public_ingest(update, canonical, local_response=settings_response)
+            elif self._is_model_update(update):
+                # Both owner and non-owner get an honest local read-only status; no SDK
+                # /model session switch is ever dispatched from chat.
+                await self._prepare_model_request(update, canonical)
+                await self._public_ingest(update, canonical, local_response=self._model_local_response)
+            else:
+                await self._refresh_model_settings()
+                if scope["trusted"]:
+                    await super().ingest(update)
                 else:
-                    await self._refresh_model_settings()
-                    if scope["trusted"]:
-                        await super().ingest(update)
-                    else:
-                        await self._public_ingest(update, canonical)
+                    await self._public_ingest(update, canonical)
         finally:
             scope.pop("admin_route", None)
-            INVOCATION.reset(token)
 
     async def _poll(self):
         cursor, delay = 0, 1
@@ -1441,11 +1567,20 @@ class SharedHostAdapter(SombraAdapter):
                     if task.done():
                         try:
                             task.result()
+                        except asyncio.CancelledError:
+                            pass
                         except Exception:
                             log.error("Sombra scope halted/failed; manual check may be required")
                         del self._tasks[key]
                         self._task_channels.pop(key, None)
-                args = {"limit": 50}
+                        self._task_updates.pop(key, None)
+                if self._queue_operation_task and self._queue_operation_task.done():
+                    finished, self._queue_operation_task = self._queue_operation_task, None
+                    finished.result()
+                operation = (await self._queue_exchange()).get("operation")
+                if operation and operation["status"] == "pending" and self._queue_operation_task is None:
+                    self._queue_operation_task = asyncio.create_task(self._apply_queue_operation(operation))
+                args = {"limit": 50, "include_stops": True}
                 if cursor:
                     args["after"] = cursor
                 response = await self.broker.acall("bot_get_updates", **args)
@@ -1457,8 +1592,11 @@ class SharedHostAdapter(SombraAdapter):
                     # Owner changes apply without a restart: re-read modelSettings right after
                     # a queue poll, throttled so an idle chat does not double every poll.
                     await self._refresh_model_settings(force=False, min_interval=MODEL_SETTINGS_MIN_REFRESH)
-                for update in updates:
-                    cursor = update["update_id"]
+                stops = response.get("stops", [])
+                for update in (*stops, *updates):
+                    is_stop = self._is_stop_update(update)
+                    if not is_stop:
+                        cursor = update["update_id"]
                     try:
                         canonical = await self.broker.acall("bot_authorize_update", update_id=update["update_id"])
                     except BrokerRejected as exc:
@@ -1469,6 +1607,9 @@ class SharedHostAdapter(SombraAdapter):
                             or ident(canonical.get("sender")) != ident(update.get("sender"))
                             or ident(canonical.get("channel")) != ident(update.get("channel"))):
                         raise SafetyError("Queue payload differs from canonical Sombra source")
+                    if is_stop:
+                        await self._stop_chat_turn(update, canonical)
+                        continue
                     key, scope = self._new_scope(canonical)
                     if scope["halted"]:
                         continue
@@ -1487,8 +1628,11 @@ class SharedHostAdapter(SombraAdapter):
                         # The backend keeps each unacknowledged update in arrival order.
                         # When the poll cursor wraps, it will be admitted with a fresh authority check.
                         continue
+                    if operation or getattr(self.gateway_runner, "_draining", False):
+                        continue
                     self._task_channels[key] = channel
-                    self._tasks[key] = asyncio.create_task(self._run_scope(scope, update, canonical))
+                    self._task_updates[key] = update["update_id"]
+                    self._tasks[key] = asyncio.create_task(self._run_scope(key, scope, update, canonical))
                 if len(updates) < 50:
                     cursor = 0
                 delay = 1
@@ -1580,6 +1724,9 @@ class SharedHostAdapter(SombraAdapter):
             await self.broker.acall("bot_ack", update_id=update_id)
             self.journal.state(update_id, "ACKED")
         except BaseException:
+            if self._was_stopped(update_id):
+                self.journal.state(update_id, "CANCELLED")
+                return
             self._halted = True
             self.journal.state(update_id, "UNCERTAIN")
             log.error("Sombra public invocation %s UNCERTAIN; manual check and explicit reenqueue required", update_id)
