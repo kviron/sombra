@@ -14,6 +14,14 @@ const method =
  */
 export const api = {
  state: {load: method('state')},
+ serverAdminUsers: {
+  list: method('admin_list_users'),
+  details: method('admin_user_details'),
+  update: method('admin_update_user'),
+  setBlocked: method('admin_set_user_blocked'),
+  revokeSession: method('admin_revoke_user_session'),
+  requestPasswordReset: method('admin_request_password_reset')
+ },
  auth: {
   me: method('me'),
   login: (payload: Payload = {}) => authenticate('login', payload),
