@@ -29,6 +29,8 @@ pub struct Remote {
     #[cfg(test)]
     endpoint: String,
     client: reqwest::Client,
+    state_events_client: reqwest::Client,
+    pub(crate) state_events: crate::state_events::Streams,
     cookie: Mutex<String>,
     path: PathBuf,
     diagnostics: Arc<Mutex<DesktopDiagnostics>>,
@@ -52,6 +54,8 @@ impl Remote {
                 .timeout(Duration::from_secs(20))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?,
+            state_events_client: crate::state_events::client()?,
+            state_events: crate::state_events::Streams::default(),
             cookie: Mutex::new(crate::session_storage::load(&path)),
             cache: Mutex::new(crate::attachment_cache::Cache::load(
                 path.parent()
@@ -66,6 +70,41 @@ impl Remote {
             diagnostics: Arc::default(),
             network: Arc::default(),
         })
+    }
+
+    pub(crate) fn start_state_events(
+        &self,
+        id: String,
+        channel: tauri::ipc::Channel<crate::state_events::StateStreamEvent>,
+    ) -> Result<(), String> {
+        let cookie = self.cookie.lock().map_err(|_| "Session unavailable")?;
+        if cookie.is_empty() || cookie.as_str() == "mines_session=" {
+            return Err("AUTH_REQUIRED".into());
+        }
+        self.state_events.start(
+            id,
+            channel,
+            self.state_events_client.clone(),
+            crate::state_events::endpoint(API)?,
+            cookie.clone(),
+        )
+    }
+
+    fn invalidate_session_stream(
+        &self,
+        clear_cookie: bool,
+        advance_generation: bool,
+    ) -> Result<(), String> {
+        let mut cookie = self.cookie.lock().map_err(|_| "Session unavailable")?;
+        self.state_events.session_changed();
+        if advance_generation {
+            self.generation
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        if clear_cookie {
+            cookie.clear();
+        }
+        Ok(())
     }
 
     fn record_failure(&self, name: &str, category: &'static str, status: Option<u16>) {
@@ -257,10 +296,14 @@ impl Remote {
                     if cookie == "mines_session=" || cookie.is_empty() {
                         cache.invalidate();
                     }
-                    *self.cookie.lock().map_err(|_| {
+                    let mut current_cookie = self.cookie.lock().map_err(|_| {
                         record_failure("session_storage");
                         "Session unavailable"
-                    })? = cookie;
+                    })?;
+                    if *current_cookie != cookie {
+                        self.state_events.session_changed();
+                        *current_cookie = cookie;
+                    }
                 }
             }
             if status == reqwest::StatusCode::FORBIDDEN {
@@ -268,15 +311,8 @@ impl Remote {
             }
             if status == reqwest::StatusCode::UNAUTHORIZED {
                 cache.invalidate();
-                self.generation
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                self.cookie
-                    .lock()
-                    .map_err(|_| {
-                        record_failure("session_storage");
-                        "Session unavailable"
-                    })?
-                    .clear();
+                self.invalidate_session_stream(true, true)
+                    .inspect_err(|_| record_failure("session_storage"))?;
                 crate::session_storage::save(&self.path, "")
                     .inspect_err(|_| record_failure("session_storage"))?;
                 return Err("AUTH_REQUIRED".into());
@@ -321,12 +357,7 @@ impl Remote {
                     return Err(SESSION_CHANGED.into());
                 }
                 cache.invalidate();
-                self.generation
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                self.cookie
-                    .lock()
-                    .map_err(|_| "Session unavailable")?
-                    .clear();
+                self.invalidate_session_stream(true, true)?;
                 let _ = crate::session_storage::save(&self.path, "");
             }
             return Err(error.into());
@@ -373,6 +404,13 @@ impl Remote {
         if cache.scope_revision != revision {
             return Err("REMOTE_UNAVAILABLE:Состояние изменилось. Повторите запрос.".into());
         }
+        if cache
+            .account
+            .as_deref()
+            .is_some_and(|account| Some(account) != data["me"]["id"].as_str())
+        {
+            self.invalidate_session_stream(false, false)?;
+        }
         if !cache.accept(&data) {
             return Err("AUTH_REQUIRED".into());
         }
@@ -386,8 +424,7 @@ impl Remote {
         ) {
             let mut cache = self.cache.lock().map_err(|_| "Cache unavailable")?;
             cache.invalidate();
-            self.generation
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.invalidate_session_stream(false, true)?;
         }
         let generation = self.generation.load(std::sync::atomic::Ordering::SeqCst);
         if op == "attachment_file" {
@@ -488,10 +525,7 @@ impl Remote {
             let mut cache = self.cache.lock().map_err(|_| "Cache unavailable")?;
             if generation == self.generation.load(std::sync::atomic::Ordering::SeqCst) {
                 cache.invalidate();
-                self.cookie
-                    .lock()
-                    .map_err(|_| "Session unavailable")?
-                    .clear();
+                self.invalidate_session_stream(true, false)?;
                 let _ = crate::session_storage::save(&self.path, "");
             }
         }
@@ -503,6 +537,13 @@ impl Remote {
         if op == "state" {
             if cache.scope_revision != state_revision {
                 return Err("REMOTE_UNAVAILABLE:Состояние изменилось. Повторите запрос.".into());
+            }
+            if cache
+                .account
+                .as_deref()
+                .is_some_and(|account| Some(account) != data["me"]["id"].as_str())
+            {
+                self.invalidate_session_stream(false, false)?;
             }
             if !cache.accept(&data) {
                 return Err("AUTH_REQUIRED".into());

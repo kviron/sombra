@@ -1,6 +1,8 @@
 ﻿{$MINES_DOMAIN} {
-    encode zstd gzip
-    handle /api {
+    @compress not path /api/events
+    encode @compress zstd gzip
+    @api path /api /api/events
+    handle @api {
         reverse_proxy backend:3847
     }
     handle /health {

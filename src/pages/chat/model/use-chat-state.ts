@@ -1,27 +1,27 @@
 import {useEffect} from 'react';
 import {useStore} from 'zustand';
+import {stateEventsService} from '@/shared/api';
 import {chatSnapshotActions, chatSnapshotStore} from './chat-state';
 
 /**
- * Единственное место, где живёт снапшот страницы: опрос, пауза при скрытом документе,
- * перезагрузка по возвращению в окно и общая ошибка загрузки.
+ * Один владелец снимка для чата и оверлея: SSE, восстановление и резервный опрос.
  */
 export function useChatState() {
  const {snapshot, error, busy} = useStore(chatSnapshotStore);
 
  useEffect(() => {
   let active = true;
-  const load = () => void chatSnapshotActions.load(() => active);
+  const sync = stateEventsService.start(() => chatSnapshotActions.load(() => active, true));
   const shown = () => {
-   if (document.visibilityState === 'visible') load();
+   if (document.visibilityState === 'visible') sync.wake();
   };
-  load();
-  const timer = setInterval(load, 2000);
   document.addEventListener('visibilitychange', shown);
+  window.addEventListener('online', sync.wake);
   return () => {
    active = false;
-   clearInterval(timer);
+   sync.stop();
    document.removeEventListener('visibilitychange', shown);
+   window.removeEventListener('online', sync.wake);
    // Страница закрылась: чужой сеанс не должен увидеть снапшот прошлого.
    chatSnapshotActions.reset();
   };

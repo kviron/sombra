@@ -19,13 +19,13 @@ export const chatSnapshotStore = createStore<ChatSnapshotState>(() => initialSta
 
 /** Поколение правки аватара: ответ опроса, начатый до неё, не должен вернуть старую картинку. */
 let mediaGeneration = 0;
-/** Опрос идёт строго по одному запросу: зависший запрос не копится за двухсекундным тиком. */
+/** Фоновая синхронизация держит не более одного запроса снимка одновременно. */
 let polling = false;
 /** Поколение страницы: ответ, пришедший после размонтирования, не должен оживить снапшот. */
 let pageGeneration = 0;
 /**
- * Сериализация последнего применённого ответа сервера. Опрос идёт каждые 2 секунды,
- * и обычно в нём ничего не меняется: без этой проверки каждый тик и каждая отправка
+ * Сериализация последнего применённого ответа сервера. События и ручное обновление
+ * могут вернуть прежнее состояние: без этой проверки каждая загрузка и отправка
  * заново рендерили всё дерево чата. Сравнение точное, порядок ключей у сервера
  * стабильный (serde_json сохраняет порядок вставки).
  */
@@ -136,7 +136,7 @@ export const chatSnapshotActions = {
    };
   });
  },
- /** Один шаг опроса: скрытый документ не грузим, ошибка показывается только живому экрану. */
+ /** Загрузка снимка: SSE обновляет и скрытое окно, ошибка принадлежит живому экрану. */
  async load(isAlive: () => boolean, keepHidden = false) {
   if (polling || (!keepHidden && document.visibilityState === 'hidden')) return;
   polling = true;
@@ -148,6 +148,7 @@ export const chatSnapshotActions = {
   } catch (reason) {
    if (isAlive() && page === pageGeneration && !(reason instanceof StaleChatState))
     chatSnapshotActions.setError((reason as Error).message);
+   throw reason;
   } finally {
    if (page === pageGeneration) polling = false;
   }

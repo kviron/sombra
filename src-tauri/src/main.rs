@@ -7,6 +7,7 @@ use tauri::Manager;
 mod screenshot;
 mod updates;
 mod remote;
+mod state_events;
 mod attachment_download;
 mod attachment_cache;
 mod cache_location;
@@ -61,6 +62,7 @@ fn main() {
     let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             mcp::mcp_subscribe, mcp::mcp_unsubscribe, mcp::mcp_status, mcp::mcp_set_enabled,
             mcp::mcp_claim, mcp::mcp_reply,
+            state_events::start_state_events, state_events::stop_state_events,
             remote::read_network_journal, remote::clear_network_journal,
             #[cfg(windows)] presentation_capture::presentation_sources,
             #[cfg(windows)] presentation_capture::presentation_preview,

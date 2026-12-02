@@ -1,7 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {tauri} from '@/shared/api';
 import type {GameOverlayAction, GameOverlayReply, GameOverlayStatus, OverlayNotice} from '@/shared/types/game-overlay';
-import {chatSnapshotActions} from './chat-state';
 import {dispatchGameOverlayAction} from './game-overlay-dispatch';
 import {overlayProjection, snapshotKey, type OverlayBridgeOptions} from './game-overlay-projection';
 
@@ -67,22 +66,6 @@ export function useGameOverlayBridge(options: OverlayBridgeOptions) {
    void tauri.commands.gameOverlay.publish(null).catch(() => {});
   };
  }, []);
-
- useEffect(() => {
-  if (!account || !status?.enabled || status.mode === 'hidden') return;
-  let alive = true;
-  const pollHidden = () => {
-   if (document.visibilityState === 'hidden') void chatSnapshotActions.load(() => alive, true);
-  };
-  pollHidden();
-  const timer = window.setInterval(pollHidden, 2000);
-  document.addEventListener('visibilitychange', pollHidden);
-  return () => {
-   alive = false;
-   window.clearInterval(timer);
-   document.removeEventListener('visibilitychange', pollHidden);
-  };
- }, [account, status?.enabled, status?.mode]);
 
  useEffect(() => {
   if (!status || !isDesktopWindows()) return;

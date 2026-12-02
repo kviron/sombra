@@ -33,7 +33,24 @@ curl http://127.0.0.1:3847/health
 
 Ожидаемый ответ — `Mines ready`. systemd сам создаёт папку данных с доступом только для пользователя сервиса. Начальные данные для входа: `sudo cat /var/lib/mines/FIRST-USER.txt`; после входа смените пароль.
 
-В существующем HTTPS-прокси направьте `/api` и `/health` на `127.0.0.1:3847`. Если используете Caddy, возьмите `deploy/Caddyfile.native`, замените `api.example.com` своим доменом и добавьте блок в `/etc/caddy/Caddyfile`, затем выполните `sudo systemctl reload caddy`. Caddy устанавливается отдельно. Направьте домен на сервер и откройте TCP 80/443. Порт 3847 оставьте локальным. Проверьте `curl https://ваш-домен/health`. `MINES_SECURE_COOKIE=1` требует HTTPS для входа пользователей.
+В существующем HTTPS-прокси направьте `/api`, `/api/events` и `/health` на `127.0.0.1:3847`. Если используете Caddy, возьмите `deploy/Caddyfile.native`, замените `api.example.com` своим доменом и добавьте блок в `/etc/caddy/Caddyfile`, затем выполните `sudo systemctl reload caddy`. Caddy устанавливается отдельно. Направьте домен на сервер и откройте TCP 80/443. Порт 3847 оставьте локальным. Проверьте `curl https://ваш-домен/health`. `MINES_SECURE_COOKIE=1` требует HTTPS для входа пользователей.
+
+Для Nginx добавьте маршрут в тот же HTTPS-блок, который обслуживает `/api`. Перенесите в него действующие заголовки пересылки из маршрута API.
+
+```nginx
+location = /api/events {
+    proxy_pass http://127.0.0.1:3847;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 60s;
+    gzip off;
+}
+```
+
+После `nginx -t` и перезагрузки конфигурации запрос без сессии должен вернуть 401. С действующей сессией проверьте, что `ready` приходит сразу, а комментарии keepalive продолжают приходить каждые десять секунд.
 
 Настройки TURN задаются в `/etc/mines/mines.env` через `MINES_ICE_SERVERS` (пример ниже), после изменения выполните `sudo systemctl restart mines`. Состояние: `systemctl status mines`; последние сообщения: `journalctl -u mines -n 100 --no-pager`.
 

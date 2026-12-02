@@ -97,6 +97,7 @@ export type MessagesPage = {messages: ChatMessage[]; hasMore: boolean; nextBefor
 export type ChatState = {
  gifProvider?: GifProvider;
  features?: {
+  stateEvents?: boolean;
   voiceDiagnostics?: boolean;
   voiceRoomDiagnostics?: boolean;
   voiceRoomDiagnosticsExtended?: boolean;

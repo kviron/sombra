@@ -77,6 +77,7 @@ const avatars = createAvatarCache(async ref =>
  })
 );
 export const session = () => localStorage.getItem('mines-session') || '';
+export const sessionEpoch = () => sessionGeneration;
 export function clearSession() {
  sessionGeneration++;
  resetAttachmentCacheAccess();

@@ -34,6 +34,7 @@ pub fn operation(name: &str) -> &'static str {
         "publish_profile_effect",
         "unpublish_profile_effect",
         "state",
+        "state_events",
         "avatar_file",
         "create_group",
         "join_group",

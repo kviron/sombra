@@ -1,6 +1,8 @@
 import {invoke, Channel} from '@tauri-apps/api/core';
 import type {DesktopPresentationSource, PresentationCaptureQuality} from '@/shared/types/presentation';
 
+import type {StateStreamEvent} from '@/shared/types/state-events';
+
 import {gameOverlay} from './game-overlay';
 
 export {Channel};
@@ -39,6 +41,10 @@ export type McpReply = {kind: 'success'; data: unknown} | {kind: 'failure'; code
  */
 export const commands = {
  gameOverlay,
+ stateEvents: {
+  start: (id: string, channel: Channel<StateStreamEvent>) => invoke<void>('start_state_events', {id, channel}),
+  stop: (id: string) => invoke<void>('stop_state_events', {id})
+ },
  mcp: {
   subscribe: (id: string, channel: Channel<McpRequest>) => invoke<void>('mcp_subscribe', {id, channel}),
   unsubscribe: (id: string) => invoke<void>('mcp_unsubscribe', {id}),

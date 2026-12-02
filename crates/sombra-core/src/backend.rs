@@ -36,6 +36,7 @@ mod music;
 mod profile_covers;
 mod profile_decorations;
 mod profile_effect_drafts;
+mod state_events;
 mod sticker_catalog;
 mod sticker_thumbnails;
 mod voice_diagnostics;
@@ -282,6 +283,7 @@ pub struct Backend {
     dialog_calls: Vec<Value>,
     diagnostics: Arc<diagnostics::Diagnostics>,
     presence: std::collections::HashMap<String, u64>,
+    state_events: state_events::Events,
     bot_typing: Vec<Value>,
     human_typing: std::collections::HashMap<String, (String, u64)>,
     profile_effect_draft_bot_id: Option<String>,
@@ -317,6 +319,7 @@ impl Backend {
             dialog_calls: Vec::new(),
             diagnostics: Arc::default(),
             presence: Default::default(),
+            state_events: Default::default(),
             bot_typing: Vec::new(),
             human_typing: Default::default(),
             profile_effect_draft_bot_id: profile_effect_drafts::configured_bot(),
@@ -436,7 +439,14 @@ impl Backend {
     }
     fn touch_presence(&mut self, uid: &str) {
         let timestamp = now();
+        let became_online = self
+            .presence
+            .get(uid)
+            .is_none_or(|seen| timestamp.saturating_sub(*seen) >= PRESENCE_TTL);
         self.presence.insert(uid.to_string(), timestamp);
+        if became_online {
+            self.state_events.notify();
+        }
         if self.presence.len() > 64 {
             self.presence
                 .retain(|_, seen| timestamp.saturating_sub(*seen) < PRESENCE_TTL * 4);
@@ -885,7 +895,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"stateEvents":true,"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -1043,7 +1053,7 @@ impl Backend {
         self.save()?;
         Ok(json!({"ok":true}))
     }
-    pub fn request(&mut self, v: Value) -> Result<Value, String> {
+    fn request_inner(&mut self, v: Value) -> Result<Value, String> {
         // Typing is strictly ephemeral: bypass even read-migration/session writes.
         if v["op"] == "set_typing" {
             return self.set_human_typing(&v);
@@ -2502,6 +2512,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 if let Ok(mut backend) = backend.lock() {
                     let timestamp = now();
                     backend.cleanup_calls(timestamp);
+                    backend.expire_state_events(timestamp);
                     backend.voice_diagnostics.prune(timestamp);
                     if timestamp >= next_room_diagnostics_cleanup {
                         next_room_diagnostics_cleanup = timestamp + 3600;
@@ -2518,7 +2529,14 @@ pub fn api_router(backend: Backend) -> axum::Router {
             }
         });
     }
+    let events_backend = Arc::clone(&state.backend);
     Router::new()
+        .route(
+            "/api/events",
+            get(move |headers: HeaderMap, uri: axum::http::Uri| {
+                state_events::subscribe(Arc::clone(&events_backend), headers, uri)
+            }),
+        )
         .route("/api", post(request))
         .route("/health", get(|| async { "Mines ready" }))
         .layer(axum::extract::DefaultBodyLimit::max(15 * 1024 * 1024))
