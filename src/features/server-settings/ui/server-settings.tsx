@@ -14,6 +14,7 @@ import type {
  IntegrationPatch
 } from '@/shared/types/server-settings';
 import {serverSettingsService} from '../model/services/server-settings-service';
+import {ServerMetrics} from './server-metrics';
 
 const sources: Record<CredentialStatus, string> = {
  managed: 'Задан в приложении',
@@ -415,6 +416,7 @@ export function ServerSettings({children}: {children?: ReactNode}) {
 
  return (
   <div className="grid gap-6">
+   <ServerMetrics />
    {children}
    {!data ? (
     error ? (

@@ -40,6 +40,7 @@ mod server_admin;
 mod server_admin_users;
 #[cfg(test)]
 mod server_admin_users_tests;
+mod server_metrics;
 mod state_events;
 mod sticker_catalog;
 mod sticker_drafts;
@@ -2280,6 +2281,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
         diagnostics: Arc<diagnostics::Diagnostics>,
         sticker_thumbnails: Arc<sticker_thumbnails::StickerThumbnailQueue>,
         gifs: gifs::GifService,
+        metrics: Arc<server_metrics::Metrics>,
     }
 
     fn response(status: StatusCode, body: Value) -> Response {
@@ -2339,7 +2341,22 @@ pub fn api_router(backend: Backend) -> axum::Router {
             Ok(state.gifs.with_credential(backend.admin_klipy_key()))
         };
         let gif_provider = (operation == "state").then(|| configured_gifs().ok().and_then(|gifs| gifs.provider())).flatten();
-        let result = if operation == server_admin::CHECK {
+        let result = if operation == server_metrics::READ {
+            let authorize = || -> Result<Option<u64>, String> {
+                let backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
+                backend.require_superadmin(s(&request, "token"))?;
+                Ok(backend.hermes_metrics_heartbeat())
+            };
+            Ok(match authorize() {
+                Ok(_) => {
+                    let host = state.metrics.host().await;
+                    authorize().map(|heartbeat| {
+                        state.metrics.report(host, heartbeat, state.diagnostics.last_server_failure(), now())
+                    })
+                }
+                Err(error) => Err(error),
+            })
+        } else if operation == server_admin::CHECK {
             let prepare = || -> Result<server_admin::Probe, String> {
                 let backend = state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?;
                 backend.admin_prepare_probe(&request, &state.gifs)
@@ -2556,6 +2573,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
     }
 
     let state = ApiState {
+        metrics: Arc::new(server_metrics::Metrics::new(&backend.path)),
         diagnostics: Arc::clone(&backend.diagnostics),
         backend: Arc::new(Mutex::new(backend)),
         sticker_thumbnails: Arc::default(),

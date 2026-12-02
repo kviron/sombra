@@ -4,10 +4,12 @@ import type {
  HermesProviderId,
  Integration,
  IntegrationCheck,
- IntegrationPatch
+ IntegrationPatch,
+ ServerMetricsSnapshot
 } from '@/shared/types/server-settings';
 
 export const serverSettingsService = {
+ metrics: () => api.serverSettings.metrics<ServerMetricsSnapshot>(),
  load: () => api.serverSettings.integrations<AdminIntegrations>(),
  save: (patch: IntegrationPatch) => api.serverSettings.saveIntegration<AdminIntegrations>(patch),
  check: (integration: Integration, providerId?: HermesProviderId) =>

@@ -66,6 +66,58 @@ fn superadmin_is_explicit_and_credentials_never_enter_admin_dtos_or_audit() {
 }
 
 #[tokio::test]
+async fn server_metrics_are_private_and_reads_do_not_wake_state_streams() {
+    let (mut backend, _, actor, admin, guest) = fixture();
+    backend.superadmin_id = Some(actor);
+    backend.diagnostics.server("state", 503, "upstream");
+    backend.diagnostics.server("state", 400, "validation");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server =
+        tokio::spawn(async move { axum::serve(listener, api_router(backend)).await.unwrap() });
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::Client::new();
+    let authorization = format!("mines_session={admin}");
+    let mut events = client
+        .get(format!("{base}/api/events"))
+        .header("Cookie", &authorization)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(events.status(), 200);
+    assert!(events.chunk().await.unwrap().is_some());
+    for (cookie, status) in [("", 401), (&guest, 403), (&admin, 200)] {
+        let response = client
+            .post(format!("{base}/api"))
+            .header("Cookie", format!("mines_session={cookie}"))
+            .json(&json!({"op":"admin_server_metrics","token":admin}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()["Cache-Control"], "no-store");
+        if status == 200 {
+            let body = response.json::<Value>().await.unwrap();
+            let metrics = &body["data"];
+            assert_eq!(metrics["api"]["status"], "available");
+            assert_eq!(metrics["api"]["lastFailureStatus"], 503);
+            assert_eq!(metrics["hermes"]["status"], "missing");
+            assert!(metrics["checkedAt"].is_number());
+            #[cfg(not(target_os = "linux"))]
+            assert!(
+                metrics["cpu"].is_null() && metrics["memory"].is_null() && metrics["disk"].is_null()
+            );
+        }
+    }
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), events.chunk())
+            .await
+            .is_err()
+    );
+    server.abort();
+}
+
+#[tokio::test]
 async fn http_uses_only_cookie_and_denies_ordinary_users_before_provider_checks() {
     let (mut backend, _, actor, admin, guest) = fixture();
     backend.superadmin_id = Some(actor);

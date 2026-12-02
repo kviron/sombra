@@ -83,6 +83,7 @@ export const api = {
  gif: {search: method('gif_search'), resolve: method('gif_resolve')},
  serverSettings: {
   integrations: method('admin_integrations'),
+  metrics: method('admin_server_metrics'),
   saveIntegration: method('admin_save_integration'),
   checkIntegration: method('admin_check_integration')
  },
