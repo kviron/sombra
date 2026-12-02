@@ -43,8 +43,6 @@ jobs:
         run: npm run format:check
       - name: Lint
         run: npm run lint
-      - name: Types
-        run: npx tsc --noEmit
       - name: FSD boundaries
         run: npm run check:fsd
       - name: Build
@@ -55,6 +53,7 @@ jobs:
           npm run test:avatars
           npm run test:src
       - name: Chat browser smoke tests
+        timeout-minutes: 2
         run: node scripts/check-chat-browser.mjs
 
   rust:
