@@ -549,7 +549,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                     if agent_class is None:
                         from run_agent import AIAgent
                         agent_class = AIAgent
-                    provider = (resolve_provider or existing_provider)()
+                    provider = dict((resolve_provider or existing_provider)())
+                    managed_credentials = provider.pop('sombra_managed_credentials', False)
                     if provider.get('api_mode') == 'codex_app_server':
                         raise PolicyError('External tool runtime denied')
                     # Backend-owned selection only: one validated id on the SAME resolved
@@ -683,6 +684,9 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         skip_background_review=True, save_trajectories=False, checkpoints_enabled=False,
                         verbose_logging=False, quiet_mode=True, session_id='sombra-public-'+uuid.uuid4().hex,
                         platform='sombra', chat_id=original[2], cwd=str(root), fallback_model={})
+                    if managed_credentials:
+                        from .admin_runtime import keep_managed_credentials
+                        keep_managed_credentials(agent)
                     if agent.tools or agent.valid_tool_names or getattr(agent, '_memory_manager', None):
                         raise PolicyError('Unexpected SDK defaults')
                     agent.tools = [{'type': 'function', 'function': copy.deepcopy(active_wrappers[name].schema if name in active_wrappers and active_wrappers[name].schema else entry.schema)} for name, entry in entries.items()]

@@ -152,20 +152,19 @@ def reasoning_projection(level):
     return {"enabled": True, "effort": level}
 
 
-def apply_session_model_settings(adapter, source, settings, route=None):
+def apply_session_model_settings(adapter, source, settings):
     """Project backend model/reasoning onto THIS Sombra session only.
 
     The pinned SDK consumes a session-scoped ``conversation.model_override`` in
     ``_resolve_session_agent_runtime`` / ``_apply_session_model_override`` and the
-    ``conversation.reasoning_override`` typed by ``/reasoning``. A managed route is
-    passed only to the in-memory runtime for the current Sombra session.
+    ``conversation.reasoning_override`` typed by ``/reasoning``.
     """
     runner = getattr(adapter, "gateway_runner", None)
     if runner is None:
         return False
     platform = getattr(source, "platform", None)
     platform_id = str(getattr(platform, "value", platform)).lower()
-    if (platform is not None or route) and platform_id != "sombra":
+    if platform is not None and platform_id != "sombra":
         return False
     key = ""
     resolver = getattr(runner, "_session_key_for_source", None)
@@ -196,14 +195,11 @@ def apply_session_model_settings(adapter, source, settings, route=None):
     except Exception:
         return False
     settings = settings if isinstance(settings, dict) else DEFAULT_MODEL_SETTINGS
-    settings = admin_runtime.selection(route, settings)
     raw_model = settings.get("model")
     model = (raw_model if isinstance(raw_model, str) and MODEL_ID.fullmatch(raw_model)
              and "://" not in raw_model and not raw_model.startswith(("sk-", "sk_", "eyJ")) else "")
     try:
         override = {"model": model} if model else None
-        if route:
-            override = {**admin_runtime.provider_kwargs(route), "model": model}
         if conversation is not None:
             conversation.model_override = override
             conversation.reasoning_override = reasoning_projection(settings.get("reasoning"))
@@ -865,19 +861,31 @@ class SharedHostAdapter(SombraAdapter):
     def _public_provider(self):
         from .public_runner import existing_provider
         route = self._invocation_admin_route()
-        return admin_runtime.provider_kwargs(route) if route else existing_provider()
+        return ({**admin_runtime.provider_kwargs(route), "sombra_managed_credentials": True}
+                if route else existing_provider())
 
     def _apply_model_settings(self, source=None):
         """Project the cached backend selection onto THIS Sombra session before dispatch."""
         if source is None:
             return False
-        return apply_session_model_settings(self, source, self._model_settings, self._invocation_admin_route())
+        return apply_session_model_settings(self, source, self._model_settings)
 
     async def handle_message(self, event):
         """Bind Sombra context and model settings to this turn before SDK dispatch."""
         if self.current and getattr(event, "platform_update_id", None) == self.current["id"]:
             if not event.allow_gateway_control:
                 event.channel_prompt = "\n\n".join(filter(None, (event.channel_prompt, STICKER_CONTEXT, GIF_CONTEXT)))
+            route = self._invocation_admin_route()
+            if route:
+                from agent.credential_pool import CredentialPool
+
+                settings = admin_runtime.selection(route, self._model_settings)
+                pool = CredentialPool(provider=route["provider"], entries=[])
+                with admin_runtime.bind_gateway_turn(
+                    self.gateway_runner, event.source, event.message_id, {**route, "model": settings["model"]},
+                    reasoning_projection(settings["reasoning"]), pool,
+                ):
+                    return await super().handle_message(event)
             try:
                 self._apply_model_settings(getattr(event, "source", None))
             except Exception:
