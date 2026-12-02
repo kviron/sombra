@@ -42,6 +42,9 @@ mod server_admin_users;
 mod server_admin_users_tests;
 mod state_events;
 mod sticker_catalog;
+mod sticker_drafts;
+#[cfg(test)]
+mod sticker_draft_tests;
 mod sticker_thumbnails;
 mod voice_diagnostics;
 mod room_diagnostics;
@@ -291,6 +294,7 @@ pub struct Backend {
     bot_typing: Vec<Value>,
     human_typing: std::collections::HashMap<String, (String, u64)>,
     profile_effect_draft_bot_id: Option<String>,
+    sticker_drafts: sticker_drafts::Drafts,
     voice_diagnostics: voice_diagnostics::Sessions,
     superadmin_id: Option<String>,
     admin_hermes_bot_id: Option<String>,
@@ -330,6 +334,7 @@ impl Backend {
             bot_typing: Vec::new(),
             human_typing: Default::default(),
             profile_effect_draft_bot_id: profile_effect_drafts::configured_bot(),
+            sticker_drafts: Default::default(),
             voice_diagnostics: voice_diagnostics::Sessions::configured(),
             superadmin_id: server_admin::configured_id("SOMBRA_SUPERADMIN_ID"),
             admin_hermes_bot_id: server_admin::configured_id("SOMBRA_HERMES_ADMIN_BOT_ID"),
@@ -912,7 +917,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"klipyManaged":self.admin_klipy_key().is_some(),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"klipyManaged":self.admin_klipy_key().is_some(),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"stickerDrafts":self.sticker_drafts_supported(),"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -1210,6 +1215,9 @@ impl Backend {
             room_diagnostics_analysis::COMPLETE,
             profile_effect_drafts::CLAIM,
             profile_effect_drafts::FINISH,
+            sticker_drafts::CLAIM,
+            sticker_drafts::AUTHORIZE,
+            sticker_drafts::FINISH,
             bot_model_settings::OWNER_OP,
             "bot_get_settings",
             "bot_publish_model_catalog",
@@ -1228,6 +1236,9 @@ impl Backend {
             profile_effect_drafts::CREATE | profile_effect_drafts::GET
         ) {
             return self.profile_effect_draft_user(&v);
+        }
+        if matches!(op, sticker_drafts::CREATE | sticker_drafts::GET | sticker_drafts::APPLY) {
+            return self.sticker_draft_human(&v);
         }
         let u = self.authenticate(s(&v, "token"))?;
         let uid = s(&u, "id");
@@ -2459,6 +2470,9 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 server_admin::FORBIDDEN => (StatusCode::FORBIDDEN, "authorization", error),
                 server_admin_users::MAIL_UNAVAILABLE => (StatusCode::SERVICE_UNAVAILABLE, "mail_unavailable", error),
                 server_admin::UNAVAILABLE => (StatusCode::SERVICE_UNAVAILABLE, "upstream", error),
+                "STICKER_DRAFT_FORBIDDEN" => (StatusCode::FORBIDDEN, "authorization", error),
+                "STICKER_DRAFT_NOT_FOUND" => (StatusCode::NOT_FOUND, "not_found", error),
+                "STICKER_DRAFT_BUSY" => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
                 "GIF_RATE_LIMIT" => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
                 "GIF_DISABLED" => (StatusCode::SERVICE_UNAVAILABLE, "upstream", error),
                 "GIF_UPSTREAM" => (StatusCode::BAD_GATEWAY, "upstream", error),

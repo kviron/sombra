@@ -50,9 +50,9 @@ export function AssistantComposer(props: AssistantComposerProps) {
        rows={1}
        maxRows={5}
        maxLength={2000}
-       aria-label="Сообщение"
-       role="combobox"
-       aria-autocomplete="list"
+       aria-label={props.promptOnly ? 'Запрос к агенту' : 'Сообщение'}
+       role={props.promptOnly ? undefined : 'combobox'}
+       aria-autocomplete={props.promptOnly ? undefined : 'list'}
        placeholder={props.placeholder}
        cancelOnEscape={false}
        addAttachmentOnPaste={false}
@@ -79,86 +79,90 @@ export function AssistantComposer(props: AssistantComposerProps) {
         ))}
       </ComposerActions>
      </ComposerToolbar>
-     <ComposerPrimitive.TriggerPopover
-      char="@"
-      matcher={model.matcher}
-      adapter={model.mentionAdapter}
-      className={menuPopoverClass}
-      data-slot="mention-menu-content"
-      aria-label="Участники чата"
-     >
-      <ComposerPrimitive.TriggerPopover.Directive
-       formatter={model.mentionFormatter}
-       onInserted={handlers.mentionInserted}
-      />
-      <ComposerPrimitive.TriggerPopoverItems>
-       {items => (
-        <>
-         <p className={menuLabelClass}>Участники чата</p>
-         {items.length ? (
-          items.map(item => (
-           <ComposerPrimitive.TriggerPopoverItem
-            key={item.id}
-            item={item}
-            tabIndex={-1}
-            className={menuItemClass}
-            onMouseDown={e => e.preventDefault()}
-           >
-            <span className="bg-muted grid size-9 shrink-0 place-items-center overflow-hidden rounded-[50%] text-[16px]">
-             {item.metadata?.avatar ? (
-              <img className="size-full object-cover" src={String(item.metadata.avatar)} alt="" />
-             ) : (
-              item.label.slice(0, 1)
-             )}
-            </span>
-            <span className={menuTextClass}>
-             <strong className={menuNameClass}>{item.label}</strong>
-             <small className={menuHintClass}>{item.description}</small>
-            </span>
-           </ComposerPrimitive.TriggerPopoverItem>
-          ))
-         ) : (
-          <div className={menuEmptyClass}>Нет подходящих участников</div>
+     {!props.promptOnly && (
+      <>
+       <ComposerPrimitive.TriggerPopover
+        char="@"
+        matcher={model.matcher}
+        adapter={model.mentionAdapter}
+        className={menuPopoverClass}
+        data-slot="mention-menu-content"
+        aria-label="Участники чата"
+       >
+        <ComposerPrimitive.TriggerPopover.Directive
+         formatter={model.mentionFormatter}
+         onInserted={handlers.mentionInserted}
+        />
+        <ComposerPrimitive.TriggerPopoverItems>
+         {items => (
+          <>
+           <p className={menuLabelClass}>Участники чата</p>
+           {items.length ? (
+            items.map(item => (
+             <ComposerPrimitive.TriggerPopoverItem
+              key={item.id}
+              item={item}
+              tabIndex={-1}
+              className={menuItemClass}
+              onMouseDown={e => e.preventDefault()}
+             >
+              <span className="bg-muted grid size-9 shrink-0 place-items-center overflow-hidden rounded-[50%] text-[16px]">
+               {item.metadata?.avatar ? (
+                <img className="size-full object-cover" src={String(item.metadata.avatar)} alt="" />
+               ) : (
+                item.label.slice(0, 1)
+               )}
+              </span>
+              <span className={menuTextClass}>
+               <strong className={menuNameClass}>{item.label}</strong>
+               <small className={menuHintClass}>{item.description}</small>
+              </span>
+             </ComposerPrimitive.TriggerPopoverItem>
+            ))
+           ) : (
+            <div className={menuEmptyClass}>Нет подходящих участников</div>
+           )}
+          </>
          )}
-        </>
-       )}
-      </ComposerPrimitive.TriggerPopoverItems>
-     </ComposerPrimitive.TriggerPopover>
-     <ComposerPrimitive.TriggerPopover
-      char="/"
-      matcher={model.matcher}
-      adapter={model.commandAdapter}
-      className={menuPopoverClass}
-      data-slot="command-menu-content"
-      aria-label="Команды переписки и ботов"
-     >
-      <ComposerPrimitive.TriggerPopover.Action formatter={model.formatter} onExecute={handlers.executeCommand} />
-      <ComposerPrimitive.TriggerPopoverItems>
-       {items => (
-        <>
-         <p className={menuLabelClass}>Переписка и боты · команды бота вставляются без отправки</p>
-         {items.length ? (
-          items.map(item => (
-           <ComposerPrimitive.TriggerPopoverItem
-            key={item.id}
-            item={item}
-            tabIndex={-1}
-            className={menuItemClass}
-            onMouseDown={e => e.preventDefault()}
-           >
-            <span className={menuTextClass}>
-             <strong className={menuNameClass}>{item.label}</strong>
-             <small className={menuHintClass}>{item.description}</small>
-            </span>
-           </ComposerPrimitive.TriggerPopoverItem>
-          ))
-         ) : (
-          <div className={menuEmptyClass}>В этом чате нет подходящих команд</div>
+        </ComposerPrimitive.TriggerPopoverItems>
+       </ComposerPrimitive.TriggerPopover>
+       <ComposerPrimitive.TriggerPopover
+        char="/"
+        matcher={model.matcher}
+        adapter={model.commandAdapter}
+        className={menuPopoverClass}
+        data-slot="command-menu-content"
+        aria-label="Команды переписки и ботов"
+       >
+        <ComposerPrimitive.TriggerPopover.Action formatter={model.formatter} onExecute={handlers.executeCommand} />
+        <ComposerPrimitive.TriggerPopoverItems>
+         {items => (
+          <>
+           <p className={menuLabelClass}>Переписка и боты · команды бота вставляются без отправки</p>
+           {items.length ? (
+            items.map(item => (
+             <ComposerPrimitive.TriggerPopoverItem
+              key={item.id}
+              item={item}
+              tabIndex={-1}
+              className={menuItemClass}
+              onMouseDown={e => e.preventDefault()}
+             >
+              <span className={menuTextClass}>
+               <strong className={menuNameClass}>{item.label}</strong>
+               <small className={menuHintClass}>{item.description}</small>
+              </span>
+             </ComposerPrimitive.TriggerPopoverItem>
+            ))
+           ) : (
+            <div className={menuEmptyClass}>В этом чате нет подходящих команд</div>
+           )}
+          </>
          )}
-        </>
-       )}
-      </ComposerPrimitive.TriggerPopoverItems>
-     </ComposerPrimitive.TriggerPopover>
+        </ComposerPrimitive.TriggerPopoverItems>
+       </ComposerPrimitive.TriggerPopover>
+      </>
+     )}
     </ComposerPrimitive.Root>
    </ComposerPrimitive.TriggerPopoverRoot>
   </AssistantRuntimeProvider>

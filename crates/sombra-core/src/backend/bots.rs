@@ -662,6 +662,9 @@ impl Backend {
                 capabilities["voiceDiagnosticsSupported"] = json!(true);
                 capabilities["roomDiagnosticsSupported"] = json!(true);
             }
+            if self.sticker_draft_bot(&b) {
+                capabilities["stickerDraftsSupported"] = json!(true);
+            }
             return Ok(capabilities);
         }
         if op == "bot_poll" || op == "bot_message" {
@@ -681,6 +684,9 @@ impl Backend {
             self.db["messages"].as_array_mut().unwrap().push(json!({"id":id(),"channel":b["channel"],"user":b["id"],"bot_name":b["name"],"text":text,"time":now(),"mentions":mentions}));
             self.save()?;
             return Ok(json!({"ok":true}));
+        }
+        if matches!(op, super::sticker_drafts::CLAIM | super::sticker_drafts::AUTHORIZE | super::sticker_drafts::FINISH) {
+            return self.sticker_draft_worker(v, &b);
         }
         if matches!(
             op,

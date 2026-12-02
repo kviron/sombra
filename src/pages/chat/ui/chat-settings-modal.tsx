@@ -10,6 +10,7 @@ import {AiAgentSettings} from '@/features/ai-agent-settings';
 import {UpdateSettings} from '@/features/updates';
 import {StickerLibrary} from '@/entities/sticker';
 import {ServerSettings, ServerUsers} from '@/features/server-settings';
+import {StickerAiPanel} from './sticker-ai-panel';
 import {VoiceSettings} from '@/features/voice-room';
 import type {Voice} from '@/features/voice-room';
 import type {ChatState} from '@/shared/types';
@@ -98,6 +99,11 @@ export function ChatSettingsModal({
      user={state.me.id}
      catalog={state.stickerCatalogSupported}
      editingSupported={state.features?.stickerPackEditing}
+     renderAiDrafts={
+      state.features?.stickerDrafts
+       ? (target, onSaved) => <StickerAiPanel state={state} target={target} onSaved={onSaved} />
+       : undefined
+     }
      settingsLayout
      refresh={chat.actions.refresh}
     />

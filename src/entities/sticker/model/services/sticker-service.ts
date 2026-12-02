@@ -1,5 +1,6 @@
 import {api} from '@/shared/api';
 import type {StickerImageResponse} from '@/shared/types';
+import type {StickerDraft, StickerDraftTarget} from '@/shared/types/sticker-draft';
 
 type OwnedPack = {pack: string; packId: string; bot?: string};
 function ownedAction(
@@ -13,6 +14,10 @@ function ownedAction(
 
 /** Стикеры: картинки, публичные наборы и их установка. */
 export const stickerService = {
+ createDraft: (payload: StickerDraftTarget & {prompt: string; references: string[]; previous?: string}) =>
+  api.sticker.createDraft<StickerDraft>(payload),
+ getDraft: (id: string) => api.sticker.getDraft<StickerDraft>({id}),
+ applyDraft: (id: string) => api.sticker.applyDraft<StickerDraft>({id}),
  image: (payload: {sticker: string}) => api.sticker.image<StickerImageResponse>(payload),
  thumbnail: (payload: {sticker: string}) => api.sticker.thumbnail<StickerImageResponse>(payload),
  listPublicPacks: <T = unknown>(payload: Record<string, unknown> = {}) => api.sticker.listPublicPacks<T>(payload),

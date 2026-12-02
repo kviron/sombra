@@ -107,6 +107,7 @@ export type ChatState = {
   messageReferences?: boolean;
   stickerThumbnails?: boolean;
   stickerPackEditing?: boolean;
+  stickerDrafts?: boolean;
   botStickerManagement?: boolean;
   attachmentMetadata?: boolean;
   messageAttachments?: boolean;

@@ -1,7 +1,7 @@
 import {Input} from '@/shared/ui/input';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {cn} from '@/shared/lib/utils';
-import {useId, useRef, useState} from 'react';
+import {useId, useRef, useState, type ReactNode} from 'react';
 import {Dialog} from 'radix-ui';
 import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/shared/ui/tabs';
 import {ScrollArea} from '@/shared/ui/scroll-area';
@@ -324,6 +324,10 @@ type LibraryProps = {
  settingsLayout?: boolean;
  editingSupported?: boolean;
  refresh: () => Promise<unknown>;
+ renderAiDrafts?: (
+  target: {packId: string; name: string} | null,
+  onSaved: (pack: string) => Promise<void>
+ ) => ReactNode;
 };
 
 /** Компонент только показывает: наборы, прогресс и удаление приходят из модели среза. */
@@ -335,7 +339,8 @@ export function StickerLibrary({
  catalog,
  settingsLayout,
  editingSupported,
- refresh
+ refresh,
+ renderAiDrafts
 }: LibraryProps) {
  const {name, progress, error, busy, confirm, tab, adding, packs, actions} = useStickerLibrary({
   bot,
@@ -528,6 +533,11 @@ export function StickerLibrary({
    </>
   );
  }
+ const source = activePack?.[1][0];
+ const aiTarget =
+  source?.owner === user && !source.packInstalled && source.packId
+   ? {packId: source.packId, name: source.pack || ''}
+   : undefined;
  const packDetails = activePack && (
   <StickerPackDetails
    key={activePack[0]}
@@ -553,6 +563,24 @@ export function StickerLibrary({
        }
    }
   />
+ );
+ const workspaceAiTarget = adding ? null : aiTarget;
+ const workspaceContent = adding ? (
+  <div className="sticker-collection-import grid gap-4">
+   <h3 className="text-sm font-semibold">Импорт набора</h3>
+   {importForm}
+   {feedback}
+   <Button
+    type="button"
+    className="justify-self-start"
+    disabled={busy || !chosen.length}
+    onClick={() => void uploadPack()}
+   >
+    Импортировать набор
+   </Button>
+  </div>
+ ) : (
+  (packDetails ?? <p className="text-muted-foreground text-sm">Пока нет личных наборов.</p>)
  );
  const packList = settingsLayout ? (
   <div className="grid gap-4">
@@ -741,22 +769,25 @@ export function StickerLibrary({
       (opener?.isConnected ? opener : addTrigger.current)?.focus({preventScroll: true});
      }}
     >
-     {adding ? (
-      <div className="sticker-collection-import grid gap-4">
-       <h3 className="text-sm font-semibold">Импорт набора</h3>
-       {importForm}
-       {feedback}
-       <Button
-        type="button"
-        className="justify-self-start"
-        disabled={busy || !chosen.length}
-        onClick={() => void uploadPack()}
-       >
-        Импортировать набор
-       </Button>
-      </div>
+     {renderAiDrafts && workspaceAiTarget !== undefined ? (
+      <Tabs key={adding ? 'new' : aiTarget?.packId} defaultValue="pack">
+       <TabsList aria-label="Редактор стикерпака">
+        <TabsTrigger value="pack">{adding ? 'Импорт' : 'Стикеры'}</TabsTrigger>
+        <TabsTrigger value="ai">Создать через ИИ</TabsTrigger>
+       </TabsList>
+       <TabsContent value="pack">{workspaceContent}</TabsContent>
+       <TabsContent value="ai" forceMount className="data-[state=inactive]:hidden">
+        {renderAiDrafts(workspaceAiTarget, async pack => {
+         await refresh();
+         if (adding) {
+          setSelection({title: pack});
+          actions.backToPacks();
+         }
+        })}
+       </TabsContent>
+      </Tabs>
      ) : (
-      (packDetails ?? <p className="text-muted-foreground text-sm">Пока нет личных наборов.</p>)
+      workspaceContent
      )}
     </StickerPackWorkspace>
    )}

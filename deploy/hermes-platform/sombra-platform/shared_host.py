@@ -347,6 +347,7 @@ class SharedHostAdapter(SombraAdapter):
         self._poll_task = None
         self._voice_diag_task = None
         self._room_diag_task = None
+        self._sticker_draft_task = None
         self._poll_healthy = False
         self._task_channels = {}
         self.voice_diag_supported = False
@@ -1311,6 +1312,10 @@ class SharedHostAdapter(SombraAdapter):
             self._voice_diag_task = asyncio.create_task(voice_diagnostics.run_delivery(self.broker))
         if me.get("roomDiagnosticsSupported") is True:
             self._room_diag_task = asyncio.create_task(room_diagnostics.run_delivery(self.broker))
+        if me.get("stickerDraftsSupported") is True:
+            from .sticker_drafts import run_delivery as run_sticker_drafts
+            self._sticker_draft_task = asyncio.create_task(run_sticker_drafts(
+                self.broker, self.root / "sticker-drafts", self.bot_id, self._public_provider_snapshot, self._semaphore))
         return True
 
     async def disconnect(self):
@@ -1323,6 +1328,8 @@ class SharedHostAdapter(SombraAdapter):
             tasks.append(self._voice_diag_task)
         if self._room_diag_task:
             tasks.append(self._room_diag_task)
+        if self._sticker_draft_task:
+            tasks.append(self._sticker_draft_task)
         if self._poll_task:
             tasks.append(self._poll_task)
         for task in tasks:
