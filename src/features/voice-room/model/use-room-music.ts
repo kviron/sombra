@@ -1,4 +1,4 @@
-import {useEffect, useRef} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useStore} from 'zustand';
 import {musicService} from './services/music-service';
 import {openRoomMusicStream} from './room-music-stream';
@@ -21,7 +21,7 @@ import {
  * проигрывателя. Компонент привязывает engine к своему элементу audio.
  */
 export function useRoomMusic(room: string | undefined, deaf: boolean, speaker: string) {
- const engine = useRef<HTMLAudioElement>(null);
+ const [element, setEngine] = useState<HTMLAudioElement | null>(null);
  const state = useStore(roomMusicStore);
  const epoch = useRef(0),
   lastTrack = useRef<string | undefined>(undefined);
@@ -34,11 +34,10 @@ export function useRoomMusic(room: string | undefined, deaf: boolean, speaker: s
  // Приватное аудио комнаты: поток для Яндекса или файл, который держим как object URL.
  useEffect(() => {
   roomMusicActions.clearPrivate();
-  if (!room || !assetId || !trackId) return;
+  if (!room || !assetId || !trackId || !element) return;
   if (track?.stream) {
-   if (!engine.current) return;
    try {
-    const stream = openRoomMusicStream(room, assetId, track.durationMs, engine.current, () =>
+    const stream = openRoomMusicStream(room, assetId, track.durationMs, element, () =>
      roomMusicActions.setPrivateFailure('Не удалось продолжить поток Яндекс Музыки.')
     );
     roomMusicActions.setPrivateAudio({room, trackId, url: stream.url});
@@ -73,7 +72,7 @@ export function useRoomMusic(room: string | undefined, deaf: boolean, speaker: s
    disposed = true;
    if (objectUrl) URL.revokeObjectURL(objectUrl);
   };
- }, [room, assetId, trackId, track?.stream, track?.durationMs, state.retry, engine]);
+ }, [room, assetId, trackId, track?.stream, track?.durationMs, state.retry, element]);
 
  // Опрос снапшота: без музыки реже, чтобы комната не платила за простой.
  useEffect(() => {
@@ -114,21 +113,18 @@ export function useRoomMusic(room: string | undefined, deaf: boolean, speaker: s
  }, [room]);
 
  useEffect(() => {
-  const element = engine.current;
   if (element) {
    element.volume = state.volume / 100;
    element.muted = deaf;
   }
- }, [state.volume, deaf, engine]);
+ }, [state.volume, deaf, element]);
 
  useEffect(() => {
-  const element = engine.current;
   if (element?.setSinkId) void element.setSinkId(speaker).catch(() => {});
- }, [speaker, engine]);
+ }, [speaker, element]);
 
  // Позиция сверяется с сервером: при смене трека ставим её сразу, иначе догоняем плавно.
  useEffect(() => {
-  const element = engine.current;
   if (!element) return;
   let active = true;
   const sync = () => {
@@ -163,10 +159,10 @@ export function useRoomMusic(room: string | undefined, deaf: boolean, speaker: s
    active = false;
    element.removeEventListener('loadedmetadata', sync);
   };
- }, [current, playbackUrl, engine]);
+ }, [current, playbackUrl, element]);
 
  const enableAudio = () =>
-  void engine.current?.play().then(
+  void element?.play().then(
    () => roomMusicActions.setBlocked(false),
    () => roomMusicActions.setBlocked(true)
   );
@@ -181,7 +177,7 @@ export function useRoomMusic(room: string | undefined, deaf: boolean, speaker: s
   privateFailure: state.privateFailure,
   retryAudio: roomMusicActions.retryAudio,
   loadingPrivate: !!assetId && !playbackUrl && !state.privateFailure,
-  engine,
+  engine: setEngine,
   playbackUrl,
   onAudioError: () => {
    if (playbackUrl) roomMusicActions.setBlocked(true);
