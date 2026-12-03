@@ -459,7 +459,7 @@ def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None):
 def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/public-artifacts',
                            resolve_provider=None, confined_tools=None, agent_class=None, registry=None, persona=None,
                            get_persona=None, provider_snapshot=None, platform_context='', model_settings=None,
-                           sticker_workspace=False):
+                           sticker_workspace=False, workspace_call=None):
     """Return async (canonical_update, history)->{text, media} for adapter use.
 
     `authorize(payload)` returns fresh canonical metadata, not a trust boolean.
@@ -504,7 +504,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
             frozen = copy.deepcopy(payload)
             original = identity(frozen['authority'])
             loop = asyncio.get_running_loop()
-            deadline = time.monotonic() + 120
+            budget = 240 if workspace_call else 120
+            deadline = time.monotonic() + budget
             cancelled = threading.Event()
             active_agents = []
 
@@ -527,7 +528,10 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                     # The operator loader owns the fixed protected clean-profile path.
                     # Snapshot once per turn; model text cannot select a file or reload.
                     turn_system = persona_system(get_persona()) if get_persona is not None else system
-                    if sticker_workspace:
+                    if workspace_call:
+                        from .sticker_workspace import SKILL
+                        turn_system += '\n\n' + SKILL
+                    elif sticker_workspace:
                         turn_system += '\n\n' + STICKER_SYSTEM
                     if context := game_turn_context(fresh):
                         turn_system += '\n\n' + context + '\n\n' + SYSTEM
@@ -571,7 +575,16 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             raise PolicyError('Unsafe inbound root')
                         inbound_paths.append(artifact_file(inbound_root, value))
                     active_wrappers = sdk_public_wrappers(tuple(inbound_paths), provider_snapshot=provider_snapshot)
-                    if sticker_workspace:
+                    def workspace_broker(action, **fields):
+                        return asyncio.run_coroutine_threadsafe(workspace_call(action, **fields), loop).result(
+                            timeout=max(.01, deadline-time.monotonic()))
+
+                    if workspace_call:
+                        from .sticker_workspace import workspace_wrappers
+                        active_wrappers = workspace_wrappers(workspace_broker, root, inbound_paths, provider_snapshot)
+                        allowed_names = frozenset(active_wrappers)
+                        entries = dict.fromkeys(allowed_names)
+                    elif sticker_workspace:
                         image_tool = active_wrappers.get('image_generate')
                         if image_tool is None:
                             raise PolicyError('Sticker image provider unavailable')
@@ -605,7 +618,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                                 entries[name] = entry
                     media = []
                     gif_delivered = False
-                    tool_calls_left = 8 if sticker_workspace else 32
+                    tool_calls_left = 28 if workspace_call else 8 if sticker_workspace else 32
+                    inspected_parts = []
 
                     def dispatch(name, args):
                         nonlocal tool_calls_left, gif_delivered
@@ -619,7 +633,23 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             raise PolicyError('Output parts exhausted')
                         if sticker_workspace and name == 'image_generate' and inbound_paths and 'source_image' not in args:
                             args = dict(args, source_image=0)
-                        if name in active_wrappers:
+                        if workspace_call:
+                            action = args.get('name') if name == 'tool_call' else name
+                            step_name = {'tool_search': 'tool_search', 'read_sticker_pack': 'tool_call · read_sticker_pack',
+                                         'inspect_stickers': 'tool_call · inspect_stickers',
+                                         'draft_sticker': 'Генерация изображения'}.get(action)
+                            if not step_name or (action == 'draft_sticker' and len(media) >= 20):
+                                raise PolicyError('Tool denied or budget exhausted')
+                            workspace_broker('step', name=step_name, status='running')
+                            try:
+                                result = active_wrappers[name].handler(args, root, guard)
+                            except Exception:
+                                workspace_broker('step', name=step_name, status='error')
+                                raise
+                            workspace_broker('step', name=step_name, status='done')
+                            if 'inspect' in result:
+                                inspected_parts.extend(result.pop('inspect'))
+                        elif name in active_wrappers:
                             wrapper = active_wrappers[name]
                             wrapper.validate(copy.deepcopy(args))
                             result = wrapper.handler(copy.deepcopy(args), root, guard)
@@ -635,7 +665,7 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             pending = []
                             for item in result['media']:
                                 path = artifact_file(root, item['path'])
-                                pending.append({'path': str(path)})
+                                pending.append({'path': str(path), **(item['metadata'] if workspace_call else {})})
                             if len(media)+len(pending) > 31 or sum(Path(item['path']).stat().st_size for item in media+pending) > 20*1024*1024:
                                 raise PolicyError('Media budget exhausted')
                             media.extend(pending)
@@ -678,10 +708,13 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                                     result = json.dumps({'error': 'Tool denied or unavailable'})
                                     tool_event(call.function.name, args, call.id, result={'error':'Tool denied or unavailable'}, status='error')
                                 messages.append({'role': 'tool', 'tool_call_id': call.id, 'content': result})
+                            if inspected_parts:
+                                messages.append({'role': 'user', 'content': list(inspected_parts)})
+                                inspected_parts.clear()
 
                     agent = PublicAgent(**provider, reasoning_config=reasoning_config,
-                        enabled_toolsets=[], max_iterations=8, max_tokens=4000,
-                        run_budget_seconds=120, skip_memory=True, skip_context_files=True, load_soul_identity=False,
+                        enabled_toolsets=[], max_iterations=20 if workspace_call else 8, max_tokens=4000,
+                        run_budget_seconds=budget, skip_memory=True, skip_context_files=True, load_soul_identity=False,
                         skip_background_review=True, save_trajectories=False, checkpoints_enabled=False,
                         verbose_logging=False, quiet_mode=True, session_id='sombra-public-'+uuid.uuid4().hex,
                         platform='sombra', chat_id=original[2], cwd=str(root), fallback_model={})

@@ -105,6 +105,7 @@ pub fn operation(name: &str) -> &'static str {
         "bot_claim_sticker_draft",
         "bot_authorize_sticker_draft",
         "bot_finish_sticker_draft",
+        "bot_sticker_agent",
         "bot_claim_profile_effect_draft",
         "bot_finish_profile_effect_draft",
         "get_bot_tool_users",

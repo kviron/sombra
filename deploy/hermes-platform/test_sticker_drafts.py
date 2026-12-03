@@ -140,5 +140,81 @@ class StickerDraftTests(unittest.TestCase):
         self.assertEqual(completed, [{"id": "draft", "lease": "lease", "text": "Готово.", "images": [REFERENCE]}])
 
 
+    def test_workspace_uses_codex_runtime_and_pack_references(self):
+        workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
+        payload = {"id":"draft", "job":"job", "owner":"owner", "lease":"lease",
+                   "prompt":"Нарисуй злость", "references":[],
+                   "history":[{"prompt":"Сохрани стиль", "reply":"Понял"}]}
+        completed = []
+
+        @asynccontextmanager
+        async def runtime_scope():
+            yield lambda: {"provider":"openai-codex", "model":"configured-model"}
+
+        async def broker(operation, action, **fields):
+            self.assertEqual(operation, "bot_sticker_agent")
+            if action == "claim":
+                return {"draft":payload}
+            self.assertEqual((fields["job"], fields["lease"]), ("job", "lease"))
+            if action == "page":
+                return {"total":23, "nextCursor":20, "stickers":[{"id":"sticker"}]}
+            if action == "reference":
+                if fields["sticker"] != "sticker":
+                    raise RuntimeError("foreign sticker")
+                return {"image":REFERENCE}
+            if action == "finish":
+                completed.append(fields)
+            return {"ok":True}
+
+        class Agent:
+            def __init__(self, **options):
+                assert options["provider"] == "openai-codex"
+                assert options["model"] == "configured-model"
+                self.tools = []
+                self.valid_tool_names = set()
+
+            def run_conversation(self, message, **kwargs):
+                assert self.valid_tool_names == {"tool_search", "tool_call"}
+                assert kwargs["conversation_history"][-1]["content"] == "Понял"
+                def call(identifier, name, fields):
+                    args = {"name":name,"arguments":fields}
+                    return SimpleNamespace(id=identifier, function=SimpleNamespace(name="tool_call", arguments=json.dumps(args)))
+                replies = []
+                self._execute_tool_calls(SimpleNamespace(tool_calls=[
+                    call("page","read_sticker_pack",{"cursor":10}),
+                    call("denied","inspect_stickers",{"references":["sombra:sticker:foreign"]}),
+                    call("inspect","inspect_stickers",{"references":["sombra:sticker:sticker"]}),
+                ]), replies, "test")
+                assert json.loads(replies[0]["content"])["total"] == 23
+                assert json.loads(replies[1]["content"]).get("error")
+                assert replies[-1]["content"][-1]["image_url"]["url"] == REFERENCE
+                draft = call("render","draft_sticker",{"prompt":"strong anger","name":"Злость",
+                    "keywords":["злость"],"targetId":"sticker"})
+                self._execute_tool_calls(SimpleNamespace(tool_calls=[draft]), replies, "test")
+                assert json.loads(replies[-1]["content"])["generated"] == 1
+                return {"final_response":"Сохранить вариант?"}
+
+        def mock_images(paths, **kwargs):
+            def render(args, root, guard):
+                guard()
+                self.assertEqual(args["source_image"], 0)
+                self.assertEqual(Path(paths[0]).read_bytes(), PNG)
+                return runner.save_generated(root, PNG, ".png", guard)
+            return {"image_generate":runner.ConfinedTool(lambda args:None, render, {"name":"image_generate"})}
+
+        def callback_factory(**kwargs):
+            return runner.create_public_callback(
+                **kwargs, agent_class=Agent, registry=SimpleNamespace(get_entry=lambda name:None))
+
+        with (TemporaryDirectory() as temporary,
+              patch.object(runner, "sdk_public_wrappers", side_effect=mock_images),
+              patch.object(workspace, "sdk_public_wrappers", side_effect=mock_images),
+              patch.object(trace, "tool_event")):
+            asyncio.run(delivery.deliver(SimpleNamespace(acall=broker), Path(temporary).resolve(), "bot", {},
+                runtime_scope=runtime_scope, callback_factory=callback_factory, allow_workspace=True))
+        self.assertEqual(completed[0]["drafts"], [
+            {"image":REFERENCE, "name":"Злость", "keywords":["злость"], "targetId":"sticker"}])
+
+
 if __name__ == "__main__":
     unittest.main()

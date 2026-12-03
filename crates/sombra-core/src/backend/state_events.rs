@@ -117,6 +117,7 @@ pub(super) fn may_change_state(op: &str) -> bool {
             | "sticker_image"
             | "sticker_thumbnail"
             | "sticker_agent_state"
+            | "bot_sticker_agent"
             | "sticker_catalog"
             | "list_public_sticker_packs"
             | "search_conversation_members"

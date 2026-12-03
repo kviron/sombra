@@ -12,8 +12,14 @@ MAX_OUTPUT = 10 * 1024 * 1024
 
 
 async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_scope,
-                  callback_factory=create_public_callback):
-    response = await broker.acall("bot_claim_sticker_draft")
+                  callback_factory=create_public_callback, allow_workspace=False):
+    contextual = False
+    response = {}
+    if allow_workspace:
+        response = await broker.acall("bot_sticker_agent", action="claim")
+        contextual = bool(response.get("draft"))
+    if not contextual:
+        response = await broker.acall("bot_claim_sticker_draft")
     draft = response.get("draft")
     if not draft:
         return
@@ -21,8 +27,12 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
     authority = {"bot_id": bot_id, "channel": draft["id"], "chat": draft["id"],
                  "sender": draft["owner"], "update_id": draft["id"]}
 
+    async def workspace_call(action, **fields):
+        return await broker.acall("bot_sticker_agent", job=draft["job"], lease=draft["lease"], action=action, **fields)
+
     async def authorize(_payload):
-        result = await broker.acall("bot_authorize_sticker_draft", **scope)
+        result = (await workspace_call("authorize") if contextual
+                  else await broker.acall("bot_authorize_sticker_draft", **scope))
         if result.get("ok") is not True:
             raise RuntimeError("Sticker draft scope closed")
         return authority
@@ -48,7 +58,12 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                 types.append(mime)
             output = root / "output"
             previous = []
-            if draft["previousPrompt"] and draft["previousAnswer"]:
+            if contextual:
+                for turn in draft["history"][-6:]:
+                    previous.append({"role":"user", "content":turn["prompt"]})
+                    if turn.get("reply"):
+                        previous.append({"role":"assistant", "content":turn["reply"]})
+            elif draft["previousPrompt"] and draft["previousAnswer"]:
                 previous = [{"role": "user", "content": draft["previousPrompt"]},
                             {"role": "assistant", "content": draft["previousAnswer"]}]
             async with runtime_scope() as resolve_provider:
@@ -56,35 +71,59 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                     authorize=authorize, artifact_base=root, sticker_workspace=True,
                     provider_snapshot={"image": provider_snapshot.get("image"), "video": None},
                     resolve_provider=resolve_provider,
+                    **({"workspace_call": workspace_call} if contextual else {}),
                 )
                 result = await callback({
                     "authority": authority, "update": {"message": {"text": draft["prompt"]}},
-                    "sticker_pack": draft["pack"], "media_urls": paths, "media_types": types,
-                    "explicit_sticker_references": draft["explicitReferences"],
+                    "sticker_pack": draft.get("pack"), "media_urls": paths, "media_types": types,
+                    "explicit_sticker_references": draft.get("explicitReferences", len(paths)),
                     "artifact_dir": str(output),
                 }, previous)
             if result["text"] == GENERIC_ERROR:
                 raise RuntimeError("Sticker agent unavailable")
             images, total = [], 0
+            batch, skipped = 0, 0
             for media in result["media"]:
                 file = artifact_file(output, media["path"])
-                total += file.stat().st_size
-                if len(images) >= 4 or total > MAX_OUTPUT:
+                size = file.stat().st_size
+                if contextual:
+                    if size > MAX_OUTPUT:
+                        skipped += 1
+                        continue
+                    if images and (len(images) == 10 or total + size > MAX_OUTPUT):
+                        await workspace_call("finish", batch=batch, drafts=images, more=True)
+                        images, total = [], 0
+                        batch += 1
+                elif len(images) >= 4 or total + size > MAX_OUTPUT:
                     raise ValueError("Sticker draft output exceeds budget")
+                total += size
                 data = file.read_bytes()
                 if not data.startswith(b"\x89PNG\r\n\x1a\n"):
                     raise ValueError("Unexpected sticker output")
-                images.append("data:image/png;base64," + base64.b64encode(data).decode("ascii"))
-            await broker.acall("bot_finish_sticker_draft", **scope, text=result["text"][:2000], images=images)
+                image = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+                images.append({"image":image, **{key:media.get(key) for key in ("name", "keywords", "targetId")}} if contextual else image)
+            if contextual:
+                text = result["text"][:1880]
+                if skipped:
+                    text += f" Не удалось показать слишком большие варианты: {skipped}."
+                if images or batch:
+                    text += " Сохранить показанные варианты?"
+                await workspace_call("finish", batch=batch, text=text, drafts=images)
+            else:
+                await broker.acall("bot_finish_sticker_draft", **scope, text=result["text"][:2000], images=images)
     except Exception:
-        await broker.acall("bot_finish_sticker_draft", **scope, error=True)
+        if contextual:
+            await workspace_call("finish", error=True)
+        else:
+            await broker.acall("bot_finish_sticker_draft", **scope, error=True)
 
 
-async def run_delivery(broker, artifact_base, bot_id, provider_snapshot, semaphore, *, runtime_scope):
+async def run_delivery(broker, artifact_base, bot_id, provider_snapshot, semaphore, *, runtime_scope, allow_workspace=False):
     while True:
         try:
             async with semaphore:
-                await deliver(broker, artifact_base, bot_id, provider_snapshot, runtime_scope=runtime_scope)
+                await deliver(broker, artifact_base, bot_id, provider_snapshot, runtime_scope=runtime_scope,
+                              allow_workspace=allow_workspace)
         except Exception:
             log.warning("Sombra sticker draft processing unavailable")
         await asyncio.sleep(3)
