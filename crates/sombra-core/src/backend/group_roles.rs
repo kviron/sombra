@@ -1,7 +1,8 @@
 use super::*;
-pub(super) const MANAGEMENT: [&str; 13] = [
+pub(super) const MANAGEMENT: [&str; 14] = [
     "group.rename",
     "group.avatar",
+    super::group_background::PERMISSION,
     "channels.create_text",
     "channels.create_voice",
     "channels.rename",

@@ -81,12 +81,34 @@
  background-color: var(--background);
 }
 
+.sticker-pack-workspace:has(.sticker-workspace-tabs > .sticker-workspace-ai[data-state='active']) {
+ height: calc(100dvh - 40px);
+}
+
+.sticker-pack-workspace-body:has(.sticker-workspace-tabs > .sticker-workspace-ai[data-state='active']),
+.sticker-workspace-tabs:has(> .sticker-workspace-ai[data-state='active']),
+.sticker-workspace-tabs > .sticker-workspace-ai[data-state='active'] {
+ display: flex;
+ min-height: 0;
+ flex: 1;
+ flex-direction: column;
+ overflow: hidden;
+}
+
+.sticker-workspace-tabs:has(> .sticker-workspace-ai[data-state='active']) > [role='tablist'] {
+ flex-shrink: 0;
+}
+
 @media (max-width: 760px) {
  .sticker-pack-workspace {
   width: min(1048px, calc(100vw - 24px));
   height: min(720px, calc(100dvh - 24px));
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 56px minmax(0, min-content) minmax(0, 1fr);
+ }
+
+ .sticker-pack-workspace:has(.sticker-workspace-tabs > .sticker-workspace-ai[data-state='active']) {
+  height: calc(100dvh - 24px);
  }
 
  .sticker-pack-navigation {

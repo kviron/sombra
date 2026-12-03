@@ -11,6 +11,7 @@ export type Channel = {
 export type GroupPermission =
  | 'group.rename'
  | 'group.avatar'
+ | 'group.background'
  | 'channels.create_text'
  | 'channels.create_voice'
  | 'channels.rename'
@@ -32,6 +33,7 @@ export type Group = {
  channels: Channel[];
  avatar?: string;
  avatarHash?: string;
+ backgroundHash?: string;
  roles?: GroupRole[];
  memberRoles?: Record<string, string>;
  rolesRevision?: number;

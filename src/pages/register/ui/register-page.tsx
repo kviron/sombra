@@ -5,7 +5,7 @@ import {EyeIcon, EyeOffIcon} from 'lucide-react';
 import {Button} from '@/shared/ui';
 import {Label} from '@/shared/ui/label';
 
-export function RegisterPage() {
+export function RegisterPage({onBusyChange}: {onBusyChange?: (busy: boolean) => void} = {}) {
  const [visible, setVisible] = useState(false);
  const [error, setError] = useState('');
  const [busy, setBusy] = useState(false);
@@ -17,6 +17,7 @@ export function RegisterPage() {
    return;
   }
   setBusy(true);
+  onBusyChange?.(true);
   setError('');
   try {
    await authService.register({email: data.get('email'), password: data.get('password'), name: data.get('username')});
@@ -24,6 +25,7 @@ export function RegisterPage() {
    setError((error as Error).message);
   } finally {
    setBusy(false);
+   onBusyChange?.(false);
   }
  }
  return (

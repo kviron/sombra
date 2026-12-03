@@ -32,6 +32,7 @@ pub struct Remote {
     state_events_client: reqwest::Client,
     pub(crate) state_events: crate::state_events::Streams,
     cookie: Mutex<String>,
+    active_account: Mutex<Option<String>>,
     path: PathBuf,
     diagnostics: Arc<Mutex<DesktopDiagnostics>>,
     diagnostic_file: Sink,
@@ -56,7 +57,8 @@ impl Remote {
                 .build()?,
             state_events_client: crate::state_events::client()?,
             state_events: crate::state_events::Streams::default(),
-            cookie: Mutex::new(crate::session_storage::load(&path)),
+            cookie: Mutex::new(String::new()),
+            active_account: Mutex::new(None),
             cache: Mutex::new(crate::attachment_cache::Cache::load(
                 path.parent()
                     .unwrap_or(Path::new("."))
@@ -227,10 +229,187 @@ pub fn record_desktop_diagnostic(state: tauri::State<'_, Remote>, operation: &st
 }
 
 impl Remote {
+    fn account_endpoint(&self) -> &str {
+        #[cfg(test)]
+        return &self.endpoint;
+        #[cfg(not(test))]
+        return API;
+    }
+
+    fn saved_accounts(&self) -> Result<Option<Vec<crate::desktop_accounts::Account>>, String> {
+        crate::desktop_accounts::load(&self.path, self.account_endpoint())
+    }
+
+    fn save_accounts(&self, accounts: &[crate::desktop_accounts::Account]) -> Result<(), String> {
+        crate::desktop_accounts::save(&self.path, self.account_endpoint(), accounts)
+    }
+
+    fn account_summary(&self, accounts: &[crate::desktop_accounts::Account]) -> Result<Value, String> {
+        let active = self.active_account.lock().map_err(|_| "Session unavailable")?;
+        Ok(crate::desktop_accounts::summary(accounts, active.as_deref()))
+    }
+
+    // Validate prospective credentials without touching the currently active session.
+    async fn account_http(&self, request: Value, cookie: Option<&str>) -> Result<(Value, Option<String>), String> {
+        let name = operation(request["op"].as_str().unwrap_or_default());
+        let mut trace = self.network.start(name);
+        let mut outgoing = self.client.post(self.account_endpoint()).json(&request);
+        if let Some(cookie) = cookie {
+            outgoing = outgoing.header(reqwest::header::COOKIE, cookie);
+        }
+        let response = outgoing.send().await.map_err(|_| {
+            self.record_failure(name, "transport", None);
+            "REMOTE_UNAVAILABLE:Не удалось связаться с сервером Sombra. Проверьте подключение и повторите попытку."
+        })?;
+        let status = response.status();
+        trace.status = Some(status.as_u16());
+        let response_cookie = response
+            .headers()
+            .get_all(reqwest::header::SET_COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok().and_then(session_cookie))
+            .last();
+        let result = if status == reqwest::StatusCode::UNAUTHORIZED && cookie.is_some() {
+            Err("AUTH_REQUIRED".into())
+        } else if status.is_server_error() {
+            Err("REMOTE_UNAVAILABLE:Сервер Sombra временно недоступен.".into())
+        } else {
+            match response.json::<Value>().await {
+                Ok(body) => match body.get("error").and_then(Value::as_str) {
+                    Some(error) => Err(error.into()),
+                    None if status.is_success() => body.get("data").cloned()
+                        .map(|data| (data, response_cookie))
+                        .ok_or_else(|| "Некорректный ответ сервера Sombra".into()),
+                    None => Err("Не удалось подтвердить вход.".into()),
+                },
+                Err(error) if error.is_timeout() => Err("REMOTE_UNAVAILABLE:Сервер Sombra слишком долго отвечает.".into()),
+                Err(_) => Err("Некорректный ответ сервера Sombra".into()),
+            }
+        };
+        trace.finish(result.is_ok());
+        result
+    }
+
+    async fn migrate_accounts(&self) -> Result<Vec<crate::desktop_accounts::Account>, String> {
+        if let Some(accounts) = self.saved_accounts()? {
+            return Ok(accounts);
+        }
+        // The unversioned cookie has no recorded origin. Never send it to a new endpoint.
+        if !cfg!(test) && self.account_endpoint() != "https://sombra.mi-nerva.ru/api" {
+            return Ok(Vec::new());
+        }
+        let cookie = crate::session_storage::load(&self.path);
+        if cookie.is_empty() || cookie == "mines_session=" {
+            return Ok(Vec::new());
+        }
+        let accounts = match self.account_http(json!({"op":"me"}), Some(&cookie)).await {
+            Ok((data, updated)) => vec![crate::desktop_accounts::Account::from_response(
+                &data, updated.unwrap_or(cookie), None,
+            )?],
+            Err(error) if error == "AUTH_REQUIRED" => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        self.save_accounts(&accounts)?;
+        let _ = std::fs::remove_file(&self.path);
+        Ok(accounts)
+    }
+
+    fn activate_account(&self, cache: &mut crate::attachment_cache::Cache, account: &crate::desktop_accounts::Account) -> Result<(), String> {
+        let mut cookie = self.cookie.lock().map_err(|_| "Session unavailable")?;
+        let mut active = self.active_account.lock().map_err(|_| "Session unavailable")?;
+        cache.invalidate();
+        self.state_events.session_changed();
+        if let Ok(mut diagnostics) = self.diagnostics.lock() {
+            diagnostics.pending.clear();
+        }
+        self.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        *cookie = account.cookie.clone();
+        *active = Some(account.id.clone());
+        Ok(())
+    }
+
+    async fn sign_in(&self, mut request: Value) -> Result<Value, String> {
+        let _order = self.requests.lock().await;
+        let generation = self.generation.load(std::sync::atomic::Ordering::SeqCst);
+        let mut accounts = self.migrate_accounts().await?;
+        let email = request["email"].as_str().map(str::to_owned);
+        if let Some(fields) = request.as_object_mut() { fields.remove("token"); }
+        let (mut data, cookie) = self.account_http(request, None).await?;
+        let cookie = cookie.filter(|cookie| cookie != "mines_session=")
+            .ok_or("Сервер не выдал сессию.")?;
+        let account = crate::desktop_accounts::Account::from_response(&data, cookie, email.as_deref())?;
+        let mut cache = self.cache.lock().map_err(|_| "Cache unavailable")?;
+        if generation != self.generation.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(SESSION_CHANGED.into());
+        }
+        crate::desktop_accounts::insert(&mut accounts, account.clone());
+        self.save_accounts(&accounts)?;
+        self.activate_account(&mut cache, &account)?;
+        if let Some(fields) = data.as_object_mut() { fields.remove("token"); }
+        Ok(data)
+    }
+
+    async fn select_account(&self, id: &str) -> Result<Value, String> {
+        let _order = self.requests.lock().await;
+        let generation = self.generation.load(std::sync::atomic::Ordering::SeqCst);
+        let mut accounts = self.migrate_accounts().await?;
+        let index = accounts.iter().position(|account| account.id == id).ok_or("AUTH_REQUIRED")?;
+        let account = &accounts[index];
+        if account.cookie.is_empty() {
+            return Err("AUTH_REQUIRED".into());
+        }
+        let checked = self.account_http(json!({"op":"me"}), Some(&account.cookie)).await;
+        let mut cache = self.cache.lock().map_err(|_| "Cache unavailable")?;
+        if generation != self.generation.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(SESSION_CHANGED.into());
+        }
+        let refreshed = match checked {
+            Ok((data, cookie)) if data["user"]["id"] == id => crate::desktop_accounts::Account::from_response(
+                &data, cookie.unwrap_or_else(|| account.cookie.clone()), account.email.as_deref(),
+            )?,
+            Ok(_) => return Err("Сервер не подтвердил аккаунт.".into()),
+            Err(error) if error == "AUTH_REQUIRED" => {
+                accounts[index].cookie.clear();
+                self.save_accounts(&accounts)?;
+                let was_active = self.active_account.lock().map_err(|_| "Session unavailable")?.as_deref() == Some(id);
+                if was_active {
+                    cache.invalidate();
+                    self.invalidate_session_stream(true, true)?;
+                    *self.active_account.lock().map_err(|_| "Session unavailable")? = None;
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        accounts[index] = refreshed.clone();
+        self.save_accounts(&accounts)?;
+        self.activate_account(&mut cache, &refreshed)?;
+        self.account_summary(&accounts)
+    }
+
+    fn end_active_account(&self, remove: bool) -> Result<(), String> {
+        let id = self.active_account.lock().map_err(|_| "Session unavailable")?.take();
+        if let Some(id) = id {
+            let mut accounts = self.saved_accounts()?.unwrap_or_default();
+            if remove {
+                accounts.retain(|account| account.id != id);
+            } else if let Some(account) = accounts.iter_mut().find(|account| account.id == id) {
+                account.cookie.clear();
+            }
+            self.save_accounts(&accounts)?;
+        }
+        Ok(())
+    }
+
     async fn http(&self, request: Value) -> Result<Value, String> {
+        let generation = self.generation.load(std::sync::atomic::Ordering::SeqCst);
+        self.http_at(request, generation).await
+    }
+
+    async fn http_at(&self, request: Value, generation: u64) -> Result<Value, String> {
         let op = operation(request["op"].as_str().unwrap_or_default());
         let mut trace = self.network.start(op);
-        let result = self.send_http(request, op, &mut trace).await;
+        let result = self.send_http(request, op, generation, &mut trace).await;
         trace.finish(result.is_ok());
         result
     }
@@ -239,20 +418,22 @@ impl Remote {
         &self,
         mut request: Value,
         op: &str,
+        generation: u64,
         trace: &mut RequestTrace<'_>,
     ) -> Result<Value, String> {
         if let Some(object) = request.as_object_mut() {
             object.remove("token");
         }
-        let generation = self.generation.load(std::sync::atomic::Ordering::SeqCst);
-        let cookie = self
-            .cookie
-            .lock()
-            .map_err(|_| {
+        let cookie = {
+            let current_cookie = self.cookie.lock().map_err(|_| {
                 self.record_failure(op, "session_storage", None);
                 "Session unavailable"
-            })?
-            .clone();
+            })?;
+            if generation != self.generation.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(SESSION_CHANGED.into());
+            }
+            current_cookie.clone()
+        };
         #[cfg(test)]
         let endpoint = self.endpoint.as_str();
         #[cfg(not(test))]
@@ -291,18 +472,24 @@ impl Remote {
             }
             for value in response.headers().get_all(reqwest::header::SET_COOKIE) {
                 if let Some(cookie) = value.to_str().ok().and_then(session_cookie) {
-                    crate::session_storage::save(&self.path, &cookie)
-                        .inspect_err(|_| record_failure("session_storage"))?;
                     if cookie == "mines_session=" || cookie.is_empty() {
                         cache.invalidate();
-                    }
-                    let mut current_cookie = self.cookie.lock().map_err(|_| {
-                        record_failure("session_storage");
-                        "Session unavailable"
-                    })?;
-                    if *current_cookie != cookie {
-                        self.state_events.session_changed();
-                        *current_cookie = cookie;
+                        self.invalidate_session_stream(true, false)?;
+                        self.end_active_account(matches!(op, "logout" | "logout_all"))?;
+                    } else {
+                        let active = self.active_account.lock().map_err(|_| "Session unavailable")?;
+                        if let Some(id) = active.as_ref() {
+                            let mut accounts = self.saved_accounts()?.unwrap_or_default();
+                            if let Some(account) = accounts.iter_mut().find(|account| &account.id == id) {
+                                account.cookie = cookie.clone();
+                                self.save_accounts(&accounts)?;
+                            }
+                        }
+                        let mut current_cookie = self.cookie.lock().map_err(|_| "Session unavailable")?;
+                        if *current_cookie != cookie {
+                            self.state_events.session_changed();
+                            *current_cookie = cookie;
+                        }
                     }
                 }
             }
@@ -313,7 +500,7 @@ impl Remote {
                 cache.invalidate();
                 self.invalidate_session_stream(true, true)
                     .inspect_err(|_| record_failure("session_storage"))?;
-                crate::session_storage::save(&self.path, "")
+                self.end_active_account(false)
                     .inspect_err(|_| record_failure("session_storage"))?;
                 return Err("AUTH_REQUIRED".into());
             }
@@ -358,7 +545,7 @@ impl Remote {
                 }
                 cache.invalidate();
                 self.invalidate_session_stream(true, true)?;
-                let _ = crate::session_storage::save(&self.path, "");
+                self.end_active_account(false)?;
             }
             return Err(error.into());
         }
@@ -418,6 +605,9 @@ impl Remote {
     }
     async fn request(&self, mut request: Value) -> Result<Value, String> {
         let op = request["op"].as_str().unwrap_or_default().to_owned();
+        if matches!(op.as_str(), "login" | "register" | "mail_code_login") {
+            return self.sign_in(request).await;
+        }
         if matches!(
             op.as_str(),
             "logout" | "logout_all" | "change_password" | "login" | "register" | "mail_code_login"
@@ -432,7 +622,7 @@ impl Remote {
                 return Err("Некорректный идентификатор вложения".into());
             }
             if request["metadata_only"] == true {
-                return self.http(request).await;
+                return self.http_at(request, generation).await;
             }
         }
         let mut order = if matches!(
@@ -483,7 +673,7 @@ impl Remote {
         if op == "attachment_file" {
             drop(order.take());
         }
-        let mut result = self.http(request).await;
+        let mut result = self.http_at(request, generation).await;
         let mut history_metadata = None;
         if op == "attachment_file" {
             // Older files are online-only. Keep both HTTP requests outside the lock used by state and logout.
@@ -492,7 +682,7 @@ impl Remote {
             {
                 let mut lookup = json!({"op":"attachment_file","message":message,"metadata_only":true});
                 if let Some(id) = attachment_id { lookup["attachment_id"] = json!(id); }
-                match self.http(lookup).await {
+                match self.http_at(lookup, generation).await {
                     Ok(metadata) => history_metadata = Some(metadata),
                     Err(reason) => result = Err(reason),
                 }
@@ -522,12 +712,12 @@ impl Remote {
                 self.ensure_cache_scope().await?;
             }
         }
-        if matches!(op.as_str(), "logout" | "logout_all") {
+        if result.is_ok() && matches!(op.as_str(), "logout" | "logout_all") {
             let mut cache = self.cache.lock().map_err(|_| "Cache unavailable")?;
             if generation == self.generation.load(std::sync::atomic::Ordering::SeqCst) {
                 cache.invalidate();
                 self.invalidate_session_stream(true, false)?;
-                let _ = crate::session_storage::save(&self.path, "");
+                self.end_active_account(true)?;
             }
         }
         let mut data = result?;
@@ -587,17 +777,41 @@ pub async fn remote_api(
     if let Some(object) = request.as_object_mut() {
         object.remove("token");
     }
-    let name = request["op"].as_str().unwrap_or_default();
+    let name = operation(request["op"].as_str().unwrap_or_default());
     let mcp = app.state::<crate::mcp::McpState>();
-    if matches!(name, "login" | "register" | "mail_code_login" | "logout" | "logout_all" | "change_password") {
-        mcp.stop();
-    }
-    let name = operation(name);
     let trace = mcp.current();
     let started = Instant::now();
     let result = state.request(request).await;
+    if (result.is_ok() && matches!(name, "login" | "register" | "mail_code_login" | "logout" | "logout_all" | "change_password"))
+        || result.as_ref().is_err_and(|error| error == "AUTH_REQUIRED") && state.cookie.lock().is_ok_and(|cookie| cookie.is_empty())
+    {
+        mcp.stop();
+    }
     if let Some(trace) = trace {
         trace.record_api(name, started.elapsed(), result.is_ok());
+    }
+    result
+}
+#[tauri::command]
+pub async fn desktop_accounts(window: tauri::WebviewWindow, state: tauri::State<'_, Remote>) -> Result<Value, String> {
+    if window.label() != "main" { return Err("Настройки аккаунтов доступны в главном окне.".into()); }
+    let _order = state.requests.lock().await;
+    let accounts = state.migrate_accounts().await?;
+    state.account_summary(&accounts)
+}
+
+#[tauri::command]
+pub async fn desktop_select_account(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Remote>,
+    account_id: String,
+) -> Result<Value, String> {
+    use tauri::Manager;
+    if window.label() != "main" { return Err("Настройки аккаунтов доступны в главном окне.".into()); }
+    let result = state.select_account(&account_id).await;
+    if result.is_ok() {
+        app.state::<crate::mcp::McpState>().stop();
     }
     result
 }
@@ -704,11 +918,96 @@ mod tests {
         let result = remote.request(json!({"op":"mail_code_login","code":"012345"})).await.unwrap();
         assert_eq!(result["user"]["id"], "mail-fixture");
         assert_ne!(remote.generation.load(std::sync::atomic::Ordering::SeqCst), previous);
-        assert_eq!(crate::session_storage::load(&session_path), "mines_session=mail-fixture");
+        let saved = remote.saved_accounts().unwrap().unwrap();
+        assert_eq!(saved[0].cookie, "mines_session=mail-fixture");
+        assert!(!session_path.exists());
         drop(remote);
         let mut restored = Remote::new(session_path).unwrap();
         restored.endpoint = endpoint;
+        assert!(restored.cookie.lock().unwrap().is_empty());
+        restored.select_account("mail-fixture").await.unwrap();
         assert_eq!(restored.request(json!({"op":"me"})).await.unwrap()["user"]["id"], "mail-fixture");
+        server.abort();
+        let _ = server.await;
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    #[cfg(windows)]
+    async fn legacy_migration_switch_and_logout_do_not_lose_the_other_session() {
+        use axum::{http::{HeaderMap, StatusCode}, routing::post, Json};
+        use std::sync::atomic::{AtomicU8, Ordering};
+        let mode = Arc::new(AtomicU8::new(0));
+        let test_mode = Arc::clone(&mode);
+        let app = axum::Router::new().route("/api", post(move |headers: HeaderMap, Json(request): Json<Value>| {
+            let mode = test_mode.load(Ordering::SeqCst);
+            async move {
+                let cookie = headers.get("cookie").and_then(|value| value.to_str().ok()).unwrap_or_default();
+                if request["op"] == "login" {
+                    assert!(cookie.is_empty());
+                    if request["password"] == "bad" {
+                        return (StatusCode::UNAUTHORIZED, [("cache-control", "no-store")],
+                            Json(json!({"error":"Неверный пароль"})));
+                    }
+                    return (StatusCode::OK, [("set-cookie", "mines_session=account-b; HttpOnly")],
+                        Json(json!({"data":{"user":{"id":"b","name":"Beta"}}})));
+                }
+                if request["op"] == "logout" {
+                    assert_eq!(cookie, "mines_session=legacy-a");
+                    return (StatusCode::OK, [("set-cookie", "mines_session=; Max-Age=0")],
+                        Json(json!({"data":{"ok":true}})));
+                }
+                match (cookie, mode) {
+                    ("mines_session=legacy-a", 0) | ("mines_session=account-b", 2) =>
+                        (StatusCode::SERVICE_UNAVAILABLE, [("cache-control", "no-store")], Json(json!({}))),
+                    ("mines_session=legacy-a", _) => (StatusCode::OK, [("cache-control", "no-store")],
+                        Json(json!({"data":{"user":{"id":"a","name":"Alpha"},"email":"a@example.test"}}))),
+                    ("mines_session=account-b", 3) => (StatusCode::UNAUTHORIZED, [("cache-control", "no-store")],
+                        Json(json!({"error":"AUTH_REQUIRED"}))),
+                    ("mines_session=account-b", _) => (StatusCode::OK, [("cache-control", "no-store")],
+                        Json(json!({"data":{"user":{"id":"b","name":"Beta"}}}))),
+                    _ => panic!("unexpected cookie/op"),
+                }
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let path = root.join("session.dpapi");
+        let mut remote = Remote::new(path.clone()).unwrap();
+        remote.endpoint = format!("http://{}/api", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        crate::session_storage::save(&path, "mines_session=legacy-a").unwrap();
+        assert!(remote.migrate_accounts().await.err().unwrap().starts_with("REMOTE_UNAVAILABLE"));
+        assert_eq!(crate::session_storage::load(&path), "mines_session=legacy-a");
+        mode.store(1, Ordering::SeqCst);
+        let migrated = remote.migrate_accounts().await.unwrap();
+        assert_eq!(migrated[0].id, "a");
+        assert!(!path.exists());
+        assert!(remote.account_summary(&migrated).unwrap()["activeId"].is_null());
+        remote.select_account("a").await.unwrap();
+        assert_eq!(remote.request(json!({"op":"login","password":"bad"})).await.unwrap_err(), "Неверный пароль");
+        assert_eq!(remote.cookie.lock().unwrap().as_str(), "mines_session=legacy-a");
+        remote.request(json!({"op":"login","password":"good","email":"b@example.test"})).await.unwrap();
+        remote.select_account("a").await.unwrap();
+        mode.store(2, Ordering::SeqCst);
+        assert!(remote.select_account("b").await.unwrap_err().starts_with("REMOTE_UNAVAILABLE"));
+        assert_eq!(remote.cookie.lock().unwrap().as_str(), "mines_session=legacy-a");
+        mode.store(3, Ordering::SeqCst);
+        assert_eq!(remote.select_account("b").await.unwrap_err(), "AUTH_REQUIRED");
+        let saved = remote.saved_accounts().unwrap().unwrap();
+        assert_eq!(remote.account_summary(&saved).unwrap()["accounts"][1]["expired"], true);
+        assert_eq!(remote.cookie.lock().unwrap().as_str(), "mines_session=legacy-a");
+        mode.store(1, Ordering::SeqCst);
+        remote.request(json!({"op":"login","password":"good","email":"b@example.test"})).await.unwrap();
+        remote.select_account("a").await.unwrap();
+        remote.request(json!({"op":"logout"})).await.unwrap();
+        let saved = remote.saved_accounts().unwrap().unwrap();
+        let summary = remote.account_summary(&saved).unwrap();
+        assert_eq!(summary["accounts"][0]["id"], "b");
+        assert!(summary["activeId"].is_null());
+        assert_eq!(saved.len(), 1);
+        assert!(!summary.to_string().contains("mines_session"));
+        assert_eq!(remote.select_account("b").await.unwrap()["activeId"], "b");
         server.abort();
         let _ = server.await;
         let _ = fs::remove_dir_all(root);
@@ -736,6 +1035,8 @@ mod tests {
         drop(remote);
         let mut remote = Remote::new(session_path).unwrap();
         remote.endpoint = endpoint;
+        let account_id = remote.saved_accounts().unwrap().unwrap()[0].id.clone();
+        remote.select_account(&account_id).await.unwrap();
         let state = remote.request(json!({"op":"state"})).await.unwrap();
         assert_eq!(state["me"]["decorations"]["avatar"], avatar);
         let public = state["users"]

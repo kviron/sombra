@@ -25,6 +25,7 @@ mod game_context;
 #[cfg(test)]
 mod game_context_tests;
 mod gifs;
+mod group_background;
 mod group_roles;
 mod human_typing;
 mod mentions;
@@ -930,7 +931,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"klipyManaged":self.admin_klipy_key().is_some(),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"stickerAgent":self.sticker_drafts_supported(),"stickerDrafts":self.sticker_drafts_supported(),"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"stickerAgentTurns":self.sticker_agent_summaries(uid),"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"klipyManaged":self.admin_klipy_key().is_some(),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"groupBackground":true,"stickerAgent":self.sticker_drafts_supported(),"stickerAgentChats":self.sticker_drafts_supported(),"stickerDrafts":self.sticker_drafts_supported(),"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"stickerAgentTurns":self.sticker_agent_summaries(uid),"stickerAgentChatsRevision":self.sticker_agent_chats_revision(uid),"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -1389,6 +1390,8 @@ impl Backend {
    "state"=>return Ok(self.state_with(&u,v["sticker_assets"]==true,v["avatar_assets"]==true)),
    "messages_page"=>return self.history_page(&v,uid),
    "avatar_file"=>return self.avatar_file(&v),
+   "group_background"=>return self.group_background(&v,uid),
+   "set_group_background"=>return self.set_group_background(&v,uid),
    "logout"=>self.db["sessions"].as_array_mut().unwrap().retain(|x|x["token_hash"]!=current),
    "create_group"=>{let name=s(&v,"name").trim();if name.is_empty()||name.chars().count()>60{return Err("Название: 1–60 символов".into())}let group=json!({"id":id(),"name":name,"owner":uid,"invite":id(),"roles_revision":0,"member_invites":false,"members":[uid],"channels":[{"id":id(),"name":"общий","kind":"text"},{"id":id(),"name":"Гостиная","kind":"voice"}]});self.db["groups"].as_array_mut().unwrap().push(group.clone());self.save()?;return Ok(self.group_dto(&group,uid))},
    "join_group"=>{let g=self.db["groups"].as_array_mut().unwrap().iter_mut().find(|g|g["invite"]==s(&v,"invite")).ok_or("Приглашение не найдено")?;if !arr(&g["members"]).contains(&json!(uid)){g["members"].as_array_mut().unwrap().push(json!(uid));}let joined=g.clone();self.save()?;return Ok(self.group_dto(&joined,uid))},
@@ -1459,7 +1462,8 @@ impl Backend {
    },
    "import_sticker_pack"=>return self.import_sticker_pack(&v,uid),
    "sticker_agent_start"=>return self.start_sticker_agent(&v,uid),
-   "sticker_agent_state"|"sticker_agent_confirm"|"sticker_agent_seen"=>return self.sticker_agent_request(&v,uid),
+   "sticker_agent_state"|"sticker_agent_confirm"|"sticker_agent_seen"|"sticker_agent_cancel"=>return self.sticker_agent_request(&v,uid),
+   "sticker_agent_chats"=>return self.sticker_agent_chats_request(&v,uid),
    "list_public_sticker_packs" | "set_sticker_pack_public" | "install_public_sticker_pack" | "remove_installed_sticker_pack" | "rename_sticker_pack" | "save_sticker_item" | "remove_sticker_items" => return self.sticker_catalog_request(&v, uid),
    "remove_sticker"|"remove_sticker_pack"=>return self.remove_sticker_request(&v,uid),
    "create_sticker"=>{
@@ -2520,7 +2524,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 server_admin_users::MAIL_UNAVAILABLE => (StatusCode::SERVICE_UNAVAILABLE, "mail_unavailable", error),
                 server_admin::UNAVAILABLE => (StatusCode::SERVICE_UNAVAILABLE, "upstream", error),
                 "STICKER_DRAFT_FORBIDDEN" => (StatusCode::FORBIDDEN, "authorization", error),
-                "STICKER_DRAFT_NOT_FOUND" => (StatusCode::NOT_FOUND, "not_found", error),
+                "STICKER_DRAFT_NOT_FOUND" | group_background::NOT_FOUND => (StatusCode::NOT_FOUND, "not_found", error),
                 "STICKER_DRAFT_BUSY" => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),
                 mail::UPSTREAM => (StatusCode::BAD_GATEWAY, "mail_delivery", error),
                 mail::RATE_LIMIT => (StatusCode::TOO_MANY_REQUESTS, "rate_limit", error),

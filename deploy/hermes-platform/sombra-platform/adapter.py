@@ -26,6 +26,7 @@ from gateway.config import Platform
 from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.event import MessageEvent, MessageType
 
+from .broker_errors import BrokerRejected, SafetyError, broker_error_code
 from .game_input import ATTACHMENT_UNAVAILABLE, SCREENSHOT_MIMES, SCREENSHOT_PROMPT, game_turn_context
 
 PIN = "bf0203a794a07aac3ff764972ab9087baa4e4f4e"
@@ -60,31 +61,6 @@ HINT = ("You are Сомбра (Sombra), the assistant inside the Sombra desktop 
         "calendar/account links and live calls are not provided. Tool/browser availability depends on "
         "this runtime's installed dependencies. Interactive prompts fail closed if unsupported. "
         "Sombra has no proactive/home-channel/cron delivery: never ask users to sethome or promise background delivery.")
-
-
-class SafetyError(RuntimeError):
-    pass
-
-
-class BrokerRejected(SafetyError):
-    """Backend refusal with only a bounded machine code; never a payload or a secret.
-
-    The Sombra backend answers refusals as ``{"error": "BOT_SETTINGS_CONFLICT"}`` (also on
-    a non-2xx status). Callers need the code to tell "already applied" from "forbidden"
-    without guessing from a human-readable message.
-    """
-
-    def __init__(self, code=""):
-        self.code = broker_error_code(code)
-        super().__init__("Scoped broker rejected operation" + (": " + self.code if self.code else ""))
-
-
-def broker_error_code(value):
-    """Only a short ``[A-Za-z0-9_]`` token is kept; any other body becomes an empty code."""
-    if not isinstance(value, str):
-        return ""
-    value = value.strip()
-    return value if len(value) <= 64 and re.fullmatch(r"[A-Za-z0-9_]+", value) else ""
 
 
 def typing_status(value):

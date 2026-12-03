@@ -8,11 +8,16 @@ export type StickerAgentDraft = {
 
 type TraceStep = {name: string; status: 'running' | 'done' | 'error'};
 
-export type StickerAgentTurn = {id: string; prompt: string; reply?: string; steps?: TraceStep[]};
+export type StickerAgentTurn = {id: string; prompt: string; reply?: string; steps?: TraceStep[]; references?: string[]};
+
+export type StickerAgentChat = {id: string; title: string};
+
+export type StickerAgentChats = {chats: StickerAgentChat[]; chatId?: string};
 
 export type StickerAgentSummary = {
  id: string;
  packId: string;
+ chatId?: string;
  name: string;
  status: StickerAgentState['status'];
  revision: number;
@@ -22,7 +27,7 @@ export type StickerAgentSummary = {
 export type StickerAgentNotificationTarget = {account: string; stickerPack: string};
 
 export type StickerAgentState = StickerAgentTurn & {
- status: 'running' | 'review' | 'answer' | 'saved' | 'error';
+ status: 'running' | 'review' | 'answer' | 'saved' | 'error' | 'cancelled';
  history: StickerAgentTurn[];
  steps: TraceStep[];
  drafts?: StickerAgentDraft[];

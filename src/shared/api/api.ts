@@ -71,6 +71,8 @@ export const api = {
  group: {
   create: method('create_group'),
   update: method('update_group'),
+  background: method('group_background'),
+  setBackground: method('set_group_background'),
   join: method('join_group'),
   leave: method('leave_group'),
   invite: method('invite_group_member'),
@@ -116,9 +118,11 @@ export const api = {
   setPackPublic: method('set_sticker_pack_public')
  },
  stickerAgent: {
+  chats: method('sticker_agent_chats'),
   state: method('sticker_agent_state'),
   start: method('sticker_agent_start'),
   confirm: method('sticker_agent_confirm'),
+  cancel: method('sticker_agent_cancel'),
   seen: method('sticker_agent_seen')
  },
  bot: {

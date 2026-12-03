@@ -58,6 +58,12 @@ export function GroupRolesPanel({id, group, state, onClose, refresh, onError, on
   members,
   canKick
  } = useGroupRoles({group, state, refresh, onError, onBusyChange});
+ const permissionCatalog = state.features?.groupBackground
+  ? GROUP_PERMISSION_CATALOG
+  : GROUP_PERMISSION_CATALOG.map(section => ({
+     ...section,
+     items: section.items.filter(item => item.key !== 'group.background')
+    }));
 
  return (
   <Tabs
@@ -180,7 +186,7 @@ export function GroupRolesPanel({id, group, state, onClose, refresh, onError, on
         </tr>
        </thead>
        <tbody>
-        {GROUP_PERMISSION_CATALOG.map(section => (
+        {permissionCatalog.map(section => (
          <FragmentRows
           key={section.group}
           section={section}

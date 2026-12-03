@@ -4,7 +4,13 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'vite';
 
-const fixtures = ['/scripts/fixtures/chat-klipy-preview.html', '/scripts/fixtures/chat-history-scroll.html'];
+const fixtures = [
+ '/scripts/fixtures/chat-klipy-preview.html',
+ '/scripts/fixtures/chat-history-scroll.html',
+ '/scripts/fixtures/sticker-agent-chat.html',
+ '/scripts/fixtures/group-background.html',
+ '/scripts/fixtures/desktop-accounts.html'
+];
 const browserPath =
  process.env.SOMBRA_TEST_BROWSER ||
  (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');

@@ -13,6 +13,7 @@ mod attachment_cache;
 mod cache_location;
 mod cache_directory;
 mod session_storage;
+mod desktop_accounts;
 mod notifications;
 #[cfg(windows)]
 mod game_overlay;
@@ -84,7 +85,7 @@ fn main() {
             #[cfg(windows)] game_overlay::ipc::game_overlay_capture,
             attachment_download::open_saved_attachment,
             cache_directory::choose_attachment_cache_directory, cache_directory::reset_attachment_cache_directory,
-            audio_device_context::audio_device_context, screenshot::capture, remote::remote_api, remote::attachment_cache_info, remote::set_attachment_cache_limit, remote::clear_attachment_cache, attachment_download::save_message_attachment, remote::record_desktop_diagnostic, local_diagnostics::read_local_diagnostics, local_diagnostics::clear_local_diagnostics, notifications::notify_direct_message, notifications::notification_popup_ready, notifications::resize_notification_popup, notifications::activate_message_notification, notifications::take_notification_target, updater_configured, updates::check_update, updates::download_update, updates::install_update, updates::restart_app];
+            audio_device_context::audio_device_context, screenshot::capture, remote::remote_api, remote::desktop_accounts, remote::desktop_select_account, remote::attachment_cache_info, remote::set_attachment_cache_limit, remote::clear_attachment_cache, attachment_download::save_message_attachment, remote::record_desktop_diagnostic, local_diagnostics::read_local_diagnostics, local_diagnostics::clear_local_diagnostics, notifications::notify_direct_message, notifications::notification_popup_ready, notifications::resize_notification_popup, notifications::activate_message_notification, notifications::take_notification_target, updater_configured, updates::check_update, updates::download_update, updates::install_update, updates::restart_app];
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

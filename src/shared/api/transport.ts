@@ -86,10 +86,19 @@ export function clearSession() {
  avatars.clear();
  localStorage.removeItem('mines-session');
  sessionStorage.removeItem('mines-jwt');
- window.dispatchEvent(new Event('authchange'));
+ window.dispatchEvent(new CustomEvent('authchange', {detail: 'cleared'}));
  if (window.location.hash !== '#register') window.location.hash = '#login';
 }
 export class ApiConnectionError extends Error {}
+export function applyDesktopAccountSession() {
+ sessionGeneration++;
+ resetAttachmentCacheAccess();
+ attachmentRequests.clear();
+ readRequests.clear();
+ avatars.clear();
+ localStorage.removeItem('mines-session');
+ window.dispatchEvent(new CustomEvent('authchange', {detail: 'desktop-switch'}));
+}
 export class StaleChatState extends Error {
  constructor(readonly kind: 'session' | 'order') {
   super(kind === 'session' ? 'Сессия изменилась.' : 'История уже обновлена.');
@@ -147,11 +156,14 @@ async function perform<T>(op: string, payload: Record<string, unknown>): Promise
   try {
    result = await tauri.commands.remote<T>({op, token: session(), ...payload});
   } catch (error) {
+   if (sessionScope !== sessionGeneration) throw new StaleChatState('session');
    const message = String(error);
-   if (message.includes('AUTH_REQUIRED') && sessionScope === sessionGeneration) clearSession();
+   const signingIn = op === 'login' || op === 'register' || op === 'mail_code_login';
+   if (!signingIn && message.includes('AUTH_REQUIRED') && sessionScope === sessionGeneration) clearSession();
    if (message.startsWith('REMOTE_UNAVAILABLE:')) throw new ApiConnectionError(message.slice(19));
    throw new Error(message, {cause: error});
   }
+  if (sessionScope !== sessionGeneration) throw new StaleChatState('session');
   if (op !== 'state') return result;
   requireCurrentState(stateSequence, sessionScope);
   const hydrated = await hydrateState(result);
@@ -269,8 +281,12 @@ export async function authenticate(op: 'login' | 'register' | 'mail_code_login',
  sessionGeneration++;
  avatars.clear();
  readRequests.clear();
- if (tauri.isTauri() && result.token) localStorage.setItem('mines-session', result.token);
- window.dispatchEvent(new Event('authchange'));
+ if (tauri.isTauri()) {
+  resetAttachmentCacheAccess();
+  attachmentRequests.clear();
+  localStorage.removeItem('mines-session');
+ }
+ window.dispatchEvent(new CustomEvent('authchange', {detail: 'authenticated'}));
  window.location.hash = '#chat';
 }
 export async function logout() {

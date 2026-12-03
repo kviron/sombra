@@ -1,8 +1,13 @@
-import {Check, CircleAlert, ImagePlus, LoaderCircle, Wrench, X} from 'lucide-react';
-import {useEffect, useRef, type ClipboardEvent, type ReactNode} from 'react';
-import {stickerReferenceTypes} from '@/entities/sticker';
+import {
+ AssistantRuntimeProvider,
+ MessageNotSentError,
+ MessagePrimitive,
+ ThreadPrimitive,
+ useExternalStoreRuntime
+} from '@assistant-ui/react';
+import {Check, CircleAlert, LoaderCircle, Wrench} from 'lucide-react';
+import {useMemo, useRef} from 'react';
 import {Button} from '@/shared/ui/button';
-import {Message, MessageContent, MessageGroup} from '@/shared/ui/message';
 import {
  Trace,
  TraceCollapsible,
@@ -12,42 +17,17 @@ import {
  TraceLine,
  TraceTitle
 } from '@/shared/ui/trace';
-import type {StickerAgentState, StickerAgentTurn} from '@/shared/types';
+import type {StickerAgentState} from '@/shared/types';
+import {
+ stickerAttachmentAdapter,
+ stickerThreadMessages,
+ type StickerAssistantData
+} from '../model/sticker-agent-runtime';
 import {useStickerAgent} from '../model/use-sticker-agent';
+import {useStickerAgentChats} from '../model/use-sticker-agent-chats';
 import {useStickerAgentSeen} from '../model/use-sticker-agent-notifications';
-
-type ComposerProps = {
- draft: string;
- setDraft: (draft: string) => void;
- disabled: boolean;
- send: () => void;
- onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
- leadingActions: ReactNode;
- attachments: ReactNode;
- hasAttachment: boolean;
-};
-
-function Turn({turn, children}: {turn: StickerAgentTurn; children?: ReactNode}) {
- return (
-  <>
-   <Message align="end">
-    <MessageContent>
-     <p data-slot="sticker-agent-prompt" className="bg-muted max-w-[85%] rounded-xl px-3 py-2 whitespace-pre-wrap">
-      {turn.prompt}
-     </p>
-    </MessageContent>
-   </Message>
-   {(turn.reply || children) && (
-    <Message>
-     <MessageContent className="rounded-xl border px-3 py-2">
-      {children}
-      {turn.reply && <p className="whitespace-pre-wrap">{turn.reply}</p>}
-     </MessageContent>
-    </Message>
-   )}
-  </>
- );
-}
+import {SentStickerReferences, StickerAgentComposer} from './sticker-agent-composer';
+import {StickerChatPicker} from './sticker-chat-picker';
 
 const activeAction: Record<string, string> = {
  tool_search: 'Ищу инструменты',
@@ -93,132 +73,217 @@ function Activity({steps, running}: {steps: StickerAgentState['steps']; running:
  );
 }
 
+const textParts = {Text: ({text}: {text: string}) => <p className="wrap-anywhere whitespace-pre-wrap">{text}</p>};
+
+function UserMessage() {
+ return (
+  <MessagePrimitive.Root className="flex flex-col items-end gap-2" data-slot="sticker-agent-user">
+   <SentStickerReferences />
+   <div data-slot="sticker-agent-prompt" className="bg-muted text-foreground max-w-[85%] rounded-2xl px-3 py-2">
+    <MessagePrimitive.Parts components={textParts} />
+   </div>
+  </MessagePrimitive.Root>
+ );
+}
+
+function AssistantMessage({
+ data,
+ busy,
+ onConfirm
+}: {
+ data: StickerAssistantData | undefined;
+ busy: boolean;
+ onConfirm: () => void;
+}) {
+ return (
+  <MessagePrimitive.Root
+   data-slot="sticker-agent-assistant"
+   className="text-foreground grid min-w-0 justify-items-start gap-2 py-1"
+  >
+   {data && <Activity steps={data.steps} running={data.status === 'running'} />}
+   <MessagePrimitive.Parts components={textParts} />
+   {data?.status === 'review' && !!data.drafts?.length && (
+    <>
+     <ul className="grid w-full grid-cols-[repeat(auto-fill,minmax(min(100%,128px),1fr))] gap-2">
+      {data.drafts.map((item, index) => (
+       <li key={index} className="border-border grid content-start gap-1 rounded-lg border p-2 text-center">
+        <img src={item.image} alt={item.name} className="aspect-square w-full object-contain" />
+        <strong className="wrap-anywhere">{item.name}</strong>
+        <span className="text-muted-foreground text-xs wrap-anywhere">{item.keywords.join(', ')}</span>
+        {item.targetName && (
+         <span className="text-muted-foreground text-xs wrap-anywhere">Правка «{item.targetName}»</span>
+        )}
+       </li>
+      ))}
+     </ul>
+     <Button type="button" size="sm" disabled={busy} onClick={onConfirm}>
+      Сохранить варианты
+     </Button>
+    </>
+   )}
+   {data?.results && (
+    <ul aria-label="Результат сохранения">
+     {data.results.map(({name, error}, index) => (
+      <li key={index} className={error ? 'text-destructive' : undefined}>
+       {name} · {error || 'Сохранено'}
+      </li>
+     ))}
+    </ul>
+   )}
+  </MessagePrimitive.Root>
+ );
+}
+
+function StickerSession({
+ packId,
+ chatId,
+ revision,
+ onSent,
+ transition,
+ canStop
+}: {
+ packId: string;
+ chatId?: string;
+ revision?: string;
+ onSent: () => Promise<void>;
+ transition: boolean;
+ canStop: boolean;
+}) {
+ const {thread, busy, error, setError, send, confirm, cancel} = useStickerAgent(packId, chatId, revision);
+ const running = thread?.status === 'running';
+ const loading = thread === undefined;
+ const composerCount = useRef<() => number>(() => 0);
+ const attachments = useMemo(() => stickerAttachmentAdapter(() => composerCount.current(), setError), [setError]);
+ const messages = useMemo(() => stickerThreadMessages(thread), [thread]);
+ const runtime = useExternalStoreRuntime({
+  messages,
+  convertMessage: toMessage,
+  isRunning: running,
+  isLoading: loading,
+  isDisabled: loading || transition,
+  isSendDisabled: busy || running,
+  adapters: {attachments},
+  onCancel: canStop ? cancel : undefined,
+  onNew: async message => {
+   const prompt = message.content
+    .flatMap(part => (part.type === 'text' ? [part.text] : []))
+    .join('\n')
+    .trim();
+   const references = (message.attachments ?? []).flatMap(attachment =>
+    attachment.content.flatMap(part => (part.type === 'image' ? [part.image] : []))
+   );
+   if (references.length > 3) {
+    setError('Можно приложить до трёх референсов.');
+    throw new MessageNotSentError();
+   }
+   await send(prompt, references);
+   void onSent();
+  }
+ });
+ composerCount.current = () => runtime.thread.composer.getState().attachments.length;
+
+ useStickerAgentSeen(
+  packId,
+  chatId,
+  thread && ['review', 'answer', 'error'].includes(thread.status) ? thread.id : undefined
+ );
+
+ return (
+  <AssistantRuntimeProvider runtime={runtime}>
+   <ThreadPrimitive.Root className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+    <ThreadPrimitive.Viewport
+     className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1"
+     role="log"
+     aria-label="История диалога"
+    >
+     <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 py-2 text-sm">
+      {!loading && (
+       <ThreadPrimitive.Empty>
+        <div className="text-muted-foreground my-auto px-3 py-10 text-center">
+         Опиши новый стикер или приложи референс.
+        </div>
+       </ThreadPrimitive.Empty>
+      )}
+      <ThreadPrimitive.Messages>
+       {({message}) =>
+        message.role === 'user' ? (
+         <UserMessage />
+        ) : (
+         <AssistantMessage
+          data={message.metadata.custom as StickerAssistantData | undefined}
+          busy={busy || transition}
+          onConfirm={() => void confirm()}
+         />
+        )
+       }
+      </ThreadPrimitive.Messages>
+     </div>
+    </ThreadPrimitive.Viewport>
+    <div className="mx-auto w-full max-w-3xl shrink-0">
+     {error && (
+      <p role="alert" className="text-destructive px-1 pb-1 text-sm">
+       {error}
+      </p>
+     )}
+     <StickerAgentComposer running={running} canStop={canStop} busy={busy || transition || loading} />
+    </div>
+   </ThreadPrimitive.Root>
+  </AssistantRuntimeProvider>
+ );
+}
+
+const toMessage = (message: ReturnType<typeof stickerThreadMessages>[number]) => message;
+
 export function StickerAgentDialog({
  packId,
  revision,
- composer
+ initialChatId,
+ chatsEnabled = true
 }: {
  packId: string;
  revision?: string;
- composer: (props: ComposerProps) => ReactNode;
+ initialChatId?: string;
+ chatsEnabled?: boolean;
 }) {
- const {thread, draft, setDraft, disabled, busy, error, send, confirm, references, attach, removeReference} =
-  useStickerAgent(packId, revision);
- useStickerAgentSeen(
+ const {chats, selected, select, reset, busy, error, change, refresh} = useStickerAgentChats(
   packId,
-  thread && thread.status !== 'running' && thread.status !== 'saved' ? thread.id : undefined
+  revision,
+  chatsEnabled,
+  initialChatId
  );
- const log = useRef<HTMLDivElement>(null);
- const picker = useRef<HTMLInputElement>(null);
- useEffect(() => {
-  if (log.current) log.current.scrollTop = log.current.scrollHeight;
- }, [thread?.id, thread?.status]);
-
+ const selectedId = selected?.id;
+ const chatId = selectedId === 'default' ? undefined : selectedId;
  return (
-  <section aria-label="Диалог со стикер-агентом" className="grid min-w-0 gap-3">
-   <div ref={log} className="max-h-[min(48vh,420px)] min-h-0 overflow-y-auto" role="log" aria-label="История диалога">
-    <MessageGroup>
-     {thread?.history.map(turn => (
-      <Turn key={turn.id} turn={turn}>
-       {turn.steps && <Activity steps={turn.steps} running={false} />}
-      </Turn>
-     ))}
-     {thread && (
-      <Turn turn={thread}>
-       <Activity steps={thread.steps} running={thread.status === 'running'} />
-       {thread.drafts && thread.status === 'review' && (
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,128px),1fr))] gap-2">
-         {thread.drafts.map((item, index) => (
-          <li key={index} className="grid content-start gap-1 rounded-lg border p-2 text-center">
-           <img src={item.image} alt={item.name} className="aspect-square w-full object-contain" />
-           <strong className="wrap-anywhere">{item.name}</strong>
-           <span className="text-muted-foreground text-xs wrap-anywhere">{item.keywords.join(', ')}</span>
-           {item.targetName && (
-            <span className="text-muted-foreground text-xs wrap-anywhere">Правка «{item.targetName}»</span>
-           )}
-          </li>
-         ))}
-        </ul>
-       )}
-       {thread.results && (
-        <ul aria-label="Результат сохранения">
-         {thread.results.map(({name, error}, index) => (
-          <li key={index} className={error ? 'text-destructive' : undefined}>
-           {name} · {error || 'Сохранено'}
-          </li>
-         ))}
-        </ul>
-       )}
-      </Turn>
+  <section
+   aria-label="Диалог со стикер-агентом"
+   className="sticker-agent-thread flex size-full min-h-0 min-w-0 flex-col gap-2"
+  >
+   {chatsEnabled && (
+    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b pb-2">
+     <StickerChatPicker
+      chats={chats}
+      selected={selected}
+      busy={busy}
+      error={error}
+      onSelect={select}
+      onChange={change}
+     />
+     {error && (
+      <p role="alert" className="text-destructive text-sm">
+       {error}
+      </p>
      )}
-    </MessageGroup>
-   </div>
-   {thread?.status === 'review' && (
-    <Button size="sm" className="justify-self-start" disabled={busy} onClick={() => void confirm()}>
-     Сохранить варианты
-    </Button>
+    </div>
    )}
-   {error && (
-    <p role="alert" className="text-destructive text-sm">
-     {error}
-    </p>
-   )}
-   <input
-    ref={picker}
-    type="file"
-    accept={stickerReferenceTypes.join(',')}
-    multiple
-    hidden
-    onChange={event => {
-     void attach(Array.from(event.target.files ?? []));
-     event.target.value = '';
-    }}
+   <StickerSession
+    key={`${selectedId ?? 'default'}:${reset}`}
+    packId={packId}
+    chatId={chatId}
+    revision={revision}
+    transition={busy || (chatsEnabled && !chats)}
+    canStop={chatsEnabled}
+    onSent={refresh}
    />
-   {composer({
-    draft,
-    setDraft,
-    disabled,
-    send: () => void send(),
-    hasAttachment: references.length > 0,
-    onPaste: event => {
-     const files = Array.from(event.clipboardData.files);
-     if (!files.length) return;
-     event.preventDefault();
-     if (!disabled) void attach(files);
-    },
-    leadingActions: (
-     <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      disabled={disabled || references.length === 3}
-      aria-label="Приложить изображения"
-      onClick={() => picker.current?.click()}
-     >
-      <ImagePlus />
-     </Button>
-    ),
-    attachments: references.length > 0 && (
-     <div className="flex flex-wrap gap-2 px-2 pt-2">
-      {references.map((image, index) => (
-       <div key={index} className="relative size-16 rounded-lg border">
-        <img src={image} alt={'Референс ' + (index + 1)} className="size-full rounded-lg object-cover" />
-        <Button
-         type="button"
-         variant="secondary"
-         size="icon-xs"
-         className="absolute top-0 right-0"
-         aria-label={'Удалить референс ' + (index + 1)}
-         disabled={disabled}
-         onClick={() => removeReference(index)}
-        >
-         <X />
-        </Button>
-       </div>
-      ))}
-     </div>
-    )
-   })}
   </section>
  );
 }

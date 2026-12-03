@@ -1,10 +1,11 @@
-import {clearSession, session} from '../transport';
+import {tauri} from '../tauri';
+import {clearSession, session, sessionEpoch} from '../transport';
 
 /**
- * Токен сеанса — это состояние транспорта, а не операция API. Сервис нужен, чтобы
+ * Идентификатор сеанса — это состояние транспорта, а не операция API. Сервис нужен, чтобы
  * проверки «сеанс не сменился» в интерфейсе не зависели от внутренностей транспорта.
  */
 export const sessionService = {
- token: () => session(),
+ token: () => (tauri.isTauri() ? String(sessionEpoch()) : session()),
  clear: () => clearSession()
 };

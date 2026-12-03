@@ -1,103 +1,90 @@
+import {MessageNotSentError} from '@assistant-ui/react';
 import {useEffect, useRef, useState} from 'react';
-import {prepareReference} from '@/entities/sticker';
 import type {StickerAgentState} from '@/shared/types';
 import {stickerAgentService} from './services/sticker-agent-service';
 
-export function useStickerAgent(packId: string, revision: string | undefined) {
+const RUNNING_STATUS_RECHECK_MS = 3000;
+
+export function useStickerAgent(packId: string, chatId: string | undefined, revision: string | undefined) {
  const [thread, setThread] = useState<StickerAgentState | null | undefined>();
- const [draft, setDraft] = useState('');
- const [references, setReferences] = useState<string[]>([]);
  const [busy, setBusy] = useState(false);
  const [error, setError] = useState('');
  const pending = useRef(false);
- const request = useRef<{id: string; prompt: string} | null>(null);
+ const request = useRef<{id: string; prompt: string; references: string[]} | null>(null);
  const responseOrder = useRef(0);
-
- useEffect(() => {
-  const order = ++responseOrder.current;
-  let active = true;
-  void stickerAgentService.state(packId).then(
-   state => {
-    if (active && order === responseOrder.current) setThread(state);
-   },
-   error => {
-    if (active && order === responseOrder.current) {
-     setThread(current => current ?? null);
-     setError(String(error instanceof Error ? error.message : error));
-    }
-   }
-  );
-  return () => {
-   active = false;
-  };
- }, [packId, revision]);
-
  const running = thread?.status === 'running';
 
- async function applyResponse(response: Promise<StickerAgentState>) {
+ useEffect(() => {
+  if (busy) return;
   const order = ++responseOrder.current;
-  const state = await response;
-  if (order === responseOrder.current) setThread(state);
- }
+  let active = true;
+  let recheck: ReturnType<typeof setTimeout>;
+  let checkingRunning = running;
+  let refreshFailed = false;
+  const isCurrent = () => active && order === responseOrder.current;
 
- async function run(action: () => Promise<void>) {
-  if (pending.current) return;
+  async function refresh() {
+   try {
+    const state = await stickerAgentService.state(packId, chatId);
+    if (!isCurrent()) return;
+    setThread(state);
+    if (refreshFailed) setError('');
+    refreshFailed = false;
+    checkingRunning = state?.status === 'running';
+   } catch (error) {
+    if (!isCurrent()) return;
+    refreshFailed = true;
+    setError(error instanceof Error ? error.message : String(error));
+   }
+   if (isCurrent() && checkingRunning) recheck = setTimeout(() => void refresh(), RUNNING_STATUS_RECHECK_MS);
+  }
+
+  void refresh();
+  return () => {
+   active = false;
+   clearTimeout(recheck);
+  };
+ }, [busy, packId, chatId, revision, running]);
+
+ async function run(action: () => Promise<StickerAgentState>) {
+  if (pending.current) return false;
   pending.current = true;
+  ++responseOrder.current;
   setBusy(true);
   setError('');
   try {
-   await action();
+   setThread(await action());
+   return true;
   } catch (error) {
    setError(error instanceof Error ? error.message : String(error));
+   return false;
   } finally {
    pending.current = false;
    setBusy(false);
   }
  }
 
- function attach(files: File[]) {
-  if (!files.length || running) return;
-  return run(async () => {
-   if (files.length + references.length > 3) throw new Error('Можно приложить до трёх референсов.');
-   const images = await Promise.all(files.map(prepareReference));
-   setReferences([...references, ...images]);
-   request.current = null;
-  });
- }
-
- function removeReference(index: number) {
-  setReferences(items => items.filter((_, position) => position !== index));
+ async function send(prompt: string, references: string[]) {
+  if (!prompt || thread?.status === 'running' || thread === undefined) throw new MessageNotSentError();
+  const current = request.current;
+  if (current?.prompt !== prompt || current.references.join() !== references.join()) {
+   request.current = {id: crypto.randomUUID(), prompt, references};
+  }
+  const id = request.current!.id;
+  if (!(await run(() => stickerAgentService.start(packId, chatId, prompt, id, references)))) {
+   throw new MessageNotSentError();
+  }
   request.current = null;
- }
-
- function send() {
-  const prompt = draft.trim();
-  if (!prompt || running || thread === undefined) return;
-  return run(async () => {
-   if (request.current?.prompt !== prompt) request.current = {id: crypto.randomUUID(), prompt};
-   await applyResponse(stickerAgentService.start(packId, prompt, request.current.id, references));
-   request.current = null;
-   setDraft('');
-   setReferences([]);
-  });
  }
 
  function confirm() {
   if (thread?.status !== 'review') return;
-  return run(() => applyResponse(stickerAgentService.confirm(packId, thread.id)));
+  return run(() => stickerAgentService.confirm(packId, chatId, thread.id));
  }
 
- return {
-  thread,
-  draft,
-  setDraft,
-  disabled: busy || running || thread === undefined,
-  busy,
-  error,
-  send,
-  confirm,
-  references,
-  attach,
-  removeReference
- };
+ async function cancel() {
+  if (thread?.status === 'running') await run(() => stickerAgentService.cancel(packId, chatId, thread.id));
+ }
+
+ return {thread, busy, error, setError, send, confirm, cancel};
 }

@@ -26,6 +26,15 @@ pub(super) struct WindowKey {
 }
 
 impl WindowKey {
+    #[cfg(test)]
+    pub(super) fn fixture() -> Self {
+        Self {
+            raw: 1,
+            pid: 2,
+            thread: 3,
+        }
+    }
+
     pub fn hwnd(self) -> HWND {
         HWND(self.raw as _)
     }

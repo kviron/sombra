@@ -17,6 +17,7 @@ pub(crate) fn crypt(_: &[u8], _: bool) -> Result<Vec<u8>, String> { Err("Session
 pub fn load(path: &Path) -> String {
     std::fs::read(path).ok().and_then(|bytes|crypt(&bytes,false).ok()).and_then(|bytes|String::from_utf8(bytes).ok()).unwrap_or_default()
 }
+#[cfg(test)]
 pub fn save(path: &Path, cookie: &str) -> Result<(), String> {
     if cookie.is_empty() || cookie == "mines_session=" { let _=std::fs::remove_file(path); return Ok(()); }
     let encrypted=crypt(cookie.as_bytes(),true)?;

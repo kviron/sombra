@@ -1,10 +1,14 @@
 // App: раскладка из shared/layouts, данные и провайдеры остаются здесь.
 import {useEffect, useState} from 'react';
+import {DesktopAccountPicker, desktopAccountActions, useDesktopAccounts} from '@/features/desktop-accounts';
 import {UpdateNotice, UpdateSettings} from '@/features/updates';
 import {userService} from '@/entities/user';
 import {useChatRouteHistory} from '@/pages/chat';
+import {LoginPage} from '@/pages/login';
+import {RegisterPage} from '@/pages/register';
 import {isTauri} from '@/shared/api';
 import {Toaster} from '@/shared/ui';
+import {Button} from '@/shared/ui/button';
 import {MainLayout, TitleBar, WindowResizeHandles} from '@/shared/layouts';
 import {AppRouter, type AuthState} from '@/app/providers/router';
 import {AppBackground, AppearanceSettings, useTheme, withTheme} from '@/app/providers/ThemeProvider';
@@ -31,7 +35,24 @@ function AppContent() {
  }, []);
  const [auth, setAuth] = useState<AuthState>('checking');
  const [attempt, setAttempt] = useState(0);
+ const inTauri = isTauri();
+ const desktop = useDesktopAccounts();
+ const desktopChat = inTauri && (desktop.screen === 'chat' || (desktop.screen === 'login' && !!desktop.activeId));
+ const checkRoute = inTauri ? desktop.activeId : route;
  useEffect(() => {
+  if (!inTauri) return;
+  const changed = (event: Event) => {
+   const reason = (event as CustomEvent<string>).detail;
+   setAuth('checking');
+   if (reason !== 'desktop-switch')
+    void desktopAccountActions.load(reason === 'authenticated' ? 'authenticated' : 'cleared');
+  };
+  window.addEventListener('authchange', changed);
+  void desktopAccountActions.load('startup');
+  return () => window.removeEventListener('authchange', changed);
+ }, [inTauri]);
+ useEffect(() => {
+  if (inTauri && !desktopChat) return;
   let active = true;
   const check = () => {
    setAuth('checking');
@@ -49,21 +70,31 @@ function AppContent() {
    setAuth('guest');
   };
   check();
-  window.addEventListener('authchange', changed);
+  if (!inTauri) window.addEventListener('authchange', changed);
   return () => {
    active = false;
    window.removeEventListener('authchange', changed);
   };
- }, [route, attempt]);
+ }, [inTauri, desktopChat, checkRoute, attempt]);
  const {theme, toggleTheme} = useTheme();
- const inTauri = isTauri();
  const isMaximized = useWindowMaximized(inTauri);
  const history = useChatRouteHistory();
+ const showDesktopLogin = inTauri && desktop.screen === 'login';
+ const showDesktopPicker = inTauri && !desktopChat && !showDesktopLogin;
+ const router = (
+  <AppRouter
+   key={inTauri ? desktop.activeId : undefined}
+   auth={auth}
+   route={inTauri ? '#chat' : route}
+   onRetry={() => setAttempt(n => n + 1)}
+   appearanceSettings={<AppearanceSettings />}
+  />
+ );
 
  return (
   <>
    <MainLayout
-    className={`${auth === 'ready' ? 'chat-window' : 'auth-window'}`}
+    className={`${auth === 'ready' && !showDesktopLogin && !showDesktopPicker ? 'chat-window' : 'auth-window'}`}
     ambient={<AppBackground />}
     titleBar={
      <TitleBar
@@ -78,12 +109,43 @@ function AppContent() {
      />
     }
     content={
-     <AppRouter
-      auth={auth}
-      route={route}
-      onRetry={() => setAttempt(n => n + 1)}
-      appearanceSettings={<AppearanceSettings />}
-     />
+     inTauri ? (
+      <>
+       {desktopChat && (
+        <div className={showDesktopLogin ? 'hidden' : 'contents'} inert={showDesktopLogin}>
+         {router}
+        </div>
+       )}
+       {showDesktopPicker && <DesktopAccountPicker />}
+       {showDesktopLogin && (
+        <div className="relative flex min-h-0 flex-1 flex-col">
+         {(desktop.activeId || desktop.accounts.length > 0) && (
+          <Button
+           type="button"
+           className="absolute top-3 right-4 z-10"
+           variant="ghost"
+           disabled={desktop.formBusy}
+           onClick={desktopAccountActions.cancel}
+          >
+           Отмена
+          </Button>
+         )}
+         {route === '#register' && !desktop.loginAccount ? (
+          <RegisterPage onBusyChange={desktopAccountActions.setFormBusy} />
+         ) : (
+          <LoginPage
+           key={desktop.loginAccount?.id}
+           initialEmail={desktop.loginAccount?.email}
+           accountName={desktop.loginAccount?.name}
+           onBusyChange={desktopAccountActions.setFormBusy}
+          />
+         )}
+        </div>
+       )}
+      </>
+     ) : (
+      router
+     )
     }
     resizeHandles={<WindowResizeHandles inTauri={inTauri} isMaximized={isMaximized} />}
    />

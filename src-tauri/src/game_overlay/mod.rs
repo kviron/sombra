@@ -93,6 +93,7 @@ struct Session {
     path: Option<PathBuf>,
     settings: Settings,
     active: Option<ActiveGame>,
+    last_game: Option<(WindowKey, Activity)>,
     observed: Option<ForegroundProcess>,
     candidate: Option<Candidate>,
     mode: Mode,
@@ -109,6 +110,7 @@ impl Default for Session {
             path: None,
             settings: Settings::default(),
             active: None,
+            last_game: None,
             observed: None,
             candidate: None,
             mode: Mode::Hidden,
@@ -123,15 +125,27 @@ impl Default for Session {
 
 impl Session {
     fn status(&self) -> Status {
-        let game = self.active.as_ref().map(|active| Activity {
-            game: active.game.clone(),
-            platform: "windows",
-            window_mode: detector::window_mode(active.target.key, active.bounds),
-        });
         Status {
-            game,
+            game: self.last_game.as_ref().map(|(_, game)| game.clone()),
             enabled: self.settings.enabled,
             mode: self.mode,
+        }
+    }
+
+    fn update_activity(&mut self, still_open: impl FnOnce(WindowKey) -> bool) {
+        if let Some(active) = &self.active {
+            let key = active.target.key;
+            self.last_game = Some((
+                key,
+                Activity {
+                    game: active.game.clone(),
+                    platform: "windows",
+                    window_mode: detector::window_mode(key, active.bounds),
+                },
+            ));
+        } else {
+            // A minimized or background window is no longer an overlay target.
+            self.last_game = self.last_game.take().filter(|(key, _)| still_open(*key));
         }
     }
 
@@ -189,6 +203,7 @@ impl Session {
     fn refresh(&mut self, foreground: HWND, overlay: HWND, main: Option<HWND>) {
         let previous = self.active.as_ref().map(|game| game.target);
         self.update_active(foreground, overlay, main);
+        self.update_activity(WindowKey::is_current);
         let old_mode = self.mode;
         let game_focus = self.has_game_focus(foreground);
         let same_session_focus = previous.is_some()

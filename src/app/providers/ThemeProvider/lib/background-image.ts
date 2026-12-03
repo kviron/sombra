@@ -1,30 +1,6 @@
-import {readImageSource} from '@/shared/lib/image-crop';
+export {backgroundFileAccept, prepareBackgroundImage} from '@/shared/lib/background-image';
 
 const imageKey = 'app-background';
-const formats = ['image/png', 'image/jpeg', 'image/webp'];
-export const backgroundFileAccept = formats.join(',');
-
-export async function prepareBackgroundImage(file: File) {
- if (!formats.includes(file.type)) throw new Error('Выберите PNG, JPEG или WebP.');
- const {info} = await readImageSource(file, 'cover');
- const bitmap = await createImageBitmap(file);
- try {
-  if (bitmap.width !== info.width || bitmap.height !== info.height) throw new Error('Не удалось открыть изображение.');
-  const scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Не удалось обработать изображение.');
-  context.imageSmoothingQuality = 'high';
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  const image = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', 0.9));
-  if (!image) throw new Error('Не удалось обработать изображение.');
-  return image;
- } finally {
-  bitmap.close();
- }
-}
 
 async function backgroundAsset<T>(mode: IDBTransactionMode, access: (store: IDBObjectStore) => IDBRequest<T>) {
  const db = await new Promise<IDBDatabase>((resolve, reject) => {

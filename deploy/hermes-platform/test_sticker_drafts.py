@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 from types import ModuleType, SimpleNamespace
 import sys
 import unittest
@@ -17,11 +18,150 @@ sys.modules[package.__name__] = package
 runner = importlib.import_module(package.__name__ + ".public_runner")
 delivery = importlib.import_module(package.__name__ + ".sticker_drafts")
 trace = importlib.import_module(package.__name__ + ".agent_trace")
+errors = importlib.import_module(package.__name__ + ".broker_errors")
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQ9y0HAAFyAORF3QdWAAAAAElFTkSuQmCC")
 REFERENCE = "data:image/png;base64," + base64.b64encode(PNG).decode("ascii")
 
 
 class StickerDraftTests(unittest.TestCase):
+    def test_workspace_lease_revocation_cancels_running_turn(self):
+        async def run(root, denied_by_code):
+            payload = {"id":"draft", "job":"job", "owner":"owner", "lease":"lease",
+                       "prompt":"Нарисуй злость", "references":[REFERENCE], "history":[]}
+            started = asyncio.Event()
+            cancelled = asyncio.Event()
+            polled = []
+
+            async def broker(operation, action, **fields):
+                self.assertEqual(operation, "bot_sticker_agent")
+                if action == "claim":
+                    return {"draft":payload}
+                self.assertEqual(fields, {"job":"job", "lease":"lease"})
+                self.assertEqual(action, "authorize")
+                await started.wait()
+                polled.append(action)
+                if len(polled) == 1:
+                    raise OSError("Temporary connection failure")
+                if denied_by_code:
+                    raise errors.BrokerRejected("STICKER_DRAFT_FORBIDDEN")
+                return {"ok":False}
+
+            @asynccontextmanager
+            async def runtime_scope():
+                yield None
+
+            def callback_factory(**_kwargs):
+                async def callback(data, _history):
+                    reference = Path(data["media_urls"][0])
+                    self.assertTrue(reference.is_file())
+                    started.set()
+                    try:
+                        await asyncio.Future()
+                    except asyncio.CancelledError:
+                        self.assertTrue(reference.is_file())
+                        cancelled.set()
+                        raise
+                return callback
+
+            await asyncio.wait_for(delivery.deliver(
+                SimpleNamespace(acall=broker), root, "bot", {}, runtime_scope=runtime_scope,
+                callback_factory=callback_factory, allow_workspace=True,
+            ), timeout=0.25)
+            self.assertTrue(cancelled.is_set())
+            self.assertEqual(polled, ["authorize", "authorize"])
+            self.assertEqual(list(root.iterdir()), [])
+
+        for denied_by_code in (False, True):
+            with (self.subTest(denied_by_code=denied_by_code), TemporaryDirectory() as temporary,
+                  patch.object(delivery, "LEASE_CHECK_INTERVAL", 0.001)):
+                asyncio.run(run(Path(temporary), denied_by_code))
+
+    def test_workspace_lease_revocation_interrupts_the_hermes_agent(self):
+        payload = {"id":"draft", "job":"job", "owner":"owner", "lease":"lease",
+                   "prompt":"Нарисуй злость", "references":[], "history":[]}
+        running = Event()
+        interrupted = Event()
+        finished = []
+        requests = []
+
+        async def broker(operation, action, **_fields):
+            self.assertEqual(operation, "bot_sticker_agent")
+            if action == "claim":
+                return {"draft":payload}
+            if action == "authorize":
+                if running.is_set():
+                    raise errors.BrokerRejected("STICKER_DRAFT_FORBIDDEN")
+                return {"ok":True}
+            finished.append(action)
+            return {"ok":True}
+
+        @asynccontextmanager
+        async def runtime_scope():
+            yield lambda: {"provider":"fixture", "model":"managed-fixture"}
+
+        class Agent:
+            def __init__(self, **_options):
+                self.tools = []
+                self.valid_tool_names = set()
+
+            def run_conversation(self, _prompt, **_options):
+                running.set()
+                if not interrupted.wait(2):
+                    raise AssertionError("Hermes turn was not interrupted")
+                return {"final_response":"Не нужно показывать"}
+
+        def interrupt(agent, command):
+            self.assertIsInstance(agent, Agent)
+            requests.append(command)
+            interrupted.set()
+
+        def callback_factory(**kwargs):
+            return runner.create_public_callback(
+                **kwargs, agent_class=Agent, registry=SimpleNamespace(get_entry=lambda name:None))
+
+        with (TemporaryDirectory() as temporary,
+              patch.object(delivery, "LEASE_CHECK_INTERVAL", 0.001),
+              patch.object(runner, "sdk_public_wrappers", return_value={}),
+              self.assertNoLogs(runner.LOGGER, "WARNING"),
+              patch.dict(sys.modules, {"agent.interrupt_compat": SimpleNamespace(request_hard_interrupt=interrupt)})):
+            root = Path(temporary).resolve()
+            asyncio.run(delivery.deliver(
+                SimpleNamespace(acall=broker), root, "bot", {}, runtime_scope=runtime_scope,
+                callback_factory=callback_factory, allow_workspace=True,
+            ))
+            self.assertEqual(list(root.iterdir()), [])
+        self.assertEqual(requests, ["/stop"])
+        self.assertEqual(finished, [])
+
+    def test_workspace_finish_does_not_retry_a_revoked_lease(self):
+        payload = {"id":"draft", "job":"job", "owner":"owner", "lease":"lease",
+                   "prompt":"Нарисуй злость", "references":[], "history":[]}
+        finished = []
+
+        async def broker(operation, action, **fields):
+            self.assertEqual(operation, "bot_sticker_agent")
+            if action == "claim":
+                return {"draft":payload}
+            self.assertEqual(action, "finish")
+            finished.append(fields)
+            raise errors.BrokerRejected("STICKER_DRAFT_FORBIDDEN")
+
+        @asynccontextmanager
+        async def runtime_scope():
+            yield None
+
+        def callback_factory(**_kwargs):
+            async def callback(_data, _history):
+                return {"text":"Готово.", "media":[]}
+            return callback
+
+        with TemporaryDirectory() as temporary:
+            asyncio.run(delivery.deliver(
+                SimpleNamespace(acall=broker), Path(temporary).resolve(), "bot", {},
+                runtime_scope=runtime_scope, callback_factory=callback_factory, allow_workspace=True,
+            ))
+        self.assertEqual(finished, [{"job":"job", "lease":"lease", "batch":0, "text":"Готово.", "drafts":[]}])
+
     def test_scoped_agent_uses_uploaded_and_existing_pack_references(self):
         for existing in (False, True):
             with self.subTest(existing=existing):
@@ -142,8 +282,10 @@ class StickerDraftTests(unittest.TestCase):
 
     def test_workspace_uses_codex_runtime_and_pack_references(self):
         workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
+        attached = PNG + b"attachment fixture"
+        attached_reference = "data:image/png;base64," + base64.b64encode(attached).decode("ascii")
         payload = {"id":"draft", "job":"job", "owner":"owner", "lease":"lease",
-                   "prompt":"Нарисуй злость", "references":[],
+                   "prompt":"Нарисуй злость", "references":[REFERENCE, attached_reference],
                    "history":[{"prompt":"Сохрани стиль", "reply":"Понял"}]}
         completed = []
         pack_calls = []
@@ -180,6 +322,7 @@ class StickerDraftTests(unittest.TestCase):
             def run_conversation(self, message, **kwargs):
                 assert self.valid_tool_names == {"tool_search", "tool_call"}
                 assert kwargs["conversation_history"][-1]["content"] == "Понял"
+                assert [part['image_url']['url'] for part in message[1:]] == [REFERENCE, attached_reference]
                 instructions = Path(workspace.__file__).with_name("sticker-workspace.md").read_text(encoding="utf-8")
                 assert kwargs["system_message"].endswith(instructions.strip())
                 def call(identifier, name, fields):
@@ -205,12 +348,12 @@ class StickerDraftTests(unittest.TestCase):
                 images = [part for part in replies[-1]["content"] if part["type"] == "image_url"]
                 assert [part["image_url"]["url"] for part in images] == [REFERENCE] * 3
                 draft = call("render","draft_sticker",{"prompt":"strong anger","name":"Злость",
-                    "keywords":["злость"],"targetId":"sticker"})
+                    "keywords":["злость"],"targetId":"sticker","attachmentIndex":1})
                 failed_draft = call("failed-render", "draft_sticker", {"prompt":"fail", "name":"Злость",
                     "keywords":["злость"], "targetId":"sticker"})
                 self._execute_tool_calls(SimpleNamespace(tool_calls=[failed_draft]), replies, "test")
                 assert json.loads(replies[-1]["content"]).get("error")
-                for fields in ({"reference":"sombra:sticker:fourth"}, {"targetId":"fourth"}):
+                for fields in ({"reference":"sombra:sticker:fourth"}, {"targetId":"fourth"}, {"attachmentIndex":2}):
                     denied = call("denied", "draft_sticker", {"prompt":"strong anger", "name":"Злость",
                         "keywords":["злость"], **fields})
                     self._execute_tool_calls(SimpleNamespace(tool_calls=[denied]), replies, "test")
@@ -225,8 +368,10 @@ class StickerDraftTests(unittest.TestCase):
                 guard()
                 if args["prompt"].endswith("fail"):
                     raise RuntimeError("internal provider error detail")
-                self.assertEqual(args["source_image"], 0)
-                self.assertEqual(Path(paths[0]).read_bytes(), PNG)
+                self.assertEqual([path.read_bytes() for path in paths], [PNG, attached])
+                self.assertTrue(kwargs["combine_image_references"])
+                self.assertIn("первого изображения", args["prompt"])
+                self.assertIn("второго изображения", args["prompt"])
                 return runner.save_generated(root, PNG, ".png", guard)
             return {"image_generate":runner.ConfinedTool(lambda args:None, render, {"name":"image_generate"})}
 
@@ -234,10 +379,21 @@ class StickerDraftTests(unittest.TestCase):
             return runner.create_public_callback(
                 **kwargs, agent_class=Agent, registry=SimpleNamespace(get_entry=lambda name:None))
 
+        def native_image_parts(text, paths):
+            self.assertEqual([Path(path).read_bytes() for path in paths], [PNG, attached])
+            return ([{"type":"text", "text":text}, *[
+                {"type":"image_url", "image_url":{"url":image}} for image in payload["references"]
+            ]], [])
+
         with (TemporaryDirectory() as temporary,
               patch.object(runner, "sdk_public_wrappers", side_effect=mock_images),
               patch.object(workspace, "sdk_public_wrappers", side_effect=mock_images),
               patch.object(trace, "tool_event"),
+              patch.dict(sys.modules, {
+                  "agent.image_routing": SimpleNamespace(
+                      decide_image_input_mode=lambda *_: "native", build_native_content_parts=native_image_parts),
+                  "hermes_cli.config": SimpleNamespace(load_config=lambda: {}),
+              }),
               self.assertLogs(runner.LOGGER, "WARNING") as diagnostics):
             asyncio.run(delivery.deliver(SimpleNamespace(acall=broker), Path(temporary).resolve(), "bot", {},
                 runtime_scope=runtime_scope, callback_factory=callback_factory, allow_workspace=True))

@@ -14,7 +14,7 @@ import type {MentionDraft, VerifiedMention} from '@/entities/message';
 import {useHumanTyping} from '@/entities/user';
 import type {ForwardDestination} from '@/features/message-actions';
 import type {Voice} from '@/features/voice-room';
-import {sessionService} from '@/shared/api';
+import {isTauri, sessionService} from '@/shared/api';
 import {stageAttachments} from './outgoing-attachments';
 import {parseMusicCommand} from '@/shared/lib/music-command';
 import type {ChatMessage, ChatState, Channel, Dialog, Group, User} from '@/shared/types';
@@ -89,7 +89,7 @@ export function useChatMessages({
  );
  const busy = chatSnapshotStore.getState().busy;
  const referenceKey = referenceDraftKey(meId, channel?.id);
- const {draft, getDraft, setDraft: storeDraft, clearSent} = useChatDraft(referenceKey);
+ const {draft, getDraft, setDraft: storeDraft, clearSent} = useChatDraft(referenceKey, isTauri() && !!meId);
  const mentionDrafts = useRef<Record<string, MentionDraft>>({});
  const previousMessageIds = useRef(new Set<string>());
  const attachments = messages.attachments[referenceKey] || [];

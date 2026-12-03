@@ -94,7 +94,9 @@ export function StickerPackWorkspace({
        </Button>
       ))}
      </nav>
-     <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain p-4 sm:p-6">{children}</div>
+     <div className="sticker-pack-workspace-body min-h-0 min-w-0 overflow-y-auto overscroll-contain p-4 sm:p-6">
+      {children}
+     </div>
     </Dialog.Content>
    </Dialog.Portal>
   </Dialog.Root>
