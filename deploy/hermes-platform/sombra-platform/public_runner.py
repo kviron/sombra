@@ -529,8 +529,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                     # Snapshot once per turn; model text cannot select a file or reload.
                     turn_system = persona_system(get_persona()) if get_persona is not None else system
                     if workspace_call:
-                        from .sticker_workspace import SKILL
-                        turn_system += '\n\n' + SKILL
+                        instructions = Path(__file__).with_name('sticker-workspace.md').read_text(encoding='utf-8')
+                        turn_system += '\n\n' + instructions.strip()
                     elif sticker_workspace:
                         turn_system += '\n\n' + STICKER_SYSTEM
                     if context := game_turn_context(fresh):
@@ -643,7 +643,9 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             workspace_broker('step', name=step_name, status='running')
                             try:
                                 result = active_wrappers[name].handler(args, root, guard)
-                            except Exception:
+                            except Exception as error:
+                                if action == 'draft_sticker':
+                                    log_public_failure(error)
                                 workspace_broker('step', name=step_name, status='error')
                                 raise
                             workspace_broker('step', name=step_name, status='done')
