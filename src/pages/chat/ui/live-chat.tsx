@@ -253,6 +253,12 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
      className="chat-shell text-foreground relative isolate flex min-h-0 flex-1 bg-transparent [font-family:var(--font-sans),Arial,sans-serif] text-[14px] leading-[normal]"
      data-voice-expanded={expandedVoice || undefined}
     >
+     {chat.state?.features?.groupBackground &&
+      !nav.home &&
+      nav.group &&
+      nav.group.channels.some(channel => channel.id === nav.channel?.id) && (
+       <GroupBackground group={nav.group} account={chat.state.me.id} />
+      )}
      {/* Playback belongs to the joined session, never Home/DM/channel navigation. */}
      <VoicePlayback voice={call} volumeForUser={calls.volumeForUser} />
      {!panels.settings && <VoiceDiagnosticIndicator model={voiceDiagnostic} />}
@@ -266,7 +272,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
        maxSize="552px"
        groupResizeBehavior="preserve-pixel-size"
       >
-       <div className="bg-background/65 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md">
+       <div className="chat-navigation bg-background/65 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md">
         <div className="flex min-h-0 flex-1">
          <ChatServerRail state={chat.state} nav={nav} panels={panels} />
          <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
@@ -297,12 +303,6 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
         }
         onFiles={messages.actions.selectAttachments}
        >
-        {chat.state?.features?.groupBackground &&
-         !nav.home &&
-         nav.group &&
-         nav.group.channels.some(channel => channel.id === nav.channel?.id) && (
-          <GroupBackground group={nav.group} account={chat.state.me.id} />
-         )}
         <ConversationAudioBar />
         <div className={expandedVoice ? 'hidden' : 'contents'}>
          <ChatHeader

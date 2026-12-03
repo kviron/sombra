@@ -40,6 +40,15 @@
  --chat-header-height: 50px;
 }
 
+.chat-shell:has(> [data-group-wallpaper]) .chat-navigation {
+ background-color: color-mix(in srgb, var(--background) 15%, transparent);
+ backdrop-filter: blur(2px);
+}
+
+.chat-shell:has(> [data-group-wallpaper]) .conversation {
+ background-color: transparent;
+}
+
 .chat-header {
  height: var(--chat-header-height);
 }
