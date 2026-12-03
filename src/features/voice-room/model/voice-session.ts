@@ -32,7 +32,8 @@ export function createVoiceSession(preferences: MediaPreferences) {
   roomInspection.microphoneOpened(track, preferences, call);
  });
 
- function leave() {
+ function finishCall(notify = true) {
+  let server = Promise.resolve();
   const pending = runtime.pending;
   runtime.generation++;
   runtime.pending = null;
@@ -42,10 +43,18 @@ export function createVoiceSession(preferences: MediaPreferences) {
    inspection.left(c);
    roomInspection.left(c);
    stopCall(c);
-   void voiceService.leave({room: c.room, client: c.client}).catch(() => {});
+   if (notify)
+    server = voiceService.leave({room: c.room, client: c.client}).then(
+     () => {},
+     () => {}
+    );
    if (c.members) void playVoiceCue('left', preferred().speaker);
   } else if (pending) inspection.joinCancelled();
   stateActions.resetCall(runtime.preferredMicVolume);
+  return server;
+ }
+ function leave() {
+  void finishCall();
  }
  async function join(destination: string, withVideo = false) {
   if (runtime.pending || runtime.call?.changingMedia) return false;
@@ -223,6 +232,6 @@ export function createVoiceSession(preferences: MediaPreferences) {
   store,
   inspection,
   roomInspection,
-  actions: {join, leave, toggleMic, toggleDeaf, setVoiceAvailability, ...media.actions}
+  actions: {join, leave, finishCall, toggleMic, toggleDeaf, setVoiceAvailability, ...media.actions}
  };
 }

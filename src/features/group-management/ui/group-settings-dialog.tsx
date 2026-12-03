@@ -3,7 +3,8 @@ import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {Dialog} from 'radix-ui';
 import {useId, useState, type ReactNode} from 'react';
-import {Settings, ShieldCheck, X} from 'lucide-react';
+import {Image, Settings, ShieldCheck, X} from 'lucide-react';
+import {canGroup} from '@/entities/group';
 import {type ChatState, type Group} from '@/shared/types';
 import {AvatarEdit} from '@/shared/ui/avatar-edit';
 import type {GroupSettingsSection} from '../model/group-settings';
@@ -20,6 +21,7 @@ import {
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import {GroupRolesPanel} from './group-roles-dialog';
+import {GroupBackgroundSettings} from './group-background-settings';
 import './group-settings-dialog.css';
 
 export type {GroupSettingsSection} from '../model/group-settings';
@@ -64,19 +66,24 @@ export function GroupSettingsDialog({
  } = useGroupSettings({group, state, initialSection, refresh, onError});
 
  const [avatarEditing, setAvatarEditing] = useState(false);
- const locked = busy || avatarEditing;
+ const [backgroundBusy, setBackgroundBusy] = useState(false);
+ const locked = busy || avatarEditing || backgroundBusy;
+ const backgroundSupported = state.features?.groupBackground === true;
+ const activeSection = section === 'background' && !backgroundSupported ? 'general' : section;
  const panelId = useId();
  const sections = [
-  {id: 'general', label: 'Общее', icon: Settings, disabled: rolePending || avatarEditing},
+  {id: 'general', label: 'Общее', icon: Settings, disabled: rolePending || avatarEditing || backgroundBusy},
+  {id: 'background', label: 'Фон', icon: Image, disabled: rolePending || locked},
   {id: 'roles', label: 'Роли и разрешения', icon: ShieldCheck, disabled: locked}
  ] as const;
- const title = sections.find(item => item.id === section)?.label;
+ const visibleSections = sections.filter(item => item.id !== 'background' || backgroundSupported);
+ const title = visibleSections.find(item => item.id === activeSection)?.label;
 
  return (
   <Dialog.Root
    open
    onOpenChange={open => {
-    if (!open && !isCloseBlocked() && !avatarEditing) onClose();
+    if (!open && !isCloseBlocked() && !avatarEditing && !backgroundBusy) onClose();
    }}
   >
    <Dialog.Portal>
@@ -84,7 +91,7 @@ export function GroupSettingsDialog({
      <Dialog.Content
       className="account-modal group-preferences bg-background text-foreground rounded-xl border text-sm"
       onEscapeKeyDown={event => {
-       if (isCloseBlocked() || avatarEditing) event.preventDefault();
+       if (isCloseBlocked() || avatarEditing || backgroundBusy) event.preventDefault();
       }}
      >
       <Sidebar className="settings-sidebar border-r p-3">
@@ -99,12 +106,12 @@ export function GroupSettingsDialog({
        <SidebarContent>
         <nav aria-label="Настройки группы">
          <SidebarMenu>
-          {sections.map(({id, label, icon: Icon, disabled}) => (
+          {visibleSections.map(({id, label, icon: Icon, disabled}) => (
            <SidebarMenuItem key={id}>
             <SidebarMenuButton
              size="lg"
-             isActive={section === id}
-             aria-current={section === id ? 'page' : undefined}
+             isActive={activeSection === id}
+             aria-current={activeSection === id ? 'page' : undefined}
              aria-controls={panelId}
              disabled={disabled}
              onClick={() => actions.setSection(id)}
@@ -142,16 +149,16 @@ export function GroupSettingsDialog({
        >
         <OptionsSelect
          label="Выбрать раздел настроек группы"
-         value={section}
+         value={activeSection}
          disabled={locked || rolePending}
-         options={sections.map(({id, label}) => ({value: id, label}))}
+         options={visibleSections.map(({id, label}) => ({value: id, label}))}
          onValueChange={id => {
-          const next = sections.find(item => item.id === id);
+          const next = visibleSections.find(item => item.id === id);
           if (next && !next.disabled) actions.setSection(next.id);
          }}
         />
        </nav>
-       {section === 'roles' ? (
+       {activeSection === 'roles' ? (
         <GroupRolesPanel
          id={panelId}
          group={current}
@@ -161,6 +168,27 @@ export function GroupSettingsDialog({
          onError={onError}
          onBusyChange={actions.setRolePending}
         />
+       ) : activeSection === 'background' ? (
+        <div id={panelId} className="settings-panel">
+         <div className="account-panel-content">
+          <section className="settings-form" aria-label="Фон группы">
+           {member ? (
+            <GroupBackgroundSettings
+             key={state.me.id + ':' + current.id}
+             group={current}
+             account={state.me.id}
+             editable={canGroup(current, state.me.id, 'group.background')}
+             onBusyChange={setBackgroundBusy}
+             refresh={refresh}
+            />
+           ) : (
+            <p className="text-muted-foreground text-sm" role="status">
+             Группа недоступна.
+            </p>
+           )}
+          </section>
+         </div>
+        </div>
        ) : (
         <>
          <div id={panelId} className="settings-panel">

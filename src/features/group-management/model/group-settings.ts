@@ -13,7 +13,7 @@ import {
  type GroupRights
 } from './group-settings-rules';
 
-export type GroupSettingsSection = 'general' | 'roles';
+export type GroupSettingsSection = 'general' | 'roles' | 'background';
 
 export type GroupSettingsState = {
  section: GroupSettingsSection;

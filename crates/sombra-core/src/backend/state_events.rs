@@ -111,12 +111,14 @@ pub(super) fn may_change_state(op: &str) -> bool {
             | "bot_get_admin_hermes_runtime"
             | "diagnostics_report"
             | "avatar_file"
+            | "group_background"
             | "profile_cover"
             | "profile_effect_file"
             | "list_profile_effects"
             | "sticker_image"
             | "sticker_thumbnail"
             | "sticker_agent_state"
+            | "sticker_agent_chats"
             | "bot_sticker_agent"
             | "sticker_catalog"
             | "list_public_sticker_packs"
@@ -197,6 +199,7 @@ impl Backend {
             )
             .chain(self.human_typing.values().map(|(_, until)| *until))
             .chain(self.bot_typing.iter().filter_map(|t| t["until"].as_u64()))
+            .chain(self.sticker_agent_deadlines())
             .chain(
                 self.voice
                     .iter()
@@ -219,6 +222,7 @@ impl Backend {
             .deadline
             .is_some_and(|deadline| deadline <= timestamp)
         {
+            self.prune_sticker_agent_jobs(timestamp);
             self.state_events.notify();
             self.schedule_state_event_expiry();
         }

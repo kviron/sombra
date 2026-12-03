@@ -29,7 +29,7 @@ const result = await build({
    },
    load(id) {
     if (id === '\0loopback:@/shared/api')
-     return `export class ApiConnectionError extends Error {}\nexport const tauri={isTauri:()=>false};\nexport const api={get voice(){return globalThis.voiceTestBackend}};`;
+     return `export class ApiConnectionError extends Error {}\nexport const tauri={isTauri:()=>false};\nexport const sessionEpoch=()=>0;\nexport const api={get voice(){return globalThis.voiceTestBackend}};`;
     if (id === '\0loopback:@/shared/api/diagnostics')
      return 'export const recordDesktopDiagnostic=()=>{}, desktopDiagnosticsAvailable=()=>false;';
    }

@@ -318,7 +318,7 @@ def public_provider_env_names(model_provider=None, registry=None, provider_snaps
         and (name.endswith(('_API_KEY', '_BASE_URL', '_API_TOKEN', '_ACCESS_TOKEN'))))
 
 
-def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None):
+def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None, *, combine_image_references=False):
     """Use only inspected installed provider APIs. No provider installs or config changes."""
     result = {}
     # Safe extraction uses our pinned, redirect-checking transport, not a remote
@@ -361,9 +361,11 @@ def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None):
                 if not token or not base_url:
                     raise PolicyError('Image provider unavailable')
                 _, meta = module._resolve_model()
-                input_images = None
-                if 'source_image' in args:
-                    source = inbound_paths[args['source_image']]
+                images = []
+                selected = inbound_paths if combine_image_references else (
+                    (inbound_paths[args['source_image']],) if 'source_image' in args else ()
+                )
+                for source in selected:
                     artifact_file(source.parent, str(source))
                     guard()
                     raw = source.read_bytes()
@@ -373,9 +375,9 @@ def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None):
                             'image/webp' if raw.startswith(b'RIFF') and raw[8:12] == b'WEBP' else None)
                     if mime is None or len(raw) > 10*1024*1024:
                         raise PolicyError('Unsupported source image')
-                    input_images = [{'image_url': 'data:'+mime+';base64,'+base64.b64encode(raw).decode('ascii')}]
+                    images.append({'image_url': 'data:'+mime+';base64,'+base64.b64encode(raw).decode('ascii')})
                 endpoint, body = module._build_image_request(prompt=args['prompt'],
-                    size=module.size_for(args.get('aspect_ratio', '1:1')), quality=meta['quality'], input_images=input_images)
+                    size=module.size_for(args.get('aspect_ratio', '1:1')), quality=meta['quality'], input_images=images or None)
                 headers = module.codex_cloudflare_headers(token, base_url=base_url) if hasattr(module, 'codex_cloudflare_headers') else codex_cloudflare_headers(token, base_url=base_url)
                 headers.update({'Authorization': 'Bearer '+token, 'Content-Type': 'application/json', 'x-codex-image-turn-id': uuid.uuid4().hex})
                 guard()
@@ -400,9 +402,11 @@ def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None):
             def image_validate(args):
                 clean = {key: value for key, value in args.items() if key != 'source_image'}
                 prompt_args(clean)
+                if combine_image_references and (len(inbound_paths) != 2 or 'source_image' in args):
+                    raise PolicyError('Image reference pair denied')
                 if 'source_image' in args and (type(args['source_image']) is not int or not 0 <= args['source_image'] < len(inbound_paths)):
                     raise PolicyError('Source image denied')
-            if inbound_paths:
+            if inbound_paths and not combine_image_references:
                 image_schema['parameters']['properties']['source_image'] = {'type': 'integer', 'enum': list(range(len(inbound_paths)))}
             result['image_generate'] = ConfinedTool(image_validate, image, image_schema)
     except (ImportError, AttributeError, KeyError, TypeError):
@@ -643,7 +647,7 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             try:
                                 result = active_wrappers[name].handler(args, root, guard)
                             except Exception as error:
-                                if action == 'draft_sticker':
+                                if action == 'draft_sticker' and not cancelled.is_set():
                                     log_public_failure(error)
                                 workspace_broker('step', name=step_name, status='error')
                                 raise
@@ -735,17 +739,20 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                     text = text[:2000] if isinstance(text, str) else ''
                     if sticker_workspace:
                         count = frozen['explicit_sticker_references']
-                        text = (f'Референсы этого запроса и предыдущего ответа: индексы 0–{count - 1}.\n' + text
+                        origin = 'Вложения этого сообщения' if workspace_call else 'Референсы этого запроса и предыдущего ответа'
+                        text = (f'{origin}: индексы 0–{count - 1}.\n' + text
                                 if count else text)
                     prompt = text
                     notice = ATTACHMENT_UNAVAILABLE if frozen.get('attachment_unavailable') else ''
-                    if inbound_paths and next(iter(frozen.get('media_types', [])), None) in SCREENSHOT_MIMES:
+                    media_type = next(iter(frozen.get('media_types', [])), None)
+                    if inbound_paths and (media_type in SCREENSHOT_MIMES or (workspace_call and media_type == 'image/webp')):
                         from agent.image_routing import build_native_content_parts, decide_image_input_mode
                         from hermes_cli.config import load_config
                         mode = decide_image_input_mode(provider['provider'], provider['model'], load_config())
-                        parts, skipped = (build_native_content_parts(text or SCREENSHOT_PROMPT, [str(inbound_paths[0])])
+                        image_paths = inbound_paths[:3] if workspace_call else inbound_paths[:1]
+                        parts, skipped = (build_native_content_parts(text or SCREENSHOT_PROMPT, [str(path) for path in image_paths])
                                           if mode == 'native' else ([], []))
-                        if len(parts) == 2 and not skipped:
+                        if len(parts) == len(image_paths) + 1 and not skipped:
                             # The SDK adds a file-path hint for tools. Public text gets only the caption.
                             parts[0]['text'] = text or SCREENSHOT_PROMPT
                             prompt = parts
@@ -771,7 +778,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         return {'text': 'Ответ превышает лимит сообщения. Попросите более короткий ответ или меньше вложений.', 'media': media}
                     return {'text': answer, 'media': media}
                 except Exception as error:
-                    log_public_failure(error)
+                    if not cancelled.is_set():
+                        log_public_failure(error)
                     return {'text': GENERIC_ERROR, 'media': []}
                 finally:
                     if agent is not None:

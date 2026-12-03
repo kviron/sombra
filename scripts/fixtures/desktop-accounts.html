@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ru" class="dark">
+ <meta charset="utf-8" />
+ <title>Проверка нескольких аккаунтов Sombra</title>
+ <div id="app"></div>
+ <output id="result">Проверка…</output>
+ <script type="module">
+  import '@/app/styles/index.css';
+
+  const accountA = {id: 'account-a', name: 'Профиль Альфа', username: 'alpha', email: 'alpha@example.test', expired: false};
+  const accountB = {id: 'account-b', name: 'Профиль Бета', username: 'beta', email: 'beta@example.test', expired: false};
+  let saved = [accountA, accountB];
+  let active;
+  let offlineId = accountB.id;
+  const calls = [];
+  let callbackId = 0;
+  let listenerId = 0;
+  const callbackTable = new Map();
+  const accounts = () => ({accounts: saved.map(account => ({...account})), activeId: active?.id ?? null});
+  const user = account => ({id: account.id, name: account.name, username: account.username, bio: '', created_at: 1});
+  const state = account => ({
+   me: user(account), email: account.email, users: [user(account)], groups: [], dialogs: [],
+   messages: [], friends: [], stickers: [], bots: [], features: {}
+  });
+
+  window.isTauri = true;
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener() {}};
+  window.__TAURI_INTERNALS__ = {
+   metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main'}},
+   transformCallback(callback) {
+    callbackTable.set(++callbackId, callback);
+    return callbackId;
+   },
+   unregisterCallback(id) { callbackTable.delete(id) },
+   async invoke(command, args) {
+    if (command === 'desktop_accounts') return accounts();
+    if (command === 'desktop_select_account') {
+     calls.push([command, args.accountId]);
+     if (offlineId === args.accountId) throw 'REMOTE_UNAVAILABLE:Сеть недоступна для проверки';
+     const selected = saved.find(account => account.id === args.accountId);
+     if (!selected || selected.expired) throw 'AUTH_REQUIRED';
+     active = selected;
+     return accounts();
+    }
+    if (command === 'remote_api') {
+     const {op, email, password} = args.request;
+     calls.push([op, active?.id ?? null]);
+     if (op === 'mail_auth_status') return {enabled: false};
+     if (op === 'login') {
+      if (password !== 'valid-fixture-password') throw 'Неверный пароль';
+      const selected = saved.find(account => account.email === email);
+      if (!selected) throw Error('Unexpected successful test login');
+      selected.expired = false;
+      active = selected;
+      return {user: user(selected)};
+     }
+     if (op === 'logout') {
+      saved = saved.filter(account => account !== active);
+      active = undefined;
+      return {ok: true};
+     }
+     if (op === 'me') {
+      if (!active) throw 'AUTH_REQUIRED';
+      return {user: user(active), email: active.email};
+     }
+     if (op === 'state') {
+      if (!active) throw 'AUTH_REQUIRED';
+      return state(active);
+     }
+     if (op === 'sessions') return [];
+     return {};
+    }
+    if (command === 'start_state_events') {
+     const id = Number(String(args.channel).split(':').at(-1));
+     setTimeout(() => callbackTable.get(id)?.({index: 0, message: {kind: 'ready'}}), 0);
+     return;
+    }
+    if (command === 'plugin:event|listen') return ++listenerId;
+    if (command === 'plugin:app|version') return '0.1.54';
+    if (command === 'plugin:window|is_focused') return true;
+    if (command === 'plugin:window|is_maximized') return false;
+    return null;
+   }
+  };
+
+  const [{createElement: h}, {createRoot}, {App}, {TooltipProvider}] = await Promise.all([
+   import('react'), import('react-dom/client'), import('@/app/App'), import('@/shared/ui/tooltip')
+  ]);
+  const root = createRoot(document.getElementById('app'));
+  const visible = node => node.checkVisibility() && node.getClientRects().length > 0;
+  const action = text => [...document.querySelectorAll('button,[role="menuitem"],[role="menuitemradio"]')]
+   .find(node => visible(node) && (node.getAttribute('aria-label') === text || node.textContent.trim() === text));
+  const choice = account => [...document.querySelectorAll('button,[role="menuitem"],[role="menuitemradio"]')]
+   .find(node => visible(node) && (node.getAttribute('aria-label')?.includes(account.name) ||
+    [...node.querySelectorAll('span,strong')].some(part => part.textContent.trim() === account.name) ||
+    node.textContent.trim() === account.name));
+  const hasText = text => document.getElementById('app').textContent.includes(text);
+  const profileIs = account => document.querySelector('.profile-self')?.textContent.includes(account.name);
+  const assert = (condition, message) => {if (!condition) throw Error(message)};
+  async function until(predicate, description) {
+   const deadline = performance.now() + 5500;
+   let value;
+   while (!(value = predicate())) {
+    if (performance.now() > deadline) throw Error('Timed out: ' + description);
+    await new Promise(resolve => setTimeout(resolve, 20));
+   }
+   return value;
+  }
+  async function click(text) {
+   const node = await until(() => action(text), text);
+   node.click();
+  }
+  async function choose(account) {
+   const node = await until(() => choice(account), account.name);
+   node.click();
+  }
+  async function openAccounts() {
+   await until(() => profileIs(accountA) || profileIs(accountB), 'chat profile');
+   assert(!document.querySelector('.chat-sidebar-footer [aria-label="Переключить аккаунт"]'), 'The account switcher must not be in the chat footer');
+   if (!document.querySelector('.account-modal')) await click('Настройки пользователя');
+   const trigger = await until(() => action('Переключить аккаунт'), 'account switcher in settings');
+   assert(trigger.closest('.account-modal'), 'The account switcher must be in settings');
+   trigger.focus();
+   trigger.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+  }
+  function type(input, value) {
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+   input.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+
+  try {
+   history.replaceState(null, '', location.pathname);
+   root.render(h(TooltipProvider, null, h(App)));
+   await until(() => hasText('Выберите аккаунт') && choice(accountA) && choice(accountB), 'startup account picker');
+   assert(!document.querySelector('.profile-self'), 'Picker must precede chat');
+   await choose(accountB);
+   await until(() => hasText('Сеть недоступна для проверки'), 'recoverable network error');
+   assert(saved.length === 2 && !active, 'Network failure must retain the saved accounts');
+   offlineId = undefined;
+   await choose(accountB);
+   await until(() => profileIs(accountB), 'opens the selected account');
+   await openAccounts();
+   await choose(accountA);
+   await until(() => profileIs(accountA), 'switches account from profile');
+
+   await openAccounts();
+   await click('Добавить аккаунт');
+   const email = await until(() => document.getElementById('email'), 'add account login');
+   type(email, 'new@example.test');
+   type(document.getElementById('password'), 'invalid-password');
+   await click('Войти');
+   await until(() => hasText('Неверный пароль'), 'failed add reports actual error');
+   assert(active === accountA && saved.length === 2, 'Failed add preserves the active account and saved logins');
+   const cancel = await until(() => action('Отмена') || action('Назад') || action('Вернуться к аккаунтам'), 'cancel failed account addition');
+   cancel.click();
+   await until(() => profileIs(accountA), 'cancel returns to previous chat');
+
+   accountB.expired = true;
+   await openAccounts();
+   await choose(accountB);
+   const reauth = await until(() => document.getElementById('email'), 'expired account requests sign in');
+   assert(reauth.value === accountB.email, 'Reauthentication opens for the intended account');
+   type(document.getElementById('password'), 'valid-fixture-password');
+   await click('Войти');
+   await until(() => profileIs(accountB), 'successful reauthentication restores account');
+
+   await click('Настройки пользователя');
+   await click('Выйти из аккаунта');
+   await until(() => hasText('Выберите аккаунт') && choice(accountA) && !choice(accountB), 'logout removes only active account');
+   assert(calls.some(([op, id]) => op === 'logout' && id === accountB.id), 'Server logout must target the active account');
+   document.getElementById('result').textContent = 'OK';
+  } catch (error) {
+   document.getElementById('result').textContent = error.message;
+  } finally {
+   root.unmount();
+  }
+ </script>
+</html>

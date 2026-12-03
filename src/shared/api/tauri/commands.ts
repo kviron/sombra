@@ -2,6 +2,7 @@ import {invoke, Channel} from '@tauri-apps/api/core';
 import type {DesktopPresentationSource, PresentationCaptureQuality} from '@/shared/types/presentation';
 
 import type {StateStreamEvent} from '@/shared/types/state-events';
+import type {DesktopAccounts} from '@/shared/types/desktop-accounts';
 
 import {gameOverlay} from './game-overlay';
 
@@ -41,6 +42,10 @@ export type McpReply = {kind: 'success'; data: unknown} | {kind: 'failure'; code
  */
 export const commands = {
  gameOverlay,
+ desktopAccounts: {
+  list: () => invoke<DesktopAccounts>('desktop_accounts'),
+  select: (accountId: string) => invoke<DesktopAccounts>('desktop_select_account', {accountId})
+ },
  stateEvents: {
   start: (id: string, channel: Channel<StateStreamEvent>) => invoke<void>('start_state_events', {id, channel}),
   stop: (id: string) => invoke<void>('stop_state_events', {id})

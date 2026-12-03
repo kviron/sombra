@@ -3,6 +3,7 @@ import {AccountSecurity} from '@/features/account-security';
 import {ProfileDecorationPicker} from '@/features/profile-decoration';
 import {ProfileMediaDialog} from '@/features/profile-media';
 import {AccountSettingsModal, accountSections} from '@/features/account-settings';
+import {DesktopAccountMenu} from '@/features/desktop-accounts';
 import {AttachmentCacheSettings} from '@/features/account-storage';
 import {DiagnosticsSettings, type McpSettingsModel, type VoiceDiagnosticModel} from '@/features/account-diagnostics';
 import {NotificationSettings} from '@/features/account-notifications';
@@ -63,6 +64,7 @@ export function ChatSettingsModal({
    section={panels.accountSection}
    onSection={panels.actions.setAccountSection}
    onEditProfile={panels.actions.openOwnProfile}
+   accountSwitcher={<DesktopAccountMenu />}
    onLogout={panels.actions.logout}
    onClose={panels.actions.closeSettings}
    panelRef={panelRef}
@@ -120,7 +122,16 @@ export function ChatSettingsModal({
      initialAiPackId={panels.stickerAgentDestination?.packId}
      renderPackAgent={
       state.features?.stickerAgent
-       ? packId => <StickerAgentPanel key={packId} state={state} packId={packId} />
+       ? packId => (
+          <StickerAgentPanel
+           key={packId}
+           state={state}
+           packId={packId}
+           initialChatId={
+            packId === panels.stickerAgentDestination?.packId ? panels.stickerAgentDestination.chatId : undefined
+           }
+          />
+         )
        : undefined
      }
      renderAiDrafts={

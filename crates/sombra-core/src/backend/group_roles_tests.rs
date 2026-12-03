@@ -1,5 +1,124 @@
 use super::*;
 #[test]
+fn shared_group_background_is_scoped_and_persists() {
+    let (mut b, owner, editor, member) = fixture();
+    use base64::engine::general_purpose::STANDARD;
+    let encode = |width: u32| {
+        let mut bytes = vec![];
+        image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+            .encode(
+                &vec![255; width as usize * 4],
+                width,
+                1,
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        format!("data:image/webp;base64,{}", STANDARD.encode(bytes))
+    };
+    let image = encode(4);
+    let set = |image: &str| json!({"op":"set_group_background", "image":image});
+    assert!(call(&mut b, &member, set(&image)).is_err());
+    assert!(call(&mut b, &owner, set("data:image/webp;base64,invalid")).is_err());
+    assert!(call(&mut b, &owner, set(&encode(1601))).is_err());
+    let animated = concat!(
+        "data:image/webp;base64,UklGRg4BAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAD/////AQBBTk1GcAAAAAAAAAAAAAMAAAMAAPQBAAJWUDggWAAA",
+        "APABAJ0BKgQABAACADQlsALsLQzBsACyCAD+3h1vzRY/3/dbZLegE5jtnkSoq//lyf9j/+bpeTv5opgQzJ///nFX5X/GBb/k3//5Gn/RgX5//1N/86g",
+        "kgABBTk1GagAAAAAAAAEAAAMAAAEAAPQBAABWUDggUgAAAHQCAJ0BKgQAAgAAADQlqAJ0RwBkgH6AAt2suogA/k3f6/w9ddR3Cr8I7Zl80/9Rp/2MtVB///3Gf//I0/7GWqg//58S718ymfNTm+MMpioAAAA="
+    );
+    let animated_data = STANDARD
+        .decode(animated.strip_prefix("data:image/webp;base64,").unwrap())
+        .unwrap();
+    assert!(
+        image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(animated_data))
+            .unwrap()
+            .has_animation()
+    );
+    assert!(call(&mut b, &owner, set(animated)).is_err());
+    call(&mut b, &owner, json!({"op":"save_group_role","role":"admin","name":"Background","permissions":["group.background"],"revision":0})).unwrap();
+    assign(&mut b, &owner, "alice", "admin");
+    let created = call(&mut b, &editor, set(&image)).unwrap();
+    let hash = created["backgroundHash"].as_str().unwrap();
+    let read = || json!({"op":"group_background","hash":hash});
+    assert_eq!(
+        call(&mut b, &member, read()).unwrap(),
+        json!({"image":image})
+    );
+    let group = b.db["groups"][0]["id"].clone();
+    let state = call(&mut b, &member, json!({"op":"state"})).unwrap();
+    assert_eq!(state["features"]["groupBackground"], true);
+    assert_eq!(state["groups"][0]["backgroundHash"], hash);
+    assert!(!state.to_string().contains(&image));
+    let private = call(
+        &mut b,
+        &owner,
+        json!({"op":"create_group","name":"Private"}),
+    )
+    .unwrap();
+    assert!(private.get("backgroundHash").is_none());
+    assert!(call(
+        &mut b,
+        &owner,
+        json!({"op":"group_background","group":private["id"],"hash":hash})
+    )
+    .is_err());
+    let private_asset = call(
+        &mut b,
+        &owner,
+        json!({"op":"set_group_background","group":private["id"],"image":image}),
+    )
+    .unwrap();
+    assert_eq!(private_asset["backgroundHash"], hash);
+    assert!(call(
+        &mut b,
+        &member,
+        json!({"op":"group_background","group":private["id"],"hash":hash})
+    )
+    .is_err());
+    let path = b.path.clone();
+    let mut b = Backend::open(path.clone()).unwrap();
+    assert_eq!(call(&mut b, &member, read()).unwrap()["image"], image);
+    let blocked_save = path.with_extension("tmp");
+    std::fs::create_dir(&blocked_save).unwrap();
+    assert_eq!(
+        call(&mut b, &editor, set(&encode(8))).unwrap_err(),
+        "STORAGE_UNAVAILABLE"
+    );
+    std::fs::remove_dir(&blocked_save).unwrap();
+    assert_eq!(call(&mut b, &member, read()).unwrap()["image"], image);
+    assert!(call(
+        &mut b,
+        &owner,
+        json!({"op":"group_background","hash":"stale"})
+    )
+    .is_err());
+    assert_eq!(
+        call(&mut b, &owner, set("")).unwrap()["backgroundHash"],
+        Value::Null
+    );
+    assert!(call(&mut b, &member, read()).is_err());
+    assert_eq!(
+        call(
+            &mut b,
+            &owner,
+            json!({"op":"group_background","group":private["id"],"hash":hash})
+        )
+        .unwrap()["image"],
+        image
+    );
+    assert!(
+        call(&mut b, &member, json!({"op":"state"})).unwrap()["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == group)
+            .unwrap()
+            .get("backgroundHash")
+            .is_none()
+    );
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
 fn text_voice_cross_group_sticker_bot_and_private_file_boundaries() {
     let (mut b, ot, at, _) = fixture();
     call(&mut b,&ot,json!({"op":"save_group_role","role":"admin","name":"Text only","permissions":["channels.create_text"],"revision":0})).unwrap();
@@ -235,7 +354,7 @@ fn legacy_defaults_revision_guards_normalization_and_reopen() {
     );
 }
 #[test]
-fn all_twelve_permissions_gate_real_operations_and_revoke_immediately() {
+fn permissions_gate_real_operations_and_revoke_immediately() {
     let (mut b, ot, at, _) = fixture();
     let group = b.db["groups"][0].clone();
     let cid = group["channels"][0]["id"].clone();
@@ -246,6 +365,7 @@ fn all_twelve_permissions_gate_real_operations_and_revoke_immediately() {
     let operations = vec![
         json!({"op":"update_group","name":"Renamed"}),
         json!({"op":"update_group","avatar":""}),
+        json!({"op":"set_group_background","image":""}),
         json!({"op":"create_channel","kind":"text","name":"Text"}),
         json!({"op":"create_channel","kind":"voice","name":"Voice"}),
         json!({"op":"update_channel","channel":cid,"name":"Renamed"}),

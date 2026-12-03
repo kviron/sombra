@@ -3,10 +3,12 @@ import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'reac
 import {AttachmentDropZone} from '@/features/message-composer';
 import {useDirectMessageNotifications, useNotificationActivation} from '@/features/notifications';
 import {useStickerAgentNotifications} from '@/features/sticker-agent';
+import {bindDesktopVoiceLeave} from '@/features/desktop-accounts';
 import {useRoomMusic, useVoice, VoicePlayback} from '@/features/voice-room';
 import {useRoomVoiceDiagnostics, useVoiceDiagnostic, VoiceDiagnosticIndicator} from '@/features/account-diagnostics';
 import type {ForwardDestination} from '@/features/message-actions';
 import type {MaterialCategory} from '@/entities/message';
+import {GroupBackground} from '@/entities/group';
 import {ConversationAudioProvider, ConversationAudioBar} from '@/entities/message';
 import {useRenderStorm} from '@/shared/lib';
 import {UserActionsProvider} from '@/shared/lib/user-actions';
@@ -39,6 +41,8 @@ import './chat.css';
 export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) {
  useRenderStorm('LiveChat');
  const call = useVoice();
+ const finishCall = call.finishCall;
+ useEffect(() => bindDesktopVoiceLeave(finishCall), [finishCall]);
  const chat = useChatState();
  const mcp = useMcpBridge(chat.state, call);
  const voiceDiagnostic = useVoiceDiagnostic(
@@ -161,9 +165,9 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
  useStickerAgentNotifications(
   chat.state?.features?.stickerAgent ? chat.state.me.id : undefined,
   chat.state?.stickerAgentTurns,
-  packId => {
+  (packId, chatId) => {
    panels.actions.closeOverlays();
-   chatPanelsActions.openStickerAgent(packId);
+   chatPanelsActions.openStickerAgent(packId, chatId);
   }
  );
 
@@ -293,6 +297,12 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
         }
         onFiles={messages.actions.selectAttachments}
        >
+        {chat.state?.features?.groupBackground &&
+         !nav.home &&
+         nav.group &&
+         nav.group.channels.some(channel => channel.id === nav.channel?.id) && (
+          <GroupBackground group={nav.group} account={chat.state.me.id} />
+         )}
         <ConversationAudioBar />
         <div className={expandedVoice ? 'hidden' : 'contents'}>
          <ChatHeader

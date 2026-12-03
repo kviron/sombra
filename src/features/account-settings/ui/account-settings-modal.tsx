@@ -18,6 +18,7 @@ export function AccountSettingsModal({
  section,
  onSection,
  onEditProfile,
+ accountSwitcher,
  onLogout,
  onClose,
  panelRef,
@@ -28,6 +29,7 @@ export function AccountSettingsModal({
  section: AccountSection;
  onSection: (section: AccountSection) => void;
  onEditProfile: () => void;
+ accountSwitcher?: ReactNode;
  onLogout: () => void;
  onClose: () => void;
  panelRef?: Ref<HTMLDivElement>;
@@ -51,6 +53,7 @@ export function AccountSettingsModal({
      section={section}
      onSection={onSection}
      onEditProfile={onEditProfile}
+     accountSwitcher={accountSwitcher}
      onLogout={onLogout}
     />
     <article>
@@ -84,6 +87,7 @@ export function AccountSettingsModal({
       >
        <Pencil />
       </Button>
+      {accountSwitcher}
       <Button type="button" variant="ghost" size="icon" aria-label="Выйти из аккаунта" onClick={onLogout}>
        <LogOut />
       </Button>

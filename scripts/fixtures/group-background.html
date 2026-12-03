@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru" class="dark">
+ <meta charset="utf-8" />
+ <title>Проверка фона группы</title>
+ <div id="app" class="flex h-screen"></div>
+ <output id="result">Проверка…</output>
+ <script type="module">
+  import '@/app/styles/index.css';
+  import {createElement as h} from 'react';
+  import {createRoot} from 'react-dom/client';
+  import {LiveChat} from '@/pages/chat/ui/live-chat';
+  import {chatNavigationActions as navigation} from '@/pages/chat/model/chat-navigation';
+  import {chatPanelsActions as panels} from '@/pages/chat/model/chat-panels';
+  import {TooltipProvider} from '@/shared/ui/tooltip';
+
+  const account = {id: 'background-owner', name: 'Владелец'};
+  const friend = {id: 'background-friend', name: 'Друг'};
+  const channel = {id: 'a-text', name: 'Общий', kind: 'text'};
+  const otherChannel = {id: 'a-alt', name: 'Ещё канал', kind: 'text'};
+  const group = {
+   id: 'group-a', name: 'Группа A', owner: account.id, invite: 'group-a-invite',
+   members: [account.id, friend.id], channels: [channel, otherChannel], backgroundHash: 'first-photo',
+   permissions: ['group.background']
+  };
+  const groupB = {
+   id: 'group-b', name: 'Группа B', owner: account.id, invite: 'group-b-invite',
+   members: [account.id, friend.id], channels: [{id: 'b-text', name: 'Канал B', kind: 'text'}]
+  };
+  const dialog = {id: 'direct', name: 'Личные сообщения', members: [account.id, friend.id]};
+  const snapshot = {
+   me: account, email: 'test@example.test', users: [account, friend], groups: [group, groupB],
+   dialogs: [dialog], messages: [], stickers: [], friends: [], bots: [],
+   features: {groupBackground: true}
+  };
+  const calls = [];
+  const originalFetch = window.fetch;
+  function paint(color) {
+   const canvas = document.createElement('canvas');
+   canvas.width = canvas.height = 64;
+   const ctx = canvas.getContext('2d');
+   ctx.fillStyle = color;
+   ctx.fillRect(0, 0, canvas.width, canvas.height);
+   return canvas;
+  }
+
+  let image = paint('#7a3d78').toDataURL('image/webp');
+  let sequence = 0;
+  window.fetch = async (input, init) => {
+   if ((typeof input !== 'string' || !input.endsWith('/api')) || !init?.body)
+    return originalFetch(input, init);
+   const request = JSON.parse(init.body);
+   calls.push(request);
+   if (request.op === 'state') return Response.json({data: snapshot});
+   if (request.op === 'group_background') {
+    if (request.group !== group.id || request.hash !== group.backgroundHash)
+     return Response.json({error: 'GROUP_BACKGROUND_NOT_FOUND'}, {status: 404});
+    return Response.json({data: {image}});
+   }
+   if (request.op === 'set_group_background') {
+    if (request.group !== group.id)
+     return Response.json({error: 'GROUP_NOT_FOUND'}, {status: 404});
+    if (request.image) {
+     image = request.image;
+     group.backgroundHash = 'replacement-' + ++sequence;
+    } else {
+     image = '';
+     delete group.backgroundHash;
+    }
+    return Response.json({data: {backgroundHash: group.backgroundHash ?? null}});
+   }
+   return Response.json({data: {}});
+  };
+
+  const root = createRoot(document.getElementById('app'));
+  function assert(value, description) {
+   if (!value) throw Error(description);
+  }
+  async function until(predicate, description) {
+   const deadline = performance.now() + 5000;
+   let value;
+   while (!(value = predicate())) {
+    if (performance.now() > deadline) throw Error('Timed out: ' + description);
+    await new Promise(resolve => setTimeout(resolve, 20));
+   }
+   return value;
+  }
+  const layer = () => document.querySelector('[data-group-background]');
+  const button = text => [...document.querySelectorAll('button')]
+   .find(node => (node.getAttribute('aria-label') === text || node.textContent.trim() === text) && node.checkVisibility());
+  async function click(text) {
+   const control = await until(() => {
+    const found = button(text);
+    return found && !found.disabled && found;
+   }, text);
+   control.click();
+  }
+
+  try {
+   root.render(h(TooltipProvider, null, h(LiveChat, {appearanceSettings: null})));
+   await until(() => calls.some(call => call.op === 'state'), 'initial chat state');
+   navigation.openGroup(group.id, channel.id);
+   await until(() => layer()?.getAttribute('data-group-background') === group.id, 'first group shows its shared background');
+   const originalImage = layer().src;
+   navigation.selectChannel(otherChannel.id);
+   await until(() => document.body.textContent.includes(otherChannel.name) &&
+    layer()?.getAttribute('data-group-background') === group.id, 'background remains in another channel of the same group');
+   navigation.openGroup(groupB.id, groupB.channels[0].id);
+   await until(() => !layer(), 'background disappears in another group');
+   navigation.openDialog(dialog.id);
+   await until(() => !layer() && document.body.textContent.includes(friend.name), 'personal chat has no group background');
+   navigation.openGroup(group.id, channel.id);
+   await until(() => layer()?.src === originalImage, 'return to the group shows its background again');
+
+   panels.editGroup(group);
+   await click('Фон');
+   await until(() => document.querySelector('img[alt="Предпросмотр фона группы"]'), 'settings preview');
+   const input = await until(() => document.querySelector('[role="dialog"] input[type="file"]'), 'background upload input');
+   const blob = await new Promise(resolve => paint('#e85564').toBlob(resolve, 'image/png'));
+   const transfer = new DataTransfer();
+   transfer.items.add(new File([blob], 'group-background.png', {type: 'image/png'}));
+   input.files = transfer.files;
+   input.dispatchEvent(new Event('change', {bubbles: true}));
+   await until(() => sequence === 1 && layer()?.src === image && image !== originalImage, 'replacement updates the active group');
+   assert(image.startsWith('data:image/webp;base64,'), 'Upload must be normalized to WebP');
+
+   await click('Удалить фон группы');
+   const removeConfirmation = document.querySelector('[role="alertdialog"]');
+   if (removeConfirmation) {
+    const remove = [...removeConfirmation.querySelectorAll('button')]
+     .find(node => node.textContent.trim().startsWith('Удалить'));
+    remove?.click();
+   }
+   await until(() => !group.backgroundHash && !layer(), 'removing background restores the standard surface');
+   assert(calls.some(call => call.op === 'set_group_background' && call.group === group.id && call.image === ''), 'Remove is scoped to the current group');
+   assert(!calls.some(call => call.op === 'group_background' && call.group === groupB.id), 'Group without a background must not fetch another group’s artwork');
+   document.getElementById('result').textContent = 'OK';
+  } catch (error) {
+   document.getElementById('result').textContent = error.message;
+  } finally {
+   root.unmount();
+   window.fetch = originalFetch;
+  }
+ </script>
+</html>

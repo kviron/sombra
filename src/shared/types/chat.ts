@@ -99,7 +99,9 @@ export type ChatState = {
  gifProvider?: GifProvider;
  features?: {
   stateEvents?: boolean;
+  groupBackground?: boolean;
   stickerAgent?: boolean;
+  stickerAgentChats?: boolean;
   serverAdministration?: boolean;
   voiceDiagnostics?: boolean;
   voiceRoomDiagnostics?: boolean;
@@ -140,6 +142,7 @@ export type ChatState = {
  historyTruncated?: string[];
  stickers: Sticker[];
  stickerAgentTurns?: StickerAgentSummary[];
+ stickerAgentChatsRevision?: string;
  friends: Friend[];
  bots: Bot[];
  voicePresence?: Record<string, VoicePresence[]>;

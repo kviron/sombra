@@ -6,10 +6,18 @@ import {Checkbox} from '@/shared/ui/checkbox';
 import {Button} from '@/shared/ui';
 import {Label} from '@/shared/ui/label';
 
-export function LoginPage() {
+export function LoginPage({
+ initialEmail = '',
+ accountName,
+ onBusyChange
+}: {
+ initialEmail?: string;
+ accountName?: string;
+ onBusyChange?: (busy: boolean) => void;
+} = {}) {
  const [mailEnabled, setMailEnabled] = useState(false);
  const [mode, setMode] = useState<'password' | 'code' | 'reset'>('password');
- const [email, setEmail] = useState('');
+ const [email, setEmail] = useState(initialEmail);
  const [codeSent, setCodeSent] = useState(false);
  const [notice, setNotice] = useState('');
  const [visible, setVisible] = useState(false);
@@ -45,6 +53,7 @@ export function LoginPage() {
   event.preventDefault();
   const data = new FormData(event.currentTarget);
   setBusy(true);
+  onBusyChange?.(true);
   setError('');
   setNotice('');
   try {
@@ -64,6 +73,7 @@ export function LoginPage() {
    setError(message === 'ADMIN_MAIL_UNAVAILABLE' ? 'Почтовый сервис сейчас недоступен.' : message);
   } finally {
    setBusy(false);
+   onBusyChange?.(false);
   }
  }
  return (
@@ -73,7 +83,7 @@ export function LoginPage() {
      <strong className="text-primary">Sombra</strong>
     </div>
     <h1 id="login-title" className="text-[28px] leading-tight font-bold">
-     {mode === 'reset' ? 'Восстановление пароля' : 'Вход в аккаунт'}
+     {mode === 'reset' ? 'Восстановление пароля' : accountName ? `Вход в аккаунт «${accountName}»` : 'Вход в аккаунт'}
     </h1>
     <form className="mt-6 grid gap-4" onSubmit={submit} onChange={() => setError('')}>
      <div className="grid gap-1.5">
@@ -82,6 +92,7 @@ export function LoginPage() {
        id="email"
        name="email"
        type="email"
+       readOnly={Boolean(accountName && initialEmail)}
        value={email}
        onChange={event => {
         setEmail(event.target.value);
@@ -187,7 +198,7 @@ export function LoginPage() {
       )}
      </div>
     )}
-    {mode === 'password' && (
+    {mode === 'password' && !accountName && (
      <p className="text-muted-foreground mt-4 text-sm">
       Нет аккаунта?{' '}
       <a

@@ -1,5 +1,5 @@
 import {TooltipLabel} from '@/shared/ui/tooltip';
-import {useState} from 'react';
+import {useState, type ReactNode} from 'react';
 import {LogOut, Pencil, Search} from 'lucide-react';
 import {
  Sidebar,
@@ -25,6 +25,7 @@ export function AccountSidebar<T extends string>({
  section,
  onSection,
  onEditProfile,
+ accountSwitcher,
  onLogout
 }: {
  sections: readonly AccountMenuItem<T>[];
@@ -34,6 +35,7 @@ export function AccountSidebar<T extends string>({
  section: T;
  onSection: (section: T) => void;
  onEditProfile: () => void;
+ accountSwitcher?: ReactNode;
  onLogout: () => void;
 }) {
  const [query, setQuery] = useState('');
@@ -44,9 +46,9 @@ export function AccountSidebar<T extends string>({
   <Sidebar className="settings-sidebar border-r p-3">
    <SidebarHeader className="px-0 pt-0">
     <SidebarMenu>
-     <SidebarMenuItem>
+     <SidebarMenuItem className="flex items-center gap-1">
       <SidebarMenuButton
-       className="settings-identity h-11 w-full"
+       className="settings-identity h-11 min-w-0 flex-1"
        aria-label="Редактировать профиль"
        aria-haspopup="dialog"
        onClick={onEditProfile}
@@ -66,6 +68,7 @@ export function AccountSidebar<T extends string>({
        </span>
        <Pencil aria-hidden="true" className="ml-auto" />
       </SidebarMenuButton>
+      {accountSwitcher}
      </SidebarMenuItem>
     </SidebarMenu>
    </SidebarHeader>

@@ -779,6 +779,7 @@ export function StickerLibrary({
      {workspaceAiTarget !== undefined && (packAgent || renderAiDrafts) ? (
       <Tabs
        key={adding ? 'new' : aiTarget?.packId}
+       className={packAgent ? 'sticker-workspace-tabs' : undefined}
        defaultValue={packAgent && selection && 'key' in selection && selection.openAi ? 'ai' : 'pack'}
       >
        <TabsList aria-label="Редактор стикерпака">
@@ -786,7 +787,11 @@ export function StickerLibrary({
         <TabsTrigger value="ai">Создать через ИИ</TabsTrigger>
        </TabsList>
        <TabsContent value="pack">{workspaceContent}</TabsContent>
-       <TabsContent value="ai" forceMount={packAgent ? undefined : true} className="data-[state=inactive]:hidden">
+       <TabsContent
+        value="ai"
+        forceMount={packAgent ? undefined : true}
+        className="sticker-workspace-ai data-[state=inactive]:hidden"
+       >
         {packAgent ||
          renderAiDrafts?.(workspaceAiTarget, async pack => {
           await refresh();

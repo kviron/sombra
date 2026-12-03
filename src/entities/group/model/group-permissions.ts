@@ -8,7 +8,8 @@ export const GROUP_PERMISSION_CATALOG: {
   group: 'Группа',
   items: [
    {key: 'group.rename', label: 'Название группы', description: 'Изменять название группы.'},
-   {key: 'group.avatar', label: 'Аватар группы', description: 'Менять и удалять изображение группы.'}
+   {key: 'group.avatar', label: 'Аватар группы', description: 'Менять и удалять изображение группы.'},
+   {key: 'group.background', label: 'Фон группы', description: 'Менять и удалять фон каналов группы.'}
   ]
  },
  {
@@ -52,6 +53,7 @@ export const GROUP_PERMISSIONS: GroupPermission[] = GROUP_PERMISSION_CATALOG.fla
 export const GROUP_ACTION_PERMISSIONS = Object.freeze({
  rename_group: 'group.rename',
  set_group_avatar: 'group.avatar',
+ set_group_background: 'group.background',
  create_text_channel: 'channels.create_text',
  create_voice_channel: 'channels.create_voice',
  rename_channel: 'channels.rename',

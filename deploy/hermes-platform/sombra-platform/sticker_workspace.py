@@ -15,6 +15,7 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot):
             "read_sticker_pack": "Один вызов без аргументов. Возвращает первые три стикера и их изображения.",
             "draft_sticker": {"prompt": "описание", "name": "название", "keywords": ["слово"],
                               "reference": "image из read_sticker_pack или null",
+                              "attachmentIndex": "индекс вложения для эмоции или позы, по умолчанию 0",
                               "targetId": "ID при правке, иначе null"},
         }
 
@@ -39,7 +40,7 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot):
                                {"type": "image_url", "image_url": {"url": image, "detail": "low"}}])
             page.pop("nextCursor", None)
             return {**page, "stickers": stickers, "inspect": images}
-        if name != "draft_sticker" or set(fields) - {"prompt", "name", "keywords", "reference", "targetId"}:
+        if name != "draft_sticker" or set(fields) - {"prompt", "name", "keywords", "reference", "targetId", "attachmentIndex"}:
             raise PolicyError("Unknown sticker tool")
         if not pack_read:
             raise PolicyError("Read the sticker pack before drafting")
@@ -52,7 +53,10 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot):
         reference = fields.get("reference")
         if target is not None and (not isinstance(target, str) or not target):
             raise PolicyError("Invalid sticker target")
-        paths = list(inbound_paths[:1])
+        attachment = fields.get("attachmentIndex")
+        if attachment is not None and (type(attachment) is not int or not 0 <= attachment < len(inbound_paths)):
+            raise PolicyError("Invalid attachment index")
+        paths = [inbound_paths[attachment if attachment is not None else 0]] if inbound_paths else []
         if target:
             reference = "sombra:sticker:" + target
         if reference is None and not paths:
@@ -65,12 +69,21 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot):
             suffix = {"data:image/png;base64": ".png", "data:image/webp;base64": ".webp"}[prefix]
             path = root.parent / "inbound" / (uuid4().hex + suffix)
             path.write_bytes(base64.b64decode(data, validate=True))
-            paths = [path]
-        wrapper = sdk_public_wrappers(tuple(paths), provider_snapshot=provider_snapshot).get("image_generate")
+            paths.insert(0, path)
+        combine_references = len(paths) == 2
+        wrapper = sdk_public_wrappers(
+            tuple(paths), provider_snapshot=provider_snapshot, combine_image_references=combine_references,
+        ).get("image_generate")
         if wrapper is None:
             raise PolicyError("Configured Codex image provider unavailable")
-        image_args = {"prompt": "Стикер на прозрачном фоне, квадрат. " + prompt}
-        if paths:
+        instructions = "Стикер на прозрачном фоне, квадрат. "
+        if combine_references:
+            instructions += (
+                "Сохрани внешность персонажа и стиль первого изображения. "
+                "Возьми запрошенную эмоцию, мимику или позу со второго изображения. "
+            )
+        image_args = {"prompt": instructions + prompt}
+        if len(paths) == 1:
             image_args["source_image"] = 0
         wrapper.validate(image_args)
         output = wrapper.handler(image_args, root, guard)

@@ -5,6 +5,9 @@ import type {Channel, Group} from '@/shared/types';
 export const groupService = {
  create: <T = Group>(payload: Record<string, unknown>) => api.group.create<T>(payload),
  update: (payload: Record<string, unknown>) => api.group.update(payload),
+ background: (group: string, hash: string) => api.group.background<{image: string}>({group, hash}),
+ setBackground: (group: string, image: string) =>
+  api.group.setBackground<{backgroundHash: string | null}>({group, image}),
  join: <T = Group>(payload: Record<string, unknown>) => api.group.join<T>(payload),
  leave: (payload: Record<string, unknown>) => api.group.leave(payload),
  invite: (payload: Record<string, unknown>) => api.group.invite(payload),

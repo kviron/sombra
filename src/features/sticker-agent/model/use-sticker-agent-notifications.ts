@@ -6,13 +6,16 @@ import {stickerAgentService} from './services/sticker-agent-service';
 
 const openDialogs = new Set<string>();
 
-export function useStickerAgentSeen(packId: string, turnId: string | undefined) {
+const dialogKey = (packId: string, chatId?: string) => `${packId}:${chatId ?? 'default'}`;
+
+export function useStickerAgentSeen(packId: string, chatId: string | undefined, turnId: string | undefined) {
  useEffect(() => {
-  openDialogs.add(packId);
+  const key = dialogKey(packId, chatId);
+  openDialogs.add(key);
   return () => {
-   openDialogs.delete(packId);
+   openDialogs.delete(key);
   };
- }, [packId]);
+ }, [packId, chatId]);
  useEffect(() => {
   if (!turnId) return;
   let active = true;
@@ -21,7 +24,7 @@ export function useStickerAgentSeen(packId: string, turnId: string | undefined) 
    const focused = tauri.isTauri() ? tauri.window.isFocused() : Promise.resolve(true);
    void focused
     .then(focused => {
-     if (focused && active) return stickerAgentService.seen(packId, turnId);
+     if (focused && active) return stickerAgentService.seen(packId, chatId, turnId);
     })
     .catch(() => {});
   };
@@ -33,13 +36,13 @@ export function useStickerAgentSeen(packId: string, turnId: string | undefined) 
    window.removeEventListener('focus', acknowledge);
    document.removeEventListener('visibilitychange', acknowledge);
   };
- }, [packId, turnId]);
+ }, [packId, chatId, turnId]);
 }
 
 export function useStickerAgentNotifications(
  account: string | undefined,
  turns: StickerAgentSummary[] | undefined,
- onOpen: (packId: string) => void
+ onOpen: (packId: string, chatId?: string) => void
 ) {
  const activate = useRef(onOpen);
  activate.current = onOpen;
@@ -56,7 +59,10 @@ export function useStickerAgentNotifications(
  }, [account]);
  useEffect(() => {
   if (!account) return;
-  const notifications = turns?.filter(turn => !turn.seen && turn.status !== 'running' && turn.status !== 'saved') ?? [];
+  const notifications =
+   turns?.filter(
+    turn => !turn.seen && turn.status !== 'running' && turn.status !== 'saved' && turn.status !== 'cancelled'
+   ) ?? [];
   let stopped = false;
   async function deliver() {
    for (const id of toasts.current) {
@@ -72,7 +78,7 @@ export function useStickerAgentNotifications(
     if (stopped) return;
     if (seen.current.has(item.id)) continue;
     const title = item.status === 'review' ? 'Стикеры готовы к просмотру' : 'Агент стикерпака ответил';
-    if (focused && openDialogs.has(item.packId)) continue;
+    if (focused && openDialogs.has(dialogKey(item.packId, item.chatId))) continue;
     seen.current.add(item.id);
     if (native && !focused) {
      try {
@@ -92,7 +98,7 @@ export function useStickerAgentNotifications(
      description: item.name,
      duration: Infinity,
      closeButton: true,
-     action: {label: 'Открыть диалог', onClick: () => activate.current(item.packId)}
+     action: {label: 'Открыть диалог', onClick: () => activate.current(item.packId, item.chatId)}
     });
    }
   }

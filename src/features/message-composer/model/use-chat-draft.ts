@@ -2,9 +2,12 @@ import {useState} from 'react';
 import {useStore} from 'zustand';
 import {createStore} from 'zustand/vanilla';
 
+const desktopDrafts = createStore<Record<string, string>>(() => ({}));
+
 /** Синхронное чтение не даёт двум submit одного события забрать один черновик. */
-export function useChatDraft(destination: string) {
- const [store] = useState(() => createStore<Record<string, string>>(() => ({})));
+export function useChatDraft(destination: string, desktopAccountScope = false) {
+ const [localStore] = useState(() => createStore<Record<string, string>>(() => ({})));
+ const store = desktopAccountScope ? desktopDrafts : localStore;
  const draft = useStore(store, drafts => drafts[destination] || '');
  const getDraft = () => store.getState()[destination] || '';
  const setDraft = (text: string) => {

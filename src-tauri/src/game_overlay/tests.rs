@@ -1,4 +1,30 @@
-use super::{catalog::builtin, ipc::allows_overlay_command, Mode};
+use super::{
+    catalog::builtin, detector::WindowKey, ipc::allows_overlay_command, Activity, Mode, Session,
+};
+
+#[test]
+fn game_card_survives_switching_away_but_not_closing_the_game() {
+    let target = WindowKey::fixture();
+    let mut session = Session {
+        last_game: Some((
+            target,
+            Activity {
+                game: builtin("Medieval_Dynasty.exe").unwrap(),
+                platform: "windows",
+                window_mode: "windowed",
+            },
+        )),
+        ..Default::default()
+    };
+    // There is no overlay target when the game is minimized or another window has focus.
+    session.update_activity(|observed| observed == target);
+    assert_eq!(session.status().game.unwrap().game.id, "medieval-dynasty");
+    assert!(session.active.is_none());
+    assert_eq!(session.status().mode, Mode::Hidden);
+
+    session.update_activity(|_| false);
+    assert!(session.status().game.is_none());
+}
 
 #[test]
 fn medieval_dynasty_matches_only_exact_executables() {

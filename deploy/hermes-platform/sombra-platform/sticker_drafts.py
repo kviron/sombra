@@ -4,11 +4,44 @@ import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .broker_errors import BrokerRejected, SafetyError
 from .public_runner import GENERIC_ERROR, artifact_file, create_public_callback
 
 log = logging.getLogger(__name__)
 FORMATS = {"data:image/png;base64,": ("image/png", ".png"), "data:image/webp;base64,": ("image/webp", ".webp")}
 MAX_OUTPUT = 10 * 1024 * 1024
+LEASE_CHECK_INTERVAL = 2
+WORKSPACE_FORBIDDEN = "STICKER_DRAFT_FORBIDDEN"
+
+
+async def wait_scope_closed(workspace_call):
+    while True:
+        await asyncio.sleep(LEASE_CHECK_INTERVAL)
+        try:
+            response = await workspace_call("authorize")
+        except BrokerRejected as error:
+            if error.code == WORKSPACE_FORBIDDEN:
+                return
+        except (OSError, SafetyError, ValueError):
+            continue
+        else:
+            if response.get("ok") is False:
+                return
+
+
+async def run_workspace_turn(callback, workspace_call):
+    turn = asyncio.create_task(callback)
+    lease = asyncio.create_task(wait_scope_closed(workspace_call))
+    try:
+        done, _ = await asyncio.wait((turn, lease), return_when=asyncio.FIRST_COMPLETED)
+        if lease in done:
+            lease.result()
+            return None
+        return turn.result()
+    finally:
+        turn.cancel()
+        lease.cancel()
+        await asyncio.gather(turn, lease, return_exceptions=True)
 
 
 async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_scope,
@@ -73,12 +106,15 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                     resolve_provider=resolve_provider,
                     **({"workspace_call": workspace_call} if contextual else {}),
                 )
-                result = await callback({
+                turn = callback({
                     "authority": authority, "update": {"message": {"text": draft["prompt"]}},
                     "sticker_pack": draft.get("pack"), "media_urls": paths, "media_types": types,
                     "explicit_sticker_references": draft.get("explicitReferences", len(paths)),
                     "artifact_dir": str(output),
                 }, previous)
+                result = await run_workspace_turn(turn, workspace_call) if contextual else await turn
+            if result is None:
+                return
             if result["text"] == GENERIC_ERROR:
                 raise RuntimeError("Sticker agent unavailable")
             images, total = [], 0
@@ -111,9 +147,15 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                 await workspace_call("finish", batch=batch, text=text, drafts=images)
             else:
                 await broker.acall("bot_finish_sticker_draft", **scope, text=result["text"][:2000], images=images)
-    except Exception:
+    except Exception as error:
         if contextual:
-            await workspace_call("finish", error=True)
+            if isinstance(error, BrokerRejected) and error.code == WORKSPACE_FORBIDDEN:
+                return
+            try:
+                await workspace_call("finish", error=True)
+            except BrokerRejected as rejected:
+                if rejected.code != WORKSPACE_FORBIDDEN:
+                    raise
         else:
             await broker.acall("bot_finish_sticker_draft", **scope, error=True)
 

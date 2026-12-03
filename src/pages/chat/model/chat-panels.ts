@@ -13,7 +13,7 @@ export type ChatPanelsState = {
  settings: boolean;
  profileEditor: boolean;
  accountSection: AccountSection;
- stickerAgentDestination: {packId: string; sequence: number} | null;
+ stickerAgentDestination: {packId: string; chatId?: string; sequence: number} | null;
  modal: string;
  name: string;
  selected: string[];
@@ -69,12 +69,12 @@ export const chatPanelsActions = {
    stickerAgentDestination: null
   });
  },
- openStickerAgent(packId: string) {
+ openStickerAgent(packId: string, chatId?: string) {
   chatPanelsStore.setState(state => ({
    accountSection: 'stickers',
    settings: true,
    profileEditor: false,
-   stickerAgentDestination: {packId, sequence: (state.stickerAgentDestination?.sequence ?? 0) + 1}
+   stickerAgentDestination: {packId, chatId, sequence: (state.stickerAgentDestination?.sequence ?? 0) + 1}
   }));
  },
  openProfileEditor() {
