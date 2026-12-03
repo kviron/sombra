@@ -100,6 +100,14 @@
    await until(() => calls.some(call => call.op === 'state'), 'initial chat state');
    navigation.openGroup(group.id, channel.id);
    await until(() => layer()?.getAttribute('data-group-background') === group.id, 'first group shows its shared background');
+   await until(() => layer().complete && layer().naturalWidth > 0, 'wallpaper image is decoded');
+   const imageBounds = layer().getBoundingClientRect();
+   const sidebarBounds = document.querySelector('.channel-sidebar').getBoundingClientRect();
+   const conversation = document.querySelector('.conversation');
+   assert(imageBounds.left <= sidebarBounds.left && imageBounds.right >= conversation.getBoundingClientRect().right,
+    'one wallpaper covers the sidebar and conversation');
+   assert(getComputedStyle(conversation).backgroundColor === 'rgba(0, 0, 0, 0)',
+    'the conversation surface lets the shared wallpaper show through');
    const originalImage = layer().src;
    navigation.selectChannel(otherChannel.id);
    await until(() => document.body.textContent.includes(otherChannel.name) &&
