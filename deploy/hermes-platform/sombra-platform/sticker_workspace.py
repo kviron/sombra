@@ -73,6 +73,7 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot):
         combine_references = len(paths) == 2
         wrapper = sdk_public_wrappers(
             tuple(paths), provider_snapshot=provider_snapshot, combine_image_references=combine_references,
+            transparent_sticker=True,
         ).get("image_generate")
         if wrapper is None:
             raise PolicyError("Configured Codex image provider unavailable")

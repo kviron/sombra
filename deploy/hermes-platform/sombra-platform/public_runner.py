@@ -318,7 +318,8 @@ def public_provider_env_names(model_provider=None, registry=None, provider_snaps
         and (name.endswith(('_API_KEY', '_BASE_URL', '_API_TOKEN', '_ACCESS_TOKEN'))))
 
 
-def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None, *, combine_image_references=False):
+def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None, *, combine_image_references=False,
+                        transparent_sticker=False):
     """Use only inspected installed provider APIs. No provider installs or config changes."""
     result = {}
     # Safe extraction uses our pinned, redirect-checking transport, not a remote
@@ -378,10 +379,13 @@ def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None, *, combine_ima
                     images.append({'image_url': 'data:'+mime+';base64,'+base64.b64encode(raw).decode('ascii')})
                 endpoint, body = module._build_image_request(prompt=args['prompt'],
                     size=module.size_for(args.get('aspect_ratio', '1:1')), quality=meta['quality'], input_images=images or None)
+                if transparent_sticker:
+                    body.update(background='transparent', output_format='png')
                 headers = module.codex_cloudflare_headers(token, base_url=base_url) if hasattr(module, 'codex_cloudflare_headers') else codex_cloudflare_headers(token, base_url=base_url)
                 headers.update({'Authorization': 'Bearer '+token, 'Content-Type': 'application/json', 'x-codex-image-turn-id': uuid.uuid4().hex})
                 guard()
-                with httpx.Client(timeout=httpx.Timeout(20.0, connect=10.0), follow_redirects=False, trust_env=False) as client:
+                timeout = httpx.Timeout(75.0 if transparent_sticker else 20.0, connect=10.0)
+                with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
                     with client.stream('POST', base_url.rstrip('/')+'/'+endpoint, headers=headers, json=body) as response:
                         if response.status_code != 200:
                             raise PolicyError('Image generation failed')
@@ -578,7 +582,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         if inbound_root.is_symlink():
                             raise PolicyError('Unsafe inbound root')
                         inbound_paths.append(artifact_file(inbound_root, value))
-                    active_wrappers = sdk_public_wrappers(tuple(inbound_paths), provider_snapshot=provider_snapshot)
+                    active_wrappers = sdk_public_wrappers(tuple(inbound_paths), provider_snapshot=provider_snapshot,
+                                                          transparent_sticker=sticker_workspace)
                     def workspace_broker(action, **fields):
                         return asyncio.run_coroutine_threadsafe(workspace_call(action, **fields), loop).result(
                             timeout=max(.01, deadline-time.monotonic()))
