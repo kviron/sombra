@@ -24,6 +24,30 @@ REFERENCE = "data:image/png;base64," + base64.b64encode(PNG).decode("ascii")
 
 
 class StickerDraftTests(unittest.TestCase):
+    def test_workspace_uses_pack_reference_when_default_attachment_is_missing(self):
+        workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
+        sticker = {"id":"fox", "image":"sombra:sticker:fox"}
+
+        def broker(action, **_):
+            return {"stickers":[sticker]} if action == "page" else {"image":REFERENCE}
+
+        with TemporaryDirectory() as temporary, patch.object(workspace, "sdk_public_wrappers") as provider:
+            root = Path(temporary) / "output"
+            root.mkdir()
+            (root.parent / "inbound").mkdir()
+            render = provider.return_value.get.return_value
+            render.handler.return_value = {"media":[]}
+            workspace_call = workspace.workspace_wrappers(broker, root, [], {})["tool_call"].handler
+            guard = lambda: None
+            workspace_call({"name":"read_sticker_pack", "arguments":{}}, root, guard)
+            fields = {"prompt":"orange fox", "name":"Лиса", "keywords":["лиса"]}
+            workspace_call({"name":"draft_sticker", "arguments":{**fields, "attachmentIndex":0}}, root, guard)
+            (reference,), = provider.call_args.args
+            self.assertEqual(reference.read_bytes(), PNG)
+            self.assertEqual(render.handler.call_args.args[0]["source_image"], 0)
+            with self.assertRaisesRegex(runner.PolicyError, "Invalid attachment index"):
+                workspace_call({"name":"draft_sticker", "arguments":{**fields, "attachmentIndex":1}}, root, guard)
+
     def test_codex_requests_transparent_png_only_for_stickers(self):
         requests = []
 

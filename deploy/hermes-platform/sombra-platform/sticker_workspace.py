@@ -15,7 +15,8 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot):
             "read_sticker_pack": "Один вызов без аргументов. Возвращает первые три стикера и их изображения.",
             "draft_sticker": {"prompt": "описание", "name": "название", "keywords": ["слово"],
                               "reference": "image из read_sticker_pack или null",
-                              "attachmentIndex": "индекс вложения для эмоции или позы, по умолчанию 0",
+                              **({"attachmentIndex": f"индекс вложения от 0 до {len(inbound_paths) - 1}"}
+                                 if inbound_paths else {}),
                               "targetId": "ID при правке, иначе null"},
         }
 
@@ -54,7 +55,8 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot):
         if target is not None and (not isinstance(target, str) or not target):
             raise PolicyError("Invalid sticker target")
         attachment = fields.get("attachmentIndex")
-        if attachment is not None and (type(attachment) is not int or not 0 <= attachment < len(inbound_paths)):
+        # A model may still emit its default index when only pack references exist.
+        if attachment is not None and (type(attachment) is not int or not 0 <= attachment < max(1, len(inbound_paths))):
             raise PolicyError("Invalid attachment index")
         paths = [inbound_paths[attachment if attachment is not None else 0]] if inbound_paths else []
         if target:
