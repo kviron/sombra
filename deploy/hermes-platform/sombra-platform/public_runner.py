@@ -29,6 +29,7 @@ from urllib.parse import urlsplit, urljoin
 import uuid
 
 from .game_input import ATTACHMENT_UNAVAILABLE, IMAGE_UNAVAILABLE, SCREENSHOT_MIMES, SCREENSHOT_PROMPT, game_turn_context
+from .group_conversation import ADDRESSED_STYLE, OPTIONAL_STYLE
 
 SAFE_NAMES = frozenset({'web_search', 'web_extract', 'vision_analyze', 'image_generate', 'text_to_speech', 'video_generate', 'sombra_react'})
 from .gif_tools import schemas as gif_schemas
@@ -512,7 +513,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
             frozen = copy.deepcopy(payload)
             original = identity(frozen['authority'])
             loop = asyncio.get_running_loop()
-            budget = 240 if workspace_call else 120
+            group_optional = frozen.get('group_optional') is True
+            budget = 25 if group_optional else 240 if workspace_call else 120
             deadline = time.monotonic() + budget
             cancelled = threading.Event()
             active_agents = []
@@ -541,6 +543,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         turn_system += '\n\n' + instructions.strip()
                     elif sticker_workspace:
                         turn_system += '\n\n' + STICKER_SYSTEM
+                    elif fresh.get('chat', {}).get('kind') == 'group':
+                        turn_system += '\n\n' + (OPTIONAL_STYLE if group_optional else ADDRESSED_STYLE)
                     if context := game_turn_context(fresh):
                         turn_system += '\n\n' + context + '\n\n' + SYSTEM
                     base = Path(artifact_base).resolve()
@@ -582,13 +586,16 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         if inbound_root.is_symlink():
                             raise PolicyError('Unsafe inbound root')
                         inbound_paths.append(artifact_file(inbound_root, value))
-                    active_wrappers = sdk_public_wrappers(tuple(inbound_paths), provider_snapshot=provider_snapshot,
-                                                          transparent_sticker=sticker_workspace)
+                    active_wrappers = {} if group_optional else sdk_public_wrappers(
+                        tuple(inbound_paths), provider_snapshot=provider_snapshot, transparent_sticker=sticker_workspace)
                     def workspace_broker(action, **fields):
                         return asyncio.run_coroutine_threadsafe(workspace_call(action, **fields), loop).result(
                             timeout=max(.01, deadline-time.monotonic()))
 
-                    if workspace_call:
+                    if group_optional:
+                        allowed_names = frozenset()
+                        entries = {}
+                    elif workspace_call:
                         from .sticker_workspace import workspace_wrappers
                         active_wrappers = workspace_wrappers(workspace_broker, root, inbound_paths, provider_snapshot)
                         allowed_names = frozenset(active_wrappers)
@@ -742,6 +749,9 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         raise PolicyError('Tool schema mismatch')
                     text = frozen['update']['message']['text']
                     text = text[:2000] if isinstance(text, str) else ''
+                    if group_optional:
+                        speaker = fresh.get('sender', {}).get('name', '')[:80]
+                        text = f'{speaker}: {text}' if speaker else text
                     if sticker_workspace:
                         count = frozen['explicit_sticker_references']
                         origin = 'Вложения этого сообщения' if workspace_call else 'Референсы этого запроса и предыдущего ответа'

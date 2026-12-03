@@ -33,6 +33,7 @@ from hermes_cli.commands import is_gateway_known_command
 from . import decorations
 from .sticker_reactions import Reactions, LiveCatalog, STICKER_CONTEXT, STICKER_REPLY
 from .gif_tools import CONTEXT as GIF_CONTEXT
+from .group_conversation import GroupConversation, is_optional, optional_reply
 from .adapter import (Broker, BrokerRejected, Journal, HINT, SafetyError, SombraAdapter, SendResult,
                       digest, ident, packed, safe_file, sniff, tool_typing_hint, typing_status)
 
@@ -342,6 +343,7 @@ class SharedHostAdapter(SombraAdapter):
         self.broker = DirectAPI(self.env["SOMBRA_API_URL"], self.env.get("SOMBRA_TOKEN_FILE", "/etc/sombra-hermes/bot.env"), self.env.get("SOMBRA_TEST_LOOPBACK") == "1")
         self.server_id = self.env.get("SOMBRA_SERVER_ID", self.broker.url)
         self._scopes, self._tasks = {}, {}
+        self._group_conversations = {}
         self._connected = False
         self._poll_task = None
         self._voice_diag_task = None
@@ -631,7 +633,13 @@ class SharedHostAdapter(SombraAdapter):
         return text
 
     async def send(self, chat_id, content, reply_to=None, metadata=None):
-        return await super().send(chat_id, self._scrub_local_references(content), reply_to=reply_to, metadata=metadata)
+        text = self._scrub_local_references(content)
+        result = await super().send(chat_id, text, reply_to=reply_to, metadata=metadata)
+        exchange = (self._scope() or {}).get("group_exchange")
+        if result.success and exchange:
+            room, speaker, message, proactive = exchange
+            room.record(speaker, message, text, time.monotonic(), proactive=proactive)
+        return result
 
     async def edit_message(self, chat_id, message_id, content, *, finalize=False):
         return await super().edit_message(chat_id, message_id, self._scrub_local_references(content), finalize=finalize)
@@ -1543,6 +1551,26 @@ class SharedHostAdapter(SombraAdapter):
     async def _execute_scope(self, scope, update, canonical):
         try:
             scope["trusted"] = canonical.get("access", {}).get("trusted") is True
+            if canonical.get("chat", {}).get("kind") == "group":
+                channel = ident(canonical["channel"])
+                if channel not in self._group_conversations:
+                    if len(self._group_conversations) >= 128:
+                        self._group_conversations.pop(next(iter(self._group_conversations)))
+                    self._group_conversations[channel] = GroupConversation()
+                room = self._group_conversations[channel]
+                message = update.get("message", {}).get("text", "")
+                speaker = canonical.get("sender", {}).get("name", "")
+                if is_optional(update):
+                    history = room.candidate(update, time.monotonic())
+                    if history is None or self.public_runner is None:
+                        await self.broker.acall("bot_ack", update_id=update["update_id"])
+                        return
+                    scope["trusted"] = False
+                    scope["group_exchange"] = (room, speaker, message, not history)
+                    await self._public_ingest(update, canonical, group_history=history)
+                    return
+                if update.get("reason") in ("mention", "name", "reply") and not self._is_control_text(update):
+                    scope["group_exchange"] = (room, speaker, message, False)
             previous_route = self._admin_route
             scope["admin_route"] = await self._refresh_admin_route()
             if previous_route != self._admin_route:
@@ -1589,6 +1617,7 @@ class SharedHostAdapter(SombraAdapter):
                 else:
                     await self._public_ingest(update, canonical)
         finally:
+            scope.pop("group_exchange", None)
             scope.pop("admin_route", None)
 
     async def _poll(self):
@@ -1684,8 +1713,9 @@ class SharedHostAdapter(SombraAdapter):
                 log.warning("Sombra poll failed; retrying without model dispatch")
             await asyncio.sleep(delay + secrets.randbelow(100) / 100)
 
-    async def _public_ingest(self, update, canonical, local_response=None):
+    async def _public_ingest(self, update, canonical, local_response=None, *, group_history=None):
         update_id = update["update_id"]
+        group_optional = group_history is not None
         self.current = {"id": update_id, "parts": 0, "bytes": 0, "failed": False, "final": False,
                         "canonical": digest(canonical), "done": asyncio.Event()}
         try:
@@ -1699,7 +1729,14 @@ class SharedHostAdapter(SombraAdapter):
                 raise SafetyError("UNCERTAIN public invocation; no generation/tool replay")
             kind, text = self.classify_text(update)
             command = text.split(" ", 1)[0] if kind == "native" else ""
-            if local_response is not None:
+            if group_optional:
+                payload = {"update": update, "authority": canonical, "group_optional": True,
+                           "artifact_dir": str(self.state_dir / "artifacts")}
+                async with self._public_runtime_scope():
+                    candidate = await self.public_runner(payload, group_history)
+                answer = candidate.get("text", "") if isinstance(candidate, dict) else ""
+                result = {"text": optional_reply(answer) if isinstance(answer, str) else "", "media": []}
+            elif local_response is not None:
                 result = await local_response(self, {"update": update, "authority": canonical})
             elif command in ("/help", "/start"):
                 result = {"text": "Я Сомбра, ИИ-помощник мессенджера Sombra. /ask вопрос, /help — помощь, /reset — очистить ваш контекст. Доступны только безопасные публичные инструменты, реально настроенные оператором; серверные команды и чужая память недоступны.", "media": []}
@@ -1745,12 +1782,12 @@ class SharedHostAdapter(SombraAdapter):
                     raise SafetyError("Public media delivery failed")
             if local_response is not None:
                 await self._send_sticker_reaction(result.get("sticker"), explicit=True)
-            elif kind == "text" and output and not media:
+            elif not group_optional and kind == "text" and output and not media:
                 await self._send_sticker_reaction(self._scope().get("sticker_reaction"), explicit=False)
             count, delivered = self.journal.all_delivered(update_id)
-            if not count or count != delivered or self.current["failed"]:
+            if (not count and not (group_optional and not output)) or count != delivered or self.current["failed"]:
                 raise SafetyError("Public invocation lacks complete durable output")
-            if kind == "text" and self.public_runner is not None and local_response is None:
+            if not group_optional and kind == "text" and self.public_runner is not None and local_response is None:
                 self.journal.db.executemany("INSERT INTO public_history(update_id,role,text) VALUES(?,?,?)",
                                            [(str(update_id), "user", text), (str(update_id), "assistant", output)])
                 self.journal.db.execute("DELETE FROM public_history WHERE seq NOT IN (SELECT seq FROM public_history ORDER BY seq DESC LIMIT 12)")
