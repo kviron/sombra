@@ -32,7 +32,10 @@ def main():
     if binary.read_bytes()[:4] != b'\x7fELF':
         parser.error('The package must contain a Linux ELF binary')
     plugin = package / 'hermes-platform' / 'sombra-platform'
-    modules = sorted(path for path in plugin.iterdir() if path.suffix in ('.py', '.yaml', '.json'))
+    modules = sorted(
+        path for path in plugin.iterdir()
+        if path.suffix in ('.py', '.yaml', '.json') or path.name == 'sticker-workspace.md'
+    )
     if not any(path.name == 'agent_trace.py' for path in modules):
         parser.error('Missing Hermes trace module')
     for path in [binary, *modules]:
@@ -70,14 +73,20 @@ chmod 700 "$backup"
 cp -a /usr/local/bin/sombra-server "$backup/sombra-server"
 tar -C /home/hermes/.hermes -czf "$backup/plugins.tar.gz" plugins/sombra-platform profiles/sombra/plugins/sombra-platform
 for target in /home/hermes/.hermes/plugins/sombra-platform /home/hermes/.hermes/profiles/sombra/plugins/sombra-platform; do
- if test -f "$target/agent_trace.py"; then touch "$backup/trace-$(echo "$target" | sha256sum | cut -c1-12)"; fi
+ target_id=$(echo "$target" | sha256sum | cut -c1-12)
+ for file in {names}; do
+  if ! test -f "$target/$file"; then touch "$backup/absent-$target_id-$file"; fi
+ done
 done
 rollback() {{
  trap - ERR
  systemctl stop roxy-hermes sombra || true
  cp -a "$backup/sombra-server" /usr/local/bin/sombra-server
  for target in /home/hermes/.hermes/plugins/sombra-platform /home/hermes/.hermes/profiles/sombra/plugins/sombra-platform; do
-  if ! test -f "$backup/trace-$(echo "$target" | sha256sum | cut -c1-12)"; then rm -f "$target/agent_trace.py"; fi
+  target_id=$(echo "$target" | sha256sum | cut -c1-12)
+  for file in {names}; do
+   if test -f "$backup/absent-$target_id-$file"; then rm -f "$target/$file"; fi
+  done
  done
  tar -C /home/hermes/.hermes -xzf "$backup/plugins.tar.gz"
  systemctl start sombra roxy-hermes

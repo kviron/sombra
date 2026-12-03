@@ -176,6 +176,8 @@ class StickerDraftTests(unittest.TestCase):
             def run_conversation(self, message, **kwargs):
                 assert self.valid_tool_names == {"tool_search", "tool_call"}
                 assert kwargs["conversation_history"][-1]["content"] == "Понял"
+                instructions = Path(workspace.__file__).with_name("sticker-workspace.md").read_text(encoding="utf-8")
+                assert kwargs["system_message"].endswith(instructions.strip())
                 def call(identifier, name, fields):
                     args = {"name":name,"arguments":fields}
                     return SimpleNamespace(id=identifier, function=SimpleNamespace(name="tool_call", arguments=json.dumps(args)))
@@ -190,6 +192,10 @@ class StickerDraftTests(unittest.TestCase):
                 assert replies[-1]["content"][-1]["image_url"]["url"] == REFERENCE
                 draft = call("render","draft_sticker",{"prompt":"strong anger","name":"Злость",
                     "keywords":["злость"],"targetId":"sticker"})
+                failed_draft = call("failed-render", "draft_sticker", {"prompt":"fail", "name":"Злость",
+                    "keywords":["злость"], "targetId":"sticker"})
+                self._execute_tool_calls(SimpleNamespace(tool_calls=[failed_draft]), replies, "test")
+                assert json.loads(replies[-1]["content"]).get("error")
                 self._execute_tool_calls(SimpleNamespace(tool_calls=[draft]), replies, "test")
                 assert json.loads(replies[-1]["content"])["generated"] == 1
                 return {"final_response":"Сохранить вариант?"}
@@ -197,6 +203,8 @@ class StickerDraftTests(unittest.TestCase):
         def mock_images(paths, **kwargs):
             def render(args, root, guard):
                 guard()
+                if args["prompt"].endswith("fail"):
+                    raise RuntimeError("internal provider error detail")
                 self.assertEqual(args["source_image"], 0)
                 self.assertEqual(Path(paths[0]).read_bytes(), PNG)
                 return runner.save_generated(root, PNG, ".png", guard)
@@ -209,9 +217,12 @@ class StickerDraftTests(unittest.TestCase):
         with (TemporaryDirectory() as temporary,
               patch.object(runner, "sdk_public_wrappers", side_effect=mock_images),
               patch.object(workspace, "sdk_public_wrappers", side_effect=mock_images),
-              patch.object(trace, "tool_event")):
+              patch.object(trace, "tool_event"),
+              self.assertLogs(runner.LOGGER, "WARNING") as diagnostics):
             asyncio.run(delivery.deliver(SimpleNamespace(acall=broker), Path(temporary).resolve(), "bot", {},
                 runtime_scope=runtime_scope, callback_factory=callback_factory, allow_workspace=True))
+        self.assertIn("sombra_public_failure type=RuntimeError", diagnostics.output[0])
+        self.assertNotIn("internal provider error detail", diagnostics.output[0])
         self.assertEqual(completed[0]["drafts"], [
             {"image":REFERENCE, "name":"Злость", "keywords":["злость"], "targetId":"sticker"}])
 

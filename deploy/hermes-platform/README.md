@@ -2,6 +2,8 @@
 
 Каталог `sombra-platform` содержит платформенный плагин. Настройте провайдера модели в Hermes. Совместимость проверена на ревизии `bf0203a794a07aac3ff764972ab9087baa4e4f4e` (версия шлюза `0.21.5`).
 
+В редакторе личных стикерпаков модель получает инструкции из [sticker-workspace.md](sombra-platform/sticker-workspace.md). [sticker_workspace.py](sombra-platform/sticker_workspace.py) описывает доступные ей инструменты, а [public_runner.py](sombra-platform/public_runner.py) выполняет запросы к настроенному провайдеру Codex и пишет техническую диагностику. При ручной установке скопируйте весь каталог плагина вместе с инструкциями.
+
 Добавьте эти настройки в основной `config.yaml` Hermes, сохранив настройки провайдера:
 
 ```yaml
