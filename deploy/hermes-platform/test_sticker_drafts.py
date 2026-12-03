@@ -146,6 +146,9 @@ class StickerDraftTests(unittest.TestCase):
                    "prompt":"Нарисуй злость", "references":[],
                    "history":[{"prompt":"Сохрани стиль", "reply":"Понял"}]}
         completed = []
+        pack_calls = []
+        render_calls = []
+        sticker_ids = ["sticker", "second", "third", "fourth"]
 
         @asynccontextmanager
         async def runtime_scope():
@@ -157,10 +160,11 @@ class StickerDraftTests(unittest.TestCase):
                 return {"draft":payload}
             self.assertEqual((fields["job"], fields["lease"]), ("job", "lease"))
             if action == "page":
-                return {"total":23, "nextCursor":20, "stickers":[{"id":"sticker"}]}
+                pack_calls.append(("page", fields["cursor"]))
+                return {"total":23, "nextCursor":10, "stickers":[
+                    {"id":identifier, "image":"sombra:sticker:"+identifier} for identifier in sticker_ids]}
             if action == "reference":
-                if fields["sticker"] != "sticker":
-                    raise RuntimeError("foreign sticker")
+                pack_calls.append(("reference", fields["sticker"]))
                 return {"image":REFERENCE}
             if action == "finish":
                 completed.append(fields)
@@ -182,26 +186,42 @@ class StickerDraftTests(unittest.TestCase):
                     args = {"name":name,"arguments":fields}
                     return SimpleNamespace(id=identifier, function=SimpleNamespace(name="tool_call", arguments=json.dumps(args)))
                 replies = []
+                early_draft = call("early", "draft_sticker", {"prompt":"strong anger", "name":"Злость",
+                    "keywords":["злость"]})
+                self._execute_tool_calls(SimpleNamespace(tool_calls=[early_draft]), replies, "test")
+                assert json.loads(replies.pop()["content"]).get("error")
+                assert not render_calls
                 self._execute_tool_calls(SimpleNamespace(tool_calls=[
-                    call("page","read_sticker_pack",{"cursor":10}),
-                    call("denied","inspect_stickers",{"references":["sombra:sticker:foreign"]}),
-                    call("inspect","inspect_stickers",{"references":["sombra:sticker:sticker"]}),
+                    call("page", "read_sticker_pack", {}),
+                    call("repeat", "read_sticker_pack", {}),
+                    call("paginated", "read_sticker_pack", {"cursor":10}),
                 ]), replies, "test")
-                assert json.loads(replies[0]["content"])["total"] == 23
+                page = json.loads(replies[0]["content"])
+                assert page["total"] == 23
+                assert [item["id"] for item in page["stickers"]] == sticker_ids[:3]
+                assert "nextCursor" not in page
                 assert json.loads(replies[1]["content"]).get("error")
-                assert replies[-1]["content"][-1]["image_url"]["url"] == REFERENCE
+                assert json.loads(replies[2]["content"]).get("error")
+                images = [part for part in replies[-1]["content"] if part["type"] == "image_url"]
+                assert [part["image_url"]["url"] for part in images] == [REFERENCE] * 3
                 draft = call("render","draft_sticker",{"prompt":"strong anger","name":"Злость",
                     "keywords":["злость"],"targetId":"sticker"})
                 failed_draft = call("failed-render", "draft_sticker", {"prompt":"fail", "name":"Злость",
                     "keywords":["злость"], "targetId":"sticker"})
                 self._execute_tool_calls(SimpleNamespace(tool_calls=[failed_draft]), replies, "test")
                 assert json.loads(replies[-1]["content"]).get("error")
+                for fields in ({"reference":"sombra:sticker:fourth"}, {"targetId":"fourth"}):
+                    denied = call("denied", "draft_sticker", {"prompt":"strong anger", "name":"Злость",
+                        "keywords":["злость"], **fields})
+                    self._execute_tool_calls(SimpleNamespace(tool_calls=[denied]), replies, "test")
+                    assert json.loads(replies[-1]["content"]).get("error")
                 self._execute_tool_calls(SimpleNamespace(tool_calls=[draft]), replies, "test")
                 assert json.loads(replies[-1]["content"])["generated"] == 1
                 return {"final_response":"Сохранить вариант?"}
 
         def mock_images(paths, **kwargs):
             def render(args, root, guard):
+                render_calls.append(args)
                 guard()
                 if args["prompt"].endswith("fail"):
                     raise RuntimeError("internal provider error detail")
@@ -221,8 +241,9 @@ class StickerDraftTests(unittest.TestCase):
               self.assertLogs(runner.LOGGER, "WARNING") as diagnostics):
             asyncio.run(delivery.deliver(SimpleNamespace(acall=broker), Path(temporary).resolve(), "bot", {},
                 runtime_scope=runtime_scope, callback_factory=callback_factory, allow_workspace=True))
-        self.assertIn("sombra_public_failure type=RuntimeError", diagnostics.output[0])
-        self.assertNotIn("internal provider error detail", diagnostics.output[0])
+        self.assertTrue(any("sombra_public_failure type=RuntimeError" in entry for entry in diagnostics.output))
+        self.assertTrue(all("internal provider error detail" not in entry for entry in diagnostics.output))
+        self.assertEqual(pack_calls, [("page",0), ("reference","sticker"), ("reference","second"), ("reference","third")])
         self.assertEqual(completed[0]["drafts"], [
             {"image":REFERENCE, "name":"Злость", "keywords":["злость"], "targetId":"sticker"}])
 

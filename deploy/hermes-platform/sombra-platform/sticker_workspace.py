@@ -5,47 +5,44 @@ from .public_runner import ConfinedTool, PolicyError, sdk_public_wrappers
 
 
 def workspace_wrappers(broker, root, inbound_paths, provider_snapshot):
-    inspected = 0
-
-    def inbox(reference):
-        if not isinstance(reference, str) or not reference.startswith("sombra:sticker:"):
-            raise PolicyError("Invalid reference")
-        return broker("reference", sticker=reference.removeprefix("sombra:sticker:"))
+    pack_read = False
+    reference_images = {}
 
     def search(args, root, guard):
         if args:
             raise PolicyError("Invalid tool search")
         return {
-            "read_sticker_pack": {"cursor": "необязательный nextCursor"},
-            "inspect_stickers": {"references": ["1–3 значения image из read_sticker_pack"]},
+            "read_sticker_pack": "Один вызов без аргументов. Возвращает первые три стикера и их изображения.",
             "draft_sticker": {"prompt": "описание", "name": "название", "keywords": ["слово"],
                               "reference": "image из read_sticker_pack или null",
                               "targetId": "ID при правке, иначе null"},
         }
 
     def call(args, root, guard):
-        nonlocal inspected
+        nonlocal pack_read, reference_images
         name, fields = args.get("name"), args.get("arguments")
         if not isinstance(fields, dict):
             raise PolicyError("Invalid tool arguments")
         if name == "read_sticker_pack":
-            cursor = fields.get("cursor", 0)
-            if set(fields) - {"cursor"} or type(cursor) is not int or not 0 <= cursor <= 200:
-                raise PolicyError("Invalid cursor")
-            return broker("page", cursor=cursor)
-        if name == "inspect_stickers":
-            refs = fields.get("references")
-            if set(fields) != {"references"} or not isinstance(refs, list) or not 1 <= len(refs) <= 3 or inspected + len(refs) > 24:
-                raise PolicyError("Invalid inspection")
+            if fields or pack_read:
+                raise PolicyError("Sticker pack can be read once without arguments")
+            pack_read = True
+            page = broker("page", cursor=0)
+            stickers = page["stickers"][:3]
+            reference_images = {
+                item["image"]: broker("reference", sticker=item["id"])["image"]
+                for item in stickers
+            }
             images = []
-            for ref in refs:
-                item = inbox(ref)
+            for ref, image in reference_images.items():
                 images.extend([{"type": "text", "text": "Референс " + ref},
-                               {"type": "image_url", "image_url": {"url": item["image"], "detail": "low"}}])
-            inspected += len(refs)
-            return {"success": True, "inspect": images}
+                               {"type": "image_url", "image_url": {"url": image, "detail": "low"}}])
+            page.pop("nextCursor", None)
+            return {**page, "stickers": stickers, "inspect": images}
         if name != "draft_sticker" or set(fields) - {"prompt", "name", "keywords", "reference", "targetId"}:
             raise PolicyError("Unknown sticker tool")
+        if not pack_read:
+            raise PolicyError("Read the sticker pack before drafting")
         prompt, title, words = fields.get("prompt"), fields.get("name"), fields.get("keywords")
         if not isinstance(prompt, str) or not 1 <= len(prompt) <= 1600 or not isinstance(title, str) or not 1 <= len(title.strip()) <= 40:
             raise PolicyError("Invalid sticker prompt or name")
@@ -56,8 +53,14 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot):
         if target is not None and (not isinstance(target, str) or not target):
             raise PolicyError("Invalid sticker target")
         paths = list(inbound_paths[:1])
-        if target or reference:
-            image = inbox("sombra:sticker:" + target if target else reference)["image"]
+        if target:
+            reference = "sombra:sticker:" + target
+        if reference is None and not paths:
+            reference = next(iter(reference_images), None)
+        if reference is not None:
+            if not isinstance(reference, str) or reference not in reference_images:
+                raise PolicyError("Invalid reference")
+            image = reference_images[reference]
             prefix, data = image.split(",", 1)
             suffix = {"data:image/png;base64": ".png", "data:image/webp;base64": ".webp"}[prefix]
             path = root.parent / "inbound" / (uuid4().hex + suffix)

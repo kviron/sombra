@@ -636,7 +636,6 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         if workspace_call:
                             action = args.get('name') if name == 'tool_call' else name
                             step_name = {'tool_search': 'tool_search', 'read_sticker_pack': 'tool_call · read_sticker_pack',
-                                         'inspect_stickers': 'tool_call · inspect_stickers',
                                          'draft_sticker': 'Генерация изображения'}.get(action)
                             if not step_name or (action == 'draft_sticker' and len(media) >= 20):
                                 raise PolicyError('Tool denied or budget exhausted')
