@@ -2,7 +2,7 @@ import asyncio
 import base64
 import importlib
 import json
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from contextvars import ContextVar
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,6 +24,83 @@ REFERENCE = "data:image/png;base64," + base64.b64encode(PNG).decode("ascii")
 
 
 class StickerDraftTests(unittest.TestCase):
+    def test_workspace_uses_pack_reference_when_default_attachment_is_missing(self):
+        workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
+        sticker = {"id":"fox", "image":"sombra:sticker:fox"}
+
+        def broker(action, **_):
+            return {"stickers":[sticker]} if action == "page" else {"image":REFERENCE}
+
+        with TemporaryDirectory() as temporary, patch.object(workspace, "sdk_public_wrappers") as provider:
+            root = Path(temporary) / "output"
+            root.mkdir()
+            (root.parent / "inbound").mkdir()
+            render = provider.return_value.get.return_value
+            render.handler.return_value = {"media":[]}
+            workspace_call = workspace.workspace_wrappers(broker, root, [], {})["tool_call"].handler
+            guard = lambda: None
+            workspace_call({"name":"read_sticker_pack", "arguments":{}}, root, guard)
+            fields = {"prompt":"orange fox", "name":"Лиса", "keywords":["лиса"]}
+            workspace_call({"name":"draft_sticker", "arguments":{**fields, "attachmentIndex":0}}, root, guard)
+            (reference,), = provider.call_args.args
+            self.assertEqual(reference.read_bytes(), PNG)
+            self.assertEqual(render.handler.call_args.args[0]["source_image"], 0)
+            with self.assertRaisesRegex(runner.PolicyError, "Invalid attachment index"):
+                workspace_call({"name":"draft_sticker", "arguments":{**fields, "attachmentIndex":1}}, root, guard)
+
+    def test_codex_requests_transparent_png_only_for_stickers(self):
+        requests = []
+
+        class OpenAICodexImageGenProvider:
+            pass
+
+        OpenAICodexImageGenProvider.__module__ = "fixture_codex_image_provider"
+
+        def request(*, input_images, **_):
+            return ("images/edits" if input_images else "images/generations"), {"background":"opaque"}
+
+        response_body = json.dumps({"data":[{"b64_json":base64.b64encode(PNG).decode()}]}).encode()
+
+        class Client:
+            def __init__(self, **_):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def stream(self, _method, url, *, json, **_):
+                requests.append((url, json))
+                return nullcontext(SimpleNamespace(status_code=200, iter_bytes=lambda: [response_body]))
+
+        with TemporaryDirectory() as temporary, patch.dict(sys.modules, {
+            "fixture_codex_image_provider": SimpleNamespace(
+                _read_codex_credential=lambda: ("fixture", "https://example.test"),
+                _resolve_model=lambda: ("fixture", {"quality":"low"}),
+                _build_image_request=request, size_for=lambda _: "1024x1024",
+            ),
+            "agent.codex_headers": SimpleNamespace(codex_cloudflare_headers=lambda *_args, **_kwargs: {}),
+            "httpx": SimpleNamespace(Client=Client, Timeout=lambda *_args, **_kwargs: None),
+        }):
+            root = Path(temporary).resolve()
+            source = root / "reference.png"
+            source.write_bytes(PNG)
+            provider = {"image":OpenAICodexImageGenProvider()}
+            for paths in ((), (source,)):
+                for sticker in (False, True):
+                    options = {"transparent_sticker":True} if sticker else {}
+                    tool = runner.sdk_public_wrappers(paths, provider_snapshot=provider, **options)["image_generate"]
+                    args = {"prompt":"orange fox", **({"source_image":0} if paths else {})}
+                    tool.handler(args, root, lambda: None)
+            self.assertEqual(requests, [
+                ("https://example.test/images/generations", {"background":"opaque"}),
+                ("https://example.test/images/generations", {"background":"transparent","output_format":"png"}),
+                ("https://example.test/images/edits", {"background":"opaque"}),
+                ("https://example.test/images/edits", {"background":"transparent","output_format":"png"}),
+            ])
+
     def test_workspace_lease_revocation_cancels_running_turn(self):
         async def run(root, denied_by_code):
             payload = {"id":"draft", "job":"job", "owner":"owner", "lease":"lease",
@@ -236,6 +313,7 @@ class StickerDraftTests(unittest.TestCase):
                 return {"final_response": "Готово."}
 
         def mock_image_tools(paths, **kwargs):
+            self.assertTrue(kwargs["transparent_sticker"])
             def render(args, root, guard):
                 guard()
                 self.assertEqual(args["source_image"], 0)
@@ -363,6 +441,7 @@ class StickerDraftTests(unittest.TestCase):
                 return {"final_response":"Сохранить вариант?"}
 
         def mock_images(paths, **kwargs):
+            self.assertTrue(kwargs["transparent_sticker"])
             def render(args, root, guard):
                 render_calls.append(args)
                 guard()
