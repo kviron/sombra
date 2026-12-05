@@ -10,6 +10,12 @@
 
 При развёртывании проверены публичный HTTPS, ответ 401 для запроса без сессии, вход, авторизованный запрос `me` и выход.
 
+## Релиз 0.1.57 — 6 декабря 2026
+
+Установлены Linux-бинарник и обе копии плагина Hermes из [релиза v0.1.57](https://github.com/kviron/sombra/releases/tag/v0.1.57), коммит `1622cc6`. SHA-256 архива — `9cc87959ab117322a43b89d6c8ef7527c1cee7ec9b4d73ad3ca2210b9de10b0f`, бинарника — `4ef2797a4e69f3fbe4c480193b683e2dded5549338278d9589662e3b0946c49a`. Предыдущий бинарник, оба плагина и остановленная база сохранены в `/root/sombra-backups/release-0.1.57-lCRSqdzg/`.
+
+Сверены бинарник и 38 файлов Hermes, активны `sombra`, `roxy-hermes` и `nginx`. Публичный `/health` вернул `Mines ready`, а запросы `me`, `share_sticker_pack`, `sticker_agent_start` и `attachment_file` с `thumbnail:true` без сессии вернули HTTP 401. Проверены подпись Windows-установщика и выдача 0.1.57 через GitHub и зеркало VPS.
+
 ## Релиз 0.1.56 — 5 декабря 2026
 
 Установлены Linux-бинарник и обе копии плагина Hermes из [релиза v0.1.56](https://github.com/kviron/sombra/releases/tag/v0.1.56), коммит `0ca70ad`. SHA-256 архива — `f18bc175ffad75b3d584265db7a82451cdbf146f8650d2a43ab9d7eb53645d81`, бинарника — `80a4ebb1e2279847796489bd354da45dcf7a8e33ef6ee38c13e17aefae315397`. Прежний бинарник, плагины и остановленная база сохранены в `/root/sombra-backups/release-0.1.56-bw6Dg3Uq/`.
