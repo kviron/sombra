@@ -8,7 +8,14 @@ export type StickerAgentDraft = {
 
 type TraceStep = {name: string; status: 'running' | 'done' | 'error'};
 
-export type StickerAgentTurn = {id: string; prompt: string; reply?: string; steps?: TraceStep[]; references?: string[]};
+export type StickerAgentTurn = {
+ id: string;
+ prompt: string;
+ reply?: string;
+ steps?: TraceStep[];
+ references?: string[];
+ generationError?: 'safety' | 'temporary' | 'unknown';
+};
 
 export type StickerAgentChat = {id: string; title: string};
 
@@ -31,5 +38,7 @@ export type StickerAgentState = StickerAgentTurn & {
  history: StickerAgentTurn[];
  steps: TraceStep[];
  drafts?: StickerAgentDraft[];
+ savedDrafts?: number[];
+ proposedPrompt?: string;
  results?: {name: string; error: string | null}[];
 };

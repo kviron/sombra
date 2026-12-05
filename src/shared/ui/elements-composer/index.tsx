@@ -7,6 +7,7 @@ export {
  ComposerToolbar,
  ComposerActions
 } from './composer';
+export {ComposerCommandMenu} from './command-menu';
 export {paper, ghostButton, inkButton} from './surfaces';
 import type {ComponentProps} from 'react';
 import {cn} from '@/shared/lib/utils';

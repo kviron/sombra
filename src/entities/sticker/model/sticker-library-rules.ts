@@ -35,6 +35,8 @@ export function titleFor(path: string) {
 export const personalSticker = (sticker: Sticker, user: string) =>
  !sticker.group && (sticker.owner === user || sticker.packInstalled === true);
 
+export const matchesPackName = (name: string, query: string) => name.toLowerCase().includes(query);
+
 export const stickerPackKey = (sticker: Sticker) => sticker.packId || sticker.pack || '';
 
 /** Что видно в библиотеке: без архивных; для группы — только её стикеры. */

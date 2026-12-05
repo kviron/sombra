@@ -21,10 +21,13 @@ import {
  subscribeComposerText,
  withoutLeadingSpace
 } from './assistant-composer-rules';
-import {formatter, suggestionAdapter, threadMessages} from './assistant-composer';
+import {formatter, suggestionAdapter, type ComposerSuggestion} from '@/shared/lib/composer-suggestions';
+import {threadMessages} from './assistant-composer';
 
 export type AssistantComposerProps = {
  promptOnly?: boolean;
+ commands?: ComposerSuggestion[];
+ commandLabel?: string;
  onMentionInserted?: (mention: {userId: string; start: number; end: number}, text: string) => void;
  state: ChatState;
  channel: string;
@@ -122,7 +125,6 @@ export function useAssistantComposer(props: AssistantComposerProps) {
  );
  const enabled = !props.disabled && !props.sendDisabled;
  const mentionAdapter = useMemo(() => suggestionAdapter(mentions, enabled), [mentions, enabled]);
- const commandAdapter = useMemo(() => suggestionAdapter(commands, enabled), [commands, enabled]);
 
  /** Enter в голосовой комнате отправляет музыкальную команду, а не обычный текст. */
  function keyDownCapture(event: ReactKeyboardEvent<HTMLFormElement>) {
@@ -174,7 +176,7 @@ export function useAssistantComposer(props: AssistantComposerProps) {
   matcher: composerTrigger,
   mentionFormatter,
   mentionAdapter,
-  commandAdapter,
+  commands: props.commands ?? commands,
   handlers: {
    keyDownCapture,
    mentionInserted,

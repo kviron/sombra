@@ -1,18 +1,68 @@
-import {Fragment, useRef, useState, type ReactNode} from 'react';
-import {AlertDialog} from 'radix-ui';
-import {ChevronLeft, ChevronRight, Pencil, Plus, Trash2, X} from 'lucide-react';
+import {Fragment, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode} from 'react';
+import {useStore} from 'zustand';
+import {toast} from 'sonner';
+import {
+ ArrowRightLeft,
+ Check,
+ ChevronDown,
+ ChevronLeft,
+ ChevronRight,
+ Copy,
+ Download,
+ LayoutGrid,
+ Pencil,
+ Plus,
+ Trash2,
+ X
+} from 'lucide-react';
 import {Badge} from '@/shared/ui/badge';
 import {Button} from '@/shared/ui/button';
 import {Checkbox} from '@/shared/ui/checkbox';
+import {
+ DropdownMenu,
+ DropdownMenuContent,
+ DropdownMenuGroup,
+ DropdownMenuItem,
+ DropdownMenuRadioGroup,
+ DropdownMenuRadioItem,
+ DropdownMenuTrigger
+} from '@/shared/ui/dropdown-menu';
+import {EntityContextMenu} from '@/shared/ui/entity-context-menu';
 import {Input} from '@/shared/ui/input';
 import {Separator} from '@/shared/ui/separator';
 import {cn} from '@/shared/lib/utils';
 import type {Sticker} from '@/shared/types';
-import {changeLibraryPack, editStickerPack, removeLibraryPack, type StickerPackEdit} from '../model/sticker-library';
+import type {StickerTransferMode} from '@/shared/types/sticker-transfer';
+import {stickerService} from '../model/services/sticker-service';
+import {downloadSelectedStickers} from '../model/sticker-download';
+import {editStickerPack, type StickerPackEdit} from '../model/sticker-library';
+import {createStickerSelectionModel, stickerContextSelection} from '../model/sticker-selection';
+import {useStickerPackActions} from '../model/use-sticker-pack-actions';
+import {StickerPackActionDialogs} from './sticker-pack-action-dialogs';
 import {StickerImage} from './sticker-image';
-import {EmotionEditor, PackNameEditor, stickerDialogContent, stickerDialogOverlay} from './sticker-pack-dialogs';
+import {
+ EmotionEditor,
+ StickerConfirmationDialog,
+ StickerItemPreview,
+ StickerTransferDialog
+} from './sticker-pack-dialogs';
 
-const pageSize = 12;
+const columnOptions = [
+ {value: 3, label: '3 колонки'},
+ {value: 5, label: '5 колонок'},
+ {value: 7, label: '7 колонок'}
+];
+
+export type StickerGridSettings = {columns: number; onColumnsChange: (columns: number) => void};
+export type StickerTransferOptions = {
+ sourcePackId: string;
+ targets: {id: string; name: string}[];
+ canMove: boolean;
+ refresh: (mode: StickerTransferMode) => Promise<unknown>;
+};
+
+type StickerMenuAction = NonNullable<ComponentProps<typeof EntityContextMenu>['actions']>[number];
+
 const cell = 'grid min-w-0 content-start justify-items-center gap-1 rounded-lg border px-2 py-2.5 text-center';
 
 function StickerPagination({page, pages, onPage}: {page: number; pages: number; onPage: (page: number) => void}) {
@@ -80,6 +130,10 @@ export function StickerPackDetails({
  badge,
  count = items.length,
  onClose,
+ headerAction,
+ gridSettings,
+ transfer,
+ gifted = false,
  personal,
  footer
 }: {
@@ -89,6 +143,10 @@ export function StickerPackDetails({
  badge: string;
  count?: number;
  onClose?: () => void;
+ headerAction?: ReactNode;
+ gridSettings?: StickerGridSettings;
+ transfer?: StickerTransferOptions;
+ gifted?: boolean;
  personal?: {
   bot?: string;
   catalog?: boolean;
@@ -103,10 +161,11 @@ export function StickerPackDetails({
  const [query, setQuery] = useState('');
  const [requestedPage, setPage] = useState(1);
  const [selecting, setSelecting] = useState(false);
- const [selected, setSelected] = useState(() => new Set<string>());
+ const [selection] = useState(createStickerSelectionModel);
+ const selected = useStore(selection.store, state => state.selected);
  const [editor, setEditor] = useState<'new' | Sticker | null>(null);
- const [renaming, setRenaming] = useState(false);
  const [confirmation, setConfirmation] = useState<Confirmation>();
+ const [transferRequest, setTransferRequest] = useState<{mode: StickerTransferMode; ids: string[]}>();
  const [busy, setBusy] = useState(false);
  const [error, setError] = useState('');
  const [notice, setNotice] = useState('');
@@ -115,8 +174,20 @@ export function StickerPackDetails({
  const confirmTrigger = useRef<HTMLElement>(null);
  const addButton = useRef<HTMLButtonElement>(null);
  const selectionButton = useRef<HTMLButtonElement>(null);
+ const actionsButton = useRef<HTMLButtonElement>(null);
  const heading = useRef<HTMLHeadingElement>(null);
+ const gridViewport = useRef<HTMLDivElement>(null);
+ const columns = gridSettings?.columns;
+ const cardClass = cn(cell, gridSettings && 'bg-muted dark:bg-card grid-cols-[minmax(0,1fr)]');
+ const pageSize = columns ? columns * 3 : 12;
  const source = items[0];
+ const packActions = useStickerPackActions({
+  stickers: items,
+  title,
+  refresh: personal?.refresh,
+  bot: personal?.bot,
+  onRename: personal?.onRename
+ });
  const pack = source?.pack;
  const installed = !!source?.packInstalled;
  const editable = !!(personal?.editing && source?.pack && source.packId && !installed);
@@ -128,20 +199,15 @@ export function StickerPackDetails({
  const page = Math.min(requestedPage, pages);
  const start = (page - 1) * pageSize;
  const visible = filtered.slice(start, start + pageSize);
- const selectedIds = items.filter(item => selected.has(item.id)).map(item => item.id);
+ const selectedItems = items.filter(item => selected.has(item.id));
+ const selectedIds = selectedItems.map(item => item.id);
+ const actionsBusy = busy || packActions.busy || personal?.legacyBusy;
  const pageSelection = visible.filter(item => selected.has(item.id)).length;
  const wholePackSelected = selectedIds.length === items.length && selectedIds.length > 0;
 
- function mark(ids: string[], checked: boolean) {
-  setSelected(previous => {
-   const next = new Set(previous);
-   for (const id of ids) {
-    if (checked) next.add(id);
-    else next.delete(id);
-   }
-   return next;
-  });
- }
+ useLayoutEffect(() => {
+  if (gridViewport.current) gridViewport.current.scrollTop = 0;
+ }, [key, page, columns]);
 
  async function run(action: () => Promise<unknown>, message = '') {
   if (pending.current) return false;
@@ -163,71 +229,146 @@ export function StickerPackDetails({
  }
 
  function save(edit: StickerPackEdit) {
-  if (!personal) return Promise.resolve(false);
-  if (edit.type === 'rename') personal.onRename();
-  const message =
-   edit.type === 'rename'
-    ? 'Название набора изменено.'
-    : edit.type === 'save' && !edit.sticker
-      ? 'Эмоция добавлена в набор.'
-      : 'Эмоция сохранена.';
+  if (!personal || edit.type === 'rename') return Promise.resolve(false);
+  const message = edit.type === 'save' && !edit.sticker ? 'Эмоция добавлена в набор.' : 'Эмоция сохранена.';
   return run(() => editStickerPack(source, edit, personal.refresh, personal.bot), message);
  }
 
  function restoreEditorFocus() {
   const trigger = dialogTrigger.current;
-  (trigger?.isConnected ? trigger : (addButton.current ?? heading.current))?.focus({preventScroll: true});
+  (trigger?.isConnected && !trigger.matches(':disabled') ? trigger : (addButton.current ?? heading.current))?.focus({
+   preventScroll: true
+  });
  }
 
- function openConfirmation(options: Confirmation) {
-  confirmTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+ function stickerTrigger(id: string) {
+  const card = gridViewport.current?.querySelector<HTMLElement>(`[data-sticker-id="${CSS.escape(id)}"]`);
+  return card instanceof HTMLLabelElement ? card.querySelector('button') : card;
+ }
+
+ function openStickerEditor(item: Sticker, trigger?: HTMLElement | null) {
+  dialogTrigger.current = trigger ?? stickerTrigger(item.id) ?? null;
+  setError('');
+  setEditor(item);
+ }
+
+ function stickerActions(ids: string[], getTrigger: () => HTMLElement | null | undefined): StickerMenuAction[] {
+  if (!ids.length || gifted) return [];
+  const single = ids.length === 1 ? items.find(item => item.id === ids[0]) : undefined;
+  const actions: StickerMenuAction[] = [
+   {
+    label: ids.length === 1 ? 'Скачать' : 'Скачать ZIP',
+    icon: Download,
+    disabled: actionsBusy,
+    onSelect: () => {
+     const targets = new Set(ids);
+     void run(() =>
+      downloadSelectedStickers(
+       title,
+       items.filter(item => targets.has(item.id))
+      )
+     );
+    }
+   }
+  ];
+  if (single && editable) {
+   actions.push({
+    label: 'Редактировать',
+    icon: Pencil,
+    disabled: actionsBusy,
+    onSelect: () => openStickerEditor(single, getTrigger())
+   });
+  }
+  if (transfer?.targets.length) {
+   actions.push({
+    label: 'Копировать в набор…',
+    icon: Copy,
+    disabled: actionsBusy,
+    onSelect: () => openTransfer('copy', ids, getTrigger())
+   });
+   if (transfer.canMove) {
+    actions.push({
+     label: 'Перенести в набор…',
+     icon: ArrowRightLeft,
+     disabled: actionsBusy,
+     onSelect: () => openTransfer('move', ids, getTrigger())
+    });
+   }
+  }
+  if (editable || (single && personal && !installed)) {
+   actions.push({
+    label: ids.length === 1 ? 'Удалить' : 'Удалить выбранные',
+    icon: Trash2,
+    disabled: actionsBusy || (editable && ids.length >= items.length),
+    separator: true,
+    onSelect: () => {
+     if (editable) askRemove(ids, getTrigger());
+     else if (single) personal?.legacyRemove(single);
+    }
+   });
+  }
+  return actions;
+ }
+
+ function openTransfer(mode: StickerTransferMode, ids: string[], trigger?: HTMLElement | null) {
+  dialogTrigger.current = trigger ?? null;
+  setError('');
+  setTransferRequest({mode, ids});
+ }
+
+ async function submitTransfer(targetPackId: string) {
+  if (!transfer || !transferRequest) return;
+  const {mode, ids} = transferRequest;
+  let count = 0;
+  const saved = await run(async () => {
+   const result = await stickerService.transferItems({
+    sourcePackId: transfer.sourcePackId,
+    targetPackId,
+    mode,
+    stickers: ids
+   });
+   count = result.count;
+   await transfer.refresh(mode);
+   if (mode === 'move') selection.mark(ids, false);
+  });
+  if (saved) {
+   setTransferRequest(undefined);
+   toast.success(
+    mode === 'move'
+     ? `Перенесено стикеров: ${count}`
+     : count
+       ? `Скопировано стикеров: ${count}`
+       : 'Эти стикеры уже есть в выбранном наборе.'
+   );
+  }
+ }
+
+ function openConfirmation(options: Confirmation, trigger: Element | null = document.activeElement) {
+  confirmTrigger.current = trigger instanceof HTMLElement ? trigger : null;
   setError('');
   setConfirmation(options);
  }
 
- function askRemove(ids: string[]) {
-  if (!personal) return;
+ function askRemove(ids: string[], trigger?: HTMLElement | null) {
+  if (!personal || !ids.length || ids.length >= items.length) return;
+  const item = ids.length === 1 ? items.find(sticker => sticker.id === ids[0]) : undefined;
   const multiple = ids.length > 1;
-  openConfirmation({
-   title: multiple ? 'Удалить выбранные эмоции?' : 'Удалить стикер?',
-   description: 'Уже отправленные стикеры сохранятся в переписках.',
-   label: multiple ? `Удалить (${ids.length})` : 'Удалить',
-   destructive: true,
-   action: () => editStickerPack(source, {type: 'remove', stickers: ids}, personal.refresh, personal.bot),
-   after: () => {
-    setEditor(null);
-    mark(ids, false);
-    setNotice(multiple ? 'Выбранные эмоции удалены.' : 'Эмоция удалена.');
-   }
-  });
- }
-
- function changePack() {
-  if (!personal) return;
-  const action = async () => {
-   await changeLibraryPack(source);
-   await personal.refresh();
-  };
-  if (source.packPublic && !installed) {
-   void run(action, 'Набор снят с публикации.');
-   return;
-  }
   openConfirmation(
-   installed
-    ? {
-       title: 'Убрать набор из моих стикеров?',
-       description: 'Набор останется в каталоге, если автор продолжает его публиковать.',
-       label: 'Убрать набор',
-       destructive: true,
-       action
-      }
-    : {
-       title: 'Опубликовать набор?',
-       description: 'Другие пользователи смогут найти этот набор в общем каталоге и добавить его.',
-       label: 'Опубликовать',
-       action,
-       after: () => setNotice('Набор опубликован.')
-      }
+   {
+    title: multiple ? 'Удалить выбранные эмоции?' : 'Удалить стикер?',
+    description: item
+     ? `«${item.name}» будет удалён из набора. Уже отправленные стикеры сохранятся в переписках.`
+     : 'Уже отправленные стикеры сохранятся в переписках.',
+    label: multiple ? `Удалить (${ids.length})` : 'Удалить',
+    destructive: true,
+    action: () => editStickerPack(source, {type: 'remove', stickers: ids}, personal.refresh, personal.bot),
+    after: () => {
+     setEditor(null);
+     selection.mark(ids, false);
+     setNotice(multiple ? 'Выбранные эмоции удалены.' : 'Эмоция удалена.');
+    }
+   },
+   trigger
   );
  }
 
@@ -235,7 +376,11 @@ export function StickerPackDetails({
   <section
    id={id}
    aria-label={title}
-   className={cn('grid min-w-0 gap-4', onClose && 'settings-sticker-card rounded-xl border p-4')}
+   className={cn(
+    'min-w-0 gap-4',
+    gridSettings ? 'flex min-h-0 flex-1 flex-col [&>*]:shrink-0' : 'grid',
+    onClose && 'settings-sticker-card rounded-xl border p-4'
+   )}
   >
    <div className="flex items-start justify-between gap-2">
     <div className="grid min-w-0 gap-1">
@@ -249,11 +394,10 @@ export function StickerPackDetails({
         variant="ghost"
         size="icon-xs"
         aria-label="Переименовать набор"
-        disabled={busy}
+        disabled={busy || packActions.busy}
         onClick={event => {
          dialogTrigger.current = event.currentTarget;
-         setError('');
-         setRenaming(true);
+         packActions.rename();
         }}
        >
         <Pencil />
@@ -263,6 +407,7 @@ export function StickerPackDetails({
      </div>
      <p className="text-muted-foreground text-xs">{count} шт.</p>
     </div>
+    {headerAction}
     {onClose && (
      <Button type="button" size="icon-sm" variant="ghost" aria-label="Свернуть набор" disabled={busy} onClick={onClose}>
       <X />
@@ -276,27 +421,61 @@ export function StickerPackDetails({
      onChange={event => {
       setQuery(event.target.value);
       setPage(1);
+      if (gridSettings) selection.clear();
      }}
      className="min-w-0 flex-1 basis-48"
      placeholder="Поиск по названию или слову"
      aria-label="Поиск по названию или ключевому слову"
     />
+    {gridSettings && (
+     <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+       <Button
+        type="button"
+        size="icon"
+        variant="outline"
+        aria-label="Настроить сетку стикеров"
+        title="Настроить сетку стикеров"
+       >
+        <LayoutGrid />
+       </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+       <DropdownMenuRadioGroup
+        aria-label="Количество колонок"
+        value={String(columns)}
+        onValueChange={value => {
+         setPage(1);
+         gridSettings.onColumnsChange(Number(value));
+        }}
+       >
+        {columnOptions.map(({value, label}) => (
+         <DropdownMenuRadioItem key={value} value={String(value)}>
+          {label}
+         </DropdownMenuRadioItem>
+        ))}
+       </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+     </DropdownMenu>
+    )}
     {editable && (
      <>
-      <Button
-       ref={selectionButton}
-       type="button"
-       size="sm"
-       variant="outline"
-       aria-pressed={selecting}
-       disabled={busy}
-       onClick={() => {
-        setSelecting(!selecting);
-        setSelected(new Set());
-       }}
-      >
-       {selecting ? 'Завершить выбор' : 'Выбрать'}
-      </Button>
+      {!gridSettings && (
+       <Button
+        ref={selectionButton}
+        type="button"
+        size="sm"
+        variant="outline"
+        aria-pressed={selecting}
+        disabled={busy}
+        onClick={() => {
+         setSelecting(!selecting);
+         selection.clear();
+        }}
+       >
+        {selecting ? 'Завершить выбор' : 'Выбрать'}
+       </Button>
+      )}
       {!selecting && (
        <Button
         ref={addButton}
@@ -323,7 +502,7 @@ export function StickerPackDetails({
         checked={pageSelection > 0 && (pageSelection === visible.length || 'indeterminate')}
         disabled={busy || !visible.length}
         onCheckedChange={checked =>
-         mark(
+         selection.mark(
           visible.map(item => item.id),
           checked === true
          )
@@ -349,83 +528,165 @@ export function StickerPackDetails({
      {wholePackSelected && <p className="text-muted-foreground text-xs">Чтобы удалить все эмоции, удалите набор.</p>}
     </div>
    )}
-   {visible.length ? (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,88px),1fr))] gap-2" aria-label="Стикеры набора">
-     {visible.map(item => {
-      const contents = (
-       <>
-        <StickerImage sticker={item} className="size-12" />
-        <span className="w-full truncate text-xs" title={item.name}>
-         {item.name}
-        </span>
-        {!!item.keywords?.length && (
-         <span className="text-muted-foreground w-full truncate text-[0.6875rem]" title={item.keywords.join(', ')}>
-          {item.keywords[0]}
-         </span>
-        )}
-       </>
-      );
-      if (selecting)
-       return (
-        <label
-         key={item.id}
-         className={cn(
-          cell,
-          'hover:bg-muted/50 relative cursor-pointer',
-          selected.has(item.id) && 'border-primary bg-muted/50'
-         )}
-        >
-         <Checkbox
-          className="absolute top-2 left-2"
-          checked={selected.has(item.id)}
-          aria-label={`Выбрать «${item.name}»`}
-          disabled={busy}
-          onCheckedChange={checked => mark([item.id], checked === true)}
+   <div
+    ref={gridViewport}
+    className={cn(gridSettings && 'min-h-0 flex-1 overflow-auto p-1')}
+    tabIndex={gridSettings ? 0 : undefined}
+    role={gridSettings ? 'region' : undefined}
+    aria-label={gridSettings ? 'Стикеры набора' : undefined}
+    onKeyDown={event => {
+     if (
+      gridSettings &&
+      !event.defaultPrevented &&
+      event.key === 'Escape' &&
+      selectedItems.length &&
+      event.currentTarget.contains(event.target as Node)
+     ) {
+      event.stopPropagation();
+      selection.clear();
+     }
+    }}
+   >
+    {visible.length ? (
+     <div
+      className={cn('grid gap-2', !columns && 'grid-cols-[repeat(auto-fill,minmax(min(100%,88px),1fr))]')}
+      style={columns ? {gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`} : undefined}
+     >
+      {visible.map(item => {
+       const contents = (
+        <>
+         <StickerImage
+          sticker={item}
+          className={gridSettings ? 'aspect-square size-auto w-full max-w-44' : 'size-12'}
          />
-         {contents}
-        </label>
+         <span className="w-full truncate text-xs" title={item.name}>
+          {item.name}
+         </span>
+         {!gridSettings && !!item.keywords?.length && (
+          <span className="text-muted-foreground w-full truncate text-[0.6875rem]" title={item.keywords.join(', ')}>
+           {item.keywords[0]}
+          </span>
+         )}
+        </>
        );
-      if (editable)
+       const isSelected = selected.has(item.id);
+       function renderCard() {
+        if (gridSettings)
+         return (
+          <Button
+           type="button"
+           variant="outline"
+           className={cn(
+            cardClass,
+            'hover:bg-accent dark:hover:bg-muted relative h-auto font-normal',
+            isSelected && 'border-primary bg-accent dark:border-primary dark:bg-muted'
+           )}
+           data-sticker-id={item.id}
+           aria-label={item.name}
+           aria-pressed={isSelected}
+           disabled={actionsBusy}
+           onClick={event =>
+            selection.select(
+             item.id,
+             event.shiftKey ? filtered.map(sticker => sticker.id) : [],
+             event.shiftKey,
+             event.ctrlKey || event.metaKey
+            )
+           }
+           onDoubleClick={event => {
+            if (!event.shiftKey && !event.ctrlKey && !event.metaKey) openStickerEditor(item, event.currentTarget);
+           }}
+           onKeyDown={event => {
+            if (event.key === 'Enter') {
+             event.preventDefault();
+             openStickerEditor(item, event.currentTarget);
+            }
+           }}
+          >
+           {isSelected && (
+            <span
+             aria-hidden="true"
+             className="bg-primary text-primary-foreground pointer-events-none absolute top-2 right-2 z-10 grid size-5 place-items-center rounded-full shadow-sm"
+            >
+             <Check className="size-3.5" />
+            </span>
+           )}
+           {contents}
+          </Button>
+         );
+        if (selecting)
+         return (
+          <label
+           key={item.id}
+           data-sticker-id={item.id}
+           className={cn(
+            cardClass,
+            'relative cursor-pointer',
+            'hover:bg-muted/50',
+            selected.has(item.id) && 'border-primary bg-muted/50'
+           )}
+          >
+           <Checkbox
+            className="absolute top-2 left-2 z-10"
+            checked={selected.has(item.id)}
+            aria-label={`Выбрать «${item.name}»`}
+            disabled={busy}
+            onCheckedChange={checked => selection.mark([item.id], checked === true)}
+           />
+           {contents}
+          </label>
+         );
+        if (editable)
+         return (
+          <Button
+           key={item.id}
+           type="button"
+           variant="outline"
+           className={cn(cardClass, 'h-auto font-normal')}
+           aria-label={`Редактировать «${item.name}»`}
+           data-sticker-id={item.id}
+           aria-haspopup="dialog"
+           disabled={busy}
+           onClick={event => openStickerEditor(item, event.currentTarget)}
+          >
+           {contents}
+          </Button>
+         );
+        return (
+         <div key={item.id} className={cardClass}>
+          {contents}
+          {personal && !installed && (
+           <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-label={`Удалить стикер «${item.name}»`}
+            disabled={personal.legacyBusy}
+            onClick={() => personal.legacyRemove(item)}
+           >
+            Удалить
+           </Button>
+          )}
+         </div>
+        );
+       }
+
+       const card = renderCard();
+       if (!gridSettings) return card;
        return (
-        <Button
+        <EntityContextMenu
          key={item.id}
-         type="button"
-         variant="outline"
-         className={cn(cell, 'h-auto font-normal')}
-         aria-label={`Редактировать «${item.name}»`}
-         aria-haspopup="dialog"
-         disabled={busy}
-         onClick={event => {
-          dialogTrigger.current = event.currentTarget;
-          setError('');
-          setEditor(item);
-         }}
+         actions={stickerActions(stickerContextSelection(item.id, selectedIds), () => stickerTrigger(item.id))}
         >
-         {contents}
-        </Button>
+         {card}
+        </EntityContextMenu>
        );
-      return (
-       <div key={item.id} className={cell}>
-        {contents}
-        {personal && !installed && (
-         <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          aria-label={`Удалить стикер «${item.name}»`}
-          disabled={personal.legacyBusy}
-          onClick={() => personal.legacyRemove(item)}
-         >
-          Удалить
-         </Button>
-        )}
-       </div>
-      );
-     })}
-    </div>
-   ) : (
-    <p className="text-muted-foreground text-sm">Ничего не найдено. Попробуйте другое название или слово.</p>
-   )}
+      })}
+     </div>
+    ) : (
+     <p className="text-muted-foreground text-sm">Ничего не найдено. Попробуйте другое название или слово.</p>
+    )}
+   </div>
    {pages > 1 && (
     <div className="flex flex-wrap items-center justify-between gap-2">
      <p className="text-muted-foreground text-xs" aria-live="polite">
@@ -435,9 +696,47 @@ export function StickerPackDetails({
     </div>
    )}
    <Separator />
-   <div className="flex flex-wrap items-center justify-between gap-2">
+   <div className={cn('flex flex-wrap items-center gap-2', !gridSettings && 'justify-between')}>
+    {gridSettings && !gifted && (
+     <>
+      <DropdownMenu>
+       <DropdownMenuTrigger asChild>
+        <Button
+         ref={actionsButton}
+         type="button"
+         variant="outline"
+         size="sm"
+         disabled={actionsBusy || !selectedItems.length}
+        >
+         Действия <ChevronDown data-icon="inline-end" />
+        </Button>
+       </DropdownMenuTrigger>
+       <DropdownMenuContent align="start">
+        <DropdownMenuGroup>
+         {stickerActions(selectedIds, () => actionsButton.current).map(({label, icon: Icon, onSelect, disabled}) => (
+          <DropdownMenuItem key={label} disabled={disabled} onSelect={onSelect}>
+           {Icon && <Icon aria-hidden="true" />} {label}
+          </DropdownMenuItem>
+         ))}
+        </DropdownMenuGroup>
+       </DropdownMenuContent>
+      </DropdownMenu>
+      <span className="text-muted-foreground text-xs" aria-live="polite">
+       {selectedItems.length > 0 && `Выбрано: ${selectedItems.length}`}
+      </span>
+     </>
+    )}
     {personal && personal.catalog && source.packId && (
-     <Button type="button" size="sm" variant="outline" disabled={busy} onClick={changePack}>
+     <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={busy || packActions.busy}
+      onClick={event => {
+       dialogTrigger.current = event.currentTarget;
+       packActions.changePublication();
+      }}
+     >
       {installed ? 'Убрать из моих стикеров' : source.packPublic ? 'Снять с публикации' : 'Опубликовать набор'}
      </Button>
     )}
@@ -447,26 +746,18 @@ export function StickerPackDetails({
       size="sm"
       variant="ghost"
       className="text-destructive ml-auto"
-      disabled={busy}
-      onClick={() =>
-       openConfirmation({
-        title: 'Удалить набор?',
-        description: 'Набор будет удалён из вашей коллекции. Уже отправленные стикеры сохранятся в переписках.',
-        label: 'Удалить',
-        destructive: true,
-        action: async () => {
-         await removeLibraryPack(pack, personal.bot);
-         await personal.refresh();
-        }
-       })
-      }
+      disabled={busy || packActions.busy}
+      onClick={event => {
+       dialogTrigger.current = event.currentTarget;
+       packActions.remove();
+      }}
      >
       <Trash2 /> Удалить набор
      </Button>
     )}
     {footer}
    </div>
-   {!confirmation && !editor && !renaming && error && (
+   {!confirmation && !editor && !transferRequest && error && (
     <p role="alert" className="text-destructive text-sm">
      {error}
     </p>
@@ -476,94 +767,68 @@ export function StickerPackDetails({
      {notice}
     </p>
    )}
-   {renaming && (
-    <PackNameEditor
-     title={title}
+   <StickerPackActionDialogs title={title} actions={packActions} restoreFocus={restoreEditorFocus} />
+   {editor &&
+    (editor !== 'new' && !editable ? (
+     <StickerItemPreview item={editor} onClose={() => setEditor(null)} restoreFocus={restoreEditorFocus} />
+    ) : (
+     <EmotionEditor
+      item={editor === 'new' ? undefined : editor}
+      packTitle={title}
+      busy={busy}
+      error={confirmation ? '' : error}
+      onSave={save}
+      onClose={() => {
+       setEditor(null);
+       setError('');
+      }}
+      onDelete={editor !== 'new' && items.length > 1 ? () => askRemove([editor.id]) : undefined}
+      restoreFocus={restoreEditorFocus}
+     />
+    ))}
+   {transferRequest && transfer && (
+    <StickerTransferDialog
+     mode={transferRequest.mode}
+     count={transferRequest.ids.length}
+     targets={transfer.targets}
      busy={busy}
      error={error}
-     onSave={save}
+     onTransfer={targetId => void submitTransfer(targetId)}
      onClose={() => {
-      setRenaming(false);
+      setTransferRequest(undefined);
       setError('');
      }}
-     restoreFocus={restoreEditorFocus}
-    />
-   )}
-   {editor && (
-    <EmotionEditor
-     item={editor === 'new' ? undefined : editor}
-     packTitle={title}
-     busy={busy}
-     error={confirmation ? '' : error}
-     onSave={save}
-     onClose={() => {
-      setEditor(null);
-      setError('');
-     }}
-     onDelete={editor !== 'new' && items.length > 1 ? () => askRemove([editor.id]) : undefined}
      restoreFocus={restoreEditorFocus}
     />
    )}
    {confirmation && (
-    <AlertDialog.Root
-     open
-     onOpenChange={open => {
-      if (!open && !pending.current) {
-       setConfirmation(undefined);
-       setError('');
-      }
+    <StickerConfirmationDialog
+     title={confirmation.title}
+     description={confirmation.description}
+     destructive={confirmation.destructive}
+     label={confirmation.label}
+     busy={busy}
+     error={error}
+     restoreFocus={() => {
+      const trigger = confirmTrigger.current;
+      (trigger?.isConnected && !trigger.matches(':disabled')
+       ? trigger
+       : (selectionButton.current ?? heading.current)
+      )?.focus({preventScroll: true});
      }}
-    >
-     <AlertDialog.Portal>
-      <AlertDialog.Overlay className={stickerDialogOverlay} />
-      <AlertDialog.Content
-       data-sticker-settings-dialog
-       className={cn(stickerDialogContent, 'max-w-md')}
-       onEscapeKeyDown={event => {
-        if (pending.current) event.preventDefault();
-       }}
-       onCloseAutoFocus={event => {
-        event.preventDefault();
-        const trigger = confirmTrigger.current;
-        (trigger?.isConnected && !trigger.matches(':disabled')
-         ? trigger
-         : (selectionButton.current ?? heading.current)
-        )?.focus({preventScroll: true});
-       }}
-      >
-       <AlertDialog.Title className="text-sm font-semibold">{confirmation.title}</AlertDialog.Title>
-       <AlertDialog.Description className="text-muted-foreground text-sm">
-        {confirmation.description}
-       </AlertDialog.Description>
-       {error && (
-        <p role="alert" className="text-destructive text-sm">
-         {error}
-        </p>
-       )}
-       <div className="flex justify-end gap-2">
-        <AlertDialog.Cancel asChild>
-         <Button type="button" variant="outline" size="sm" disabled={busy}>
-          Отмена
-         </Button>
-        </AlertDialog.Cancel>
-        <Button
-         type="button"
-         variant={confirmation.destructive ? 'destructive' : 'default'}
-         size="sm"
-         disabled={busy}
-         onClick={async () => {
-          if (await run(confirmation.action)) {
-           setConfirmation(undefined);
-           confirmation.after?.();
-          }
-         }}
-        >
-         {confirmation.label}
-        </Button>
-       </div>
-      </AlertDialog.Content>
-     </AlertDialog.Portal>
-    </AlertDialog.Root>
+     onClose={() => {
+      setConfirmation(undefined);
+      setError('');
+     }}
+     onConfirm={() =>
+      void run(confirmation.action).then(saved => {
+       if (saved) {
+        setConfirmation(undefined);
+        confirmation.after?.();
+       }
+      })
+     }
+    />
    )}
   </section>
  );

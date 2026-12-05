@@ -89,6 +89,7 @@ export type Sticker = {
  packPublic?: boolean;
  packInstalled?: boolean;
  packAdded?: boolean;
+ packGifted?: boolean;
 };
 export type StickerImageResponse = {image: string};
 export type Friend = {id: string; from: string; to: string; accepted: boolean};
@@ -102,6 +103,7 @@ export type ChatState = {
   groupBackground?: boolean;
   stickerAgent?: boolean;
   stickerAgentChats?: boolean;
+  stickerDirect?: boolean;
   serverAdministration?: boolean;
   voiceDiagnostics?: boolean;
   voiceRoomDiagnostics?: boolean;
@@ -111,6 +113,8 @@ export type ChatState = {
   messageReferences?: boolean;
   stickerThumbnails?: boolean;
   stickerPackEditing?: boolean;
+  stickerPackTransfer?: boolean;
+  stickerPackSharing?: boolean;
   stickerDrafts?: boolean;
   botStickerManagement?: boolean;
   attachmentMetadata?: boolean;

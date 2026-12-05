@@ -35,3 +35,18 @@ test('deleted channels and left groups cannot be reopened from history', t => {
  navigation.forward();
  assert.equal(chatNavigationStore.getState().channelId, 'dialog');
 });
+
+test('sticker workshop is a distinct destination in chat history', () => {
+ navigation.reset();
+ navigation.openDialog('dialog');
+ navigation.openWorkshop();
+ assert.equal(chatNavigationStore.getState().workshop, true);
+ navigation.back();
+ assert.equal(chatNavigationStore.getState().workshop, false);
+ assert.equal(chatNavigationStore.getState().channelId, 'dialog');
+ navigation.forward();
+ assert.equal(chatNavigationStore.getState().workshop, true);
+ navigation.selectGroup('new-group');
+ assert.equal(chatNavigationStore.getState().workshop, false);
+ assert.equal(chatNavigationStore.getState().groupId, 'new-group');
+});

@@ -10,7 +10,6 @@ import {
  RefreshCw,
  Server,
  ShieldCheck,
- Sticker,
  UserRound,
  type LucideIcon
 } from 'lucide-react';
@@ -28,7 +27,6 @@ export type AccountSection =
  | 'voice'
  | 'overlay'
  | 'updates'
- | 'stickers'
  | 'notifications'
  | 'storage'
  | 'diagnostics'
@@ -50,7 +48,6 @@ export const accountSections: readonly AccountMenuItem<AccountSection>[] = [
  {id: 'profile', label: 'Учётная запись', icon: UserRound},
  {id: 'security', label: 'Пароль и безопасность', icon: ShieldCheck},
  {id: 'sessions', label: 'Активные сеансы', icon: Monitor},
- {id: 'stickers', label: 'Стикеры', icon: Sticker},
  {id: 'diagnostics', label: 'Диагностика', icon: Activity},
  {id: 'server', label: 'Сервер', icon: Server}
 ];

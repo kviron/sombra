@@ -114,6 +114,8 @@ export const api = {
   renamePack: method('rename_sticker_pack'),
   saveItem: method('save_sticker_item'),
   removeItems: method('remove_sticker_items'),
+  transferItems: method('transfer_sticker_items'),
+  sharePack: method('share_sticker_pack'),
   removePack: method('remove_sticker_pack'),
   setPackPublic: method('set_sticker_pack_public')
  },
@@ -121,7 +123,8 @@ export const api = {
   chats: method('sticker_agent_chats'),
   state: method('sticker_agent_state'),
   start: method('sticker_agent_start'),
-  confirm: method('sticker_agent_confirm'),
+  approve: method('sticker_agent_approve'),
+  confirm: method('sticker_agent_confirm_one'),
   cancel: method('sticker_agent_cancel'),
   seen: method('sticker_agent_seen')
  },

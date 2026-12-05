@@ -1,18 +1,21 @@
 // App: раскладка из shared/layouts, данные и провайдеры остаются здесь.
 import {useEffect, useState} from 'react';
 import {DesktopAccountPicker, desktopAccountActions, useDesktopAccounts} from '@/features/desktop-accounts';
-import {UpdateNotice, UpdateSettings} from '@/features/updates';
-import {userService} from '@/entities/user';
-import {useChatRouteHistory} from '@/pages/chat';
+import {checkForUpdates, UpdateNotice, UpdateSettings} from '@/features/updates';
+import {authService, userService} from '@/entities/user';
+import {toast} from 'sonner';
+import {version as packageVersion} from '../../package.json';
+import {openStickerWorkshop, useChatRouteHistory} from '@/pages/chat';
 import {LoginPage} from '@/pages/login';
 import {RegisterPage} from '@/pages/register';
-import {isTauri} from '@/shared/api';
+import {isTauri, tauri} from '@/shared/api';
 import {Toaster} from '@/shared/ui';
 import {Button} from '@/shared/ui/button';
 import {MainLayout, TitleBar, WindowResizeHandles} from '@/shared/layouts';
 import {AppRouter, type AuthState} from '@/app/providers/router';
 import {AppBackground, AppearanceSettings, useTheme, withTheme} from '@/app/providers/ThemeProvider';
 import {useWindowMaximized} from '@/app/lib/use-window-maximized';
+import {TitleBarMenu} from '@/app/layout/title-bar-menu';
 
 import './styles/settings.css';
 import './styles/chat-extras.css';
@@ -22,11 +25,6 @@ import './styles/accents.css';
 
 function AppContent() {
  const [showUpdates, setShowUpdates] = useState(false);
- useEffect(() => {
-  const open = () => setShowUpdates(true);
-  window.addEventListener('sombra:open-updates', open);
-  return () => window.removeEventListener('sombra:open-updates', open);
- }, []);
  const [route, setRoute] = useState(window.location.hash);
  useEffect(() => {
   const navigate = () => setRoute(window.location.hash);
@@ -36,9 +34,19 @@ function AppContent() {
  const [auth, setAuth] = useState<AuthState>('checking');
  const [attempt, setAttempt] = useState(0);
  const inTauri = isTauri();
+ const [version, setVersion] = useState(packageVersion);
+ useEffect(() => {
+  if (inTauri)
+   void tauri
+    .appVersion()
+    .then(setVersion)
+    .catch(() => {});
+ }, [inTauri]);
  const desktop = useDesktopAccounts();
- const desktopChat = inTauri && (desktop.screen === 'chat' || (desktop.screen === 'login' && !!desktop.activeId));
- const checkRoute = inTauri ? desktop.activeId : route;
+ const desktopChat =
+  inTauri &&
+  (desktop.screen === 'chat' || ((desktop.screen === 'login' || desktop.screen === 'picker') && !!desktop.activeId));
+ const checkRoute = inTauri ? desktop.activeId : route === '#login' || route === '#register' ? route : '#chat';
  useEffect(() => {
   if (!inTauri) return;
   const changed = (event: Event) => {
@@ -80,7 +88,15 @@ function AppContent() {
  const isMaximized = useWindowMaximized(inTauri);
  const history = useChatRouteHistory();
  const showDesktopLogin = inTauri && desktop.screen === 'login';
- const showDesktopPicker = inTauri && !desktopChat && !showDesktopLogin;
+ const showDesktopPicker = inTauri && (desktop.screen === 'picker' || (!desktopChat && !showDesktopLogin));
+ const showChatMenu = auth === 'ready' && !showDesktopLogin && !showDesktopPicker;
+ useEffect(() => {
+  const open = () => {
+   if (!showChatMenu) setShowUpdates(true);
+  };
+  window.addEventListener('sombra:open-updates', open);
+  return () => window.removeEventListener('sombra:open-updates', open);
+ }, [showChatMenu]);
  const router = (
   <AppRouter
    key={inTauri ? desktop.activeId : undefined}
@@ -94,7 +110,7 @@ function AppContent() {
  return (
   <>
    <MainLayout
-    className={`${auth === 'ready' && !showDesktopLogin && !showDesktopPicker ? 'chat-window' : 'auth-window'}`}
+    className={`${showChatMenu ? 'chat-window' : 'auth-window'}`}
     ambient={<AppBackground />}
     titleBar={
      <TitleBar
@@ -106,13 +122,30 @@ function AppContent() {
       onForward={history.forward}
       theme={theme}
       onToggleTheme={toggleTheme}
+      menu={
+       <TitleBarMenu
+        version={version}
+        onProfile={showChatMenu ? () => window.dispatchEvent(new Event('sombra:open-own-profile')) : undefined}
+        onLogout={
+         showChatMenu
+          ? () => void authService.logout().catch(() => toast.error('Не удалось выйти из аккаунта.'))
+          : undefined
+        }
+        onSwitchAccount={showChatMenu && inTauri ? desktopAccountActions.openPicker : undefined}
+        onCheckUpdates={() => void checkForUpdates()}
+        onStickers={showChatMenu ? openStickerWorkshop : undefined}
+       />
+      }
      />
     }
     content={
      inTauri ? (
       <>
        {desktopChat && (
-        <div className={showDesktopLogin ? 'hidden' : 'contents'} inert={showDesktopLogin}>
+        <div
+         className={showDesktopLogin || showDesktopPicker ? 'hidden' : 'contents'}
+         inert={showDesktopLogin || showDesktopPicker}
+        >
          {router}
         </div>
        )}
@@ -150,7 +183,7 @@ function AppContent() {
     resizeHandles={<WindowResizeHandles inTauri={inTauri} isMaximized={isMaximized} />}
    />
    <UpdateNotice />
-   {showUpdates && auth !== 'ready' && (
+   {showUpdates && !showChatMenu && (
     <div className="update-guest-overlay">
      <section className="update-guest-dialog" role="dialog" aria-modal="true" aria-label="РћР±РЅРѕРІР»РµРЅРёСЏ Sombra">
       <button type="button" onClick={() => setShowUpdates(false)} aria-label="Р—Р°РєСЂС‹С‚СЊ РѕР±РЅРѕРІР»РµРЅРёСЏ">

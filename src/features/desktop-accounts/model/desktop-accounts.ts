@@ -63,6 +63,11 @@ export const desktopAccountActions = {
    if (scope === order) useDesktopAccounts.setState({screen: 'error', busy: false, error: describe(error)});
   }
  },
+ openPicker() {
+  const {busy, formBusy} = useDesktopAccounts.getState();
+  if (busy || formBusy) return;
+  useDesktopAccounts.setState({screen: 'picker', error: ''});
+ },
  add(account?: DesktopAccount) {
   const {busy, formBusy} = useDesktopAccounts.getState();
   if (busy || formBusy) return;
@@ -84,7 +89,11 @@ export const desktopAccountActions = {
  },
  async select(account: DesktopAccount) {
   const {busy, activeId} = useDesktopAccounts.getState();
-  if (busy || account.id === activeId) return;
+  if (busy) return;
+  if (account.id === activeId) {
+   desktopAccountActions.cancel();
+   return;
+  }
   if (account.expired) {
    desktopAccountActions.add(account);
    return;

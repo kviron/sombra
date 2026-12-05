@@ -103,7 +103,7 @@ function checkRelease() {
   check('конфигурации релиза', node, ['scripts/check-release-config.mjs']);
   for (const task of ['format:check', 'check:code', 'test:src', 'test:updater', 'test:avatars'])
    check(task, node, [npmCli, 'run', task]);
-  check('TypeScript', node, ['node_modules/typescript/bin/tsc', '--noEmit']);
+  check('сборки фронтенда', node, [npmCli, 'run', 'build']);
   check('WebRTC', node, ['scripts/check-voice-loopback.mjs'], {
    ...gitEnv,
    ...(browser && {SOMBRA_TEST_BROWSER: browser})

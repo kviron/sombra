@@ -73,21 +73,28 @@
 .sticker-pack-workspace {
  width: min(1048px, calc(100vw - 40px));
  height: min(720px, calc(100dvh - 40px));
+}
+
+.sticker-pack-workspace-layout {
+ display: grid;
+ min-width: 0;
+ min-height: 0;
+ flex: 1;
+ gap: 0;
  grid-template-columns: 248px minmax(0, 1fr);
- grid-template-rows: 56px minmax(0, 1fr);
+ grid-template-rows: minmax(56px, auto) minmax(0, 1fr);
 }
 
 .sticker-pack-workspace[data-sticker-settings-dialog] {
  background-color: var(--background);
 }
 
-.sticker-pack-workspace:has(.sticker-workspace-tabs > .sticker-workspace-ai[data-state='active']) {
+.sticker-pack-workspace:has(.sticker-workspace-ai[data-full-height][data-state='active']) {
  height: calc(100dvh - 40px);
 }
 
-.sticker-pack-workspace-body:has(.sticker-workspace-tabs > .sticker-workspace-ai[data-state='active']),
-.sticker-workspace-tabs:has(> .sticker-workspace-ai[data-state='active']),
-.sticker-workspace-tabs > .sticker-workspace-ai[data-state='active'] {
+.sticker-pack-workspace-body:has(.sticker-workspace-ai[data-full-height][data-state='active']),
+.sticker-workspace-ai[data-full-height][data-state='active'] {
  display: flex;
  min-height: 0;
  flex: 1;
@@ -95,19 +102,18 @@
  overflow: hidden;
 }
 
-.sticker-workspace-tabs:has(> .sticker-workspace-ai[data-state='active']) > [role='tablist'] {
- flex-shrink: 0;
-}
-
 @media (max-width: 760px) {
  .sticker-pack-workspace {
   width: min(1048px, calc(100vw - 24px));
   height: min(720px, calc(100dvh - 24px));
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 56px minmax(0, min-content) minmax(0, 1fr);
  }
 
- .sticker-pack-workspace:has(.sticker-workspace-tabs > .sticker-workspace-ai[data-state='active']) {
+ .sticker-pack-workspace-layout {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(56px, auto) minmax(0, min-content) minmax(0, 1fr);
+ }
+
+ .sticker-pack-workspace:has(.sticker-workspace-ai[data-full-height][data-state='active']) {
   height: calc(100dvh - 24px);
  }
 
@@ -115,5 +121,24 @@
   max-height: min(156px, 30dvh);
   border-right: 0;
   border-bottom-width: 1px;
+ }
+}
+
+.sticker-workshop-editor {
+ container-type: inline-size;
+}
+
+.sticker-workshop-ai:not([hidden]) {
+ display: flex;
+}
+
+@container (max-width: 700px) {
+ .sticker-workshop-editor-content {
+  position: absolute;
+  inset: 0;
+ }
+
+ .sticker-workshop-ai {
+  box-shadow: -4px 0 16px color-mix(in oklab, var(--foreground) 12%, transparent);
  }
 }

@@ -32,6 +32,7 @@ import {ChatWorkspace} from './chat-workspace';
 import {ChatOverlays} from './chat-overlays';
 import {ChatSettingsModal} from './chat-settings-modal';
 import {ChatGroupModal} from './chat-group-modal';
+import {StickerWorkshop} from './sticker-workshop';
 import './chat.css';
 
 /**
@@ -229,6 +230,16 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
   requestAnimationFrame(() => forwardCommentRef.current?.focus());
  }
 
+ const sidebarFooter = (
+  <ChatSidebarFooter
+   state={chat.state}
+   panels={panels}
+   calls={calls}
+   call={call}
+   music={musicRoom ? roomMusic : undefined}
+  />
+ );
+
  return (
   <ConversationAudioProvider
    key={chat.state?.me.id || ''}
@@ -257,93 +268,97 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
      <VoicePlayback voice={call} volumeForUser={calls.volumeForUser} />
      {!panels.settings && <VoiceDiagnosticIndicator model={voiceDiagnostic} />}
      <audio ref={roomMusic.engine} src={roomMusic.playbackUrl} preload="metadata" onError={roomMusic.onAudioError} />
-     <ResizablePanelGroup orientation="horizontal" className="min-h-0 min-w-0 flex-1" style={{height: 'auto'}}>
-      <ResizablePanel
-       id="channels"
-       data-voice-left=""
-       defaultSize="346px"
-       minSize="210px"
-       maxSize="552px"
-       groupResizeBehavior="preserve-pixel-size"
-      >
-       <div className="bg-background/65 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md">
-        <div className="flex min-h-0 flex-1">
-         <ChatServerRail state={chat.state} nav={nav} panels={panels} />
-         <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
-        </div>
-        <ChatSidebarFooter
-         state={chat.state}
-         panels={panels}
-         calls={calls}
-         call={call}
-         music={musicRoom ? roomMusic : undefined}
-        />
-       </div>
-      </ResizablePanel>
-      <ResizableHandle data-voice-left="" aria-label="Ширина списка каналов" />
-      <ResizablePanel id="conversation" minSize="55%" className="flex min-h-0 flex-col" style={{overflow: 'hidden'}}>
-       <AttachmentDropZone
-        channel={nav.channel?.id}
-        className={messages.voiceLayout ? 'bg-transparent' : 'bg-card/35'}
-        disabled={
-         !!messages.forwardDraft ||
-         !!messages.picker ||
-         chat.busy ||
-         panels.settings ||
-         !!panels.modal ||
-         !!panels.profileId ||
-         panels.infoOpen ||
-         !!calls.incoming
-        }
-        onFiles={messages.actions.selectAttachments}
+     {nav.workshop ? (
+      <StickerWorkshop
+       state={chat.state}
+       destination={panels.stickerAgentDestination}
+       refresh={chat.actions.refresh}
+       navigation={<ChatServerRail state={chat.state} nav={nav} panels={panels} />}
+       footer={sidebarFooter}
+      />
+     ) : (
+      <ResizablePanelGroup orientation="horizontal" className="min-h-0 min-w-0 flex-1" style={{height: 'auto'}}>
+       <ResizablePanel
+        id="channels"
+        data-voice-left=""
+        defaultSize="346px"
+        minSize="210px"
+        maxSize="552px"
+        groupResizeBehavior="preserve-pixel-size"
        >
-        {chat.state?.features?.groupBackground &&
-         !nav.home &&
-         nav.group &&
-         nav.group.channels.some(channel => channel.id === nav.channel?.id) && (
-          <GroupBackground group={nav.group} account={chat.state.me.id} />
-         )}
-        <ConversationAudioBar />
-        <div className={expandedVoice ? 'hidden' : 'contents'}>
-         <ChatHeader
+        <div className="bg-background/65 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md">
+         <div className="flex min-h-0 flex-1">
+          <ChatServerRail state={chat.state} nav={nav} panels={panels} />
+          <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
+         </div>
+         {sidebarFooter}
+        </div>
+       </ResizablePanel>
+       <ResizableHandle data-voice-left="" aria-label="Ширина списка каналов" />
+       <ResizablePanel id="conversation" minSize="55%" className="flex min-h-0 flex-col" style={{overflow: 'hidden'}}>
+        <AttachmentDropZone
+         channel={nav.channel?.id}
+         className={messages.voiceLayout ? 'bg-transparent' : 'bg-card/35'}
+         disabled={
+          !!messages.forwardDraft ||
+          !!messages.picker ||
+          chat.busy ||
+          panels.settings ||
+          !!panels.modal ||
+          !!panels.profileId ||
+          panels.infoOpen ||
+          !!calls.incoming
+         }
+         onFiles={messages.actions.selectAttachments}
+        >
+         {chat.state?.features?.groupBackground &&
+          !nav.home &&
+          nav.group &&
+          nav.group.channels.some(channel => channel.id === nav.channel?.id) && (
+           <GroupBackground group={nav.group} account={chat.state.me.id} />
+          )}
+         <ConversationAudioBar />
+         <div className={expandedVoice ? 'hidden' : 'contents'}>
+          <ChatHeader
+           chat={chat}
+           nav={nav}
+           panels={panels}
+           messages={messages}
+           calls={calls}
+           call={call}
+           infoTrigger={infoTrigger}
+           materialsTrigger={materialsTrigger}
+           voiceChat={stageRoom ? {open: voiceChatOpen, toggle: toggleVoiceChat} : undefined}
+          />
+         </div>
+         <ChatWorkspace
           chat={chat}
+          state={chat.state}
           nav={nav}
           panels={panels}
           messages={messages}
-          calls={calls}
           call={call}
-          infoTrigger={infoTrigger}
-          materialsTrigger={materialsTrigger}
-          voiceChat={stageRoom ? {open: voiceChatOpen, toggle: toggleVoiceChat} : undefined}
+          roomDiagnostic={roomDiagnostic}
+          music={!nav.home && musicRoom ? roomMusic : undefined}
+          stageRoom={stageRoom}
+          expandedVoice={expandedVoice}
+          voiceChatOpen={voiceChatOpen}
+          voiceExpandButton={voiceExpandButton}
+          onToggleVoiceExpanded={() => {
+           setExpandedRoom(expandedVoice ? undefined : stageRoom);
+           setExpandedChatOpen(false);
+          }}
+          onToggleVoiceChat={toggleVoiceChat}
+          composerRef={composerRef}
+          forwardCommentRef={forwardCommentRef}
+          motionRef={conversationMotion}
+          onCloseMaterials={closeMaterials}
+          onJump={jumpToMessage}
          />
-        </div>
-        <ChatWorkspace
-         chat={chat}
-         state={chat.state}
-         nav={nav}
-         panels={panels}
-         messages={messages}
-         call={call}
-         roomDiagnostic={roomDiagnostic}
-         music={!nav.home && musicRoom ? roomMusic : undefined}
-         stageRoom={stageRoom}
-         expandedVoice={expandedVoice}
-         voiceChatOpen={voiceChatOpen}
-         voiceExpandButton={voiceExpandButton}
-         onToggleVoiceExpanded={() => {
-          setExpandedRoom(expandedVoice ? undefined : stageRoom);
-          setExpandedChatOpen(false);
-         }}
-         onToggleVoiceChat={toggleVoiceChat}
-         composerRef={composerRef}
-         forwardCommentRef={forwardCommentRef}
-         motionRef={conversationMotion}
-         onCloseMaterials={closeMaterials}
-         onJump={jumpToMessage}
-        />
-       </AttachmentDropZone>
-      </ResizablePanel>
-     </ResizablePanelGroup>
+        </AttachmentDropZone>
+       </ResizablePanel>
+      </ResizablePanelGroup>
+     )}
      <ChatSettingsModal
       chat={chat}
       state={chat.state}

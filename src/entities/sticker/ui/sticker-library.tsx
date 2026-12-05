@@ -1,22 +1,43 @@
 import {Input} from '@/shared/ui/input';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {cn} from '@/shared/lib/utils';
-import {useId, useRef, useState, type ReactNode} from 'react';
+import {useId, useRef, useState, type MouseEvent, type ReactNode} from 'react';
 import {Dialog} from 'radix-ui';
+import type {PanelImperativeHandle} from 'react-resizable-panels';
 import {Tabs, TabsList, TabsTrigger, TabsContent} from '@/shared/ui/tabs';
 import {ScrollArea} from '@/shared/ui/scroll-area';
-import {ArrowLeft, ChevronLeft, ChevronRight, Plus, Sticker as StickerIcon, Upload, X} from 'lucide-react';
+import {
+ ArrowLeft,
+ ChevronLeft,
+ ChevronRight,
+ PanelRightClose,
+ PanelRightOpen,
+ Plus,
+ Sticker as StickerIcon,
+ Upload,
+ X
+} from 'lucide-react';
 import './sticker-catalog.css';
 import {Button} from '@/shared/ui/button';
+import {ResizableHandle, ResizablePanel, ResizablePanelGroup} from '@/shared/ui/resizable';
 import type {Sticker} from '@/shared/types';
 import {StickerImage} from './sticker-image';
-import {StickerPackDetails} from './sticker-pack-details';
+import {StickerPackDetails, type StickerGridSettings, type StickerTransferOptions} from './sticker-pack-details';
 import {StickerPackWorkspace} from './sticker-pack-workspace';
+import {StickerPackContextMenu} from './sticker-pack-context-menu';
+import {WorkshopPackCard, WorkshopPackSkeletons} from './workshop-pack-card';
+import {WorkshopPackToolbar} from './workshop-pack-toolbar';
+import {WorkshopPackImport} from './workshop-pack-import';
 import {catalogPageSize} from '../model/sticker-catalog';
 import {useStickerLibrary} from '../model/use-sticker-library';
 import {useStickerCatalog} from '../model/use-sticker-catalog';
 import {useStickerPackPreview} from '../model/use-sticker-pack-preview';
-import {catalogPackNote, libraryPackNote, shouldPreviewSentSticker} from '../model/sticker-library-rules';
+import {
+ catalogPackNote,
+ libraryPackNote,
+ matchesPackName,
+ shouldPreviewSentSticker
+} from '../model/sticker-library-rules';
 
 /** Карточка набора: одна и та же кнопка в каталоге и summary в личной библиотеке. */
 const tileClass = cn(
@@ -32,6 +53,9 @@ function StickerPackPreview({
  refresh,
  onClose,
  trigger,
+ installed,
+ gridSettings,
+ transfer,
  inline
 }: {
  id: string;
@@ -40,6 +64,9 @@ function StickerPackPreview({
  onClose: () => void;
  trigger: React.RefObject<HTMLButtonElement | null>;
  inline?: boolean;
+ installed?: boolean;
+ gridSettings?: StickerGridSettings;
+ transfer?: Omit<StickerTransferOptions, 'canMove'>;
 }) {
  const {pack, error, busy, install} = useStickerPackPreview({id, refresh, onClose, keepOpen: inline});
  if (inline) {
@@ -51,17 +78,21 @@ function StickerPackPreview({
    ) : (
     <p role="status">Загрузка…</p>
    );
+  const added = installed ?? pack.installed;
   return (
    <StickerPackDetails
     title={pack.name}
     items={pack.stickers}
     count={pack.count}
-    badge={pack.owner === user ? 'Ваш набор' : pack.installed ? 'Добавлен' : 'В каталоге'}
+    gridSettings={gridSettings}
+    transfer={transfer && {...transfer, canMove: pack.owner === user}}
+    gifted={pack.gifted}
+    badge={pack.gifted ? 'Подарен' : pack.owner === user ? 'Ваш набор' : added ? 'Добавлен' : 'В каталоге'}
     footer={
      <>
       {pack.owner === user ? (
-       <p className="text-muted-foreground text-xs">Управление набором доступно во вкладке «Личное».</p>
-      ) : pack.installed ? (
+       <p className="text-muted-foreground text-xs">Управление набором доступно во вкладке «Мои».</p>
+      ) : added ? (
        <p className="text-muted-foreground text-xs">Уже в ваших стикерах.</p>
       ) : (
        <Button size="sm" type="button" disabled={busy} onClick={install}>
@@ -192,14 +223,31 @@ function PublicStickerCatalog({
  user,
  refresh,
  settingsLayout,
- onAdd
+ onAdd,
+ onOpenInline,
+ inlinePackId,
+ query,
+ ownedPacks,
+ editingSupported,
+ sharingRecipients
 }: {
  user: string;
  refresh: () => Promise<unknown>;
  settingsLayout?: boolean;
  onAdd?: () => void;
+ onOpenInline?: (id: string, refresh: () => Promise<unknown>) => void;
+ inlinePackId?: string;
+ query?: string;
+ ownedPacks?: [string, Sticker[]][];
+ editingSupported?: boolean;
+ sharingRecipients?: readonly {id: string; name: string}[];
 }) {
- const {packs, next, offset, busy, error, preview, actions} = useStickerCatalog({user, refresh, paged: settingsLayout});
+ const {packs, next, offset, busy, error, preview, actions} = useStickerCatalog({
+  user,
+  refresh,
+  paged: settingsLayout,
+  query
+ });
  const trigger = useRef<HTMLButtonElement | null>(null);
  return (
   <section
@@ -207,39 +255,95 @@ function PublicStickerCatalog({
    className="public-sticker-catalog grid w-full min-w-0 justify-items-start gap-3"
   >
    {error && <p role="alert">{error}</p>}
-   {busy && <p role="status">Загрузка…</p>}
+   {busy && (onOpenInline ? <WorkshopPackSkeletons /> : <p role="status">Загрузка…</p>)}
    {!packs.length && !busy && !error && (
-    <p className="text-muted-foreground text-sm">Пока нет опубликованных наборов.</p>
+    <p className="text-muted-foreground text-sm">{query ? 'Наборы не найдены.' : 'Пока нет опубликованных наборов.'}</p>
    )}
-   <div className="grid w-full min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,180px),1fr))] items-start gap-3">
-    {packs.map(pack => (
-     <Button
-      key={pack.id}
-      type="button"
-      variant={preview === pack.id ? 'secondary' : 'outline'}
-      className="grid h-auto min-w-0 justify-stretch p-2 text-left whitespace-normal"
-      aria-haspopup="dialog"
-      disabled={settingsLayout && busy}
-      onClick={event => {
-       trigger.current = event.currentTarget;
-       actions.openPreview(pack.id);
-      }}
-     >
-      <PackArt stickers={pack.stickers} single={settingsLayout} />
-      <span className="sticker-collection-label">
-       <strong className="block text-sm [overflow-wrap:anywhere]">{pack.name}</strong>
-       <small className="text-muted-foreground block text-xs [overflow-wrap:anywhere]">
-        {catalogPackNote(pack, user)}
-       </small>
-      </span>
-     </Button>
-    ))}
-   </div>
+   {!(onOpenInline && (busy || error)) && (
+    <div
+     className={cn(
+      'grid w-full min-w-0 items-start gap-2',
+      onOpenInline ? 'grid-cols-2' : 'grid-cols-[repeat(auto-fill,minmax(min(100%,180px),1fr))]'
+     )}
+    >
+     {packs.map(pack => {
+      if (onOpenInline) {
+       const card = (
+        <WorkshopPackCard
+         key={pack.id}
+         name={pack.name}
+         count={pack.count}
+         cover={pack.stickers[0]}
+         variant={inlinePackId === pack.id ? 'secondary' : 'outline'}
+         aria-pressed={inlinePackId === pack.id}
+         onClick={event => {
+          trigger.current = event.currentTarget;
+          onOpenInline(pack.id, () => actions.refreshInstalled(pack.id));
+         }}
+        />
+       );
+       if (pack.owner !== user) {
+        return (
+         <StickerPackContextMenu
+          key={pack.id}
+          publicPack={pack}
+          busy={busy}
+          refresh={() => actions.refreshInstalled(pack.id, !pack.installed)}
+         >
+          {card}
+         </StickerPackContextMenu>
+        );
+       }
+       const owned = ownedPacks?.find(([id]) => id === pack.id)?.[1];
+       return owned ? (
+        <StickerPackContextMenu
+         key={pack.id}
+         stickers={owned}
+         recipients={sharingRecipients}
+         editing={editingSupported}
+         catalog
+         busy={busy}
+         refresh={async () => {
+          await refresh();
+          actions.retry();
+         }}
+        >
+         {card}
+        </StickerPackContextMenu>
+       ) : (
+        card
+       );
+      }
+      return (
+       <Button
+        key={pack.id}
+        type="button"
+        variant={preview === pack.id ? 'secondary' : 'outline'}
+        className="grid h-auto min-w-0 justify-stretch p-2 text-left whitespace-normal"
+        aria-haspopup="dialog"
+        disabled={settingsLayout && busy}
+        onClick={event => {
+         trigger.current = event.currentTarget;
+         actions.openPreview(pack.id);
+        }}
+       >
+        <PackArt stickers={pack.stickers} single={settingsLayout} />
+        <span className="sticker-collection-label">
+         <strong className="block text-sm [overflow-wrap:anywhere]">{pack.name}</strong>
+         <small className="text-muted-foreground block text-xs [overflow-wrap:anywhere]">
+          {catalogPackNote(pack, user)}
+         </small>
+        </span>
+       </Button>
+      );
+     })}
+    </div>
+   )}
    {error ? (
     <Button size="sm" variant="outline" onClick={actions.retry}>
      Повторить
     </Button>
-   ) : settingsLayout ? (
+   ) : query ? null : settingsLayout ? (
     (next !== null || offset > 0) && (
      <nav aria-label="Страницы общего каталога" className="flex items-center gap-2">
       <Button
@@ -277,7 +381,8 @@ function PublicStickerCatalog({
      </Button>
     )
    )}
-   {preview &&
+   {!onOpenInline &&
+    preview &&
     (settingsLayout && onAdd ? (
      <StickerPackWorkspace
       title="Общий каталог"
@@ -322,7 +427,12 @@ type LibraryProps = {
  group?: string;
  catalog?: boolean;
  settingsLayout?: boolean;
+ workshop?: boolean;
+ workshopSidebar?: {navigation: ReactNode; footer: ReactNode};
+ loading?: boolean;
  editingSupported?: boolean;
+ transferSupported?: boolean;
+ sharingRecipients?: readonly {id: string; name: string}[];
  refresh: () => Promise<unknown>;
  initialAiPackId?: string;
  renderPackAgent?: (packId: string) => ReactNode;
@@ -340,7 +450,12 @@ export function StickerLibrary({
  group,
  catalog,
  settingsLayout,
+ workshop = false,
+ workshopSidebar,
+ loading = false,
  editingSupported,
+ transferSupported,
+ sharingRecipients,
  refresh,
  renderAiDrafts,
  initialAiPackId,
@@ -358,19 +473,46 @@ export function StickerLibrary({
  const packTrigger = useRef<HTMLButtonElement>(null);
  const archivePicker = useRef<HTMLInputElement>(null);
  const [chosen, setChosen] = useState<File[]>([]);
+ const [search, setSearch] = useState('');
+ const [columns, setColumns] = useState(7);
+ const gridSettings = workshop ? {columns, onColumnsChange: setColumns} : undefined;
+ const query = search.trim().toLowerCase();
  const packPanelId = useId();
+ const aiPanelId = useId();
+ const aiOpenButton = useRef<HTMLButtonElement>(null);
+ const aiCloseButton = useRef<HTMLButtonElement>(null);
+ const aiResizePanel = useRef<PanelImperativeHandle>(null);
+ const aiSidebarWidth = useRef<number>(undefined);
+ const [aiSidebarOpen, setAiSidebarOpen] = useState(true);
+ const [compactEditor, setCompactEditor] = useState(false);
+
+ function setAiOpen(open: boolean) {
+  const panel = aiResizePanel.current;
+  if (open) {
+   if (aiSidebarWidth.current) panel?.resize(aiSidebarWidth.current);
+   else panel?.expand();
+  } else {
+   aiSidebarWidth.current = panel?.getSize().inPixels;
+   panel?.collapse();
+  }
+  setAiSidebarOpen(open);
+  requestAnimationFrame(() => (open ? aiCloseButton : aiOpenButton).current?.focus({preventScroll: true}));
+ }
+ const [catalogRevision, setCatalogRevision] = useState(0);
+ const [catalogPreview, setCatalogPreview] = useState<{id: string; refresh: () => Promise<unknown>}>();
  const [selection, setSelection] = useState<{key: string; openAi?: boolean} | {title: string} | null>(() =>
   initialAiPackId ? {key: initialAiPackId, openAi: true} : null
  );
 
  function openImport() {
   if (adding) return;
+  setCatalogPreview(undefined);
   setChosen([]);
   actions.beginImport();
  }
 
- async function uploadPack() {
-  const pack = await actions.upload(chosen);
+ async function uploadPack(files = chosen) {
+  const pack = await actions.upload(files);
   if (!pack) return;
   setChosen([]);
   setSelection({title: pack});
@@ -462,7 +604,12 @@ export function StickerLibrary({
    {error && <p role="alert">{error}</p>}
   </>
  );
- const packColumns = 'grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,180px),1fr))] items-start gap-3';
+ const visiblePacks = query
+  ? packs.filter(([, items]) => matchesPackName(items[0].pack || 'Без набора', query))
+  : packs;
+ const packColumns = workshop
+  ? 'grid min-w-0 grid-cols-2 gap-2'
+  : 'grid min-w-0 grid-cols-[repeat(auto-fill,minmax(min(100%,180px),1fr))] items-start gap-3';
  const activePack =
   packs.find(
    ([key, items]) =>
@@ -540,17 +687,72 @@ export function StickerLibrary({
   );
  }
  const source = activePack?.[1][0];
+ function transferOptions(sourcePackId?: string): Omit<StickerTransferOptions, 'canMove'> | undefined {
+  if (!workshop || !transferSupported || !sourcePackId) return;
+  return {
+   sourcePackId,
+   targets: packs.flatMap(([id, items]) =>
+    id !== sourcePackId && items[0].packId && items[0].owner === user && !items[0].packInstalled
+     ? [{id, name: items[0].pack || 'Без набора'}]
+     : []
+   ),
+   refresh: async mode => {
+    await refresh();
+    setCatalogRevision(revision => revision + 1);
+    if (mode === 'move') setCatalogPreview(undefined);
+   }
+  };
+ }
+ const transfer = transferOptions(source?.packId);
  const aiTarget =
   source?.owner === user && !source.packInstalled && source.packId
    ? {packId: source.packId, name: source.pack || ''}
    : undefined;
+ const workspaceAiTarget = adding ? null : aiTarget;
+ const packAgent = workspaceAiTarget && renderPackAgent?.(workspaceAiTarget.packId);
+ const aiContent =
+  workspaceAiTarget === undefined
+   ? null
+   : packAgent ||
+     renderAiDrafts?.(workspaceAiTarget, async pack => {
+      await refresh();
+      if (adding) {
+       setSelection({title: pack});
+       actions.backToPacks();
+      }
+     });
+ const openAiButton = workshop && aiContent && !aiSidebarOpen && (
+  <Button
+   ref={aiOpenButton}
+   type="button"
+   variant="outline"
+   size="sm"
+   aria-controls={aiPanelId}
+   aria-expanded={false}
+   onClick={() => setAiOpen(true)}
+  >
+   <PanelRightOpen data-icon="inline-start" /> Чат с ИИ
+  </Button>
+ );
  const packDetails = activePack && (
   <StickerPackDetails
    key={activePack[0]}
    id={packPanelId}
    title={activePack[1][0].pack || 'Без набора'}
-   badge={activePack[1][0].packInstalled ? 'Добавлен' : activePack[1][0].packPublic ? 'Опубликован' : 'Личный'}
+   gifted={source?.packGifted}
+   badge={
+    source?.packGifted
+     ? 'Подарен'
+     : activePack[1][0].packInstalled
+       ? 'Добавлен'
+       : activePack[1][0].packPublic
+         ? 'Опубликован'
+         : 'Личный'
+   }
    items={activePack[1]}
+   gridSettings={gridSettings}
+   headerAction={openAiButton}
+   transfer={transfer && {...transfer, canMove: source?.owner === user && !source.packInstalled}}
    personal={{
     bot,
     catalog,
@@ -570,46 +772,80 @@ export function StickerLibrary({
    }
   />
  );
- const workspaceAiTarget = adding ? null : aiTarget;
- const packAgent = workspaceAiTarget && renderPackAgent?.(workspaceAiTarget.packId);
  const workspaceContent = adding ? (
-  <div className="sticker-collection-import grid gap-4">
-   <h3 className="text-sm font-semibold">Импорт набора</h3>
-   {importForm}
-   {feedback}
-   <Button
-    type="button"
-    className="justify-self-start"
-    disabled={busy || !chosen.length}
-    onClick={() => void uploadPack()}
-   >
-    Импортировать набор
-   </Button>
-  </div>
+  workshop ? (
+   <WorkshopPackImport busy={busy} onFiles={files => void uploadPack(files)} feedback={feedback} />
+  ) : (
+   <div className="sticker-collection-import grid gap-4">
+    <h3 className="text-sm font-semibold">Импорт набора</h3>
+    {importForm}
+    {feedback}
+    <Button
+     type="button"
+     className="justify-self-start"
+     disabled={busy || !chosen.length}
+     onClick={() => void uploadPack()}
+    >
+     Импортировать набор
+    </Button>
+   </div>
+  )
  ) : (
   (packDetails ?? <p className="text-muted-foreground text-sm">Пока нет личных наборов.</p>)
  );
  const packList = settingsLayout ? (
   <div className="grid gap-4">
    <div className={packColumns}>
-    {packs.map(([key, items]) => (
-     <Button
-      key={key}
-      type="button"
-      variant={key === selectedPack ? 'secondary' : 'outline'}
-      className="grid h-auto min-w-0 justify-stretch p-2 text-left whitespace-normal"
-      aria-haspopup={settingsWorkspace ? 'dialog' : undefined}
-      aria-expanded={settingsWorkspace ? undefined : key === selectedPack}
-      aria-controls={!settingsWorkspace && key === selectedPack ? packPanelId : undefined}
-      onClick={event => {
-       packTrigger.current = event.currentTarget;
-       actions.cancelRemove();
-       setSelection(!settingsWorkspace && key === selectedPack ? null : {key});
-      }}
-     >
-      {packLabel(items)}
-     </Button>
-    ))}
+    {visiblePacks.map(([key, items]) => {
+     const variant = key === selectedPack && !(workshop && adding) ? 'secondary' : 'outline';
+     function openPack(event: MouseEvent<HTMLButtonElement>) {
+      packTrigger.current = event.currentTarget;
+      actions.cancelRemove();
+      if (workshop && adding) {
+       actions.backToPacks();
+       setChosen([]);
+      }
+      setSelection(!settingsWorkspace && key === selectedPack ? null : {key});
+     }
+     const card = workshop ? (
+      <WorkshopPackCard
+       name={items[0].pack || 'Без набора'}
+       count={items.length}
+       cover={items[0]}
+       variant={variant}
+       aria-pressed={!adding && key === selectedPack}
+       onClick={openPack}
+      />
+     ) : (
+      <Button
+       key={key}
+       type="button"
+       variant={variant}
+       className="grid h-auto min-w-0 justify-stretch p-2 text-left whitespace-normal"
+       aria-haspopup={settingsWorkspace ? 'menu' : undefined}
+       aria-expanded={settingsWorkspace ? undefined : key === selectedPack}
+       aria-controls={!settingsWorkspace && key === selectedPack ? packPanelId : undefined}
+       onClick={openPack}
+      >
+       {packLabel(items)}
+      </Button>
+     );
+     return settingsWorkspace ? (
+      <StickerPackContextMenu
+       key={key}
+       stickers={items}
+       recipients={sharingRecipients}
+       editing={editingSupported}
+       catalog={catalog}
+       busy={busy}
+       refresh={refresh}
+      >
+       {card}
+      </StickerPackContextMenu>
+     ) : (
+      card
+     );
+    })}
    </div>
    {!settingsWorkspace && packDetails}
   </div>
@@ -641,8 +877,36 @@ export function StickerLibrary({
     {packList}
    </section>
   );
- return (
-  <section className="sticker-library sticker-collection">
+ const editorTabs =
+  !workshop && aiContent
+   ? {
+      key: adding ? 'new' : (aiTarget?.packId ?? 'pack'),
+      defaultValue: packAgent && selection && 'key' in selection && selection.openAi ? 'ai' : 'pack',
+      list: (
+       <TabsList aria-label="Редактор стикерпака" className="shrink-0">
+        <TabsTrigger value="pack">{adding ? 'Импорт' : 'Стикеры'}</TabsTrigger>
+        <TabsTrigger value="ai">Создать через ИИ</TabsTrigger>
+       </TabsList>
+      )
+     }
+   : undefined;
+ const editor = editorTabs ? (
+  <>
+   <TabsContent value="pack">{workspaceContent}</TabsContent>
+   <TabsContent
+    value="ai"
+    forceMount={packAgent ? undefined : true}
+    data-full-height={packAgent ? true : undefined}
+    className="sticker-workspace-ai data-[state=inactive]:hidden"
+   >
+    {aiContent}
+   </TabsContent>
+  </>
+ ) : (
+  workspaceContent
+ );
+ const library = (
+  <>
    {adding && !settingsWorkspace ? (
     <div className="sticker-collection-import grid gap-3">
      {settingsLayout && <h2 className="text-sm font-semibold">Добавить свой набор</h2>}
@@ -675,8 +939,41 @@ export function StickerLibrary({
      onValueChange={next => {
       actions.setTab(next);
       if (settingsLayout) setSelection(null);
+      setCatalogPreview(undefined);
      }}
     >
+     {workshop && (
+      <header className="mb-4 grid gap-3">
+       <div className="flex min-w-0 items-center justify-between gap-2">
+        <h1 className="min-w-0 truncate text-base font-semibold">Стикеры</h1>
+        {catalog && (
+         <TabsList aria-label="Коллекция стикеров" className="ml-auto h-7 shrink-0">
+          <TabsTrigger value="library" className="text-xs">
+           Мои
+          </TabsTrigger>
+          <TabsTrigger value="catalog" className="text-xs">
+           Каталог
+          </TabsTrigger>
+         </TabsList>
+        )}
+       </div>
+       <WorkshopPackToolbar query={search} onQueryChange={setSearch}>
+        <Button
+         ref={addTrigger}
+         type="button"
+         size="sm"
+         className="min-w-0"
+         disabled={busy || loading}
+         onClick={() => {
+          packTrigger.current = null;
+          openImport();
+         }}
+        >
+         <Plus data-icon="inline-start" /> <span className="truncate">Создать стикерпак</span>
+        </Button>
+       </WorkshopPackToolbar>
+      </header>
+     )}
      {!settingsWorkspace && (
       <div className="sticker-collection-toolbar mb-6 flex flex-wrap items-center justify-between gap-3 border-b pb-4">
        <div className="flex items-start gap-2">
@@ -691,7 +988,7 @@ export function StickerLibrary({
        </Button>
       </div>
      )}
-     {!bot && (
+     {!bot && !workshop && (
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
        <TabsList aria-label="Коллекция стикеров">
         <TabsTrigger value="library">Личное</TabsTrigger>
@@ -715,35 +1012,58 @@ export function StickerLibrary({
       </div>
      )}
      <TabsContent value="library" className="sticker-collection-panel">
-      {feedback}
-      {settingsLayout && !editingSupported && packs.length > 0 && (
-       <p className="text-muted-foreground mb-3 text-xs">Редактирование стикеров доступно после обновления сервера.</p>
-      )}
-      {!packs.length && (
-       <div className="grid gap-2 rounded-lg border p-4">
-        <p className="text-muted-foreground text-sm">Пока нет личных наборов.</p>
-        {catalog && (
-         <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="justify-self-start"
-          onClick={() => actions.setTab('catalog')}
-         >
-          Перейти в общий каталог
-         </Button>
+      {loading ? (
+       <WorkshopPackSkeletons />
+      ) : (
+       <>
+        {(!workshop || !adding) && feedback}
+        {settingsLayout && !editingSupported && packs.length > 0 && (
+         <p className="text-muted-foreground mb-3 text-xs">
+          Редактирование стикеров доступно после обновления сервера.
+         </p>
         )}
-       </div>
+        {!query && !packs.length && (
+         <div className="grid gap-2 rounded-lg border p-4">
+          <p className="text-muted-foreground text-sm">Пока нет личных наборов.</p>
+          {catalog && (
+           <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="justify-self-start"
+            onClick={() => actions.setTab('catalog')}
+           >
+            Перейти в общий каталог
+           </Button>
+          )}
+         </div>
+        )}
+        {query && !visiblePacks.length ? <p className="text-muted-foreground text-sm">Наборы не найдены.</p> : packList}
+       </>
       )}
-      {packList}
      </TabsContent>
      <TabsContent value="catalog" className="sticker-collection-panel">
       {catalog ? (
        <PublicStickerCatalog
-        key={user}
+        key={`${user}:${catalogRevision}`}
         user={user}
         refresh={refresh}
         settingsLayout={settingsWorkspace}
+        inlinePackId={catalogPreview?.id}
+        query={workshop ? query : undefined}
+        ownedPacks={workshop ? packs : undefined}
+        editingSupported={editingSupported}
+        sharingRecipients={sharingRecipients}
+        onOpenInline={
+         workshop
+          ? (id, refresh) => {
+             actions.backToPacks();
+             setChosen([]);
+             setSelection(null);
+             setCatalogPreview({id, refresh});
+            }
+          : undefined
+        }
         onAdd={() => {
          packTrigger.current = null;
          openImport();
@@ -757,9 +1077,136 @@ export function StickerLibrary({
      </TabsContent>
     </Tabs>
    )}
-   {settingsWorkspace && (adding || selection !== null) && (
+  </>
+ );
+ const editorOpen = adding || selection !== null;
+ if (workshop) {
+  return (
+   <ResizablePanelGroup orientation="horizontal" className="min-h-0 min-w-0 flex-1" style={{height: 'auto'}}>
+    <ResizablePanel
+     id="sticker-packs"
+     defaultSize={workshopSidebar ? '372px' : '300px'}
+     minSize={workshopSidebar ? '267px' : '195px'}
+     maxSize={workshopSidebar ? '592px' : '520px'}
+     groupResizeBehavior="preserve-pixel-size"
+    >
+     <div className="bg-background/65 flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1">
+       {workshopSidebar?.navigation}
+       <aside
+        aria-label="Мастерская стикеров"
+        className="sticker-library sticker-collection border-border min-w-0 flex-1 overflow-auto border-l p-3 sm:p-4"
+       >
+        {library}
+       </aside>
+      </div>
+      {workshopSidebar?.footer}
+     </div>
+    </ResizablePanel>
+    <ResizableHandle aria-label="Ширина списка стикерпаков" />
+    <ResizablePanel id="sticker-editor" minSize="40%" onResize={({inPixels}) => setCompactEditor(inPixels <= 700)}>
+     <div className="sticker-workshop-editor h-full min-h-0 min-w-0">
+      <ResizablePanelGroup orientation="horizontal" className="relative min-h-0 min-w-0">
+       <ResizablePanel id="sticker-editor-content" style={{overflow: 'visible'}}>
+        <section
+         aria-label="Редактор стикерпаков"
+         className="sticker-workshop-editor-content flex h-full min-h-0 min-w-0 flex-col overflow-auto p-4 sm:p-6"
+        >
+         {catalogPreview ? (
+          <StickerPackPreview
+           key={catalogPreview.id}
+           id={catalogPreview.id}
+           user={user}
+           inline
+           trigger={packTrigger}
+           gridSettings={gridSettings}
+           transfer={transferOptions(catalogPreview.id)}
+           installed={packs.some(([id, items]) => id === catalogPreview.id && items[0].packInstalled)}
+           onClose={() => setCatalogPreview(undefined)}
+           refresh={catalogPreview.refresh}
+          />
+         ) : editorOpen ? (
+          <>
+           {adding && (
+            <div className="mb-2 flex shrink-0 items-center justify-end gap-2">
+             {openAiButton}
+             <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={closeWorkspace}>
+              Отмена
+             </Button>
+            </div>
+           )}
+           {workspaceContent}
+          </>
+         ) : (
+          !loading && (
+           <p className="text-muted-foreground m-auto text-sm">Выберите стикерпак, чтобы открыть редактор.</p>
+          )
+         )}
+        </section>
+       </ResizablePanel>
+       {editorOpen && !catalogPreview && aiContent && (
+        <>
+         <ResizableHandle
+          aria-label="Ширина чата с ИИ"
+          disabled={!aiSidebarOpen}
+          className={cn('z-[2] after:w-2', !aiSidebarOpen && 'invisible')}
+         />
+         <ResizablePanel
+          id="sticker-workshop-ai-panel"
+          panelRef={aiResizePanel}
+          collapsible
+          collapsedSize="0%"
+          defaultSize={aiSidebarOpen ? (compactEditor ? '80%' : '360px') : '0%'}
+          minSize="36%"
+          maxSize={compactEditor ? '95%' : '62%'}
+          groupResizeBehavior="preserve-pixel-size"
+          onResize={({asPercentage}, _id, previous) => {
+           if (!previous) return;
+           if (asPercentage === 0 && previous.inPixels > 0) aiSidebarWidth.current = previous.inPixels;
+           setAiSidebarOpen(asPercentage > 0);
+          }}
+         >
+          <aside
+           id={aiPanelId}
+           key={workspaceAiTarget?.packId ?? 'new'}
+           aria-label="Чат с ИИ"
+           hidden={!aiSidebarOpen}
+           className="sticker-workshop-ai bg-background/65 relative z-[1] h-full min-h-0 min-w-0 flex-col backdrop-blur-md"
+          >
+           <header className="border-border flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
+            <h2 className="text-sm font-semibold">Чат с ИИ</h2>
+            <Button
+             ref={aiCloseButton}
+             type="button"
+             variant="ghost"
+             size="icon-sm"
+             aria-controls={aiPanelId}
+             aria-expanded="true"
+             aria-label="Свернуть чат с ИИ"
+             title="Свернуть чат с ИИ"
+             onClick={() => setAiOpen(false)}
+            >
+             <PanelRightClose />
+            </Button>
+           </header>
+           <div className="flex min-h-0 flex-1 flex-col overflow-auto p-3">{aiContent}</div>
+          </aside>
+         </ResizablePanel>
+        </>
+       )}
+      </ResizablePanelGroup>
+     </div>
+    </ResizablePanel>
+   </ResizablePanelGroup>
+  );
+ }
+ return (
+  <section className="sticker-library sticker-collection">
+   {library}
+   {settingsWorkspace && editorOpen && (
     <StickerPackWorkspace
      title="Редактор стикерпаков"
+     tabs={editorTabs}
      packs={packs.map(([id, items]) => ({id, name: items[0].pack || 'Без набора'}))}
      selected={adding ? null : selectedPack}
      busy={busy}
@@ -776,35 +1223,7 @@ export function StickerLibrary({
       (opener?.isConnected ? opener : addTrigger.current)?.focus({preventScroll: true});
      }}
     >
-     {workspaceAiTarget !== undefined && (packAgent || renderAiDrafts) ? (
-      <Tabs
-       key={adding ? 'new' : aiTarget?.packId}
-       className={packAgent ? 'sticker-workspace-tabs' : undefined}
-       defaultValue={packAgent && selection && 'key' in selection && selection.openAi ? 'ai' : 'pack'}
-      >
-       <TabsList aria-label="Редактор стикерпака">
-        <TabsTrigger value="pack">{adding ? 'Импорт' : 'Стикеры'}</TabsTrigger>
-        <TabsTrigger value="ai">Создать через ИИ</TabsTrigger>
-       </TabsList>
-       <TabsContent value="pack">{workspaceContent}</TabsContent>
-       <TabsContent
-        value="ai"
-        forceMount={packAgent ? undefined : true}
-        className="sticker-workspace-ai data-[state=inactive]:hidden"
-       >
-        {packAgent ||
-         renderAiDrafts?.(workspaceAiTarget, async pack => {
-          await refresh();
-          if (adding) {
-           setSelection({title: pack});
-           actions.backToPacks();
-          }
-         })}
-       </TabsContent>
-      </Tabs>
-     ) : (
-      workspaceContent
-     )}
+     {editor}
     </StickerPackWorkspace>
    )}
   </section>

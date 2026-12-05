@@ -20,6 +20,7 @@ export function StickerAgentPanel({
    revision={`${state.stickerAgentChatsRevision ?? ''}|${revisions ?? ''}`}
    initialChatId={initialChatId}
    chatsEnabled={state.features?.stickerAgentChats === true}
+   directEnabled={state.features?.stickerDirect === true}
   />
  );
 }

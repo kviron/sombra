@@ -49,10 +49,10 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
     contextual = False
     response = {}
     if allow_workspace:
-        response = await broker.acall("bot_sticker_agent", action="claim")
+        response = await broker.acall("bot_sticker_agent", action="claim", supportsApproval=True, supportsDirect=True)
         contextual = bool(response.get("draft"))
     if not contextual:
-        response = await broker.acall("bot_claim_sticker_draft")
+        response = await broker.acall("bot_claim_sticker_draft", supportsDirect=True)
     draft = response.get("draft")
     if not draft:
         return
@@ -90,13 +90,14 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                 paths.append(str(name))
                 types.append(mime)
             output = root / "output"
+            direct = draft.get("directPrompt")
             previous = []
-            if contextual:
+            if direct is None and contextual:
                 for turn in draft["history"][-6:]:
                     previous.append({"role":"user", "content":turn["prompt"]})
                     if turn.get("reply"):
                         previous.append({"role":"assistant", "content":turn["reply"]})
-            elif draft["previousPrompt"] and draft["previousAnswer"]:
+            elif direct is None and draft["previousPrompt"] and draft["previousAnswer"]:
                 previous = [{"role": "user", "content": draft["previousPrompt"]},
                             {"role": "assistant", "content": draft["previousAnswer"]}]
             async with runtime_scope() as resolve_provider:
@@ -108,7 +109,9 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                 )
                 turn = callback({
                     "authority": authority, "update": {"message": {"text": draft["prompt"]}},
-                    "sticker_pack": draft.get("pack"), "media_urls": paths, "media_types": types,
+                    "approved_sticker_draft": draft.get("approvedDraft"),
+                    "direct_sticker_prompt": direct,
+                    "sticker_job": draft.get("job"), "sticker_pack": draft.get("pack"), "media_urls": paths, "media_types": types,
                     "explicit_sticker_references": draft.get("explicitReferences", len(paths)),
                     "artifact_dir": str(output),
                 }, previous)
@@ -142,9 +145,12 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                 text = result["text"][:1880]
                 if skipped:
                     text += f" Не удалось показать слишком большие варианты: {skipped}."
-                if images or batch:
-                    text += " Сохранить показанные варианты?"
-                await workspace_call("finish", batch=batch, text=text, drafts=images)
+                extras = {}
+                if result.get("generation_error"):
+                    extras["generationError"] = result["generation_error"]
+                if result.get("proposal"):
+                    extras["proposal"] = result["proposal"]
+                await workspace_call("finish", batch=batch, text=text, drafts=images, **extras)
             else:
                 await broker.acall("bot_finish_sticker_draft", **scope, text=result["text"][:2000], images=images)
     except Exception as error:

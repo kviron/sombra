@@ -1,3 +1,4 @@
+import {cn} from '@/shared/lib/utils';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {DialogListRow} from '@/features/conversation-list';
 import {UnreadMentionBadge} from '@/entities/conversation';
@@ -7,6 +8,8 @@ import type {Voice} from '@/features/voice-room';
 import {EntityContextMenu} from '@/shared/ui/entity-context-menu';
 import {MotionIcon} from '@/shared/ui/motion-icon';
 import {Button} from '@/shared/ui/button';
+import {Badge} from '@/shared/ui/badge';
+import {Avatar} from 'radix-ui';
 import {Input} from '@/shared/ui/input';
 import {
  Activity,
@@ -27,7 +30,14 @@ import type {ChatNavigationModel} from '../model/use-chat-navigation';
 import type {ChatPanelsModel} from '../model/use-chat-panels';
 import type {ChatCallsModel} from '../model/use-chat-calls';
 import {ChatGroupHeader} from './chat-group-header';
-import {dialogEmptyText, dialogName, dialogPeer, incomingFriendRequests} from '../model/chat-rules';
+import {
+ dialogEmptyText,
+ dialogName,
+ dialogPeer,
+ incomingFriendRequests,
+ unreadBadge,
+ unreadLabel
+} from '../model/chat-rules';
 
 type Props = {
  state: ChatState | null;
@@ -318,7 +328,10 @@ export function ChatServerRail({state, nav, panels}: Pick<Props, 'state' | 'nav'
  const groups = state?.groups || [];
  return (
   <nav
-   className="server-rail flex w-[72px] shrink-0 [scrollbar-width:none] flex-col items-center gap-2 overflow-auto px-3"
+   className={cn(
+    'server-rail flex w-[72px] shrink-0 [scrollbar-width:none] flex-col items-center gap-2 overflow-auto px-3',
+    nav.workshop && 'bg-background'
+   )}
    aria-label="Группы"
   >
    <TooltipLabel content="Личные сообщения">
@@ -326,7 +339,7 @@ export function ChatServerRail({state, nav, panels}: Pick<Props, 'state' | 'nav'
      variant="ghost"
      size="icon-lg"
      type="button"
-     className={serverClass + ' ' + (home ? 'active' : '')}
+     className={serverClass + ' ' + (home && !nav.workshop ? 'active' : '')}
      aria-label="Личные сообщения"
      onClick={nav.actions.openHome}
     >
@@ -335,37 +348,56 @@ export function ChatServerRail({state, nav, panels}: Pick<Props, 'state' | 'nav'
    </TooltipLabel>
    <div className="rail-line border-border w-7 border-t" />
    {state &&
-    groups.map(g => (
-     <EntityContextMenu
-      key={g.id}
-      actions={[
-       ...(nav.canEdit(g)
-        ? [{label: 'Настройки группы', icon: Settings, onSelect: () => panels.actions.editGroup(g)}]
-        : []),
-       {
-        label: 'Роли и права',
-        icon: ShieldCheck,
-        onSelect: () => panels.actions.openRoles(g.id, 'roles')
-       },
-       ...(g.rolesRevision !== undefined && g.owner !== state.me.id
-        ? [{label: 'Покинуть группу', icon: LogOut, onSelect: () => void nav.actions.leaveGroup(g)}]
-        : [])
-      ]}
-     >
-      <TooltipLabel content={g.name}>
-       <Button
-        variant="ghost"
-        size="icon-lg"
-        type="button"
-        className={serverClass + ' ' + (!home && group?.id === g.id ? 'active' : '')}
-        aria-label={g.name}
-        onClick={() => nav.actions.selectGroup(g.id)}
-       >
-        {g.avatar ? <img className="server-avatar" src={g.avatar} alt="" /> : g.name.slice(0, 2)}
-       </Button>
-      </TooltipLabel>
-     </EntityContextMenu>
-    ))}
+    groups.map(g => {
+     const unread = g.channels.reduce((total, channel) => total + (channel.unreadCount ?? 0), 0);
+     const label = unread > 0 ? `${g.name}. ${unreadLabel(unread)}` : g.name;
+     return (
+      <EntityContextMenu
+       key={g.id}
+       actions={[
+        ...(nav.canEdit(g)
+         ? [{label: 'Настройки группы', icon: Settings, onSelect: () => panels.actions.editGroup(g)}]
+         : []),
+        {
+         label: 'Роли и права',
+         icon: ShieldCheck,
+         onSelect: () => panels.actions.openRoles(g.id, 'roles')
+        },
+        ...(g.rolesRevision !== undefined && g.owner !== state.me.id
+         ? [{label: 'Покинуть группу', icon: LogOut, onSelect: () => void nav.actions.leaveGroup(g)}]
+         : [])
+       ]}
+      >
+       <TooltipLabel content={label}>
+        <Button
+         variant="ghost"
+         size="icon-lg"
+         type="button"
+         className={serverClass + ' ' + (!nav.workshop && !home && group?.id === g.id ? 'active' : '')}
+         aria-label={label}
+         onClick={() => nav.actions.selectGroup(g.id)}
+        >
+         <Avatar.Root className="relative flex size-full items-center justify-center">
+          {g.avatar && <Avatar.Image className="size-full rounded-lg object-cover" src={g.avatar} alt="" />}
+          <Avatar.Fallback className="grid size-full place-items-center rounded-lg">
+           {g.name.slice(0, 2)}
+          </Avatar.Fallback>
+          {unread > 0 && (
+           <span
+            aria-hidden="true"
+            className="bg-background pointer-events-none absolute -end-1.5 -top-1.5 rounded-full p-px"
+           >
+            <Badge className="h-4 min-w-4 px-0.5 py-0 text-[10px] leading-none font-semibold tabular-nums">
+             {unreadBadge(unread)}
+            </Badge>
+           </span>
+          )}
+         </Avatar.Root>
+        </Button>
+       </TooltipLabel>
+      </EntityContextMenu>
+     );
+    })}
    <TooltipLabel content="Создать группу">
     <Button
      variant="ghost"

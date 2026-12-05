@@ -88,6 +88,44 @@ class PolicyError(RuntimeError):
     pass
 
 
+class StickerImageError(PolicyError):
+    def __init__(self, reason, status=None, provider_code=None):
+        super().__init__({
+            'safety': 'Сервис генерации отклонил запрос по правилам безопасности.',
+            'temporary': 'Сервис генерации временно недоступен. Попробуйте ещё раз позже.',
+            'unknown': 'Не удалось сгенерировать изображение для стикера.',
+        }[reason])
+        self.reason = reason
+        self.status = status
+        self.provider_code = provider_code
+
+
+def log_sticker_image_failure(error, job):
+    job = job if isinstance(job, str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', job) else None
+    LOGGER.warning('sombra_sticker_image_failure job=%s status=%s reason=%s provider_code=%s',
+                   job, error.status, error.reason, error.provider_code)
+
+
+def sticker_image_http_error(response):
+    status = response.status_code
+    if status in (408, 429) or 500 <= status < 600:
+        return StickerImageError('temporary', status)
+    if status in (400, 403):
+        try:
+            payload = json.loads(next(iter(response.iter_bytes(chunk_size=8192)), b''))
+            error = payload.get('error') if isinstance(payload, dict) else None
+        except ValueError:
+            error = None
+        if isinstance(error, dict):
+            code = error.get('code')
+            message = error.get('message')
+            if code in ('moderation_blocked', 'content_policy_violation'):
+                return StickerImageError('safety', status, code)
+            if isinstance(message, str) and message.startswith('Your request was rejected by the safety system.'):
+                return StickerImageError('safety', status)
+    return StickerImageError('unknown', status)
+
+
 def public_url(value, resolver=socket.getaddrinfo):
     """Validate every resolved address. Fetchers MUST repeat this for each redirect.
 
@@ -385,17 +423,24 @@ def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None, *, combine_ima
                 headers.update({'Authorization': 'Bearer '+token, 'Content-Type': 'application/json', 'x-codex-image-turn-id': uuid.uuid4().hex})
                 guard()
                 timeout = httpx.Timeout(75.0 if transparent_sticker else 20.0, connect=10.0)
-                with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
-                    with client.stream('POST', base_url.rstrip('/')+'/'+endpoint, headers=headers, json=body) as response:
-                        if response.status_code != 200:
-                            raise PolicyError('Image generation failed')
-                        chunks, size = [], 0
-                        for chunk in response.iter_bytes():
-                            guard()
-                            size += len(chunk)
-                            if size > 15*1024*1024:
-                                raise PolicyError('Image response too large')
-                            chunks.append(chunk)
+                try:
+                    with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
+                        with client.stream('POST', base_url.rstrip('/')+'/'+endpoint, headers=headers, json=body) as response:
+                            if response.status_code != 200:
+                                if transparent_sticker:
+                                    raise sticker_image_http_error(response)
+                                raise PolicyError('Image generation failed')
+                            chunks, size = [], 0
+                            for chunk in response.iter_bytes():
+                                guard()
+                                size += len(chunk)
+                                if size > 15*1024*1024:
+                                    raise PolicyError('Image response too large')
+                                chunks.append(chunk)
+                except httpx.TransportError:
+                    if transparent_sticker:
+                        raise StickerImageError('temporary') from None
+                    raise
                 payload = json.loads(b''.join(chunks))
                 encoded = payload['data'][0]['b64_json']
                 raw = base64.b64decode(encoded, validate=True)
@@ -406,8 +451,8 @@ def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None, *, combine_ima
             def image_validate(args):
                 clean = {key: value for key, value in args.items() if key != 'source_image'}
                 prompt_args(clean)
-                if combine_image_references and (len(inbound_paths) != 2 or 'source_image' in args):
-                    raise PolicyError('Image reference pair denied')
+                if combine_image_references and (not 2 <= len(inbound_paths) <= 3 or 'source_image' in args):
+                    raise PolicyError('Image reference set denied')
                 if 'source_image' in args and (type(args['source_image']) is not int or not 0 <= args['source_image'] < len(inbound_paths)):
                     raise PolicyError('Source image denied')
             if inbound_paths and not combine_image_references:
@@ -533,16 +578,6 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                 agent = None
                 try:
                     fresh = guard()
-                    # The operator loader owns the fixed protected clean-profile path.
-                    # Snapshot once per turn; model text cannot select a file or reload.
-                    turn_system = persona_system(get_persona()) if get_persona is not None else system
-                    if workspace_call:
-                        instructions = Path(__file__).with_name('sticker-workspace.md').read_text(encoding='utf-8')
-                        turn_system += '\n\n' + instructions.strip()
-                    elif sticker_workspace:
-                        turn_system += '\n\n' + STICKER_SYSTEM
-                    if context := game_turn_context(fresh):
-                        turn_system += '\n\n' + context + '\n\n' + SYSTEM
                     base = Path(artifact_base).resolve()
                     scope = hashlib.sha256(json.dumps(original).encode()).hexdigest()
                     root = Path(frozen.get('artifact_dir', base / scope))
@@ -555,6 +590,59 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         current = current.parent
                     root.mkdir(parents=True, exist_ok=True)
                     root = root.resolve()
+                    inbound_paths = []
+                    for value in frozen.get('media_urls', [])[:32]:
+                        # Only operator-staged original inbound files in this actor's
+                        # sibling inbound directory; message text never grants a path.
+                        inbound_root = root.parent / 'inbound'
+                        if inbound_root.is_symlink():
+                            raise PolicyError('Unsafe inbound root')
+                        inbound_paths.append(artifact_file(inbound_root, value))
+                    def workspace_broker(action, **fields):
+                        return asyncio.run_coroutine_threadsafe(workspace_call(action, **fields), loop).result(
+                            timeout=max(.01, deadline-time.monotonic()))
+
+                    direct_prompt = frozen.get('direct_sticker_prompt') if sticker_workspace else None
+                    if direct_prompt is not None:
+                        if not isinstance(direct_prompt, str) or len(inbound_paths) > 3:
+                            raise PolicyError('Invalid direct sticker request')
+                        step = (lambda status: workspace_broker('step', name='Генерация изображения', status=status)
+                                if workspace_call else None)
+                        step('running')
+                        try:
+                            tool = sdk_public_wrappers(tuple(inbound_paths), provider_snapshot=provider_snapshot,
+                                                       transparent_sticker=True,
+                                                       combine_image_references=len(inbound_paths) > 1).get('image_generate')
+                            if tool is None:
+                                raise StickerImageError('temporary')
+                            args = {'prompt': direct_prompt}
+                            if len(inbound_paths) == 1:
+                                args['source_image'] = 0
+                            tool.validate(args)
+                            result = tool.handler(args, root, guard)
+                            guard()
+                            title = ' '.join(direct_prompt.split())[:40].strip()
+                            media = [{'path': str(artifact_file(root, item['path'])), 'name': title,
+                                      'keywords': [title], 'targetId': None} for item in result['media']]
+                        except StickerImageError as error:
+                            step('error')
+                            log_sticker_image_failure(error, frozen.get('sticker_job'))
+                            return {'text': str(error), 'media': [], 'generation_error': error.reason}
+                        except Exception:
+                            step('error')
+                            raise
+                        step('done')
+                        return {'text': 'Стикер готов.', 'media': media}
+                    # The operator loader owns the fixed protected clean-profile path.
+                    # Snapshot once per turn; model text cannot select a file or reload.
+                    turn_system = persona_system(get_persona()) if get_persona is not None else system
+                    if workspace_call:
+                        instructions = Path(__file__).with_name('sticker-workspace.md').read_text(encoding='utf-8')
+                        turn_system += '\n\n' + instructions.strip()
+                    elif sticker_workspace:
+                        turn_system += '\n\n' + STICKER_SYSTEM
+                    if context := game_turn_context(fresh):
+                        turn_system += '\n\n' + context + '\n\n' + SYSTEM
                     nonlocal registry, agent_class
                     if registry is None:
                         from tools.registry import registry as sdk_registry
@@ -574,20 +662,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         provider['model'] = chosen_model
                     reasoning_config = ({'enabled': True, 'effort': chosen_reasoning}
                                         if chosen_reasoning else None)
-                    inbound_paths = []
-                    for value in frozen.get('media_urls', [])[:32]:
-                        # Only operator-staged original inbound files in this actor's
-                        # sibling inbound directory; message text never grants a path.
-                        inbound_root = root.parent / 'inbound'
-                        if inbound_root.is_symlink():
-                            raise PolicyError('Unsafe inbound root')
-                        inbound_paths.append(artifact_file(inbound_root, value))
                     active_wrappers = sdk_public_wrappers(tuple(inbound_paths), provider_snapshot=provider_snapshot,
                                                           transparent_sticker=sticker_workspace)
-                    def workspace_broker(action, **fields):
-                        return asyncio.run_coroutine_threadsafe(workspace_call(action, **fields), loop).result(
-                            timeout=max(.01, deadline-time.monotonic()))
-
                     if workspace_call:
                         from .sticker_workspace import workspace_wrappers
                         active_wrappers = workspace_wrappers(workspace_broker, root, inbound_paths, provider_snapshot)
@@ -626,12 +702,16 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             if entry is not None and (name in active_wrappers or (name == 'web_search' and getattr(entry.handler, '__module__', '') == 'tools.web_tools')):
                                 entries[name] = entry
                     media = []
+                    sticker_image_failure = None
+                    rejected_draft = None
+                    proposed_draft = None
+                    approved_draft = frozen.get('approved_sticker_draft') if workspace_call else None
                     gif_delivered = False
                     tool_calls_left = 28 if workspace_call else 8 if sticker_workspace else 32
                     inspected_parts = []
 
                     def dispatch(name, args):
-                        nonlocal tool_calls_left, gif_delivered
+                        nonlocal tool_calls_left, gif_delivered, sticker_image_failure, rejected_draft, proposed_draft
                         if tool_calls_left <= 0:
                             raise PolicyError('Tool budget exhausted')
                         tool_calls_left -= 1
@@ -644,13 +724,36 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             args = dict(args, source_image=0)
                         if workspace_call:
                             action = args.get('name') if name == 'tool_call' else name
+                            if action == 'propose_sticker_retry' and rejected_draft is not None:
+                                fields = args.get('arguments')
+                                prompt = fields.get('prompt') if isinstance(fields, dict) else None
+                                if (proposed_draft is not None or not isinstance(prompt, str)
+                                        or not 1 <= len(prompt.strip()) <= 1600
+                                        or prompt.strip().casefold() == rejected_draft['prompt'].strip().casefold()):
+                                    raise PolicyError('Invalid sticker proposal')
+                                proposed_draft = {**rejected_draft, 'prompt': prompt.strip()}
+                                return json.dumps({'awaiting_confirmation': True})
                             step_name = {'tool_search': 'tool_search', 'read_sticker_pack': 'tool_call · read_sticker_pack',
                                          'draft_sticker': 'Генерация изображения'}.get(action)
                             if not step_name or (action == 'draft_sticker' and len(media) >= 20):
                                 raise PolicyError('Tool denied or budget exhausted')
+                            if action == 'draft_sticker' and sticker_image_failure is not None:
+                                return json.dumps({'error': str(sticker_image_failure)})
                             workspace_broker('step', name=step_name, status='running')
                             try:
                                 result = active_wrappers[name].handler(args, root, guard)
+                            except StickerImageError as error:
+                                workspace_broker('step', name=step_name, status='error')
+                                sticker_image_failure = error
+                                if error.reason == 'safety' and approved_draft is None and not media:
+                                    rejected_draft = args['arguments']
+                                log_sticker_image_failure(error, frozen.get('sticker_job'))
+                                response = {'error': str(error)}
+                                if rejected_draft is not None:
+                                    response['next'] = ('Если можно предложить безопасный вариант с изменённой задумкой, '
+                                                        'вызови propose_sticker_retry с arguments.prompt. '
+                                                        'Не перефразируй тот же отклонённый запрос для обхода фильтра.')
+                                return json.dumps(response, ensure_ascii=False)
                             except Exception as error:
                                 if action == 'draft_sticker' and not cancelled.is_set():
                                     log_public_failure(error)
@@ -722,6 +825,15 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                                 messages.append({'role': 'user', 'content': list(inspected_parts)})
                                 inspected_parts.clear()
 
+                    if approved_draft is not None:
+                        dispatch('tool_call', {'name': 'read_sticker_pack', 'arguments': {}})
+                        dispatch('tool_call', {'name': 'draft_sticker', 'arguments': approved_draft})
+                        guard()
+                        if sticker_image_failure is not None:
+                            return {'text': str(sticker_image_failure), 'media': media,
+                                    'generation_error': sticker_image_failure.reason}
+                        return {'text': 'Вариант готов.', 'media': media}
+
                     agent = PublicAgent(**provider, reasoning_config=reasoning_config,
                         enabled_toolsets=[], max_iterations=20 if workspace_call else 8, max_tokens=4000,
                         run_budget_seconds=budget, skip_memory=True, skip_context_files=True, load_soul_identity=False,
@@ -769,6 +881,9 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         if isinstance(m, dict) and m.get('role') in ('user', 'assistant') and isinstance(m.get('content'), str)]
                     result = agent.run_conversation(prompt, system_message=turn_system, conversation_history=clean_history)
                     guard()
+                    if sticker_image_failure is not None:
+                        return {'text': str(sticker_image_failure), 'media': media,
+                                'generation_error': sticker_image_failure.reason, 'proposal': proposed_draft}
                     answer = result.get('final_response', '')
                     if not isinstance(answer, str) or not answer.strip():
                         if not media and not gif_delivered:

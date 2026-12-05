@@ -1,14 +1,8 @@
 // Чистые правила панели помощника: подсказки, вставка упоминаний и музыкальные команды.
 // Файл намеренно не импортирует ничего, кроме типов: так его читает node --experimental-strip-types.
 
-/** Подсказка поля ввода: участник, команда бота или музыкальная команда. */
-export type ComposerSuggestion = {
- id: string;
- type: string;
- label: string;
- description: string;
- metadata: {insert: string; avatar: string; search: string};
-};
+import type {ComposerSuggestion} from '../../../shared/lib/composer-suggestions.ts';
+export {filterSuggestions, type ComposerSuggestion} from '../../../shared/lib/composer-suggestions.ts';
 
 /** Музыкальные команды вставляются без отправки, как и команды ботов. */
 export const musicCommands: ComposerSuggestion[] = [
@@ -33,20 +27,6 @@ export const roomMusicEnabled = (
 ) => groups.some(item => item.id === group && item.channels.some(row => row.id === channel && row.kind === 'voice'));
 
 export const musicCommandsFor = (roomMusic: boolean) => (roomMusic ? musicCommands : []);
-
-/** Поиск подсказок по началу любого слова; отключённое поле не предлагает ничего. */
-export function filterSuggestions(items: ComposerSuggestion[], query: string, enabled: boolean) {
- if (!enabled) return [];
- const needle = query.toLocaleLowerCase();
- return items
-  .filter(item =>
-   String(item.metadata.search)
-    .toLocaleLowerCase()
-    .split(' ')
-    .some(part => part.startsWith(needle))
-  )
-  .slice(0, 12);
-}
 
 type EnterArgs = {
  roomMusic: boolean;

@@ -1,6 +1,7 @@
 // Окна и панели страницы: настройки аккаунта, общее окно действий, материалы и профиль.
 // Хранилище модульное: страница в окне одна, а черновик формы живёт в том же объекте, что и режим окна.
 import {createStore} from 'zustand/vanilla';
+import {chatNavigationActions} from './chat-navigation';
 import type {AccountSection} from '@/features/account-settings';
 import type {GroupSettingsSection} from '@/features/group-management';
 import type {MaterialCategory} from '@/entities/message';
@@ -65,17 +66,19 @@ export const chatPanelsActions = {
   chatPanelsStore.setState({
    accountSection: section,
    settings: true,
-   profileEditor: false,
-   stickerAgentDestination: null
+   profileEditor: false
   });
+ },
+ openStickerWorkshop() {
+  chatPanelsActions.closeOverlays();
+  chatPanelsStore.setState({stickerAgentDestination: null});
+  chatNavigationActions.openWorkshop();
  },
  openStickerAgent(packId: string, chatId?: string) {
   chatPanelsStore.setState(state => ({
-   accountSection: 'stickers',
-   settings: true,
-   profileEditor: false,
    stickerAgentDestination: {packId, chatId, sequence: (state.stickerAgentDestination?.sequence ?? 0) + 1}
   }));
+  chatNavigationActions.openWorkshop();
  },
  openProfileEditor() {
   chatPanelsStore.setState({settings: true, profileEditor: true});
@@ -84,10 +87,10 @@ export const chatPanelsActions = {
   chatPanelsStore.setState({profileEditor: false});
  },
  closeSettings() {
-  chatPanelsStore.setState({settings: false, profileEditor: false, stickerAgentDestination: null});
+  chatPanelsStore.setState({settings: false, profileEditor: false});
  },
  setAccountSection(accountSection: AccountSection) {
-  chatPanelsStore.setState({accountSection, stickerAgentDestination: null});
+  chatPanelsStore.setState({accountSection});
  },
  /** Общее окно действий: черновик каждый раз начинается пустым. */
  openModal(modal: string, channelKind: string) {

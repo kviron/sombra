@@ -10,6 +10,11 @@ pub(super) const CLAIM: &str = "bot_claim_sticker_draft";
 pub(super) const AUTHORIZE: &str = "bot_authorize_sticker_draft";
 pub(super) const FINISH: &str = "bot_finish_sticker_draft";
 
+pub(super) fn direct_sticker_prompt(prompt: &str) -> Option<&str> {
+    let remaining = prompt.trim().strip_prefix("/direct")?;
+    (remaining.is_empty() || remaining.starts_with(char::is_whitespace)).then(|| remaining.trim())
+}
+
 const INVALID: &str = "STICKER_DRAFT_INVALID";
 const MISSING: &str = "STICKER_DRAFT_NOT_FOUND";
 const FORBIDDEN: &str = "STICKER_DRAFT_FORBIDDEN";
@@ -189,6 +194,9 @@ impl Backend {
                 Value::String(id) if !id.is_empty() && id.len() <= 64 => Some(id.as_str()),
                 _ => return Err(INVALID.into()),
             };
+            if direct_sticker_prompt(prompt) == Some("") {
+                return Err("Напишите описание после /direct".into());
+            }
             let name = match pack_id {
                 Some(id) => self
                     .sticker_draft_pack(owner, id)
@@ -336,11 +344,24 @@ impl Backend {
                 .sticker_drafts
                 .items
                 .iter()
-                .position(|draft| draft.status(at) == "queued")
+                .position(|draft| {
+                    draft.status(at) == "queued"
+                        && (request["supportsDirect"] == true || direct_sticker_prompt(&draft.prompt).is_none())
+                })
             else {
                 return Ok(json!({"draft":null}));
             };
             let draft = &self.sticker_drafts.items[position];
+            if let Some(prompt) = direct_sticker_prompt(&draft.prompt) {
+                let lease = id();
+                let data = json!({"draft":{
+                    "id":draft.id, "owner":draft.owner, "lease":lease, "prompt":draft.prompt,
+                    "directPrompt":prompt, "references":draft.references
+                }});
+                self.sticker_drafts.items[position].lease =
+                    Some((token_hash(&lease), bot_hash.to_owned()));
+                return Ok(data);
+            }
             let mut references = draft.references.clone();
             let previous = draft
                 .previous

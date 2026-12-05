@@ -1,6 +1,7 @@
 import {SettingsField} from '@/shared/ui/settings-field';
 import {useEffect, useRef, useState, type ReactNode} from 'react';
-import {Dialog} from 'radix-ui';
+import {AlertDialog, Dialog} from 'radix-ui';
+import {cn} from '@/shared/lib/utils';
 import {Plus, Smile, Sticker as StickerIcon, Trash2, X} from 'lucide-react';
 import {Popover, PopoverTrigger, PopoverContent} from '@/shared/ui/popover';
 import {EmojiPicker} from '@/shared/ui/emoji-picker';
@@ -8,7 +9,10 @@ import {Badge} from '@/shared/ui/badge';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {Label} from '@/shared/ui/label';
+import {Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue} from '@/shared/ui/select';
 import type {Sticker} from '@/shared/types';
+import type {StickerPackShareMode} from '@/shared/types/sticker-pack-sharing';
+import type {StickerTransferMode} from '@/shared/types/sticker-transfer';
 import type {StickerPackEdit} from '../model/sticker-library';
 import {
  maxKeywords,
@@ -23,6 +27,76 @@ import {StickerImage} from './sticker-image';
 export const stickerDialogOverlay = 'fixed inset-0 z-[1050] bg-black/55';
 export const stickerDialogContent =
  'bg-background text-foreground fixed top-1/2 left-1/2 z-[1051] grid max-h-[calc(100dvh-32px)] w-[min(560px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-xl border p-5 shadow-lg outline-none';
+
+export function StickerConfirmationDialog({
+ title,
+ description,
+ label,
+ destructive,
+ busy,
+ error,
+ onConfirm,
+ onClose,
+ restoreFocus
+}: {
+ title: string;
+ description: string;
+ label: string;
+ destructive?: boolean;
+ busy: boolean;
+ error: string;
+ onConfirm: () => void;
+ onClose: () => void;
+ restoreFocus: () => void;
+}) {
+ return (
+  <AlertDialog.Root
+   open
+   onOpenChange={open => {
+    if (!open && !busy) onClose();
+   }}
+  >
+   <AlertDialog.Portal>
+    <AlertDialog.Overlay className={stickerDialogOverlay} />
+    <AlertDialog.Content
+     data-sticker-settings-dialog
+     className={cn(stickerDialogContent, 'max-w-md')}
+     onEscapeKeyDown={event => {
+      if (busy) event.preventDefault();
+     }}
+     onCloseAutoFocus={event => {
+      event.preventDefault();
+      restoreFocus();
+     }}
+    >
+     <AlertDialog.Title className="text-sm font-semibold">{title}</AlertDialog.Title>
+     <AlertDialog.Description className="text-muted-foreground text-sm">{description}</AlertDialog.Description>
+     {error && (
+      <p role="alert" className="text-destructive text-sm">
+       {error}
+      </p>
+     )}
+     <div className="flex justify-end gap-2">
+      <AlertDialog.Cancel asChild>
+       <Button type="button" variant="outline" size="sm" disabled={busy}>
+        Отмена
+       </Button>
+      </AlertDialog.Cancel>
+      <Button
+       type="button"
+       variant={destructive ? 'destructive' : 'default'}
+       size="sm"
+       isLoading={busy}
+       onClick={onConfirm}
+      >
+       {label}
+      </Button>
+     </div>
+    </AlertDialog.Content>
+   </AlertDialog.Portal>
+  </AlertDialog.Root>
+ );
+}
 
 type Save = (edit: StickerPackEdit) => Promise<boolean>;
 
@@ -93,6 +167,170 @@ function EditorDialog({
  );
 }
 
+export function StickerPackShareDialog({
+ title,
+ mode,
+ recipients,
+ busy,
+ error,
+ onShare,
+ onClose,
+ restoreFocus
+}: {
+ title: string;
+ mode: StickerPackShareMode;
+ recipients: readonly {id: string; name: string}[];
+ busy: boolean;
+ error: string;
+ onShare: (recipient: string) => Promise<boolean>;
+ onClose: () => void;
+ restoreFocus: () => void;
+}) {
+ const [recipient, setRecipient] = useState('');
+ const giving = mode === 'give';
+ const label = giving ? 'Отдать' : 'Подарить';
+ const valid = recipients.some(friend => friend.id === recipient);
+ return (
+  <EditorDialog
+   title={`${label} «${title}»`}
+   description={
+    giving
+     ? 'Друг станет владельцем набора, а набор исчезнет из вашей библиотеки и общего каталога.'
+     : 'Друг сможет отправлять стикеры из набора. Управление набором остаётся у вас.'
+   }
+   busy={busy}
+   onClose={onClose}
+   restoreFocus={restoreFocus}
+  >
+   <form
+    className="grid gap-3"
+    onSubmit={event => {
+     event.preventDefault();
+     if (valid && !busy) void onShare(recipient);
+    }}
+   >
+    <Select value={recipient} onValueChange={setRecipient} disabled={busy}>
+     <SelectTrigger className="w-full" aria-label="Выберите друга">
+      <SelectValue placeholder="Выберите друга" />
+     </SelectTrigger>
+     <SelectContent position="popper" className="z-[1060]">
+      <SelectGroup>
+       {recipients.map(friend => (
+        <SelectItem key={friend.id} value={friend.id}>
+         {friend.name}
+        </SelectItem>
+       ))}
+      </SelectGroup>
+     </SelectContent>
+    </Select>
+    {error && (
+     <p role="alert" className="text-destructive text-sm">
+      {error}
+     </p>
+    )}
+    <div className="flex justify-end gap-2">
+     <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClose}>
+      Отмена
+     </Button>
+     <Button type="submit" variant={giving ? 'destructive' : 'default'} size="sm" isLoading={busy} disabled={!valid}>
+      {label}
+     </Button>
+    </div>
+   </form>
+  </EditorDialog>
+ );
+}
+
+export function StickerTransferDialog({
+ mode,
+ count,
+ targets,
+ busy,
+ error,
+ onTransfer,
+ onClose,
+ restoreFocus
+}: {
+ mode: StickerTransferMode;
+ count: number;
+ targets: {id: string; name: string}[];
+ busy: boolean;
+ error: string;
+ onTransfer: (targetId: string) => void;
+ onClose: () => void;
+ restoreFocus: () => void;
+}) {
+ const [targetId, setTargetId] = useState('');
+ const action = mode === 'move' ? 'Перенести' : 'Копировать';
+ return (
+  <EditorDialog
+   title={`${action} в набор`}
+   description={`Выберите набор. Стикеров выбрано: ${count}.`}
+   busy={busy}
+   onClose={onClose}
+   restoreFocus={restoreFocus}
+  >
+   <form
+    className="grid gap-3"
+    onSubmit={event => {
+     event.preventDefault();
+     if (!busy && targets.some(target => target.id === targetId)) onTransfer(targetId);
+    }}
+   >
+    <Select value={targetId} onValueChange={setTargetId} disabled={busy}>
+     <SelectTrigger className="w-full" aria-label="Набор назначения">
+      <SelectValue placeholder="Выберите набор" />
+     </SelectTrigger>
+     <SelectContent position="popper" className="z-[1060]">
+      <SelectGroup>
+       {targets.map(({id, name}) => (
+        <SelectItem key={id} value={id}>
+         {name}
+        </SelectItem>
+       ))}
+      </SelectGroup>
+     </SelectContent>
+    </Select>
+    {error && (
+     <p role="alert" className="text-destructive text-sm">
+      {error}
+     </p>
+    )}
+    <div className="flex justify-end gap-2">
+     <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onClose}>
+      Отмена
+     </Button>
+     <Button type="submit" size="sm" isLoading={busy} disabled={!targets.some(target => target.id === targetId)}>
+      {action}
+     </Button>
+    </div>
+   </form>
+  </EditorDialog>
+ );
+}
+
+export function StickerItemPreview({
+ item,
+ onClose,
+ restoreFocus
+}: {
+ item: Sticker;
+ onClose: () => void;
+ restoreFocus: () => void;
+}) {
+ return (
+  <EditorDialog
+   title={item.name}
+   description="Просмотр стикера"
+   busy={false}
+   onClose={onClose}
+   restoreFocus={restoreFocus}
+  >
+   <StickerImage sticker={item} original className="aspect-square size-auto w-full max-w-72 justify-self-center" />
+  </EditorDialog>
+ );
+}
+
 export function PackNameEditor({
  title,
  busy,
@@ -152,7 +390,7 @@ export function PackNameEditor({
        Отмена
       </Button>
      </Dialog.Close>
-     <Button size="sm" disabled={busy || !valid}>
+     <Button size="sm" isLoading={busy} loadingText="Сохраняем…" disabled={!valid}>
       Сохранить
      </Button>
     </div>
@@ -369,7 +607,7 @@ export function EmotionEditor({
        Отмена
       </Button>
      </Dialog.Close>
-     <Button size="sm" disabled={busy || !valid}>
+     <Button size="sm" isLoading={busy} loadingText={item ? 'Сохраняем…' : 'Добавляем…'} disabled={!valid}>
       {item ? 'Сохранить' : 'Добавить в набор'}
      </Button>
     </footer>

@@ -12,6 +12,7 @@ export function useStickerAgent(packId: string, chatId: string | undefined, revi
  const pending = useRef(false);
  const request = useRef<{id: string; prompt: string; references: string[]} | null>(null);
  const responseOrder = useRef(0);
+ const approval = useRef<{draftId: string; requestId: string} | undefined>(undefined);
  const running = thread?.status === 'running';
 
  useEffect(() => {
@@ -77,14 +78,23 @@ export function useStickerAgent(packId: string, chatId: string | undefined, revi
   request.current = null;
  }
 
- function confirm() {
+ function confirm(stickerIndex: number) {
   if (thread?.status !== 'review') return;
-  return run(() => stickerAgentService.confirm(packId, chatId, thread.id));
+  return run(() => stickerAgentService.confirm(packId, chatId, thread.id, stickerIndex));
+ }
+
+ async function approve() {
+  if (!thread?.proposedPrompt) return false;
+  if (approval.current?.draftId !== thread.id) {
+   approval.current = {draftId: thread.id, requestId: crypto.randomUUID()};
+  }
+  const {draftId, requestId} = approval.current;
+  return run(() => stickerAgentService.approve(packId, chatId, draftId, requestId));
  }
 
  async function cancel() {
   if (thread?.status === 'running') await run(() => stickerAgentService.cancel(packId, chatId, thread.id));
  }
 
- return {thread, busy, error, setError, send, confirm, cancel};
+ return {thread, busy, error, setError, send, confirm, approve, cancel};
 }

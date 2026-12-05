@@ -9,3 +9,8 @@ export {StickerImage} from './ui/sticker-image';
 export {StickerImageTransport} from './model/sticker-image-transport';
 
 export {prepareReference, stickerReferenceTypes} from './model/sticker-reference';
+
+export {useStickerPackActions} from './model/use-sticker-pack-actions';
+export {StickerPackActionDialogs} from './ui/sticker-pack-action-dialogs';
+export {StickerPackContextMenu} from './ui/sticker-pack-context-menu';
+export {directStickerCommands, directStickerPrompt} from './model/sticker-direct';

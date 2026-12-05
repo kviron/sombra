@@ -1,6 +1,12 @@
 import {useEffect, useRef, useState, type ClipboardEvent, type FormEvent} from 'react';
 import {ImagePlus, Send, X} from 'lucide-react';
-import {prepareReference, stickerReferenceTypes, stickerService} from '@/entities/sticker';
+import {
+ directStickerCommands,
+ directStickerPrompt,
+ prepareReference,
+ stickerReferenceTypes,
+ stickerService
+} from '@/entities/sticker';
 import {AssistantComposer} from '@/features/message-composer';
 import type {ChatState} from '@/shared/types';
 import type {StickerDraft} from '@/shared/types/sticker-draft';
@@ -56,7 +62,9 @@ export function StickerAiPanel({state, target, onSaved}: Props) {
  const pending = last?.draft.status === 'queued' || last?.draft.status === 'running' ? last.draft.id : null;
  const blocked = busy || !!pending;
  const nameToUse = target?.name || name.trim();
- const canSend = !blocked && !!prompt.trim() && !!nameToUse;
+ const direct = directStickerPrompt(prompt);
+ const directEnabled = state.features?.stickerDirect === true;
+ const canSend = !blocked && !!prompt.trim() && !!nameToUse && (direct === undefined || (directEnabled && !!direct));
  function update(id: string, patch: StickerDraft) {
   setTurns(items => items.map(item => (item.draft.id === id ? {...item, draft: {...item.draft, ...patch}} : item)));
  }
@@ -124,7 +132,9 @@ export function StickerAiPanel({state, target, onSaved}: Props) {
     ...(target ? {packId: target.packId} : {name: nameToUse}),
     prompt: prompt.trim(),
     references,
-    ...(last?.draft.status === 'ready' && last.name === nameToUse ? {previous: last.draft.id} : {})
+    ...(direct === undefined && last?.draft.status === 'ready' && last.name === nameToUse
+     ? {previous: last.draft.id}
+     : {})
    });
    if (!alive.current) return;
    followLatest.current = true;
@@ -154,7 +164,7 @@ export function StickerAiPanel({state, target, onSaved}: Props) {
  }
 
  return (
-  <div className="grid gap-3">
+  <div className="flex min-h-0 flex-1 flex-col gap-3">
    {!target && (
     <SettingsField
      label="Название набора"
@@ -179,7 +189,7 @@ export function StickerAiPanel({state, target, onSaved}: Props) {
      role="log"
      aria-label="Диалог со стикерным агентом"
      tabIndex={0}
-     className="grid max-h-[360px] gap-3 overflow-auto rounded-lg p-1"
+     className="grid min-h-0 flex-1 content-start gap-3 overflow-auto rounded-lg p-1"
     >
      {turns.map(turn => (
       <div key={turn.draft.id} className="grid min-w-0 gap-2">
@@ -230,65 +240,69 @@ export function StickerAiPanel({state, target, onSaved}: Props) {
      event.target.value = '';
     }}
    />
-   <AssistantComposer
-    promptOnly
-    state={state}
-    channel=""
-    draft={prompt}
-    setDraft={setPrompt}
-    onSubmit={submit}
-    onSearch={() => {}}
-    disabled={blocked}
-    sendDisabled={!canSend}
-    hasAttachment={references.length > 0}
-    placeholder={target ? 'Что изменить в персонаже или стиле?' : 'Опишите стикеры или приложите референс'}
-    textareaRef={textarea}
-    onPaste={paste}
-    leadingActions={
-     <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      disabled={blocked || references.length === 3}
-      aria-label="Приложить изображения"
-      onClick={() => picker.current?.click()}
-     >
-      <ImagePlus />
-     </Button>
-    }
-    attachments={
-     references.length > 0 && (
-      <div className="flex flex-wrap gap-2 px-2 pt-2">
-       {references.map((image, index) => (
-        <div key={index} className="border-border relative size-16 rounded-lg border">
-         <img src={image} className="size-full rounded-lg object-cover" alt={`Референс ${index + 1}`} />
-         <Button
-          type="button"
-          variant="secondary"
-          size="icon-xs"
-          className="absolute top-0 right-0"
-          aria-label={`Удалить референс ${index + 1}`}
-          disabled={blocked}
-          onClick={() => setReferences(items => items.filter((_, n) => n !== index))}
-         >
-          <X />
-         </Button>
-        </div>
-       ))}
-      </div>
-     )
-    }
-    sendButton={
-     <Button type="submit" size="icon-sm" disabled={!canSend} aria-label="Отправить запрос">
-      <Send />
-     </Button>
-    }
-   />
-   {error && (
-    <p role="alert" className="text-destructive text-sm">
-     {error}
-    </p>
-   )}
+   <div className="mt-auto grid shrink-0 gap-2">
+    {error && (
+     <p role="alert" className="text-destructive text-sm">
+      {error}
+     </p>
+    )}
+    <AssistantComposer
+     promptOnly
+     commands={directEnabled ? directStickerCommands : undefined}
+     commandLabel="Команды генерации"
+     state={state}
+     channel=""
+     draft={prompt}
+     setDraft={setPrompt}
+     onSubmit={submit}
+     onSearch={() => {}}
+     disabled={blocked}
+     sendDisabled={!canSend}
+     hasAttachment={references.length > 0}
+     placeholder={target ? 'Что изменить в персонаже или стиле?' : 'Опишите стикеры или приложите референс'}
+     textareaRef={textarea}
+     onPaste={paste}
+     leadingActions={
+      <Button
+       type="button"
+       variant="ghost"
+       size="icon-sm"
+       disabled={blocked || references.length === 3}
+       aria-label="Приложить изображения"
+       onClick={() => picker.current?.click()}
+      >
+       <ImagePlus />
+      </Button>
+     }
+     attachments={
+      references.length > 0 && (
+       <div className="flex flex-wrap gap-2 px-2 pt-2">
+        {references.map((image, index) => (
+         <div key={index} className="border-border relative size-16 rounded-lg border">
+          <img src={image} className="size-full rounded-lg object-cover" alt={`Референс ${index + 1}`} />
+          <Button
+           type="button"
+           variant="secondary"
+           size="icon-xs"
+           className="absolute top-0 right-0"
+           aria-label={`Удалить референс ${index + 1}`}
+           disabled={blocked}
+           onClick={() => setReferences(items => items.filter((_, n) => n !== index))}
+          >
+           <X />
+          </Button>
+         </div>
+        ))}
+       </div>
+      )
+     }
+     sendButton={
+      <Button type="submit" size="icon-sm" disabled={!canSend} aria-label="Отправить запрос">
+       <Send />
+      </Button>
+     }
+    />
+   </div>
   </div>
  );
 }

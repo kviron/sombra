@@ -1,0 +1,81 @@
+.chat-profile-widget {
+ container-type: inline-size;
+ min-width: 0;
+ border: 1px solid var(--border);
+ border-radius: 10px;
+ background: color-mix(in oklab, var(--card) 90%, transparent);
+ box-shadow: 0 2px 6px #00000018;
+}
+
+.chat-profile-widget > * + * {
+ border-block-start: 1px solid var(--border);
+}
+
+.chat-profile-widget .profile {
+ flex: none;
+ gap: 5px;
+ min-width: 0;
+ min-height: calc(var(--chat-bottom-row-height, 58px) - 2px);
+ margin: 0;
+ padding: 6px 8px;
+ overflow: visible;
+}
+
+.chat-profile-widget .profile .user-avatar {
+ display: inline-grid;
+}
+
+.chat-profile-widget .profile button {
+ padding: 3px;
+}
+
+.chat-profile-widget .profile-self {
+ flex: 1;
+ min-width: 0;
+ gap: 10px;
+ padding: 0;
+ border-radius: 8px;
+ background: transparent;
+ text-align: left;
+}
+
+.chat-profile-widget .profile-self:hover {
+ background: transparent;
+}
+
+.chat-profile-widget .profile-self :is(.user-avatar, .avatar) {
+ flex: 0 0 32px;
+}
+
+.chat-profile-widget .profile-self .avatar {
+ width: 32px;
+ height: 32px;
+ border-radius: 50%;
+}
+
+.chat-profile-widget .profile-name strong {
+ display: block;
+ overflow: hidden;
+ text-overflow: ellipsis;
+ white-space: nowrap;
+}
+
+@container (max-width: 230px) {
+ .chat-profile-widget .profile {
+  gap: 2px;
+ }
+
+ .chat-profile-widget .profile-self {
+  gap: 5px;
+ }
+
+ .chat-profile-widget .profile-self :is(.user-avatar, .avatar) {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+ }
+
+ .chat-profile-widget .profile .voice-device-control > button:first-child {
+  width: 24px;
+ }
+}

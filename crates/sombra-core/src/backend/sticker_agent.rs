@@ -1,4 +1,4 @@
-use super::{arr, s, sticker_catalog::sticker_pack_id, token_hash, validate_sticker, Backend};
+use super::{arr, s, sticker_catalog::sticker_pack_id, sticker_drafts::direct_sticker_prompt, token_hash, validate_sticker, Backend};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -13,6 +13,7 @@ struct Job {
     pack: String,
     session: String,
     references: Vec<String>,
+    approved_draft: Option<Value>,
     lease: Option<(String, String)>,
     created: u64,
     previews: Vec<Value>,
@@ -217,12 +218,33 @@ impl Backend {
         let chat = requested_chat(request)?;
         let key = chat_key(user, pack, chat);
         let id = s(request, "requestId");
-        let prompt = s(request, "prompt").trim();
+        let thread = &self.db["sticker_agent_threads"][&key];
+        if thread["id"] == id || arr(&thread["history"]).iter().any(|turn| turn["id"] == id) {
+            return self.sticker_agent_state(&key);
+        }
+        let approved_draft = if request["op"] == "sticker_agent_approve" {
+            let approval = &request["approveDraftId"];
+            if !approval.is_string()
+                || thread["id"] != *approval
+                || thread["generationError"] != "safety"
+                || !thread["proposal"].is_object()
+            {
+                return Err("Это предложение уже неактуально".into());
+            }
+            Some(thread["proposal"].clone())
+        } else {
+            None
+        };
+        let prompt = approved_draft
+            .as_ref()
+            .map_or(s(request, "prompt").trim(), |draft| s(draft, "prompt"));
+        if approved_draft.is_none() && direct_sticker_prompt(prompt) == Some("") {
+            return Err("Напишите описание после /direct".into());
+        }
         if uuid::Uuid::parse_str(id).is_err() || prompt.is_empty() || prompt.chars().count() > 2000
         {
             return Err("Некорректный запрос к агенту".into());
         }
-        let thread = &self.db["sticker_agent_threads"][&key];
         if thread.is_null() {
             if request.get("chatId").is_some() {
                 return Err(CHAT_NOT_FOUND.into());
@@ -231,32 +253,41 @@ impl Backend {
                 return Err("Можно создать не больше трёх чатов на набор.".into());
             }
         }
-        if thread["id"] == id || arr(&thread["history"]).iter().any(|turn| turn["id"] == id) {
-            return self.sticker_agent_state(&key);
-        }
         if self.sticker_agent.0.values().any(|job| job.owner == user) {
             return Err("Агент уже работает над запросом".into());
         }
-        let references = match request.get("references") {
-            None => Vec::new(),
-            Some(value) => value
-                .as_array()
-                .filter(|items| items.len() <= 3)
-                .ok_or("Приложите до трёх изображений")?
+        let references = if approved_draft.is_some() {
+            arr(&thread["referenceAssets"])
                 .iter()
-                .map(|value| {
-                    let image = value.as_str().ok_or("Некорректный референс")?;
-                    validate_sticker(image)?;
-                    Ok::<String, String>(image.to_owned())
+                .map(|asset| {
+                    asset
+                        .as_str()
+                        .ok_or_else(|| "Референс недоступен".to_owned())
+                        .and_then(|asset| self.sticker_image(&json!({"asset":asset})))
                 })
-                .collect::<Result<Vec<_>, _>>()?,
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            match request.get("references") {
+                None => Vec::new(),
+                Some(value) => value
+                    .as_array()
+                    .filter(|items| items.len() <= 3)
+                    .ok_or("Приложите до трёх изображений")?
+                    .iter()
+                    .map(|value| {
+                        let image = value.as_str().ok_or("Некорректный референс")?;
+                        validate_sticker(image)?;
+                        Ok::<String, String>(image.to_owned())
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            }
         };
 
         let mut history = arr(&thread["history"]);
         let title = if thread["id"].is_string() {
             history.push(
                 json!({"id":thread["id"], "prompt":thread["prompt"], "reply":thread["reply"],
-                "steps":thread["steps"], "referenceAssets":thread["referenceAssets"]}),
+                "steps":thread["steps"], "referenceAssets":thread["referenceAssets"], "generationError":thread["generationError"]}),
             );
             chat_title(thread)
         } else {
@@ -289,6 +320,7 @@ impl Backend {
                 pack: pack.into(),
                 session: s(request, "token").into(),
                 references,
+                approved_draft,
                 lease: None,
                 created: super::now(),
                 previews: Vec::new(),
@@ -347,10 +379,19 @@ impl Backend {
             if self.sticker_agent.0.values().any(|job| job.lease.is_some()) {
                 return Ok(json!({"draft":null}));
             }
+            let threads = &self.db["sticker_agent_threads"];
             let Some((key, job)) = self
                 .sticker_agent
                 .0
                 .iter_mut()
+                .filter(|(key, job)| {
+                    if job.approved_draft.is_some() {
+                        request["supportsApproval"] == true
+                    } else {
+                        request["supportsDirect"] == true
+                            || direct_sticker_prompt(s(&threads[key.as_str()], "prompt")).is_none()
+                    }
+                })
                 .min_by_key(|(_, job)| job.created)
             else {
                 return Ok(json!({"draft":null}));
@@ -358,13 +399,17 @@ impl Backend {
             let lease = super::id();
             job.lease = Some((token_hash(&lease), worker.into()));
             let thread = &self.db["sticker_agent_threads"][key];
-            let mut history = arr(&thread["history"]);
+            let direct = job.approved_draft.is_none()
+                .then(|| direct_sticker_prompt(s(thread, "prompt")))
+                .flatten();
+            let mut history = if direct.is_some() { Vec::new() } else { arr(&thread["history"]) };
             for turn in history.iter_mut().filter_map(Value::as_object_mut) {
                 turn.remove("referenceAssets");
             }
             return Ok(
                 json!({"draft":{"id":thread["id"], "job":key, "owner":job.owner,
-                "lease":lease, "prompt":thread["prompt"],"references":job.references,"history":history}}),
+                "lease":lease, "prompt":thread["prompt"],"references":job.references,"history":history,
+                "directPrompt":direct,"approvedDraft":job.approved_draft}}),
             );
         }
         let key = s(request, "job");
@@ -460,6 +505,20 @@ impl Backend {
                     job.next_batch += 1;
                     return Ok(json!({"ok":true}));
                 }
+                let generation_error = s(request, "generationError");
+                let proposal = &request["proposal"];
+                if !proposal.is_null()
+                    && (failed
+                        || generation_error != "safety"
+                        || job.approved_draft.is_some()
+                        || !previews.is_empty()
+                        || !proposal.is_object()
+                        || !(1..=1600).contains(&s(proposal, "prompt").chars().count())
+                        || !(1..=40).contains(&s(proposal, "name").chars().count())
+                        || super::parse_sticker_keywords(&proposal["keywords"])?.is_empty())
+                {
+                    return Err("STICKER_DRAFT_INVALID".into());
+                }
                 let thread = &mut self.db["sticker_agent_threads"][key];
                 thread["status"] = json!(if failed {
                     "error"
@@ -475,6 +534,12 @@ impl Backend {
                 } else {
                     reply.chars().take(2000).collect::<String>()
                 });
+                if !failed && matches!(generation_error, "safety" | "temporary" | "unknown") {
+                    thread["generationError"] = json!(generation_error);
+                    if proposal.is_object() {
+                        thread["proposal"] = proposal.clone();
+                    }
+                }
                 thread["drafts"] = json!(if failed { Vec::new() } else { previews });
                 if let Err(error) = self.save() {
                     self.db["sticker_agent_threads"][key] = previous;
@@ -568,6 +633,9 @@ impl Backend {
             fields.remove("seen");
             fields.remove("title");
             fields.remove("chatOrder");
+            if let Some(proposal) = fields.remove("proposal") {
+                fields.insert("proposedPrompt".into(), proposal["prompt"].clone());
+            }
         }
         self.hydrate_sticker_agent_references(&mut state);
         if let Some(history) = state["history"].as_array_mut() {
@@ -648,45 +716,79 @@ impl Backend {
         if thread["status"] != "review" || drafts.is_empty() {
             return Err("Нет черновиков для подтверждения".into());
         }
+        let selected = if request["op"] == "sticker_agent_confirm_one" {
+            Some(
+                request["stickerIndex"]
+                    .as_u64()
+                    .filter(|&index| index < drafts.len() as u64)
+                    .ok_or("Черновик стикера не найден")? as usize,
+            )
+        } else {
+            None
+        };
+        let mut saved_drafts = arr(&thread["savedDrafts"]);
+        if selected.is_some_and(|index| saved_drafts.contains(&json!(index))) {
+            return self.sticker_agent_state(&key);
+        }
         let previous = self.db["stickers"].clone();
         let mut results = Vec::new();
-        for batch in drafts.chunks(PAGE_SIZE) {
-            for draft in batch {
-                let result = self.sticker_image(draft).and_then(|image| {
-                    let mut entry =
-                        json!({"name":draft["name"], "keywords":draft["keywords"], "image":image});
-                    if let Some(target) = draft["targetId"].as_str() {
-                        entry["op"] = json!("save_sticker_item");
-                        entry["pack"] = json!(pack_name);
-                        entry["sticker"] = json!(target);
-                        self.edit_personal_sticker_pack(&entry, user, pack, false)
-                    } else {
-                        let digest = token_hash(&image);
-                        if pack_items(self, user, pack).iter().any(|item| {
-                            s(item, "name") == s(draft, "name").trim()
-                                && (item["asset"] == digest || item["image"] == image)
-                        }) {
-                            return Err("Такой стикер уже есть в наборе".into());
-                        }
-                        self.store_sticker_pack(
-                            &json!({"pack":pack_name, "stickers":[entry]}),
-                            user,
-                            false,
-                        )
+        for (index, draft) in drafts.iter().enumerate() {
+            if selected.is_some_and(|selection| selection != index) {
+                continue;
+            }
+            if saved_drafts.contains(&json!(index)) {
+                results.push(json!({"name":draft["name"], "error":null}));
+                continue;
+            }
+            let result = self.sticker_image(draft).and_then(|image| {
+                let mut entry =
+                    json!({"name":draft["name"], "keywords":draft["keywords"], "image":image});
+                if let Some(target) = draft["targetId"].as_str() {
+                    entry["op"] = json!("save_sticker_item");
+                    entry["pack"] = json!(pack_name);
+                    entry["sticker"] = json!(target);
+                    self.edit_personal_sticker_pack(&entry, user, pack, false)
+                } else {
+                    let digest = token_hash(&image);
+                    if pack_items(self, user, pack).iter().any(|item| {
+                        s(item, "name") == s(draft, "name").trim()
+                            && (item["asset"] == digest || item["image"] == image)
+                    }) {
+                        return Err("Такой стикер уже есть в наборе".into());
                     }
-                });
+                    self.store_sticker_pack(
+                        &json!({"pack":pack_name, "stickers":[entry]}),
+                        user,
+                        false,
+                    )
+                }
+            });
+            if selected.is_some() {
+                if let Err(error) = result {
+                    self.db["stickers"] = previous;
+                    return Err(error);
+                }
+                saved_drafts.push(json!(index));
+            } else {
                 results.push(json!({"name":draft["name"], "error":result.err()}));
             }
         }
         let current = &mut self.db["sticker_agent_threads"][&key];
-        current["status"] = json!("saved");
-        let saved = results
-            .iter()
-            .filter(|item| item["error"].is_null())
-            .count();
-        current["reply"] = json!(format!("Сохранено стикеров: {saved} из {}.", results.len()));
-        current.as_object_mut().unwrap().remove("drafts");
-        current["results"] = json!(results);
+        if selected.is_some() {
+            current["savedDrafts"] = json!(saved_drafts);
+            if saved_drafts.len() == drafts.len() {
+                current["status"] = json!("saved");
+            }
+        } else {
+            current["status"] = json!("saved");
+            let saved = results
+                .iter()
+                .filter(|item| item["error"].is_null())
+                .count();
+            current["reply"] = json!(format!("Сохранено стикеров: {saved} из {}.", results.len()));
+            current.as_object_mut().unwrap().remove("drafts");
+            current["results"] = json!(results);
+        }
         if let Err(error) = self.save() {
             self.db["stickers"] = previous;
             self.db["sticker_agent_threads"][&key] = thread;
@@ -955,6 +1057,38 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("data:image/webp"));
+        let declined = super::super::id();
+        let start = json!({"op":"sticker_agent_start","token":session,"requestId":declined,
+                           "packId":pack,"prompt":"Первый запрос","references":[image]});
+        backend.request(start).unwrap();
+        let job = backend.sticker_agent_worker(&claim, &bot).unwrap()["draft"].clone();
+        let proposal =
+            json!({"prompt":"Раздражённый кот","name":"Раздражение","keywords":["эмоция"]});
+        backend.sticker_agent_worker(&json!({
+            "action":"finish","job":job["job"],"lease":job["lease"],"text":"Отказ фильтра","drafts":[],
+            "generationError":"safety","proposal":proposal
+        }),&bot).unwrap();
+        let state = backend
+            .sticker_agent_state(&thread_key(user, &pack))
+            .unwrap();
+        assert_eq!(state["proposedPrompt"], proposal["prompt"]);
+        assert!(state.get("proposal").is_none());
+        let approved = super::super::id();
+        let request = json!({"op":"sticker_agent_approve","token":session,"requestId":approved,
+            "packId":pack,"approveDraftId":declined,"prompt":"Подмена"});
+        let state = backend.request(request.clone()).unwrap();
+        assert_eq!(state["prompt"], proposal["prompt"]);
+        assert_eq!(backend.request(request.clone()).unwrap(), state);
+        let mut expired = request;
+        expired["requestId"] = json!(super::super::id());
+        assert!(backend.request(expired).is_err());
+        assert!(backend.sticker_agent_worker(&claim, &bot).unwrap()["draft"].is_null());
+        let next = backend
+            .sticker_agent_worker(&json!({"action":"claim","supportsApproval":true}), &bot)
+            .unwrap()["draft"]
+            .clone();
+        assert_eq!(next["approvedDraft"], proposal);
+        assert_eq!(next["references"], json!([image]));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1010,15 +1144,34 @@ mod tests {
             assert_eq!(backend.sticker_agent_summaries(user)[0]["seen"], expected);
         }
         assert!(confirm(&mut backend, "guest", "new").is_err());
+        backend.db["sticker_agent_threads"][&key]["drafts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"Радость","keywords":["радость"],"asset":asset}));
+        let save_one = |backend: &mut Backend| {
+            backend.sticker_agent_request(
+                &json!({"op":"sticker_agent_confirm_one","packId":pack,"draftId":"new","stickerIndex":1}),
+                user,
+            ).unwrap()
+        };
+        let partial = save_one(&mut backend);
+        assert_eq!(partial["status"], "review");
+        assert_eq!(partial["savedDrafts"], json!([1]));
+        assert_eq!(save_one(&mut backend), partial);
+        assert_eq!(pack_items(&backend, user, &pack).len(), 2);
         assert!(confirm(&mut backend, user, "old").is_err());
         let result = confirm(&mut backend, user, "new").unwrap();
-        assert_eq!(result["results"], json!([{"name":"Злость","error":null}]));
+        assert_eq!(
+            result["results"],
+            json!([{"name":"Злость","error":null},{"name":"Радость","error":null}])
+        );
         assert_eq!(confirm(&mut backend, user, "new").unwrap(), result);
         let mut backend = Backend::open(path.clone()).unwrap();
         assert_eq!(confirm(&mut backend, user, "new").unwrap(), result);
         let rows = pack_items(&backend, user, &pack);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1]["name"], "Злость");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1]["name"], "Радость");
+        assert_eq!(rows[2]["name"], "Злость");
         let sticker = s(rows[0], "id").to_owned();
         backend.db["sticker_agent_threads"][&key] = json!({"id":"duplicate","status":"review","owner":user,"packId":pack,
             "drafts":[{"name":"Привет","keywords":["другие"],"asset":asset}]});
@@ -1034,7 +1187,7 @@ mod tests {
         let result = confirm(&mut backend, user, "edit").unwrap();
         assert_eq!(result["results"][0]["error"], Value::Null);
         let rows = pack_items(&backend, user, &pack);
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         assert!(rows.iter().any(|item| item["name"] == "Новый привет"));
         assert!(rows.iter().any(|item| item["name"] == "Злость"));
         std::fs::remove_dir_all(dir).unwrap();

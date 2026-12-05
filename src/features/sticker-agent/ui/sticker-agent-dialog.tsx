@@ -1,3 +1,4 @@
+import {directStickerPrompt} from '@/entities/sticker';
 import {
  AssistantRuntimeProvider,
  MessageNotSentError,
@@ -5,19 +6,16 @@ import {
  ThreadPrimitive,
  useExternalStoreRuntime
 } from '@assistant-ui/react';
-import {Check, CircleAlert, LoaderCircle, Wrench} from 'lucide-react';
-import {useMemo, useRef} from 'react';
+import {Check, ImagePlus, Sparkles} from 'lucide-react';
+import {Dialog} from 'radix-ui';
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {ApprovalCard} from './elements/approval-card';
+import {useMemo, useRef, useState} from 'react';
 import {Button} from '@/shared/ui/button';
-import {
- Trace,
- TraceCollapsible,
- TraceCollapsibleContent,
- TraceCollapsibleTrigger,
- TraceIcon,
- TraceLine,
- TraceTitle
-} from '@/shared/ui/trace';
-import type {StickerAgentState} from '@/shared/types';
+import {ConversationMapAui} from './elements/conversation-map.aui';
+import {ErrorState} from './elements/error-state';
+import {ImageGallery} from './elements/image-gallery';
+import {StickerAgentActivity} from './sticker-agent-activity';
 import {
  stickerAttachmentAdapter,
  stickerThreadMessages,
@@ -28,50 +26,6 @@ import {useStickerAgentChats} from '../model/use-sticker-agent-chats';
 import {useStickerAgentSeen} from '../model/use-sticker-agent-notifications';
 import {SentStickerReferences, StickerAgentComposer} from './sticker-agent-composer';
 import {StickerChatPicker} from './sticker-chat-picker';
-
-const activeAction: Record<string, string> = {
- tool_search: 'Ищу инструменты',
- 'tool_call · read_sticker_pack': 'Ищу референсы в паке',
- 'tool_call · inspect_stickers': 'Просматриваю референсы',
- 'tool_call · draft_stickers': 'Готовлю варианты',
- 'Генерация изображения': 'Генерирую вариант'
-};
-
-function Activity({steps, running}: {steps: StickerAgentState['steps']; running: boolean}) {
- if (!steps.length && !running) return null;
- const active = [...steps].reverse().find(step => step.status === 'running');
- return (
-  <Trace>
-   <TraceCollapsible>
-    <TraceCollapsibleTrigger>
-     <TraceLine status={running ? 'running' : undefined}>
-      <TraceIcon>{running ? <LoaderCircle /> : <Wrench />}</TraceIcon>
-      <TraceTitle>
-       {running ? activeAction[active?.name ?? ''] || active?.name || 'Подготовка ответа' : 'Действия агента'}
-      </TraceTitle>
-     </TraceLine>
-    </TraceCollapsibleTrigger>
-    <TraceCollapsibleContent className="mt-1 grid gap-1">
-     {steps
-      .filter(
-       (step, index) => step.status !== 'running' || !steps.slice(index + 1).some(next => next.name === step.name)
-      )
-      .map((step, index) => (
-       <TraceLine
-        key={index}
-        status={running && step.status === 'running' ? 'running' : step.status === 'error' ? 'error' : undefined}
-       >
-        <TraceIcon>
-         {step.status === 'done' ? <Check /> : step.status === 'error' ? <CircleAlert /> : <LoaderCircle />}
-        </TraceIcon>
-        <TraceTitle>{step.name}</TraceTitle>
-       </TraceLine>
-      ))}
-    </TraceCollapsibleContent>
-   </TraceCollapsible>
-  </Trace>
- );
-}
 
 const textParts = {Text: ({text}: {text: string}) => <p className="wrap-anywhere whitespace-pre-wrap">{text}</p>};
 
@@ -88,38 +42,62 @@ function UserMessage() {
 
 function AssistantMessage({
  data,
+ running,
  busy,
  onConfirm
 }: {
  data: StickerAssistantData | undefined;
+ running: boolean;
  busy: boolean;
- onConfirm: () => void;
+ onConfirm: (index: number) => void;
 }) {
  return (
   <MessagePrimitive.Root
    data-slot="sticker-agent-assistant"
    className="text-foreground grid min-w-0 justify-items-start gap-2 py-1"
   >
-   {data && <Activity steps={data.steps} running={data.status === 'running'} />}
-   <MessagePrimitive.Parts components={textParts} />
-   {data?.status === 'review' && !!data.drafts?.length && (
-    <>
-     <ul className="grid w-full grid-cols-[repeat(auto-fill,minmax(min(100%,128px),1fr))] gap-2">
-      {data.drafts.map((item, index) => (
-       <li key={index} className="border-border grid content-start gap-1 rounded-lg border p-2 text-center">
-        <img src={item.image} alt={item.name} className="aspect-square w-full object-contain" />
-        <strong className="wrap-anywhere">{item.name}</strong>
-        <span className="text-muted-foreground text-xs wrap-anywhere">{item.keywords.join(', ')}</span>
-        {item.targetName && (
-         <span className="text-muted-foreground text-xs wrap-anywhere">Правка «{item.targetName}»</span>
-        )}
-       </li>
-      ))}
-     </ul>
-     <Button type="button" size="sm" disabled={busy} onClick={onConfirm}>
-      Сохранить варианты
-     </Button>
-    </>
+   <StickerAgentActivity steps={data?.steps} status={data?.activityStatus ?? (running ? 'running' : undefined)} />
+   {data?.error ? (
+    <ErrorState title="Генерация не завершилась" detail={data.error} className="max-w-md" />
+   ) : (
+    <MessagePrimitive.Parts components={textParts} />
+   )}
+   {!!data?.drafts?.length && (
+    <ImageGallery
+     images={data.drafts.map((item, index) => ({
+      id: String(index),
+      src: item.image,
+      alt: item.name,
+      caption: item.name
+     }))}
+     maxVisible={data.drafts.length}
+     className="max-w-none"
+     renderCardFooter={({id, alt}) => {
+      const index = Number(id);
+      const saved = data.savedDrafts?.includes(index) ?? false;
+      return (
+       <div className="grid gap-2 p-2.5">
+        <span className="font-medium wrap-anywhere">{alt}</span>
+        <Button
+         type="button"
+         variant={saved ? 'ghost' : 'default'}
+         size="sm"
+         disabled={busy || saved || data.status !== 'review'}
+         onClick={() => onConfirm(index)}
+        >
+         {saved ? (
+          <>
+           <Check data-icon="inline-start" />
+           Сохранено
+          </>
+         ) : (
+          'Сохранить'
+         )}
+        </Button>
+       </div>
+      );
+     }}
+    />
    )}
    {data?.results && (
     <ul aria-label="Результат сохранения">
@@ -140,7 +118,8 @@ function StickerSession({
  revision,
  onSent,
  transition,
- canStop
+ canStop,
+ directEnabled
 }: {
  packId: string;
  chatId?: string;
@@ -148,10 +127,13 @@ function StickerSession({
  onSent: () => Promise<void>;
  transition: boolean;
  canStop: boolean;
+ directEnabled: boolean;
 }) {
- const {thread, busy, error, setError, send, confirm, cancel} = useStickerAgent(packId, chatId, revision);
+ const {thread, busy, error, setError, send, confirm, approve, cancel} = useStickerAgent(packId, chatId, revision);
  const running = thread?.status === 'running';
  const loading = thread === undefined;
+ const [dismissedProposal, setDismissedProposal] = useState<string>();
+ const proposal = thread?.proposedPrompt;
  const composerCount = useRef<() => number>(() => 0);
  const attachments = useMemo(() => stickerAttachmentAdapter(() => composerCount.current(), setError), [setError]);
  const messages = useMemo(() => stickerThreadMessages(thread), [thread]);
@@ -172,6 +154,11 @@ function StickerSession({
    const references = (message.attachments ?? []).flatMap(attachment =>
     attachment.content.flatMap(part => (part.type === 'image' ? [part.image] : []))
    );
+   const direct = directStickerPrompt(prompt);
+   if (direct !== undefined && (!directEnabled || !direct)) {
+    setError(directEnabled ? 'Напишите описание после /direct.' : 'Команда /direct недоступна на этом сервере.');
+    throw new MessageNotSentError();
+   }
    if (references.length > 3) {
     setError('Можно приложить до трёх референсов.');
     throw new MessageNotSentError();
@@ -192,14 +179,18 @@ function StickerSession({
   <AssistantRuntimeProvider runtime={runtime}>
    <ThreadPrimitive.Root className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
     <ThreadPrimitive.Viewport
-     className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1"
+     className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 @lg:px-10"
      role="log"
      aria-label="История диалога"
     >
+     <ConversationMapAui className="hidden -translate-x-8 @lg:block" />
      <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 py-2 text-sm">
       {!loading && (
        <ThreadPrimitive.Empty>
-        <div className="text-muted-foreground my-auto px-3 py-10 text-center">
+        <div className="text-muted-foreground my-auto grid justify-items-center gap-3 px-3 py-10 text-center">
+         <span className="bg-primary/10 text-primary grid size-10 place-items-center rounded-xl">
+          <ImagePlus className="size-5" aria-hidden />
+         </span>
          Опиши новый стикер или приложи референс.
         </div>
        </ThreadPrimitive.Empty>
@@ -211,21 +202,66 @@ function StickerSession({
         ) : (
          <AssistantMessage
           data={message.metadata.custom as StickerAssistantData | undefined}
+          running={message.status?.type === 'running'}
           busy={busy || transition}
-          onConfirm={() => void confirm()}
+          onConfirm={index => void confirm(index)}
          />
         )
        }
       </ThreadPrimitive.Messages>
      </div>
     </ThreadPrimitive.Viewport>
+    {proposal && thread && (
+     <Dialog.Root
+      open={dismissedProposal !== thread.id}
+      onOpenChange={open => {
+       if (!open && !busy) setDismissedProposal(thread.id);
+      }}
+     >
+      <Dialog.Portal>
+       <DialogBackdrop />
+       <DialogSurface
+        className="border-border fixed inset-0 z-[111] m-auto h-fit max-h-[calc(100dvh-2rem)] w-[min(28rem,calc(100vw-2rem))] overflow-auto rounded-2xl border p-3 shadow-xl"
+        aria-describedby={undefined}
+       >
+        <Dialog.Title className="sr-only">Подтвердить новый промпт</Dialog.Title>
+        <ApprovalCard
+         state={busy ? 'running' : 'request'}
+         title="Сгенерировать изменённый вариант?"
+         subtitle="Первый запрос отклонил фильтр генерации."
+         description={proposal}
+         icon={<Sparkles />}
+         allowOnceLabel="Сгенерировать"
+         denyLabel="Позже"
+         statusLabel="Запускаю генерацию…"
+         className="max-w-none [&_p]:wrap-anywhere"
+         onAllowOnce={() => {
+          void approve().then(ok => {
+           if (ok) void onSent();
+          });
+         }}
+         onDeny={() => setDismissedProposal(thread.id)}
+        />
+        {error && <ErrorState title="Не удалось запустить генерацию" detail={error} className="mt-2 max-w-none" />}
+       </DialogSurface>
+      </Dialog.Portal>
+     </Dialog.Root>
+    )}
     <div className="mx-auto w-full max-w-3xl shrink-0">
-     {error && (
-      <p role="alert" className="text-destructive px-1 pb-1 text-sm">
-       {error}
-      </p>
+     {error && (!proposal || dismissedProposal === thread?.id) && (
+      <ErrorState title="Не удалось выполнить действие" detail={error} className="mb-2 max-w-none" />
      )}
-     <StickerAgentComposer running={running} canStop={canStop} busy={busy || transition || loading} />
+     {proposal && dismissedProposal === thread?.id && (
+      <Button variant="outline" size="sm" className="mb-2" onClick={() => setDismissedProposal(undefined)}>
+       Посмотреть изменённый промпт
+      </Button>
+     )}
+     <StickerAgentComposer
+      running={running}
+      canStop={canStop}
+      busy={busy || transition || loading}
+      directEnabled={directEnabled}
+     />
     </div>
    </ThreadPrimitive.Root>
   </AssistantRuntimeProvider>
@@ -238,12 +274,14 @@ export function StickerAgentDialog({
  packId,
  revision,
  initialChatId,
- chatsEnabled = true
+ chatsEnabled = true,
+ directEnabled = false
 }: {
  packId: string;
  revision?: string;
  initialChatId?: string;
  chatsEnabled?: boolean;
+ directEnabled?: boolean;
 }) {
  const {chats, selected, select, reset, busy, error, change, refresh} = useStickerAgentChats(
   packId,
@@ -256,7 +294,7 @@ export function StickerAgentDialog({
  return (
   <section
    aria-label="Диалог со стикер-агентом"
-   className="sticker-agent-thread flex size-full min-h-0 min-w-0 flex-col gap-2"
+   className="sticker-agent-thread @container flex size-full min-h-0 min-w-0 flex-col gap-2"
   >
    {chatsEnabled && (
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b pb-2">
@@ -282,6 +320,7 @@ export function StickerAgentDialog({
     revision={revision}
     transition={busy || (chatsEnabled && !chats)}
     canStop={chatsEnabled}
+    directEnabled={directEnabled}
     onSent={refresh}
    />
   </section>

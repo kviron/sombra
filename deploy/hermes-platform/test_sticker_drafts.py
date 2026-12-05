@@ -50,6 +50,9 @@ class StickerDraftTests(unittest.TestCase):
 
     def test_codex_requests_transparent_png_only_for_stickers(self):
         requests = []
+        status = 200
+        class TransportError(Exception):
+            pass
 
         class OpenAICodexImageGenProvider:
             pass
@@ -72,8 +75,10 @@ class StickerDraftTests(unittest.TestCase):
                 pass
 
             def stream(self, _method, url, *, json, **_):
+                if status is None:
+                    raise TransportError("private network detail")
                 requests.append((url, json))
-                return nullcontext(SimpleNamespace(status_code=200, iter_bytes=lambda: [response_body]))
+                return nullcontext(SimpleNamespace(status_code=status, iter_bytes=lambda **_: [response_body]))
 
         with TemporaryDirectory() as temporary, patch.dict(sys.modules, {
             "fixture_codex_image_provider": SimpleNamespace(
@@ -82,7 +87,7 @@ class StickerDraftTests(unittest.TestCase):
                 _build_image_request=request, size_for=lambda _: "1024x1024",
             ),
             "agent.codex_headers": SimpleNamespace(codex_cloudflare_headers=lambda *_args, **_kwargs: {}),
-            "httpx": SimpleNamespace(Client=Client, Timeout=lambda *_args, **_kwargs: None),
+            "httpx": SimpleNamespace(Client=Client, TransportError=TransportError, Timeout=lambda *_args, **_kwargs: None),
         }):
             root = Path(temporary).resolve()
             source = root / "reference.png"
@@ -100,6 +105,22 @@ class StickerDraftTests(unittest.TestCase):
                 ("https://example.test/images/edits", {"background":"opaque"}),
                 ("https://example.test/images/edits", {"background":"transparent","output_format":"png"}),
             ])
+
+            tool = runner.sdk_public_wrappers(provider_snapshot=provider, transparent_sticker=True)["image_generate"]
+            for status, body, reason in (
+                (400, {"error":{"code":"moderation_blocked", "message":"private detail"}}, "safety"),
+                (400, {"error":{"message":"Your request was rejected by the safety system."}}, "safety"),
+                (400, {"error":{"code":"invalid_value"}}, "unknown"),
+                (429, {}, "temporary"),
+                (503, {}, "temporary"),
+                (None, {}, "temporary"),
+            ):
+                with self.subTest(status=status, reason=reason):
+                    response_body = json.dumps(body).encode()
+                    with self.assertRaises(runner.StickerImageError) as rejected:
+                        tool.handler({"prompt":"orange fox"}, root, lambda: None)
+                    self.assertEqual((rejected.exception.status, rejected.exception.reason), (status, reason))
+                    self.assertNotIn("private detail", str(rejected.exception))
 
     def test_workspace_lease_revocation_cancels_running_turn(self):
         async def run(root, denied_by_code):
@@ -271,7 +292,7 @@ class StickerDraftTests(unittest.TestCase):
 
         async def broker(operation, **fields):
             if operation == "bot_claim_sticker_draft":
-                self.assertEqual(fields, {})
+                self.assertEqual(fields, {"supportsDirect": True})
                 return {"draft": payload}
             scope = {key: fields[key] for key in ("id", "lease")}
             self.assertEqual(scope, {"id": "draft", "lease": "lease"})
@@ -358,13 +379,40 @@ class StickerDraftTests(unittest.TestCase):
         self.assertEqual(completed, [{"id": "draft", "lease": "lease", "text": "Готово.", "images": [REFERENCE]}])
 
 
+    def test_workspace_reports_provider_safety_refusal(self):
+        self.run_workspace_test(blocked=True)
+
     def test_workspace_uses_codex_runtime_and_pack_references(self):
+        self.run_workspace_test()
+
+    def test_workspace_executes_only_the_approved_sticker_prompt(self):
+        self.run_workspace_test(approved=True)
+
+    def test_direct_sticker_uses_uploaded_references_without_a_chat_turn(self):
+        self.run_workspace_test(direct=True)
+
+    def test_direct_sticker_reports_refusal_without_retry_or_proposal(self):
+        self.run_workspace_test(direct=True, blocked=True)
+
+    def run_workspace_test(self, *, blocked=False, approved=False, direct=False):
         workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
         attached = PNG + b"attachment fixture"
         attached_reference = "data:image/png;base64," + base64.b64encode(attached).decode("ascii")
         payload = {"id":"draft", "job":"job", "owner":"owner", "lease":"lease",
                    "prompt":"Нарисуй злость", "references":[REFERENCE, attached_reference],
                    "history":[{"prompt":"Сохрани стиль", "reply":"Понял"}]}
+        approved_draft = {"prompt":"annoyed cat", "name":"Злость", "keywords":["злость"],
+                          "targetId":"sticker", "attachmentIndex":1}
+        if approved:
+            payload["approvedDraft"] = approved_draft
+        uploads = [PNG, attached]
+        if direct:
+            uploads.append(PNG + b"third attachment")
+            payload["references"] = [
+                "data:image/png;base64," + base64.b64encode(raw).decode("ascii") for raw in uploads
+            ]
+            payload["prompt"] = "/direct Нарисуй злость"
+            payload["directPrompt"] = "Нарисуй злость"
         completed = []
         pack_calls = []
         render_calls = []
@@ -392,12 +440,14 @@ class StickerDraftTests(unittest.TestCase):
 
         class Agent:
             def __init__(self, **options):
+                assert not direct, "Direct mode must not initialize the chat model"
                 assert options["provider"] == "openai-codex"
                 assert options["model"] == "configured-model"
                 self.tools = []
                 self.valid_tool_names = set()
 
             def run_conversation(self, message, **kwargs):
+                assert not (approved or direct), "The direct draft should go straight to the image tool"
                 assert self.valid_tool_names == {"tool_search", "tool_call"}
                 assert kwargs["conversation_history"][-1]["content"] == "Понял"
                 assert [part['image_url']['url'] for part in message[1:]] == [REFERENCE, attached_reference]
@@ -437,7 +487,18 @@ class StickerDraftTests(unittest.TestCase):
                     self._execute_tool_calls(SimpleNamespace(tool_calls=[denied]), replies, "test")
                     assert json.loads(replies[-1]["content"]).get("error")
                 self._execute_tool_calls(SimpleNamespace(tool_calls=[draft]), replies, "test")
-                assert json.loads(replies[-1]["content"])["generated"] == 1
+                if blocked:
+                    denial = "Сервис генерации отклонил запрос по правилам безопасности."
+                    assert json.loads(replies[-1]["content"])["error"] == denial
+                    before_retry = len(render_calls)
+                    self._execute_tool_calls(SimpleNamespace(tool_calls=[draft]), replies, "test")
+                    assert len(render_calls) == before_retry
+                    assert json.loads(replies[-1]["content"])["error"] == denial
+                    proposal = call("proposal", "propose_sticker_retry", {"prompt":"annoyed cat"})
+                    self._execute_tool_calls(SimpleNamespace(tool_calls=[proposal]), replies, "test")
+                    assert json.loads(replies[-1]["content"]) == {"awaiting_confirmation":True}
+                else:
+                    assert json.loads(replies[-1]["content"])["generated"] == 1
                 return {"final_response":"Сохранить вариант?"}
 
         def mock_images(paths, **kwargs):
@@ -447,10 +508,15 @@ class StickerDraftTests(unittest.TestCase):
                 guard()
                 if args["prompt"].endswith("fail"):
                     raise RuntimeError("internal provider error detail")
-                self.assertEqual([path.read_bytes() for path in paths], [PNG, attached])
+                self.assertEqual([path.read_bytes() for path in paths], uploads)
                 self.assertTrue(kwargs["combine_image_references"])
-                self.assertIn("первого изображения", args["prompt"])
-                self.assertIn("второго изображения", args["prompt"])
+                if direct:
+                    self.assertEqual(args["prompt"], "Нарисуй злость")
+                else:
+                    self.assertIn("первого изображения", args["prompt"])
+                    self.assertIn("второго изображения", args["prompt"])
+                if blocked:
+                    raise runner.StickerImageError("safety", 400)
                 return runner.save_generated(root, PNG, ".png", guard)
             return {"image_generate":runner.ConfinedTool(lambda args:None, render, {"name":"image_generate"})}
 
@@ -473,12 +539,36 @@ class StickerDraftTests(unittest.TestCase):
                       decide_image_input_mode=lambda *_: "native", build_native_content_parts=native_image_parts),
                   "hermes_cli.config": SimpleNamespace(load_config=lambda: {}),
               }),
-              self.assertLogs(runner.LOGGER, "WARNING") as diagnostics):
+              (self.assertLogs(runner.LOGGER, "WARNING") if not (approved or direct) else nullcontext()) as diagnostics):
             asyncio.run(delivery.deliver(SimpleNamespace(acall=broker), Path(temporary).resolve(), "bot", {},
                 runtime_scope=runtime_scope, callback_factory=callback_factory, allow_workspace=True))
+        if direct:
+            self.assertFalse(pack_calls)
+            self.assertEqual(render_calls, [{"prompt": "Нарисуй злость"}])
+            self.assertEqual(len(completed), 1)
+            self.assertNotIn("proposal", completed[0])
+            if blocked:
+                self.assertEqual(completed[0]["generationError"], "safety")
+                self.assertFalse(completed[0]["drafts"])
+            else:
+                self.assertEqual(completed[0]["drafts"][0]["name"], "Нарисуй злость")
+            return
+        if approved:
+            self.assertEqual(len(render_calls), 1)
+            self.assertTrue(render_calls[0]["prompt"].endswith(approved_draft["prompt"]))
+            self.assertEqual(len(completed[0]["drafts"]), 1)
+            return
         self.assertTrue(any("sombra_public_failure type=RuntimeError" in entry for entry in diagnostics.output))
         self.assertTrue(all("internal provider error detail" not in entry for entry in diagnostics.output))
         self.assertEqual(pack_calls, [("page",0), ("reference","sticker"), ("reference","second"), ("reference","third")])
+        if blocked:
+            self.assertEqual(completed[0]["drafts"], [])
+            self.assertEqual(completed[0]["text"], "Сервис генерации отклонил запрос по правилам безопасности.")
+            self.assertEqual(completed[0]["generationError"], "safety")
+            self.assertEqual(completed[0]["proposal"], approved_draft)
+            self.assertTrue(any("status=400" in entry and "reason=safety" in entry and "job=job" in entry
+                                for entry in diagnostics.output))
+            return
         self.assertEqual(completed[0]["drafts"], [
             {"image":REFERENCE, "name":"Злость", "keywords":["злость"], "targetId":"sticker"}])
 

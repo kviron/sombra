@@ -40,6 +40,10 @@ let availability: Promise<boolean> | undefined;
 function configured() {
  return (availability ??= tauri.isTauri() ? tauri.commands.updates.configured() : Promise.resolve(false));
 }
+export async function checkForUpdates() {
+ window.dispatchEvent(new Event('sombra:open-updates'));
+ if (await configured().catch(() => false)) await updater.check();
+}
 export function UpdateNotice() {
  const state = useUpdate();
  const [dismissed, setDismissed] = useState(false);

@@ -6,7 +6,7 @@ import {conversationService} from '@/entities/conversation';
 import type {ChatPreferences, ChatState, Dialog, DialogPreferences, Group, GroupPermission} from '@/shared/types';
 import type {ForwardDestination} from '@/features/message-actions';
 import type {Voice} from '@/features/voice-room';
-import {chatNavigationActions, chatNavigationStore} from './chat-navigation';
+import {chatNavigationActions, chatNavigationStore, stickerWorkshopRoute} from './chat-navigation';
 import {chatSnapshotActions, chatSnapshotStore} from './chat-state';
 import {
  canEditGroup,
@@ -32,7 +32,7 @@ export function useChatNavigation({state, voice}: Options) {
  const nav = useStore(chatNavigationStore);
  const pendingPreferences = useRef(new Set<string>());
  const group = currentGroup(state, nav.groupId);
- const channel = channelFor({home: nav.home, state, group, channelId: nav.channelId});
+ const channel = nav.workshop ? undefined : channelFor({home: nav.home, state, group, channelId: nav.channelId});
  const friends = friendsOpen(nav.home, nav.channelId);
  const title = chatTitle({home: nav.home, state, channel, group, friends});
  const peer = dmPeerFor({home: nav.home, state, channel});
@@ -46,7 +46,18 @@ export function useChatNavigation({state, voice}: Options) {
  );
  const canEdit = useCallback((target: Group | undefined) => canEditGroup(state, target), [state]);
 
- useEffect(() => () => chatNavigationActions.reset(), []);
+ useEffect(() => {
+  const readRoute = () => {
+   if (window.location.hash === stickerWorkshopRoute) chatNavigationActions.openWorkshop();
+   else chatNavigationActions.closeWorkshop();
+  };
+  readRoute();
+  window.addEventListener('hashchange', readRoute);
+  return () => {
+   window.removeEventListener('hashchange', readRoute);
+   chatNavigationActions.reset();
+  };
+ }, []);
 
  /** Переписка в списке: имя собеседника и сохранённые предпочтения. */
  const listRow = useCallback(
@@ -150,6 +161,7 @@ export function useChatNavigation({state, voice}: Options) {
  };
 
  return {
+  workshop: nav.workshop,
   home: nav.home,
   groupId: nav.groupId,
   channelId: nav.channelId,

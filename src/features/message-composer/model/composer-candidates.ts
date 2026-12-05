@@ -1,12 +1,7 @@
 import type {ChatState} from '@/shared/types';
 
-/** Only the caret's queried fragment is replaced; emails never activate mentions. */
-export function composerTrigger(text: string, char: string, caret: number) {
- const before = text.slice(0, caret);
- const match = char === '@' ? /(?:^|[\s([{])@([^\s@]*)$/u.exec(before) : /^\/([\w@-]*)$/u.exec(before);
- if (!match) return null;
- return {query: match[1], offset: caret - match[1].length - 1, endOffset: caret};
-}
+export {composerTrigger} from '../../../shared/lib/composer-suggestions.ts';
+
 export function scopedBots(state: ChatState, channel: string, group?: string) {
  const dialog = state.dialogs.find(d => d.id === channel);
  const directBot =

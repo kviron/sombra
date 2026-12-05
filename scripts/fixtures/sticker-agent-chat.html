@@ -47,14 +47,23 @@
    }
    if (request.op === 'sticker_agent_state') return response(threads.get(chatId) ?? null);
    if (request.op === 'sticker_agent_seen') return response({ok: true});
-   if (request.op === 'sticker_agent_start') {
+   if (['sticker_agent_start', 'sticker_agent_approve'].includes(request.op)) {
     if (!chats.some(chat => chat.id === chatId)) chats.unshift({id: chatId, title: 'Чат ' + ++sequence});
     const turn = {
-     id: request.requestId, status: 'running', prompt: request.prompt, references: request.references ?? [],
-     history: [], steps: []
+     id: request.requestId, status: 'running',
+     prompt: request.approveDraftId ? threads.get(chatId).proposedPrompt : request.prompt,
+     references: request.references ?? [],
+     history: request.approveDraftId ? [threads.get(chatId)] : [], steps: []
     };
     threads.set(chatId, turn);
     return response(turn);
+   }
+   if (request.op === 'sticker_agent_confirm_one') {
+    const turn = threads.get(chatId);
+    if (turn.id !== request.draftId) throw Error('Save targeted a different draft');
+    const saved = {...turn, savedDrafts: [...(turn.savedDrafts ?? []), request.stickerIndex]};
+    threads.set(chatId, saved);
+    return response(saved);
    }
    if (request.op === 'sticker_agent_cancel') {
     const turn = threads.get(chatId);
@@ -148,10 +157,14 @@
    await until(() => field()?.form?.querySelector('img[src^="data:image/"]'), 'attachment thumbnail before send');
 
    await sendPrompt('Создай злого кота');
-   const stop = await until(() => label('Остановить запрос'), 'stop replaces send');
+   await until(() => label('Остановить запрос'), 'stop replaces send');
    assert(threads.get(firstChat.id)?.references.length === 1, 'Expected one image in the start request');
    const sentImage = await until(() => workspace().querySelector('[data-slot="sticker-agent-user"] img[src^="data:image/"]'), 'sent message attachment remains visible');
    assert(sentImage.src === threads.get(firstChat.id).references[0], 'Sent row displays the uploaded image');
+   const stop = await until(() => {
+    const button = label('Остановить запрос');
+    return button && !button.disabled && button;
+   }, 'stop is enabled');
    stop.click();
    await until(() => workspace().textContent.includes(cancelledReply), 'cancelled assistant response');
    const assistant = workspace().querySelector('[data-slot="sticker-agent-assistant"]');
@@ -184,6 +197,54 @@
      assert(!label('Остановить запрос'), 'Expired request must stop the running indicator');
     }
    }
+   const third = chats[0].id;
+   await sendPrompt('Проверка фильтра изображений');
+   const currentActivity = () => [...workspace().querySelectorAll('[data-slot="run-activity"]')].at(-1);
+   const initialActivity = await until(() => currentActivity()?.querySelector('[data-slot="thinking-indicator"]') && currentActivity(), 'thinking before tool steps');
+   assert(initialActivity.textContent.includes('Подготовка запроса') && !initialActivity.querySelector('button'), 'Thinking starts without an empty disclosure');
+   const blocked = threads.get(third);
+   threads.set(third, {...blocked, steps: [{name:'Генерация изображения', status:'running'}]});
+   const disclosure = await until(() => currentActivity()?.querySelector('button'), 'tool activity disclosure');
+   assert(disclosure.textContent.includes('Генерация изображения'), 'The active tool labels the disclosure');
+   assert(disclosure.getAttribute('aria-expanded') === 'false', 'Tool steps start collapsed');
+   disclosure.focus();
+   disclosure.click();
+   await until(() => currentActivity()?.querySelector('[data-step-status="running"]'), 'running tool step');
+   disclosure.click();
+   await until(() => disclosure.getAttribute('aria-expanded') === 'false', 'steps collapse again');
+   assert(document.activeElement === disclosure, 'Collapsing steps keeps focus on the disclosure');
+   disclosure.click();
+   await until(() => disclosure.getAttribute('aria-expanded') === 'true', 'steps expand again');
+   const proposedPrompt = 'Рыжий кот, недовольно прищурившийся';
+   threads.set(third, {...blocked, status: 'answer', generationError: 'safety',
+    reply: 'Сервис генерации отклонил запрос по правилам безопасности.', proposedPrompt,
+    steps: [{name:'Генерация изображения', status:'error'}]});
+   const approval = await until(() => document.querySelector('[data-slot="approval-card"]'), 'approval dialog');
+   assert(approval.textContent.includes(proposedPrompt), 'The exact proposed prompt must be displayed');
+   assert(workspace().querySelector('[data-slot="error-state"]'), 'Expected the provider error to be shown');
+   assert(disclosure.getAttribute('aria-expanded') === 'true', 'Tool steps stay expanded after the run finishes');
+   assert(currentActivity().querySelector('[data-step-status="error"]'), 'Expected the recorded generation step');
+   await clickAction('Сгенерировать');
+   const approved = await until(() => calls.find(call => call.approveDraftId === blocked.id), 'approved turn');
+   const ready = await until(() => threads.get(third)?.id === approved.requestId && threads.get(third), 'approved state');
+   threads.set(third, {...ready, status:'review', reply:'Варианты готовы.',
+    drafts: ['Раздражение','Удивление'].map(name => ({name, keywords: [name], image: sentImage.src}))});
+   const gallery = await until(() => workspace().querySelector('[data-slot="image-gallery"]'), 'two sticker cards');
+   assert(!gallery.closest('[data-slot="run-activity"]'), 'Results appear outside the activity disclosure');
+   assert(gallery.textContent.includes('Раздражение') && gallery.textContent.includes('Удивление'), 'Expected both titles');
+   if (new URLSearchParams(location.search).has('preview')) await new Promise(() => {});
+   const primaryDark = getComputedStyle(gallery.querySelector('[data-slot="button"]')).backgroundColor;
+   document.documentElement.classList.remove('dark');
+   const primaryLight = getComputedStyle(gallery.querySelector('[data-slot="button"]')).backgroundColor;
+   document.documentElement.classList.add('dark');
+   assert(primaryDark !== primaryLight, 'Expected the gallery action to use theme tokens');
+   gallery.querySelectorAll('[data-slot="button"]')[1].click();
+   await until(() => gallery.textContent.includes('Сохранено'), 'individual sticker saved');
+   const saveRequest = calls.find(call => call.op === 'sticker_agent_confirm_one');
+   assert(saveRequest.stickerIndex === 1 && threads.get(third).savedDrafts.length === 1, 'Expected only the selected sticker to save');
+   assert([...gallery.querySelectorAll('button')].some(button => button.textContent.trim() === 'Сохранить' && !button.disabled),
+    'The other sticker remains available to save');
+
    await openChats();
    const newChat = action('Новый чат');
    assert(!newChat || newChat.getAttribute('aria-disabled') === 'true' || newChat.disabled, 'Fourth session must be unavailable');

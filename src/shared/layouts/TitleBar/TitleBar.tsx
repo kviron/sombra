@@ -1,9 +1,8 @@
 import {TooltipLabel} from '@/shared/ui/tooltip';
-import type {MouseEvent} from 'react';
+import type {MouseEvent, ReactNode} from 'react';
 import {ArrowLeft, ArrowRight} from 'lucide-react';
 import {tauri} from '@/shared/api';
 import {Button} from '@/shared/ui/button';
-import {SombraMark} from '@/shared/ui/sombra-mark';
 import {ThemeToggle} from './ThemeToggle';
 import {WindowControls} from './WindowControls';
 
@@ -16,6 +15,7 @@ type TitleBarProps = {
  onForward: () => void;
  theme: 'light' | 'dark';
  onToggleTheme: () => void;
+ menu?: ReactNode;
 };
 
 export function TitleBar({
@@ -26,7 +26,8 @@ export function TitleBar({
  onBack,
  onForward,
  theme,
- onToggleTheme
+ onToggleTheme,
+ menu
 }: TitleBarProps) {
  function handleMouseDown(event: MouseEvent<HTMLElement>) {
   if (!inTauri || event.button !== 0) return;
@@ -48,7 +49,6 @@ export function TitleBar({
    onMouseDown={handleMouseDown}
   >
    <div className="flex items-center gap-2">
-    <SombraMark className="size-5 rounded-sm" />
     <nav aria-label="История переходов" className="flex items-center gap-1" data-no-drag>
      <TooltipLabel content="Назад">
       <Button
@@ -77,6 +77,7 @@ export function TitleBar({
       </Button>
      </TooltipLabel>
     </nav>
+    {menu}
    </div>
 
    <div className="flex h-full items-center gap-1 pr-1" data-no-drag>

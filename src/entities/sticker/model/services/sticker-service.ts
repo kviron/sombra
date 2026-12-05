@@ -1,6 +1,8 @@
 import {api} from '@/shared/api';
 import type {StickerImageResponse} from '@/shared/types';
 import type {StickerDraft, StickerDraftTarget} from '@/shared/types/sticker-draft';
+import type {StickerPackShareRequest} from '@/shared/types/sticker-pack-sharing';
+import type {StickerTransferRequest, StickerTransferResult} from '@/shared/types/sticker-transfer';
 
 type OwnedPack = {pack: string; packId: string; bot?: string};
 function ownedAction(
@@ -29,6 +31,8 @@ export const stickerService = {
   ownedAction('save_sticker_item', payload, api.sticker.saveItem),
  removeItems: (payload: OwnedPack & {stickers: string[]}) =>
   ownedAction('remove_sticker_items', payload, api.sticker.removeItems),
+ transferItems: (payload: StickerTransferRequest) => api.sticker.transferItems<StickerTransferResult>(payload),
+ sharePack: (payload: StickerPackShareRequest) => api.sticker.sharePack(payload),
  removeInstalledPack: (payload: Record<string, unknown>) => api.sticker.removeInstalledPack(payload),
  setPackPublic: (payload: Record<string, unknown>) => api.sticker.setPackPublic(payload),
  // Сервер удаляет либо один стикер, либо весь набор — различает поле `sticker`.

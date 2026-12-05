@@ -1,8 +1,12 @@
 import type {AttachmentAdapter, ThreadMessageLike} from '@assistant-ui/react';
 import {prepareReference, stickerReferenceTypes} from '@/entities/sticker';
 import type {StickerAgentState, StickerAgentTurn} from '@/shared/types';
+import {stickerRunStatus, type StickerRunStatus} from './sticker-run-activity';
 
-export type StickerAssistantData = Pick<StickerAgentState, 'steps' | 'drafts' | 'results' | 'status'>;
+export type StickerAssistantData = Pick<
+ StickerAgentState,
+ 'steps' | 'drafts' | 'results' | 'status' | 'savedDrafts'
+> & {error?: string; activityStatus?: StickerRunStatus};
 
 export function stickerThreadMessages(thread: StickerAgentState | null | undefined): ThreadMessageLike[] {
  if (!thread) return [];
@@ -24,8 +28,17 @@ export function stickerThreadMessages(thread: StickerAgentState | null | undefin
   if (turn.reply || steps.length || active) {
    const custom: StickerAssistantData = {
     steps,
+    activityStatus: stickerRunStatus(active, !!turn.generationError),
+    error:
+     active?.status === 'error' ||
+     turn.generationError ||
+     (steps.some(step => step.name === 'Генерация изображения' && step.status === 'error') &&
+      turn.reply?.startsWith('Не удалось создать черновик'))
+      ? turn.reply
+      : undefined,
     status: active?.status ?? 'answer',
     drafts: active?.drafts,
+    savedDrafts: active?.savedDrafts,
     results: active?.results
    };
    messages.push({

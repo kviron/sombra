@@ -13,16 +13,19 @@ const cargoNext = cargo.replace(/(\[workspace\.package\][\s\S]*?version = ")([^"
  return head + next + tail;
 });
 if (cargoNext === cargo) throw new Error('Cargo.toml workspace version not found');
-writeFileSync('Cargo.toml', cargoNext);
 
 const lock = readFileSync('Cargo.lock', 'utf8');
 const names = [];
-const lockNext = lock.replace(/\[\[package\]\]\nname = "(sombra[a-z-]*)"\nversion = "([^"]+)"/g, (all, name, value) => {
- if (value !== current) throw new Error(`Cargo.lock ${name} is ${value}, expected ${current}`);
- names.push(name);
- return `[[package]]\nname = "${name}"\nversion = "${next}"`;
-});
+const lockNext = lock.replace(
+ /(\[\[package\]\]\r?\nname = "(sombra[a-z-]*)"\r?\nversion = ")([^"]+)(")/g,
+ (all, head, name, value, tail) => {
+  if (value !== current) throw new Error(`Cargo.lock ${name} is ${value}, expected ${current}`);
+  names.push(name);
+  return head + next + tail;
+ }
+);
 if (!names.length) throw new Error('No workspace crates found in Cargo.lock');
+writeFileSync('Cargo.toml', cargoNext);
 writeFileSync('Cargo.lock', lockNext);
 
 function updateJsonVersions(text, count) {

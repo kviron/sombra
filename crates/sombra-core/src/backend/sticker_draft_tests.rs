@@ -112,3 +112,51 @@ fn sticker_draft_creation_and_pack_continuation_are_private_and_retryable() {
     drop(b);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+
+#[test]
+fn direct_sticker_claims_require_worker_support_and_only_include_uploaded_references() {
+    let dir = std::env::temp_dir().join(id());
+    let mut backend = Backend::open(dir.join("db.json")).unwrap();
+    let owner = backend.db["users"][0].clone();
+    let token = backend.token(&owner, "direct", false).unwrap();
+    let group = backend.db["groups"][0]["id"].clone();
+    let bot = backend
+        .request(json!({"op":"create_bot","token":token,"group":group,"name":"Sombra","username":"sombra"}))
+        .unwrap();
+    backend.sticker_drafts.bot_id = Some(s(&backend.db["bots"][0], "id").into());
+    backend.request(json!({
+        "op":"import_sticker_pack", "token":token, "pack":"Лисы",
+        "stickers":[{"name":"Хитрая лиса","image":image(1)}]
+    })).unwrap();
+    let pack = backend.db["stickers"][0]["packId"].clone();
+    let uploaded = image(2);
+    let mut request = json!({
+        "op":"create_sticker_draft", "token":token, "packId":pack,
+        "prompt":"/direct", "references":[uploaded]
+    });
+    assert!(backend.request(request.clone()).is_err());
+    request["prompt"] = json!("/direct\nУдивлённая лиса");
+    backend.request(request).unwrap();
+    let mut claim = json!({"op":"bot_claim_sticker_draft","bot_token":bot["token"]});
+    assert!(backend.request(claim.clone()).unwrap()["draft"].is_null());
+    claim["supportsDirect"] = json!(true);
+    let draft = backend.request(claim).unwrap()["draft"].clone();
+    assert_eq!(draft["directPrompt"], "Удивлённая лиса");
+    assert_eq!(draft["references"], json!([uploaded]));
+    assert!(draft["previousPrompt"].is_null());
+
+    backend.request(json!({
+        "op":"sticker_agent_start", "token":token, "packId":pack, "requestId":id(),
+        "prompt":"/direct Удивлённая лиса", "references":[uploaded]
+    })).unwrap();
+    let mut claim = json!({"op":"bot_sticker_agent","bot_token":bot["token"],"action":"claim"});
+    assert!(backend.request(claim.clone()).unwrap()["draft"].is_null());
+    claim["supportsDirect"] = json!(true);
+    let turn = backend.request(claim).unwrap()["draft"].clone();
+    assert_eq!(turn["directPrompt"], "Удивлённая лиса");
+    assert_eq!(turn["references"], json!([uploaded]));
+    assert_eq!(turn["history"], json!([]));
+    drop(backend);
+    std::fs::remove_dir_all(dir).unwrap();
+}

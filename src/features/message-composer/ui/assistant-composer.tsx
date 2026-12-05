@@ -1,7 +1,7 @@
 import {AssistantRuntimeProvider, ComposerPrimitive} from '@assistant-ui/react';
 import '@/shared/ui/menu-material.css';
 import {cn, useRenderStorm} from '@/shared/lib';
-import {ComposerToolbar, ComposerActions, composerInputClass} from '@/shared/ui/elements-composer';
+import {ComposerToolbar, ComposerActions, ComposerCommandMenu, composerInputClass} from '@/shared/ui/elements-composer';
 import './assistant-composer.css';
 import {useAssistantComposer, type AssistantComposerProps} from '../model/use-assistant-composer';
 
@@ -126,42 +126,16 @@ export function AssistantComposer(props: AssistantComposerProps) {
          )}
         </ComposerPrimitive.TriggerPopoverItems>
        </ComposerPrimitive.TriggerPopover>
-       <ComposerPrimitive.TriggerPopover
-        char="/"
-        matcher={model.matcher}
-        adapter={model.commandAdapter}
-        className={menuPopoverClass}
-        data-slot="command-menu-content"
-        aria-label="Команды переписки и ботов"
-       >
-        <ComposerPrimitive.TriggerPopover.Action formatter={model.formatter} onExecute={handlers.executeCommand} />
-        <ComposerPrimitive.TriggerPopoverItems>
-         {items => (
-          <>
-           <p className={menuLabelClass}>Переписка и боты · команды бота вставляются без отправки</p>
-           {items.length ? (
-            items.map(item => (
-             <ComposerPrimitive.TriggerPopoverItem
-              key={item.id}
-              item={item}
-              tabIndex={-1}
-              className={menuItemClass}
-              onMouseDown={e => e.preventDefault()}
-             >
-              <span className={menuTextClass}>
-               <strong className={menuNameClass}>{item.label}</strong>
-               <small className={menuHintClass}>{item.description}</small>
-              </span>
-             </ComposerPrimitive.TriggerPopoverItem>
-            ))
-           ) : (
-            <div className={menuEmptyClass}>В этом чате нет подходящих команд</div>
-           )}
-          </>
-         )}
-        </ComposerPrimitive.TriggerPopoverItems>
-       </ComposerPrimitive.TriggerPopover>
       </>
+     )}
+     {(!props.promptOnly || !!props.commands?.length) && (
+      <ComposerCommandMenu
+       commands={model.commands}
+       enabled={!props.disabled && (!!props.commands || !props.sendDisabled)}
+       label={props.commandLabel ?? 'Команды переписки и ботов'}
+       heading={props.commandLabel ? undefined : 'Переписка и боты · команды бота вставляются без отправки'}
+       onExecute={handlers.executeCommand}
+      />
      )}
     </ComposerPrimitive.Root>
    </ComposerPrimitive.TriggerPopoverRoot>

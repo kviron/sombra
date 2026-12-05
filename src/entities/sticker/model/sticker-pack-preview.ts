@@ -1,7 +1,6 @@
 // Предпросмотр одного публичного набора: загрузка по id и установка в личные стикеры.
 import {createStore} from 'zustand/vanilla';
-import {listPublicPacks, type PublicPack} from './public-packs';
-import {stickerService} from './services/sticker-service';
+import {listPublicPacks, setPublicPackInstalled, type PublicPack} from './public-packs';
 
 export type StickerPackPreviewState = {pack: PublicPack | undefined; error: string; busy: boolean};
 
@@ -35,7 +34,7 @@ export function createStickerPackPreviewModel() {
   }) {
    store.setState({busy: true, error: ''});
    try {
-    await stickerService.installPublicPack({packId: id});
+    await setPublicPackInstalled(id, true);
     await refresh();
     if (!isAlive()) return;
     if (keepOpen) store.setState(state => ({pack: state.pack && {...state.pack, installed: true}}));

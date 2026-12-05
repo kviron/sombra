@@ -249,10 +249,6 @@
  margin-left: auto;
 }
 
-.chat-window > header > div:last-child > button {
- display: none;
-}
-
 .composer textarea {
  flex: 1;
  min-width: 0;

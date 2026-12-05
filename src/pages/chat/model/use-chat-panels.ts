@@ -57,6 +57,14 @@ export function useChatPanels({state, home, channel, peer, group, voice}: Option
   return () => window.removeEventListener('sombra:open-updates', open);
  }, []);
 
+ const ownId = state?.me.id;
+ useEffect(() => {
+  if (!ownId) return;
+  const open = () => chatPanelsActions.openProfile(ownId);
+  window.addEventListener('sombra:open-own-profile', open);
+  return () => window.removeEventListener('sombra:open-own-profile', open);
+ }, [ownId]);
+
  // Смена переписки закрывает сведения о чате и возвращает категорию материалов к «всему».
  useEffect(() => {
   chatPanelsActions.onChannelChange();
@@ -140,14 +148,14 @@ export function useChatPanels({state, home, channel, peer, group, voice}: Option
    closeRoles() {
     chatPanelsActions.closeRoles();
    },
-   /** Стикеры: личные открываются в настройках, групповые — отдельным окном с правом управления. */
+   /** Стикеры: личные открываются в мастерской, групповые — отдельным окном с правом управления. */
    manageStickers(scope: 'personal' | 'group') {
     if (scope === 'group') {
      if (!group || !permits(group, 'stickers.manage')) return;
      chatPanelsActions.openGroupStickers({id: group.id, name: group.name, avatar: group.avatar});
      return;
     }
-    chatPanelsActions.openSettings('stickers');
+    chatPanelsActions.openStickerWorkshop();
    },
    openGroupStickers(target: Group) {
     chatPanelsActions.openGroupStickers({id: target.id, name: target.name, avatar: target.avatar});

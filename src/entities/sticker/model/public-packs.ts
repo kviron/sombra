@@ -8,8 +8,14 @@ export type PublicPack = {
  owner: string;
  count: number;
  installed: boolean;
+ gifted?: boolean;
  stickers: Sticker[];
 };
+
+export function setPublicPackInstalled(id: string, installed: boolean) {
+ const change = installed ? stickerService.installPublicPack : stickerService.removeInstalledPack;
+ return change({packId: id});
+}
 
 export const listPublicPacks = (options: {packId?: string; offset?: number} = {}) =>
  stickerService.listPublicPacks<{packs: PublicPack[]; nextOffset: number | null}>(options);

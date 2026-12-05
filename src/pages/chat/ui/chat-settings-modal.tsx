@@ -9,10 +9,7 @@ import {DiagnosticsSettings, type McpSettingsModel, type VoiceDiagnosticModel} f
 import {NotificationSettings} from '@/features/account-notifications';
 import {AiAgentSettings} from '@/features/ai-agent-settings';
 import {UpdateSettings} from '@/features/updates';
-import {StickerLibrary} from '@/entities/sticker';
 import {ServerSettings} from '@/features/server-settings';
-import {StickerAiPanel} from './sticker-ai-panel';
-import {StickerAgentPanel} from './sticker-agent-panel';
 import {VoiceSettings} from '@/features/voice-room';
 import type {Voice} from '@/features/voice-room';
 import type {ChatState} from '@/shared/types';
@@ -112,36 +109,6 @@ export function ChatSettingsModal({
     <VoiceSettings voice={call} />
    ) : accountSection === 'server' && serverAdministration ? (
     <ServerSettings key={state?.me.id} />
-   ) : panels.accountSection === 'stickers' && state ? (
-    <StickerLibrary
-     key={`${state.me.id}:${panels.stickerAgentDestination?.sequence ?? 0}`}
-     stickers={state.stickers}
-     user={state.me.id}
-     catalog={state.stickerCatalogSupported}
-     editingSupported={state.features?.stickerPackEditing}
-     initialAiPackId={panels.stickerAgentDestination?.packId}
-     renderPackAgent={
-      state.features?.stickerAgent
-       ? packId => (
-          <StickerAgentPanel
-           key={packId}
-           state={state}
-           packId={packId}
-           initialChatId={
-            packId === panels.stickerAgentDestination?.packId ? panels.stickerAgentDestination.chatId : undefined
-           }
-          />
-         )
-       : undefined
-     }
-     renderAiDrafts={
-      state.features?.stickerDrafts
-       ? (target, onSaved) => <StickerAiPanel state={state} target={target} onSaved={onSaved} />
-       : undefined
-     }
-     settingsLayout
-     refresh={chat.actions.refresh}
-    />
    ) : null}
    {(showAccountSettings || panels.profileEditor) && (
     <AccountSecurity

@@ -2,7 +2,7 @@
 // Проверка границ Feature-Sliced Design для src/.
 //
 // Правила (docs/FRONTEND-STRUCTURE.md):
-// 1. Импорт только вниз: app → pages → features → entities → shared.
+// 1. Импорт только вниз: app → pages → widgets → features → entities → shared.
 // 2. Между срезами одного слоя импортов нет.
 // 3. Внутрь среза можно попасть только через его index.ts.
 // 4. Стили и вложения (.css, .wav, .png, .gif) проверке не подлежат: это глобальные ресурсы.
@@ -13,7 +13,7 @@ import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import {dirname, join, relative} from 'node:path';
 
 const SRC = 'src';
-const LAYER_ORDER = {shared: 0, entities: 1, features: 2, pages: 3, app: 4};
+const LAYER_ORDER = {shared: 0, entities: 1, features: 2, widgets: 3, pages: 4, app: 5};
 const LAYERS = new Set(Object.keys(LAYER_ORDER));
 const SLICE_LAYERS = new Set(['pages', 'features', 'entities', 'widgets']);
 // Стили подключаются где используются, в том числе из другого слоя.
@@ -89,7 +89,7 @@ for (const file of walk(SRC)) {
 }
 
 const titles = {
- upward: 'импорт вверх по слоям (app → pages → features → entities → shared)',
+ upward: 'импорт вверх по слоям (app → pages → widgets → features → entities → shared)',
  crossSlice: 'импорт между срезами одного слоя',
  bypass: 'импорт внутрь чужого среза в обход index.ts'
 };

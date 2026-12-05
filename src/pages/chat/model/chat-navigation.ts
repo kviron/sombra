@@ -3,6 +3,7 @@
 import {createStore} from 'zustand/vanilla';
 
 type ChatLocation = {
+ workshop: boolean;
  home: boolean;
  groupId: string;
  channelId: string;
@@ -16,6 +17,7 @@ export type ChatNavigationState = ChatLocation & {
 };
 
 const initialState: ChatNavigationState = {
+ workshop: false,
  home: true,
  groupId: '',
  channelId: '',
@@ -27,21 +29,48 @@ const initialState: ChatNavigationState = {
 
 export const chatNavigationStore = createStore<ChatNavigationState>(() => initialState);
 
-const locationOf = ({home, groupId, channelId}: ChatLocation): ChatLocation => ({home, groupId, channelId});
+const locationOf = ({workshop, home, groupId, channelId}: ChatLocation): ChatLocation => ({
+ workshop,
+ home,
+ groupId,
+ channelId
+});
+
+export const stickerWorkshopRoute = '#stickers';
+
+function syncWorkshopHash(previous: boolean) {
+ const {workshop} = chatNavigationStore.getState();
+ if (typeof window === 'undefined' || previous === workshop) return;
+ if (workshop && window.location.hash !== stickerWorkshopRoute) window.location.hash = stickerWorkshopRoute;
+ if (!workshop && window.location.hash === stickerWorkshopRoute) window.location.hash = '#chat';
+}
 
 function navigate(update: Partial<ChatLocation>) {
+ const previousWorkshop = chatNavigationStore.getState().workshop;
  chatNavigationStore.setState(current => {
   const location = locationOf(current);
-  const target = {...location, ...update};
-  if (target.home === location.home && target.groupId === location.groupId && target.channelId === location.channelId)
+  const target = {...location, workshop: false, ...update};
+  if (
+   target.workshop === location.workshop &&
+   target.home === location.home &&
+   target.groupId === location.groupId &&
+   target.channelId === location.channelId
+  )
    return current;
   return {...target, previous: [...current.previous, location], next: []};
  });
+ syncWorkshopHash(previousWorkshop);
 }
 
 export const chatNavigationActions = {
  reset() {
   chatNavigationStore.setState(initialState, true);
+ },
+ openWorkshop() {
+  navigate({workshop: true});
+ },
+ closeWorkshop() {
+  if (chatNavigationStore.getState().workshop) navigate({workshop: false});
  },
  /** Домашний режим — личные переписки и друзья. */
  openHome() {
@@ -66,18 +95,22 @@ export const chatNavigationActions = {
   navigate({home, ...(group !== undefined ? {groupId: group} : {}), channelId: channel});
  },
  back() {
+  const previousWorkshop = chatNavigationStore.getState().workshop;
   chatNavigationStore.setState(current => {
    const target = current.previous.at(-1);
    if (!target) return current;
    return {...target, previous: current.previous.slice(0, -1), next: [locationOf(current), ...current.next]};
   });
+  syncWorkshopHash(previousWorkshop);
  },
  forward() {
+  const previousWorkshop = chatNavigationStore.getState().workshop;
   chatNavigationStore.setState(current => {
    const [target, ...next] = current.next;
    if (!target) return current;
    return {...target, previous: [...current.previous, locationOf(current)], next};
   });
+  syncWorkshopHash(previousWorkshop);
  },
  setDialogSearch(dialogSearch: string) {
   chatNavigationStore.setState({dialogSearch});
