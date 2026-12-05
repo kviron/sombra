@@ -291,7 +291,7 @@ impl Cache {
             if !p
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| allowed.contains(name))
+                .is_some_and(|name| name.ends_with("-preview.bin") || allowed.contains(name))
             {
                 let _ = fs::remove_file(p);
             }
@@ -313,11 +313,18 @@ impl Cache {
         }
     }
     fn path(&self, message: &str, attachment_id: Option<&str>) -> Option<PathBuf> {
-        let meta = self.metadata(message, attachment_id)?;
-        Some(self.dir()?.join(format!(
-            "{}.bin",
-            key(self.account.as_ref()?, message, meta)
-        )))
+        self.variant_path(message, self.metadata(message, attachment_id)?, false)
+    }
+    fn variant_path(&self, message: &str, meta: &Value, preview: bool) -> Option<PathBuf> {
+        let account = self.account.as_ref()?;
+        let name = if preview {
+            let fields = (&meta["id"], &meta["name"], &meta["mime"], &meta["size"]);
+            let digest = hash(&serde_json::to_vec(&(account, message, fields)).ok()?);
+            format!("{digest}-preview.bin")
+        } else {
+            format!("{}.bin", key(account, message, meta))
+        };
+        Some(self.dir()?.join(name))
     }
     pub fn same_attachment(a: &Value, b: &Value) -> bool {
         ["id", "size", "name", "mime"]
@@ -345,19 +352,33 @@ impl Cache {
             && payload["name"] == meta["name"]
             && payload["mime"] == meta["mime"]
     }
-    pub fn read(&mut self, message: &str, attachment_id: Option<&str>) -> Option<Value> {
-        self.read_inner(message, attachment_id, true)
+    pub fn matches_variant(meta: &Value, payload: &Value, preview: bool) -> bool {
+        if payload["thumbnail"] != true {
+            return Self::matches_payload(meta, payload);
+        }
+        if !preview || payload["id"] != meta["id"] || payload["name"] != meta["name"]
+            || payload["mime"] != "image/webp"
+        {
+            return false;
+        }
+        payload["data"].as_str().filter(|data| data.len() <= 512 * 1024)
+            .and_then(|data| STANDARD.decode(data).ok())
+            .is_some_and(|bytes| bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
     }
-    fn read_inner(
-        &mut self,
-        message: &str,
-        attachment_id: Option<&str>,
-        touch: bool,
-    ) -> Option<Value> {
+
+    pub fn read(&mut self, message: &str, attachment_id: Option<&str>) -> Option<Value> {
+        let meta = self.metadata(message, attachment_id)?.clone();
+        self.read_variant(message, &meta, false, true)
+    }
+    pub fn read_preview(&mut self, message: &str, meta: &Value) -> Option<Value> {
+        self.read_variant(message, meta, true, true)
+            .or_else(|| self.read_variant(message, meta, false, true))
+    }
+    fn read_variant(&mut self, message: &str, meta: &Value, preview: bool, touch: bool) -> Option<Value> {
         if self.limit == 0 || !self.fresh() {
             return None;
         }
-        let path = self.path(message, attachment_id)?;
+        let path = self.variant_path(message, meta, preview)?;
         if !safe(&path) {
             return None;
         }
@@ -368,7 +389,8 @@ impl Cache {
             let payload = &record["payload"];
             if record["key"] != path.file_stem()?.to_str()?
                 || record["digest"] != hash(&serde_json::to_vec(payload).ok()?)
-                || !self.valid(message, attachment_id, payload)
+                || (payload["thumbnail"] == true) != preview
+                || !Self::matches_variant(meta, payload, preview)
             {
                 return None;
             }
@@ -392,14 +414,22 @@ impl Cache {
         payload: &Value,
         revision: u64,
     ) {
+        let Some(meta) = self.metadata(message, attachment_id).cloned() else { return };
+        self.write_variant(message, &meta, payload, revision, false);
+    }
+    pub fn write_preview(&mut self, message: &str, meta: &Value, payload: &Value, revision: u64) {
+        self.write_variant(message, meta, payload, revision, true);
+    }
+    fn write_variant(&mut self, message: &str, meta: &Value, payload: &Value, revision: u64, preview: bool) {
         if self.revision != revision
             || self.limit == 0
             || !self.fresh()
-            || !self.valid(message, attachment_id, payload)
+            || !Self::matches_variant(meta, payload, preview)
         {
             return;
         }
-        let Some(path) = self.path(message, attachment_id) else {
+        let is_preview = payload["thumbnail"] == true;
+        let Some(path) = self.variant_path(message, meta, is_preview) else {
             return;
         };
         let record = json!({"key":path.file_stem().unwrap().to_str(),"digest":hash(&serde_json::to_vec(payload).unwrap()),"payload":payload});
@@ -674,7 +704,9 @@ mod tests {
             // Keep the real authorization policy; this probes the former poll work,
             // not network freshness or a relaxation of its five-second bound.
             c.accept(&snapshot);
-            assert!(c.read_inner(&format!("m{i}"), None, false).is_some());
+            let message = format!("m{i}");
+            let meta = c.metadata(&message, None).unwrap().clone();
+            assert!(c.read_variant(&message, &meta, false, false).is_some());
         }
         let former_poll = start.elapsed();
         c.accept(&snapshot);

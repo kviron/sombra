@@ -51,10 +51,11 @@ export type MessageAttachmentMetadata = {
  mime: string;
  width?: number;
  height?: number;
+ previewPlaceholder?: string;
  expired?: boolean;
  cached?: boolean;
 };
-export type AttachmentFile = {data: string; mime: string; name: string; cached?: boolean};
+export type AttachmentFile = {data: string; mime: string; name: string; cached?: boolean; thumbnail?: boolean};
 export type MessageReply = {id: string; author?: string; text?: string};
 export type ChatMessage = {
  replyTo?: MessageReply;
@@ -103,6 +104,7 @@ export type ChatState = {
   groupBackground?: boolean;
   stickerAgent?: boolean;
   stickerAgentChats?: boolean;
+  stickerAgentDraftPacks?: boolean;
   stickerDirect?: boolean;
   serverAdministration?: boolean;
   voiceDiagnostics?: boolean;
@@ -147,6 +149,7 @@ export type ChatState = {
  stickers: Sticker[];
  stickerAgentTurns?: StickerAgentSummary[];
  stickerAgentChatsRevision?: string;
+ stickerPackDrafts?: {id: string; name: string}[];
  friends: Friend[];
  bots: Bot[];
  voicePresence?: Record<string, VoicePresence[]>;

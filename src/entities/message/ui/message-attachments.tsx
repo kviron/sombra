@@ -88,17 +88,54 @@ export function MessageAttachments({
  );
 }
 
+function BlurredPhoto({src, inViewer = false}: {src: string; inViewer?: boolean}) {
+ return (
+  <span
+   data-slot="blurred-photo"
+   className={cn('pointer-events-none grid overflow-hidden', inViewer ? 'max-w-full' : 'absolute inset-0')}
+  >
+   <img
+    src={src}
+    alt=""
+    className={cn(
+     'scale-110 blur-md',
+     inViewer
+      ? 'block h-auto max-h-[calc(100dvh-8rem)] w-auto max-w-full object-contain'
+      : 'absolute size-full object-cover'
+    )}
+   />
+   <span className="sr-only" role="status">
+    Загрузка изображения…
+   </span>
+  </span>
+ );
+}
+
 /** Компонент только показывает: доступность, предпросмотр и скачивание приходят из модели. */
 function AttachmentView({messageId, attachment, authorName, sentAt, pending, voiceFooter}: MessageAttachmentProps) {
  const root = useRef<HTMLDivElement>(null);
  const trigger = useRef<HTMLButtonElement>(null);
+ const [painted, setPainted] = useState<string>();
  const [menuAt, setMenuAt] = useState<{x: number; y: number} | undefined>(undefined);
- const {isImage, imageSize, isAudio, available, preview, error, busy, copying, copyError, open, actions} =
-  useMessageAttachment({
-   messageId,
-   attachment,
-   root
-  });
+ const {
+  isImage,
+  imageSize,
+  isAudio,
+  available,
+  preview,
+  fullPreview,
+  fullError,
+  error,
+  busy,
+  copying,
+  copyError,
+  open,
+  actions
+ } = useMessageAttachment({
+  messageId,
+  attachment,
+  root
+ });
  const savedPath = useSavedAttachment(messageId, attachment.id);
  const savedActions = savedPath && (
   <SavedFileActions path={savedPath} onMissing={() => forgetSavedAttachment(messageId, attachment.id, savedPath)} />
@@ -124,6 +161,11 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
      } as CSSProperties)
    : undefined;
   const canRetry = available && !!error;
+  const compact = attachment.previewPlaceholder;
+  const inlinePreview =
+   available && !error && compact && compact.length <= 1368 && /^[A-Za-z0-9+/]+={0,2}$/.test(compact)
+    ? 'data:image/webp;base64,' + compact
+    : undefined;
   const placeholder = canRetry ? (
    <span className="absolute inset-0 grid place-items-center overflow-hidden rounded-[inherit] border border-white/10 bg-neutral-950">
     <ImageOff className="size-7 text-neutral-500" strokeWidth={1.5} aria-hidden="true" />
@@ -188,17 +230,24 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
         setMenuAt({x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2});
        }}
       >
+       {inlinePreview && (!preview || painted !== preview) && <BlurredPhoto src={inlinePreview} />}
        {available && preview && !error ? (
         <img
-         className="absolute inset-0 m-auto block h-auto max-h-full w-auto max-w-full object-contain"
+         className={cn(
+          'absolute inset-0 m-auto block h-auto max-h-full w-auto max-w-full object-contain',
+          inlinePreview && painted !== preview && 'opacity-0'
+         )}
          decoding="async"
          src={preview}
          alt="Изображение из переписки"
-         onLoad={event => actions.rememberImageSize(event.currentTarget)}
+         onLoad={event => {
+          setPainted(preview);
+          actions.rememberImageSize(event.currentTarget);
+         }}
          onError={() => actions.setError('Не удалось показать изображение.')}
         />
        ) : (
-        placeholder
+        !inlinePreview && placeholder
        )}
       </button>
      </TooltipLabel>
@@ -233,27 +282,28 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
        items={menuItems}
        onSelect={selectAction}
        thumbnail={trigger}
-       canZoom={!!preview && !error}
+       canZoom={!!fullPreview && !fullError}
        onDismiss={() => actions.setOpen(false)}
        copyError={copyError}
       >
-       {preview && !error ? (
+       {fullPreview && !fullError ? (
         <img
          className="block h-auto max-h-[calc(100dvh-8rem)] w-auto max-w-full object-contain"
-         src={preview}
+         src={fullPreview}
          alt="Изображение из переписки"
-         onLoad={event => actions.rememberImageSize(event.currentTarget)}
-         onError={() => actions.setError('Не удалось показать изображение.')}
+         onError={actions.setViewerError}
         />
-       ) : canRetry ? (
+       ) : fullError || canRetry ? (
         <button
          type="button"
          className="attachment-image-retry relative aspect-4/3 max-h-[calc(100dvh-8rem)] w-80 max-w-full cursor-pointer overflow-hidden rounded-md border-0 p-0"
          aria-label={retryImageLabel}
          onClick={actions.retry}
         >
-         {placeholder}
+         {fullError || placeholder}
         </button>
+       ) : preview && !error ? (
+        <BlurredPhoto src={preview} inViewer />
        ) : (
         placeholder
        )}

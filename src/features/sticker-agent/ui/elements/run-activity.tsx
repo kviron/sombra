@@ -2,8 +2,9 @@
 import {useScrollLock} from '@assistant-ui/react';
 import {ChevronRight} from 'lucide-react';
 import {Collapsible} from 'radix-ui';
-import {useRef, useState, type ReactNode} from 'react';
+import {useRef, useState} from 'react';
 import {ThinkingIndicator} from './thinking-indicator';
+import {ToolTimeline, type TimelineStep} from './tool-timeline';
 
 export function RunActivity({
  status,
@@ -12,7 +13,7 @@ export function RunActivity({
 }: {
  status?: 'running' | 'requires-action' | 'complete' | 'cancelled' | 'error';
  statusLabel: string;
- entries: readonly {id: string; content: ReactNode}[];
+ entries: readonly TimelineStep[];
 }) {
  const [open, setOpen] = useState(false);
  const disclosure = useRef<HTMLDivElement>(null);
@@ -42,11 +43,7 @@ export function RunActivity({
       {running ? <ThinkingIndicator label={statusLabel} /> : <span>{statusLabel}</span>}
      </Collapsible.Trigger>
      <Collapsible.Content className="ps-2 pt-1 pb-1">
-      <ol aria-label="Шаги инструментов" className="border-border flex min-w-0 flex-col gap-2 border-s ps-3">
-       {entries.map(entry => (
-        <li key={entry.id}>{entry.content}</li>
-       ))}
-      </ol>
+      <ToolTimeline steps={entries} />
      </Collapsible.Content>
     </Collapsible.Root>
    ) : running ? (

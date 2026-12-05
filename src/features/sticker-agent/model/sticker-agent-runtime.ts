@@ -3,10 +3,10 @@ import {prepareReference, stickerReferenceTypes} from '@/entities/sticker';
 import type {StickerAgentState, StickerAgentTurn} from '@/shared/types';
 import {stickerRunStatus, type StickerRunStatus} from './sticker-run-activity';
 
-export type StickerAssistantData = Pick<
- StickerAgentState,
- 'steps' | 'drafts' | 'results' | 'status' | 'savedDrafts'
-> & {error?: string; activityStatus?: StickerRunStatus};
+export type StickerAssistantData = Pick<StickerAgentState, 'steps' | 'results' | 'status'> & {
+ error?: string;
+ activityStatus?: StickerRunStatus;
+};
 
 export function stickerThreadMessages(thread: StickerAgentState | null | undefined): ThreadMessageLike[] {
  if (!thread) return [];
@@ -37,8 +37,6 @@ export function stickerThreadMessages(thread: StickerAgentState | null | undefin
       ? turn.reply
       : undefined,
     status: active?.status ?? 'answer',
-    drafts: active?.drafts,
-    savedDrafts: active?.savedDrafts,
     results: active?.results
    };
    messages.push({
@@ -51,7 +49,7 @@ export function stickerThreadMessages(thread: StickerAgentState | null | undefin
   }
  }
  for (const turn of thread.history) append(turn);
- append(thread, thread);
+ if (thread.id) append(thread, thread);
  return messages;
 }
 

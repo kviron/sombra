@@ -1,5 +1,5 @@
 import type {ComponentProps} from 'react';
-import {Sticker as StickerIcon} from 'lucide-react';
+import {FilePenLine, Sticker as StickerIcon} from 'lucide-react';
 import {cn} from '@/shared/lib/utils';
 import type {Sticker} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
@@ -12,15 +12,21 @@ export function WorkshopPackCard({
  name,
  count,
  cover,
+ draft,
  ...props
-}: Omit<ComponentProps<typeof Button>, 'children' | 'asChild'> & {name: string; count: number; cover?: Sticker}) {
+}: Omit<ComponentProps<typeof Button>, 'children' | 'asChild'> & {
+ name: string;
+ count: number;
+ cover?: Sticker;
+ draft?: boolean;
+}) {
  return (
   <Button
    type="button"
    className={cn(shape, 'h-auto justify-stretch text-left')}
    data-slot="workshop-pack-card"
    aria-label={name}
-   aria-description={`Стикеров: ${count}`}
+   aria-description={draft ? 'Черновик набора' : 'Стикеров: ' + count}
    {...props}
   >
    <span
@@ -29,6 +35,8 @@ export function WorkshopPackCard({
    >
     {cover ? (
      <StickerImage className="absolute inset-2 size-auto" sticker={cover} />
+    ) : draft ? (
+     <FilePenLine className="text-muted-foreground" />
     ) : (
      <StickerIcon className="text-muted-foreground" />
     )}
@@ -38,7 +46,7 @@ export function WorkshopPackCard({
      {name}
     </span>
     <span aria-hidden="true" className="text-muted-foreground shrink-0 tabular-nums">
-     {count}
+     {draft ? <FilePenLine className="size-3.5" /> : count}
     </span>
    </span>
   </Button>

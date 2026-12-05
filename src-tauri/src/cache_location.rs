@@ -69,7 +69,7 @@ fn files(root: &Path) -> Result<Vec<PathBuf>, String> {
                     && path
                         .file_stem()
                         .and_then(|s| s.to_str())
-                        .is_some_and(hex_name));
+                        .is_some_and(|stem| hex_name(stem.strip_suffix("-preview").unwrap_or(stem))));
             if known {
                 if !safe(&path)
                     || !entry
@@ -276,13 +276,16 @@ mod tests {
     fn move_all_accounts_persist_and_restore_default_without_losing_limits() {
         let f = Fixture::new();
         f.seed();
+        let thumbnail = PathBuf::from("a".repeat(64)).join(format!("{}-preview.bin", "d".repeat(64)));
+        fs::write(f.default().join(&thumbnail), b"encrypted preview").unwrap();
         let target = relocate(&f.default(), &f.default(), Some(&f.destination())).unwrap();
-        assert_eq!(files(&target).unwrap().len(), 4);
+        assert_eq!(files(&target).unwrap().len(), 5);
         assert!(files(&f.default()).unwrap().is_empty());
         assert_eq!(load(&f.default()), target);
         let restored = relocate(&target, &f.default(), None).unwrap();
         assert_eq!(restored, f.default());
-        assert_eq!(files(&restored).unwrap().len(), 4);
+        assert_eq!(files(&restored).unwrap().len(), 5);
+        assert_eq!(fs::read(restored.join(&thumbnail)).unwrap(), b"encrypted preview");
         assert_eq!(
             fs::read(restored.join("a".repeat(64)).join("settings.json")).unwrap(),
             br#"{"limitMiB":256}"#

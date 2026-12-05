@@ -109,7 +109,34 @@ fn chat_order(thread: &Value) -> u64 {
     thread["chatOrder"].as_u64().unwrap_or_default()
 }
 
+fn pending_sticker_turns(thread: &Value) -> Vec<Value> {
+    let mut pending = arr(&thread["draftQueue"]);
+    pending.retain(|turn| turn["status"] == "review");
+    if thread["status"] == "review" {
+        pending.push(json!({"id":thread["id"],"status":"review",
+            "drafts":thread["drafts"],"savedDrafts":thread["savedDrafts"]}));
+    }
+    pending
+}
+
 impl Backend {
+    fn agent_pack_name(&self, user: &str, pack: &str) -> Option<&str> {
+        pack_items(self, user, pack)
+            .first()
+            .map(|item| s(item, "pack"))
+            .or_else(|| {
+                let draft = &self.db["sticker_pack_drafts"][pack];
+                (draft["owner"] == user).then(|| s(draft, "name"))
+            })
+    }
+
+    pub(super) fn sticker_pack_drafts(&self, user: &str) -> Vec<Value> {
+        self.db["sticker_pack_drafts"].as_object().into_iter().flatten()
+            .filter(|(_, draft)| draft["owner"] == user)
+            .map(|(pack, draft)| json!({"id":pack,"name":draft["name"]}))
+            .collect()
+    }
+
     fn sticker_chats<'a>(
         &'a self,
         user: &'a str,
@@ -153,7 +180,7 @@ impl Backend {
         user: &str,
     ) -> Result<Value, String> {
         let pack = s(request, "packId");
-        if pack_items(self, user, pack).is_empty() {
+        if self.agent_pack_name(user, pack).is_none() {
             return Err("Личный набор не найден".into());
         }
         let action = s(request, "action");
@@ -181,7 +208,8 @@ impl Backend {
                 }
                 let next = (action == "clear").then(|| {
                     json!({"owner":user,"packId":pack,"chatId":chat,
-                        "chatOrder":self.next_sticker_chat_order(user, pack)})
+                        "chatOrder":self.next_sticker_chat_order(user, pack),
+                        "draftQueue":pending_sticker_turns(thread)})
                 });
                 self.write_sticker_chat(&key, next)?;
                 self.sticker_agent.0.remove(&key);
@@ -212,8 +240,27 @@ impl Backend {
         }
         self.prune_sticker_agent_jobs(super::now());
         let pack = s(request, "packId");
-        if pack_items(self, user, pack).is_empty() {
-            return Err("Личный набор не найден".into());
+        let mut new_pack = None;
+        if self.agent_pack_name(user, pack).is_none() {
+            let name = s(request, "packName").trim();
+            if uuid::Uuid::parse_str(pack).is_err() || name.is_empty()
+                || name.chars().count() > 60 || name.chars().any(char::is_control)
+                || request["op"] != "sticker_agent_start"
+                || !self.db["sticker_pack_drafts"][pack].is_null()
+                || self.db["stickers"].as_array().unwrap().iter().any(|item|
+                    sticker_pack_id(item).as_deref() == Some(pack))
+            {
+                return Err("Личный набор не найден".into());
+            }
+            if self.personal_pack_id(user, name).is_some()
+                || self.sticker_pack_draft_id(user, name).is_some()
+            {
+                return Err("Набор с таким названием уже есть".into());
+            }
+            if self.sticker_pack_drafts(user).len() >= 20 {
+                return Err("Можно создать до 20 черновых наборов".into());
+            }
+            new_pack = Some(json!({"owner":user,"name":name}));
         }
         let chat = requested_chat(request)?;
         let key = chat_key(user, pack, chat);
@@ -283,6 +330,10 @@ impl Backend {
             }
         };
 
+        let draft_queue = pending_sticker_turns(thread);
+        if draft_queue.iter().map(|turn| arr(&turn["drafts"]).len()).sum::<usize>() >= 100 {
+            return Err("Сохраните часть черновиков перед новой генерацией".into());
+        }
         let mut history = arr(&thread["history"]);
         let title = if thread["id"].is_string() {
             history.push(
@@ -305,14 +356,24 @@ impl Backend {
             history.remove(0);
         }
         let order = self.next_sticker_chat_order(user, pack);
-        self.write_sticker_chat(
+        let creating = new_pack.is_some();
+        if let Some(draft) = new_pack {
+            self.db["sticker_pack_drafts"][pack] = draft;
+        }
+        let written = self.write_sticker_chat(
             &key,
             Some(json!({
                 "id":id, "prompt":prompt, "history":history, "status":"running", "steps":[],
                 "owner":user, "packId":pack, "chatId":chat, "chatOrder":order, "title":title,
-                "referenceAssets":reference_assets
+                "referenceAssets":reference_assets, "draftQueue":draft_queue
             })),
-        )?;
+        );
+        if let Err(error) = written {
+            if creating {
+                self.db["sticker_pack_drafts"].as_object_mut().unwrap().remove(pack);
+            }
+            return Err(error);
+        }
         self.sticker_agent.0.insert(
             key.clone(),
             Job {
@@ -345,7 +406,7 @@ impl Backend {
             .filter(|(_, job)| {
                 now.saturating_sub(job.created) >= JOB_TTL
                     || self.authenticate(&job.session).is_err()
-                    || pack_items(self, &job.owner, &job.pack).is_empty()
+                    || self.agent_pack_name(&job.owner, &job.pack).is_none()
             })
             .map(|(key, _)| key.clone())
             .collect::<Vec<_>>();
@@ -426,11 +487,11 @@ impl Backend {
         let items = pack_items(self, &job.owner, &job.pack);
         match s(request, "action") {
             "authorize" => Ok(json!({"ok":true})),
-            "page" => Ok(pack_page(
-                &job.pack,
-                &items,
-                request["cursor"].as_u64().unwrap_or(0) as usize,
-            )),
+            "page" => {
+                let mut page = pack_page(&job.pack, &items, request["cursor"].as_u64().unwrap_or(0) as usize);
+                page["name"] = json!(self.agent_pack_name(&job.owner, &job.pack));
+                Ok(page)
+            },
             "reference" => {
                 let item = items
                     .into_iter()
@@ -530,7 +591,7 @@ impl Backend {
                 thread["reply"] = json!(if failed {
                     "Генерация стикеров не завершилась. Попробуйте ещё раз.".into()
                 } else if reply.trim().is_empty() {
-                    "Посмотрите готовые варианты. Сохранить их в набор?".into()
+                    "Черновики готовы. Их можно сохранить в сетке стикеров.".into()
                 } else {
                     reply.chars().take(2000).collect::<String>()
                 });
@@ -580,12 +641,12 @@ impl Backend {
             .filter(|thread| thread["owner"] == user && thread["id"].is_string())
             .filter_map(|thread| {
                 let pack = s(thread, "packId");
-                let items = pack_items(self, user, pack);
-                let first = items.first()?;
+                let name = self.agent_pack_name(user, pack)?;
                 Some(json!({
-                    "packId":pack, "name":first["pack"], "id":thread["id"], "chatId":chat_id(thread),
+                    "packId":pack, "name":name, "id":thread["id"], "chatId":chat_id(thread),
                     "status":thread["status"], "seen":thread["seen"] == true,
                     "revision":thread["steps"].as_array().map_or(0, Vec::len)
+                        + thread["draftRevision"].as_u64().unwrap_or_default() as usize
                 }))
             })
             .collect();
@@ -623,8 +684,25 @@ impl Backend {
 
     fn sticker_agent_state(&self, key: &str) -> Result<Value, String> {
         let mut state = self.db["sticker_agent_threads"][key].clone();
-        if !state["id"].is_string() {
+        let mut queue = arr(&state["draftQueue"]);
+        if let (Some(owner), Some(pack)) = (state["owner"].as_str(), state["packId"].as_str()) {
+            for other in self.sticker_chats(owner, pack).filter(|other| chat_id(other) != chat_id(&state)) {
+                queue.extend(pending_sticker_turns(other).into_iter().map(|mut turn| {
+                    turn["chatId"] = json!(chat_id(other));
+                    turn
+                }));
+            }
+        }
+        queue.retain(|turn| turn["status"] == "review");
+        if !state["id"].is_string() && queue.is_empty() {
             return Ok(Value::Null);
+        }
+        if !state["id"].is_string() {
+            state["id"] = json!("");
+            state["prompt"] = json!("");
+            state["history"] = json!([]);
+            state["steps"] = json!([]);
+            state["status"] = json!("answer");
         }
         state["chatId"] = json!(chat_id(&state));
         if let Some(fields) = state.as_object_mut() {
@@ -643,13 +721,16 @@ impl Backend {
                 self.hydrate_sticker_agent_references(turn);
             }
         }
-        if let Some(items) = state.get_mut("drafts").and_then(Value::as_array_mut) {
-            for item in items {
-                let image = self.sticker_image(item)?;
-                item.as_object_mut().unwrap().remove("asset");
-                item["image"] = json!(image);
+        for turn in queue.iter_mut().chain(std::iter::once(&mut state)) {
+            if let Some(items) = turn.get_mut("drafts").and_then(Value::as_array_mut) {
+                for item in items {
+                    let image = self.sticker_image(item)?;
+                    item.as_object_mut().unwrap().remove("asset");
+                    item["image"] = json!(image);
+                }
             }
         }
+        state["draftQueue"] = json!(queue);
         Ok(state)
     }
 
@@ -659,10 +740,8 @@ impl Backend {
         user: &str,
     ) -> Result<Value, String> {
         let pack = s(request, "packId");
-        let items = pack_items(self, user, pack);
-        let pack_name = items
-            .first()
-            .map(|item| s(item, "pack").to_owned())
+        let pack_name = self.agent_pack_name(user, pack)
+            .map(str::to_owned)
             .ok_or("Личный набор не найден")?;
         let chat = requested_chat(request)?;
         let key = chat_key(user, pack, chat);
@@ -706,14 +785,19 @@ impl Backend {
             }
             return Ok(json!({"ok":true}));
         }
-        if !thread["id"].is_string() || thread["id"] != request["draftId"] {
-            return Err("Этот предпросмотр устарел".into());
-        }
-        if thread["status"] == "saved" {
+        let mut next = thread.clone();
+        let current = if thread["id"].is_string() && thread["id"] == request["draftId"] {
+            &mut next
+        } else {
+            next["draftQueue"].as_array_mut().into_iter().flatten()
+                .find(|turn| turn["id"] == request["draftId"])
+                .ok_or("Этот предпросмотр устарел")?
+        };
+        if current["status"] == "saved" {
             return self.sticker_agent_state(&key);
         }
-        let drafts = arr(&thread["drafts"]);
-        if thread["status"] != "review" || drafts.is_empty() {
+        let drafts = arr(&current["drafts"]);
+        if current["status"] != "review" || drafts.is_empty() {
             return Err("Нет черновиков для подтверждения".into());
         }
         let selected = if request["op"] == "sticker_agent_confirm_one" {
@@ -726,7 +810,7 @@ impl Backend {
         } else {
             None
         };
-        let mut saved_drafts = arr(&thread["savedDrafts"]);
+        let mut saved_drafts = arr(&current["savedDrafts"]);
         if selected.is_some_and(|index| saved_drafts.contains(&json!(index))) {
             return self.sticker_agent_state(&key);
         }
@@ -773,7 +857,6 @@ impl Backend {
                 results.push(json!({"name":draft["name"], "error":result.err()}));
             }
         }
-        let current = &mut self.db["sticker_agent_threads"][&key];
         if selected.is_some() {
             current["savedDrafts"] = json!(saved_drafts);
             if saved_drafts.len() == drafts.len() {
@@ -789,11 +872,22 @@ impl Backend {
             current.as_object_mut().unwrap().remove("drafts");
             current["results"] = json!(results);
         }
+        let draft_pack = if !pack_items(self, user, pack).is_empty() {
+            self.db["sticker_pack_drafts"].as_object_mut().and_then(|packs| packs.remove(pack))
+        } else {
+            None
+        };
+        next["draftRevision"] = json!(thread["draftRevision"].as_u64().unwrap_or_default().saturating_add(1));
+        self.db["sticker_agent_threads"][&key] = next;
         if let Err(error) = self.save() {
             self.db["stickers"] = previous;
             self.db["sticker_agent_threads"][&key] = thread;
+            if let Some(draft) = draft_pack {
+                self.db["sticker_pack_drafts"][pack] = draft;
+            }
             return Err(error);
         }
+        self.state_events.notify();
         self.sticker_agent_state(&key)
     }
 }
@@ -981,6 +1075,60 @@ mod tests {
             assert_eq!(page["stickers"][0]["keywords"], json!(["слово"]));
         }
         assert_eq!(pack_page("pack", &[], 0)["total"], 0);
+    }
+
+    #[test]
+    fn draft_pack_and_unsaved_emotions_survive_a_new_turn_clear_and_restart() {
+        let dir = std::env::temp_dir().join(super::super::id());
+        let path = dir.join("db.json");
+        let mut backend = Backend::open(path.clone()).unwrap();
+        let account = backend.request(json!({"op":"register","email":"draft-pack@example.test",
+            "name":"Owner","password":"strong-password"})).unwrap();
+        let token = s(&account, "token");
+        let owner = backend.authenticate(token).unwrap();
+        let user = s(&owner, "id");
+        let bot = json!({"id":"worker","enabled":true,"token_hash":token_hash("worker-token")});
+        backend.sticker_drafts.bot_id = Some("worker".into());
+        backend.db["bots"].as_array_mut().unwrap().push(bot.clone());
+        let pack = super::super::id();
+        let first = super::super::id();
+        let start = |id: &str| json!({"op":"sticker_agent_start","token":token,"packId":pack,
+            "packName":"Черновой набор","requestId":id,"prompt":"Нарисуй кота"});
+        backend.request(start(&first)).unwrap();
+        assert_eq!(backend.sticker_pack_drafts(user), vec![json!({"id":pack,"name":"Черновой набор"})]);
+        assert_eq!(backend.sticker_pack_drafts("foreign"), Vec::<Value>::new());
+        assert!(pack_items(&backend, user, &pack).is_empty());
+        let claim = json!({"action":"claim"});
+        let job = backend.sticker_agent_worker(&claim, &bot).unwrap()["draft"].clone();
+        let page = backend.sticker_agent_worker(&json!({"action":"page","job":job["job"],"lease":job["lease"]}), &bot).unwrap();
+        assert_eq!(page["name"], "Черновой набор");
+        assert_eq!(page["total"], 0);
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let image = format!("data:image/png;base64,{}", base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD, png.into_inner()));
+        backend.sticker_agent_worker(&json!({"action":"finish","job":job["job"],"lease":job["lease"],
+            "drafts":[{"name":"Радость","keywords":["кот"],"image":image}]}), &bot).unwrap();
+        let second = super::super::id();
+        backend.request(start(&second)).unwrap();
+        backend.request(json!({"op":"sticker_agent_chats","action":"clear","packId":pack,"token":token})).unwrap();
+        drop(backend);
+
+        let mut backend = Backend::open(path).unwrap();
+        let state = backend.request(json!({"op":"sticker_agent_state","packId":pack,"token":token})).unwrap();
+        assert_eq!(state["id"], "");
+        assert_eq!(state["history"], json!([]));
+        assert_eq!(state["draftQueue"][0]["id"], first);
+        assert_eq!(state["draftQueue"][0]["drafts"][0]["name"], "Радость");
+        let confirm = json!({"op":"sticker_agent_confirm_one","packId":pack,"token":token,"draftId":first,"stickerIndex":0});
+        backend.request(confirm.clone()).unwrap();
+        backend.request(confirm).unwrap();
+        assert!(backend.sticker_pack_drafts(user).is_empty());
+        let stickers = pack_items(&backend, user, &pack);
+        assert_eq!(stickers.len(), 1);
+        assert_eq!(stickers[0]["name"], "Радость");
+        assert_eq!(stickers[0]["keywords"], json!(["кот"]));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

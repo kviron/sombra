@@ -11,7 +11,7 @@
   import {createRoot} from 'react-dom/client';
   import {useStore} from 'zustand';
   import {messageService} from '@/entities/message';
-  import {AttachmentDropZone} from '@/features/message-composer';
+  import {AttachmentDropZone} from '@/shared/ui/attachment-drop-zone';
   import {useChatMessages} from '@/pages/chat/model/use-chat-messages';
   import {chatSnapshotActions, chatSnapshotStore} from '@/pages/chat/model/chat-state';
   import {ChatComposer} from '@/pages/chat/ui/chat-composer';
@@ -75,13 +75,14 @@
    model = useChatMessages({state: snapshot, channel, home: true, panels, voice: {}, music: {}});
    return h(
     AttachmentDropZone,
-    {channel: channel.id, onFiles: model.actions.selectAttachments},
+    {channel: channel.id, className: 'conversation', onFiles: model.actions.selectAttachments},
     h(ChatComposer, {
      chat: {actions: {}},
      state: snapshot,
      nav: {channel, home: true, title: channel.name, userName: () => owner.name},
      panels,
      messages: model,
+     microphonePreferences: {micVolume: 100},
      composerRef: useRef(null),
      forwardCommentRef: useRef(null)
     })

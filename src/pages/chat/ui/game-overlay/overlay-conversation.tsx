@@ -1,8 +1,16 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ArrowUp, Gamepad2, Image} from 'lucide-react';
-import {AssistantComposer, AttachmentDraftPreview, ExpressionPicker, readAttachment} from '@/features/message-composer';
+import {
+ AssistantComposer,
+ AttachmentDraftPreview,
+ ExpressionPicker,
+ attachmentSelectionError,
+ readAttachment,
+ type DraftAttachment
+} from '@/features/message-composer';
 import {Badge} from '@/shared/ui/badge';
 import {Button} from '@/shared/ui/button';
+import {AttachmentDropZone} from '@/shared/ui/attachment-drop-zone';
 import {ComposerIconButton, ComposerSendButton} from '@/shared/ui/elements-composer';
 import {MessageGroup} from '@/shared/ui/message';
 import {MotionIcon} from '@/shared/ui/motion-icon';
@@ -15,7 +23,7 @@ import type {OverlayRequest} from '../../model/use-game-overlay-window';
 import {OverlayMessage} from './overlay-message';
 
 export type OverlayHistory = {messages: ChatMessage[]; hasMore: boolean};
-export type OverlayDraft = {text: string; screenshot?: {file: File; id: string; game: GameActivity}};
+export type OverlayDraft = {text: string; file?: DraftAttachment; screenshot?: DraftAttachment & {game: GameActivity}};
 const doNothing = () => {};
 
 export function OverlayConversation({
@@ -57,7 +65,8 @@ export function OverlayConversation({
  const messages = [...new Map([...history.messages, ...channelMessages].map(item => [item.id, item])).values()];
  const tail = messages.at(-1)?.id;
  const group = state.groups.find(item => item.id === channel.group);
- const sendDisabled = pending || (!draft.text.trim() && !draft.screenshot);
+ const attachment = draft.file ?? draft.screenshot;
+ const sendDisabled = pending || (!draft.text.trim() && !attachment);
  const searchGifs = useCallback(
   async (query: string, kind: MediaKind = 'gif') =>
    (await request({type: 'gif-search', channel: channel.id, query, kind})) as GifItem[],
@@ -121,8 +130,22 @@ export function OverlayConversation({
   }
  }
 
+ function attach(files: File[]) {
+  if (files.length !== 1 || currentDraft.current.file || currentDraft.current.screenshot) {
+   setError('В оверлее можно прикрепить один файл. Удалите текущее вложение перед заменой.');
+   return;
+  }
+  const invalid = attachmentSelectionError(0, files);
+  if (invalid) {
+   setError(invalid);
+   return;
+  }
+  setError('');
+  setDraft({...currentDraft.current, file: {file: files[0], id: crypto.randomUUID()}});
+ }
+
  async function screenshot() {
-  if (!game || capture || pending) return;
+  if (!game || capture || pending || currentDraft.current.file) return;
   setCapture(true);
   setError('');
   try {
@@ -148,7 +171,9 @@ export function OverlayConversation({
     type: 'send',
     channel: channel.id,
     text: outgoing.text,
-    ...(frame && {attachment: await readAttachment(frame.file), captureId: frame.id, capturedGame: frame.game})
+    ...(outgoing.file
+     ? {attachment: await readAttachment(outgoing.file.file), attachmentId: outgoing.file.id}
+     : frame && {attachment: await readAttachment(frame.file), captureId: frame.id, capturedGame: frame.game})
    });
    if (currentDraft.current === outgoing) setDraft({text: ''});
   } catch (reason) {
@@ -159,7 +184,12 @@ export function OverlayConversation({
  }
 
  return (
-  <>
+  <AttachmentDropZone
+   channel={channel.id}
+   disabled={!interactive || pending || capture}
+   details="Один файл до 10 МиБ"
+   onFiles={attach}
+  >
    <div ref={log} className="game-overlay-history" role="log" aria-label="История переписки">
     {history.hasMore && messages.length > 0 && (
      <Button variant="ghost" size="xs" onClick={() => void older()} disabled={loadingHistory}>
@@ -199,7 +229,7 @@ export function OverlayConversation({
      onPaste={doNothing}
      disabled={!interactive}
      sendDisabled={sendDisabled || !interactive}
-     hasAttachment={!!draft.screenshot}
+     hasAttachment={!!attachment}
      placeholder={
       assistant ? 'Написать Сомбре' : channel.kind === 'dialog' ? 'Написать сообщение' : 'Написать в ' + channel.name
      }
@@ -207,7 +237,7 @@ export function OverlayConversation({
      attachments={
       <AttachmentDraftPreview
        disabled={pending}
-       attachments={draft.screenshot ? [draft.screenshot] : []}
+       attachments={attachment ? [attachment] : []}
        onRemove={() => setDraft({text: currentDraft.current.text})}
       />
      }
@@ -217,7 +247,7 @@ export function OverlayConversation({
         <TooltipLabel content="Сделать снимок игры">
          <ComposerIconButton
           aria-label="Сделать снимок игры"
-          disabled={!interactive || !game || capture || pending}
+          disabled={!interactive || !game || capture || pending || !!draft.file}
           onClick={() => void screenshot()}
          >
           <Image size={16} />
@@ -249,6 +279,6 @@ export function OverlayConversation({
      }
     />
    </footer>
-  </>
+  </AttachmentDropZone>
  );
 }

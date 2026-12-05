@@ -1,9 +1,9 @@
-import type {ReactNode} from 'react';
-import {StickerLibrary} from '@/entities/sticker';
+import {useState, type ReactNode} from 'react';
+import {StickerLibrary, type PackStickerDraft} from '@/entities/sticker';
 import type {ChatState} from '@/shared/types';
 import type {ChatPanelsModel} from '../model/use-chat-panels';
 import {StickerAgentPanel} from './sticker-agent-panel';
-import {StickerAiPanel} from './sticker-ai-panel';
+import {stickerAgentService} from '@/features/sticker-agent';
 
 export function StickerWorkshop({
  state,
@@ -18,6 +18,12 @@ export function StickerWorkshop({
  navigation: ReactNode;
  footer: ReactNode;
 }) {
+ const [draftRevision, setDraftRevision] = useState(0);
+ async function saveDraft(packId: string, draft: PackStickerDraft) {
+  await stickerAgentService.confirm(packId, draft.chatId, draft.turnId, draft.index);
+  setDraftRevision(value => value + 1);
+  await refresh();
+ }
  const sharingRecipients = state?.features?.stickerPackSharing
   ? state.users
      .filter(
@@ -43,21 +49,20 @@ export function StickerWorkshop({
    transferSupported={state?.features?.stickerPackTransfer}
    sharingRecipients={sharingRecipients}
    initialAiPackId={destination?.packId}
+   draftPacks={state?.stickerPackDrafts}
+   onSaveDraft={saveDraft}
    renderPackAgent={
     state?.features?.stickerAgent
-     ? packId => (
-        <StickerAgentPanel
-         key={packId}
-         state={state}
-         packId={packId}
-         initialChatId={packId === destination?.packId ? destination?.chatId : undefined}
-        />
-       )
-     : undefined
-   }
-   renderAiDrafts={
-    state?.features?.stickerDrafts
-     ? (target, onSaved) => <StickerAiPanel state={state} target={target} onSaved={onSaved} />
+     ? (packId, onPackStarted) =>
+        packId || state.features?.stickerAgentDraftPacks ? (
+         <StickerAgentPanel
+          key={packId ?? 'new'}
+          state={state}
+          packId={packId}
+          draftRevision={draftRevision}
+          onPackStarted={onPackStarted}
+         />
+        ) : null
      : undefined
    }
    loading={!state}

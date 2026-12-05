@@ -191,7 +191,8 @@
    await delay(100);
    scrollToRow('m57');
    await delay(100);
-   if (photoReads !== 1 || calls !== 1) throw Error('Повторная прокрутка вызвала лишний запрос');
+   await until(() => row('m0') && !model.history.hasMore);
+   if (photoReads !== 1 || calls !== 2) throw Error('Предзагрузка истории или повторная прокрутка вызвали лишний запрос');
    if (Math.abs(frame('m57').height - 100) > 1) throw Error('Измеренный размер фото потерялся');
    scrollToRow('m60');
    await until(() => seen.has('m60'));
@@ -206,7 +207,9 @@
    thumbnail.click();
    const viewer = await until(() => document.querySelector('.attachment-viewer'));
    const stage = viewer.querySelector('.attachment-viewer-stage');
-   const picture = viewer.querySelector('img');
+   const picture = await until(() => !viewer.querySelector('[role="status"]') && viewer.querySelector('img')?.naturalWidth && viewer.querySelector('img'));
+   await picture.decode();
+   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
    const originalWidth = picture.getBoundingClientRect().width;
    const wheel = (deltaY, ctrlKey) =>
     stage.dispatchEvent(new WheelEvent('wheel', {deltaY, ctrlKey, cancelable: true, bubbles: true}));

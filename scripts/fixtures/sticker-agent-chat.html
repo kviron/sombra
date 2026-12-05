@@ -1,101 +1,67 @@
 <!doctype html>
 <html lang="ru" class="dark">
  <meta charset="utf-8" />
- <title>Проверка диалогов стикер-агента</title>
- <div id="app"></div>
+ <title>Проверка стикерного агента</title>
+ <div id="app" style="height: 94vh; display: flex"></div>
  <output id="result">Проверка…</output>
  <script type="module">
   import '@/app/styles/index.css';
   import {createElement as h} from 'react';
   import {createRoot} from 'react-dom/client';
-  import {StickerLibrary} from '@/entities/sticker';
-  import {StickerAgentDialog} from '@/features/sticker-agent';
+  import {StickerWorkshop} from '@/pages/chat/ui/sticker-workshop';
   import {TooltipProvider} from '@/shared/ui/tooltip';
 
   const root = createRoot(document.getElementById('app'));
-  const workspace = () => document.querySelector('[data-sticker-settings-dialog]');
-  const placeholder = 'Что изменить в персонаже или стиле?';
-  const packId = 'browser-smoke-pack';
-  const chats = [];
-  const threads = new Map();
+  const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQ9y0HAAFyAORF3QdWAAAAAElFTkSuQmCC';
+  const state = {
+   me: {id: 'owner'}, friends: [], users: [], stickers: [], stickerPackDrafts: [],
+   features: {stickerAgent: true, stickerAgentChats: true, stickerAgentDraftPacks: true, stickerDirect: true}
+  };
   const calls = [];
-  const cancelledReply = 'Запрос остановлен.';
-  let sequence = 0;
-
+  let current;
+  let key = 0;
   const response = data => Response.json({data});
   const originalFetch = window.fetch;
   window.fetch = async (input, init) => {
-   if ((typeof input !== 'string' || !input.endsWith('/api')) || !init?.body)
-    return originalFetch(input, init);
+   if (typeof input !== 'string' || !input.endsWith('/api') || !init?.body) return originalFetch(input, init);
    const request = JSON.parse(init.body);
-   if (!request.op.startsWith('sticker_agent_')) return originalFetch(input, init);
+   const packId = request.packId;
    calls.push(request);
-   const chatId = request.chatId ?? 'default';
-   if (request.op === 'sticker_agent_chats') {
-    if (request.action === 'create') {
-     if (chats.length === 3) throw Error('UI tried to create a fourth chat');
-     const chat = {id: crypto.randomUUID(), title: 'Чат ' + ++sequence};
-     chats.unshift(chat);
-     return response({chats, chatId: chat.id});
-    }
-    if (request.action === 'clear') threads.delete(chatId);
-    if (request.action === 'delete') {
-     chats.splice(chats.findIndex(chat => chat.id === chatId), 1);
-     threads.delete(chatId);
-    }
-    return response({chats});
+   if (request.op === 'sticker_agent_start') {
+    if (request.packName) state.stickerPackDrafts = [{id: packId, name: request.packName}];
+    current = {id: request.requestId, prompt: request.prompt, status: 'running', steps: [], history: [],
+     references: request.references ?? []};
+    return response(current);
    }
-   if (request.op === 'sticker_agent_state') return response(threads.get(chatId) ?? null);
+   if (request.op === 'sticker_agent_state') return response(current ?? null);
    if (request.op === 'sticker_agent_seen') return response({ok: true});
-   if (['sticker_agent_start', 'sticker_agent_approve'].includes(request.op)) {
-    if (!chats.some(chat => chat.id === chatId)) chats.unshift({id: chatId, title: 'Чат ' + ++sequence});
-    const turn = {
-     id: request.requestId, status: 'running',
-     prompt: request.approveDraftId ? threads.get(chatId).proposedPrompt : request.prompt,
-     references: request.references ?? [],
-     history: request.approveDraftId ? [threads.get(chatId)] : [], steps: []
-    };
-    threads.set(chatId, turn);
-    return response(turn);
+   if (request.op === 'sticker_agent_chats') {
+    if (request.action === 'clear') {
+     current = {id: '', prompt: '', status: 'answer', steps: [], history: [], draftQueue: [current]};
+    }
+    return response({chats: current ? [{id: 'default', title: 'Стикеры'}] : []});
    }
    if (request.op === 'sticker_agent_confirm_one') {
-    const turn = threads.get(chatId);
-    if (turn.id !== request.draftId) throw Error('Save targeted a different draft');
-    const saved = {...turn, savedDrafts: [...(turn.savedDrafts ?? []), request.stickerIndex]};
-    threads.set(chatId, saved);
-    return response(saved);
+    const turn = current.draftQueue[0];
+    if (turn.id !== request.draftId) throw Error('Save targeted a different turn');
+    turn.savedDrafts = [...(turn.savedDrafts ?? []), request.stickerIndex];
+    state.stickerPackDrafts = [];
+    state.stickers = [{id: 'saved', owner: 'owner', packId, pack: 'Коты', name: turn.drafts[request.stickerIndex].name, image}];
+    return response(current);
    }
-   if (request.op === 'sticker_agent_cancel') {
-    const turn = threads.get(chatId);
-    if (turn.id !== request.draftId) throw Error('Cancel targeted a different request');
-    const stopped = {...turn, status: 'cancelled', reply: cancelledReply};
-    threads.set(chatId, stopped);
-    return response(stopped);
-   }
-   throw Error('Unexpected sticker agent operation ' + request.op);
+   throw Error('Unexpected operation: ' + request.op);
   };
 
-  function render(key = 'current') {
-   root.render(h(TooltipProvider, null, h(StickerLibrary, {
-    key,
-    user: 'browser-smoke-user',
-    settingsLayout: true,
-    initialAiPackId: packId,
-    stickers: [{
-     id: 'existing-sticker', owner: 'browser-smoke-user', packId, pack: 'Коты', name: 'Кот',
-     image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQ9y0HAAFyAORF3QdWAAAAAElFTkSuQmCC'
-    }],
-    refresh: async () => {},
-    renderPackAgent: id => h(StickerAgentDialog, {packId: id, chatsEnabled: true})
+  function render() {
+   root.render(h(TooltipProvider, null, h(StickerWorkshop, {
+    key, state: {...state}, refresh: async () => render()
    })));
   }
-
   function assert(value, message) {
    if (!value) throw Error(message);
   }
-
   async function until(predicate, description) {
-   const deadline = performance.now() + 5000;
+   const deadline = performance.now() + 8000;
    let node;
    while (!(node = predicate())) {
     if (performance.now() > deadline) throw Error('Timed out: ' + description);
@@ -103,166 +69,76 @@
    }
    return node;
   }
-
-  const field = () => document.querySelector('textarea[placeholder="' + placeholder + '"]');
-  const label = name => document.querySelector('[aria-label="' + name + '"]');
-  const action = text => [...document.querySelectorAll('button, [role="menuitem"], [role="menuitemradio"], [role="option"]')]
-   .find(node => node.textContent.trim() === text && node.checkVisibility());
-  async function openChats() {
-   const button = await until(() => {
-    const trigger = label('Чаты со стикер-агентом');
-    return trigger && !trigger.disabled && trigger;
-   }, 'chat dropdown');
-   button.focus();
-   button.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
-  }
-  async function clickAction(text) {
+  const label = name => [...document.querySelectorAll('[aria-label]')].find(node => node.getAttribute('aria-label') === name);
+  const action = text => [...document.querySelectorAll('button')].find(node => !node.disabled && node.checkVisibility() && node.textContent.trim() === text);
+  async function click(text) {
    const button = await until(() => action(text), text);
    button.click();
   }
-  async function confirmAction(text) {
-   const button = await until(() => [...document.querySelectorAll('[role="alertdialog"] button')]
-    .find(node => node.textContent.trim() === text), text + ' confirmation');
-   button.click();
+  function fill(element, text) {
+   const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value').set;
+   set.call(element, text);
+   element.dispatchEvent(new Event('input', {bubbles: true}));
   }
-  async function sendPrompt(prompt) {
-   const textarea = field();
-   const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-   setValue.call(textarea, prompt);
-   textarea.dispatchEvent(new Event('input', {bubbles: true}));
-   const send = await until(() => label('Отправить сообщение') && !label('Отправить сообщение').disabled && label('Отправить сообщение'), 'enabled send button');
-   send.click();
-  }
+  const field = () => document.querySelector('textarea[placeholder="Что изменить в персонаже или стиле?"]');
+  const activity = () => document.querySelector('[data-slot="run-activity"]');
+  const cards = () => [...document.querySelectorAll('[data-slot="sticker-draft-card"]')];
 
   try {
    render();
-   await until(() => field() && !field().disabled, 'composer input');
-   await openChats();
-   await clickAction('Новый чат');
-   const firstChat = await until(() => chats[0], 'first session created');
-   await until(() => field() && !field().disabled && field(), 'first session loaded');
-
+   await click('Создать стикерпак');
+   const name = await until(() => label('Название набора'), 'name field');
+   fill(name, 'Коты');
+   const textarea = await until(field, 'composer');
    const canvas = document.createElement('canvas');
    canvas.width = canvas.height = 16;
-   const ctx = canvas.getContext('2d');
-   ctx.fillStyle = '#d32c5a';
-   ctx.fillRect(0, 0, 16, 16);
    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
    const transfer = new DataTransfer();
    transfer.items.add(new File([blob], 'reference.png', {type: 'image/png'}));
-   await until(() => label('Приложить изображения'), 'attachment button').then(button => button.click());
-   const input = await until(() => document.body.querySelector(':scope > input[type="file"][hidden]'), 'file attachment input');
-   input.files = transfer.files;
-   input.dispatchEvent(new Event('change', {bubbles: true}));
-   await until(() => field()?.form?.querySelector('img[src^="data:image/"]'), 'attachment thumbnail before send');
-
-   await sendPrompt('Создай злого кота');
-   await until(() => label('Остановить запрос'), 'stop replaces send');
-   assert(threads.get(firstChat.id)?.references.length === 1, 'Expected one image in the start request');
-   const sentImage = await until(() => workspace().querySelector('[data-slot="sticker-agent-user"] img[src^="data:image/"]'), 'sent message attachment remains visible');
-   assert(sentImage.src === threads.get(firstChat.id).references[0], 'Sent row displays the uploaded image');
-   const stop = await until(() => {
-    const button = label('Остановить запрос');
+   const log = label('История диалога');
+   log.dispatchEvent(new DragEvent('dragenter', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+   await until(() => log.closest('[data-file-drag="true"]'), 'highlight over the full chat');
+   log.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+   await until(() => textarea.form.querySelector('img[alt="reference.png"]'), 'dropped reference appears in the composer');
+   fill(textarea, 'Создай две эмоции');
+   const send = await until(() => {
+    const button = label('Отправить сообщение');
     return button && !button.disabled && button;
-   }, 'stop is enabled');
-   stop.click();
-   await until(() => workspace().textContent.includes(cancelledReply), 'cancelled assistant response');
-   const assistant = workspace().querySelector('[data-slot="sticker-agent-assistant"]');
-   assert(assistant && getComputedStyle(assistant).backgroundColor === 'rgba(0, 0, 0, 0)', 'Assistant response must have transparent background');
-   assert(calls.some(call => call.op === 'sticker_agent_cancel' && call.chatId === firstChat.id), 'Backend cancel was not sent');
-   assert(workspace().getBoundingClientRect().bottom - field().getBoundingClientRect().bottom < 145, 'Composer must stay anchored near the bottom of the window');
-   const previousWorkspace = workspace();
-   const requestsBeforeReopen = calls.length;
-   render('reopened-with-attachment');
-   const reloadedImage = await until(() => {
-    const reopened = workspace();
-    const fetched = calls.slice(requestsBeforeReopen).some(call => call.op === 'sticker_agent_state' && call.chatId === firstChat.id);
-    return reopened && reopened !== previousWorkspace && fetched &&
-     reopened.querySelector('[data-slot="sticker-agent-user"] img[src^="data:image/"]');
-   }, 'sent image after reopening the chat');
-   assert(reloadedImage.src === sentImage.src, 'Reopened chat displays the same image');
-
-   for (let count = 2; count <= 3; count++) {
-    await openChats();
-    await clickAction('Новый чат');
-    await until(() => chats.length === count && field() && !field().disabled, 'new session loaded');
-    if (count === 2) {
-     const second = chats[0].id;
-     await sendPrompt('Проверка пропущенного уведомления');
-     await until(() => label('Остановить запрос'), 'second request running');
-     await new Promise(resolve => setTimeout(resolve, 300));
-     const turn = threads.get(second);
-     threads.set(second, {...turn, status: 'error', reply: 'Запрос к агенту истёк.'});
-     await until(() => workspace().textContent.includes('Запрос к агенту истёк.'), 'terminal status without an SSE event');
-     assert(!label('Остановить запрос'), 'Expired request must stop the running indicator');
-    }
-   }
-   const third = chats[0].id;
-   await sendPrompt('Проверка фильтра изображений');
-   const currentActivity = () => [...workspace().querySelectorAll('[data-slot="run-activity"]')].at(-1);
-   const initialActivity = await until(() => currentActivity()?.querySelector('[data-slot="thinking-indicator"]') && currentActivity(), 'thinking before tool steps');
-   assert(initialActivity.textContent.includes('Подготовка запроса') && !initialActivity.querySelector('button'), 'Thinking starts without an empty disclosure');
-   const blocked = threads.get(third);
-   threads.set(third, {...blocked, steps: [{name:'Генерация изображения', status:'running'}]});
-   const disclosure = await until(() => currentActivity()?.querySelector('button'), 'tool activity disclosure');
-   assert(disclosure.textContent.includes('Генерация изображения'), 'The active tool labels the disclosure');
-   assert(disclosure.getAttribute('aria-expanded') === 'false', 'Tool steps start collapsed');
+   }, 'enabled send');
+   send.click();
+   await until(() => activity()?.querySelector('[data-slot="thinking-indicator"]'), 'initial thinking');
+   const start = calls.find(call => call.op === 'sticker_agent_start');
+   assert(start?.packName === 'Коты', 'First turn creates the named draft pack');
+   assert(start.references.length === 1 && start.references[0].startsWith('data:image/webp'), 'Dropped image is sent as a reference');
+   await until(() => label('Коты')?.getAttribute('aria-description') === 'Черновик набора', 'draft pack in the sidebar');
+   current = {...current, steps: [{name: 'Генерация изображения', status: 'running'}]};
+   const disclosure = await until(() => activity()?.querySelector('button'), 'tool disclosure');
    disclosure.focus();
    disclosure.click();
-   await until(() => currentActivity()?.querySelector('[data-step-status="running"]'), 'running tool step');
-   disclosure.click();
-   await until(() => disclosure.getAttribute('aria-expanded') === 'false', 'steps collapse again');
-   assert(document.activeElement === disclosure, 'Collapsing steps keeps focus on the disclosure');
-   disclosure.click();
-   await until(() => disclosure.getAttribute('aria-expanded') === 'true', 'steps expand again');
-   const proposedPrompt = 'Рыжий кот, недовольно прищурившийся';
-   threads.set(third, {...blocked, status: 'answer', generationError: 'safety',
-    reply: 'Сервис генерации отклонил запрос по правилам безопасности.', proposedPrompt,
-    steps: [{name:'Генерация изображения', status:'error'}]});
-   const approval = await until(() => document.querySelector('[data-slot="approval-card"]'), 'approval dialog');
-   assert(approval.textContent.includes(proposedPrompt), 'The exact proposed prompt must be displayed');
-   assert(workspace().querySelector('[data-slot="error-state"]'), 'Expected the provider error to be shown');
-   assert(disclosure.getAttribute('aria-expanded') === 'true', 'Tool steps stay expanded after the run finishes');
-   assert(currentActivity().querySelector('[data-step-status="error"]'), 'Expected the recorded generation step');
-   await clickAction('Сгенерировать');
-   const approved = await until(() => calls.find(call => call.approveDraftId === blocked.id), 'approved turn');
-   const ready = await until(() => threads.get(third)?.id === approved.requestId && threads.get(third), 'approved state');
-   threads.set(third, {...ready, status:'review', reply:'Варианты готовы.',
-    drafts: ['Раздражение','Удивление'].map(name => ({name, keywords: [name], image: sentImage.src}))});
-   const gallery = await until(() => workspace().querySelector('[data-slot="image-gallery"]'), 'two sticker cards');
-   assert(!gallery.closest('[data-slot="run-activity"]'), 'Results appear outside the activity disclosure');
-   assert(gallery.textContent.includes('Раздражение') && gallery.textContent.includes('Удивление'), 'Expected both titles');
-   if (new URLSearchParams(location.search).has('preview')) await new Promise(() => {});
-   const primaryDark = getComputedStyle(gallery.querySelector('[data-slot="button"]')).backgroundColor;
-   document.documentElement.classList.remove('dark');
-   const primaryLight = getComputedStyle(gallery.querySelector('[data-slot="button"]')).backgroundColor;
-   document.documentElement.classList.add('dark');
-   assert(primaryDark !== primaryLight, 'Expected the gallery action to use theme tokens');
-   gallery.querySelectorAll('[data-slot="button"]')[1].click();
-   await until(() => gallery.textContent.includes('Сохранено'), 'individual sticker saved');
-   const saveRequest = calls.find(call => call.op === 'sticker_agent_confirm_one');
-   assert(saveRequest.stickerIndex === 1 && threads.get(third).savedDrafts.length === 1, 'Expected only the selected sticker to save');
-   assert([...gallery.querySelectorAll('button')].some(button => button.textContent.trim() === 'Сохранить' && !button.disabled),
-    'The other sticker remains available to save');
+   await until(() => activity()?.querySelector('[data-slot="tool-timeline"] [data-step-status="running"]'), 'tool timeline');
+   current = {...current, status: 'review', reply: 'Варианты готовы.',
+    steps: [{name: 'Генерация изображения', status: 'done'}],
+    drafts: ['Радость', 'Удивление'].map(name => ({name, keywords: [name], image}))};
+   await until(() => cards().length === 2, 'drafts in the sticker grid');
+   assert(disclosure.getAttribute('aria-expanded') === 'true', 'Activity stays open after completion');
+   const reply = document.querySelector('[data-slot="sticker-agent-assistant"]');
+   assert(reply.textContent.includes('Варианты готовы.') && getComputedStyle(reply).backgroundColor === 'rgba(0, 0, 0, 0)', 'Assistant message is transparent');
+   assert(!reply.querySelector('img') && !reply.querySelector('[data-slot="image-gallery"]'), 'Draft cards stay out of chat');
+   assert(!action('Новый чат'), 'Single chat has no chat creation action');
 
-   await openChats();
-   const newChat = action('Новый чат');
-   assert(!newChat || newChat.getAttribute('aria-disabled') === 'true' || newChat.disabled, 'Fourth session must be unavailable');
-   await clickAction(firstChat.title);
-   await until(() => workspace().textContent.includes('Создай злого кота'), 'switch restores prior chat');
-   await openChats();
-   await clickAction('Очистить чат');
-   await confirmAction('Очистить чат');
-   await until(() => !threads.has(firstChat.id) && !workspace().textContent.includes('Создай злого кота'), 'first chat cleared');
-   await openChats();
-   await clickAction('Удалить чат');
-   await confirmAction('Удалить чат');
-   await until(() => chats.length === 2, 'chat deleted');
-   render('reopened');
-   await until(() => field() && !field().disabled, 'workspace reopened');
-   await openChats();
-   assert(!action(firstChat.title), 'Deleted chat appeared after reopening');
-   assert(chats.every(chat => action(chat.title)), 'Expected two existing chats after reopening');
+   const previousCard = label('Коты');
+   key++;
+   render();
+   const reopened = await until(() => label('Коты') !== previousCard && label('Коты')?.checkVisibility() && label('Коты'), 'reopened draft pack');
+   reopened.click();
+   await until(() => field() && cards().length === 2, 'drafts and chat after remount');
+   await click('Очистить чат');
+   await click('Очистить');
+   await until(() => !document.querySelector('[data-slot="sticker-agent-user"]') && cards().length === 2, 'clear preserves drafts');
+   label('Сохранить «Удивление»').click();
+   await until(() => cards().length === 1 && cards()[0].textContent.includes('Радость'), 'only the selected emotion is saved');
+   assert(label('Коты')?.getAttribute('aria-description') === 'Стикеров: 1', 'First saved emotion promotes the same draft pack');
+   assert(calls.find(call => call.op === 'sticker_agent_confirm_one')?.stickerIndex === 1, 'Save targets the correct card');
    document.getElementById('result').textContent = 'OK';
   } catch (error) {
    document.getElementById('result').textContent = error.message;

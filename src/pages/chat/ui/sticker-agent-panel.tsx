@@ -4,11 +4,13 @@ import type {ChatState} from '@/shared/types';
 export function StickerAgentPanel({
  state,
  packId,
- initialChatId
+ draftRevision,
+ onPackStarted
 }: {
  state: ChatState;
- packId: string;
- initialChatId?: string;
+ packId?: string;
+ draftRevision: number;
+ onPackStarted: (id: string) => void;
 }) {
  const revisions = state.stickerAgentTurns
   ?.filter(turn => turn.packId === packId)
@@ -17,8 +19,9 @@ export function StickerAgentPanel({
  return (
   <StickerAgentDialog
    packId={packId}
-   revision={`${state.stickerAgentChatsRevision ?? ''}|${revisions ?? ''}`}
-   initialChatId={initialChatId}
+   revision={`${state.stickerAgentChatsRevision ?? ''}|${revisions ?? ''}|${draftRevision}`}
+   owner={state.me.id}
+   onPackStarted={onPackStarted}
    chatsEnabled={state.features?.stickerAgentChats === true}
    directEnabled={state.features?.stickerDirect === true}
   />

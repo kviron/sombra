@@ -94,22 +94,31 @@ export async function dispatchGameOverlayAction(
   ensureSession();
   const destination = overlayDestination(state, voice.room, selection.current, action.channel, status.game);
   if (!destination) throw new Error('Переписка недоступна.');
-  const key = action.captureId;
-  if (
-   attachment &&
-   (!destination.gameContext ||
-    !action.capturedGame ||
-    action.capturedGame.id !== destination.gameContext.id ||
-    attachment.mime !== 'image/jpeg' ||
-    typeof attachment.data !== 'string' ||
-    attachment.data.length > Math.ceil(maxImageBytes / 3) * 4 ||
+  const dropped = action.attachmentId !== undefined;
+  const key = dropped ? action.attachmentId : action.captureId;
+  if (attachment) {
+   if (
     !key ||
-    !/^[0-9a-f-]{36}$/i.test(key))
-  )
-   throw new Error('Сделайте новый снимок текущей игры.');
+    !/^[0-9a-f-]{36}$/i.test(key) ||
+    typeof attachment.data !== 'string' ||
+    !attachment.data.length ||
+    attachment.data.length > Math.ceil(maxImageBytes / 3) * 4
+   ) {
+    throw new Error('Не удалось подготовить вложение.');
+   }
+   if (
+    dropped
+     ? action.captureId || action.capturedGame
+     : !destination.gameContext ||
+       action.capturedGame?.id !== destination.gameContext.id ||
+       attachment.mime !== 'image/jpeg'
+   )
+    throw new Error('Сделайте новый снимок текущей игры.');
+  }
   let attachmentIds: string[] | undefined;
   if (attachment && key) {
-   let id = uploaded.get(key);
+   const uploadKey = JSON.stringify([action.channel, dropped, key]);
+   let id = uploaded.get(uploadKey);
    if (!id) {
     id = (await messageService.uploadAttachment<{id: string}>({channel: action.channel, attachment})).id;
     ensureSession();
@@ -117,7 +126,7 @@ export async function dispatchGameOverlayAction(
      const oldest = uploaded.keys().next().value;
      if (oldest) uploaded.delete(oldest);
     }
-    uploaded.set(key, id);
+    uploaded.set(uploadKey, id);
    }
    attachmentIds = [id];
   }

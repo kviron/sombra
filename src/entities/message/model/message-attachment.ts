@@ -37,6 +37,7 @@ export type AttachmentDownloadArgs = {
 };
 export type AttachmentCopyArgs = {
  preview: string | undefined;
+ loadOriginal?: () => Promise<Blob>;
  available: boolean;
  mime: string;
  isAlive: () => boolean;
@@ -88,14 +89,15 @@ export function createMessageAttachmentModel() {
    });
   },
   /**
-   * Копирование: blob готового предпросмотра уходит в буфер, сеть не участвует.
+   * Копирование использует полное изображение из просмотра либо запрашивает его через кэш.
    * Отказ буфера возвращается строкой и показывается рядом с картинкой, не трогая сам предпросмотр.
    */
-  async copy({preview, available, mime, isAlive}: AttachmentCopyArgs): Promise<string | undefined> {
-   if (!preview || store.getState().copying || !canCopyAttachment({available, mime, loaded: true})) return;
+  async copy({preview, loadOriginal, available, mime, isAlive}: AttachmentCopyArgs): Promise<string | undefined> {
+   const load = preview ? () => previewImageBlob(preview) : loadOriginal;
+   if (!load || store.getState().copying || !canCopyAttachment({available, mime, loaded: true})) return;
    store.setState({copying: true, copyError: ''});
    try {
-    await copyImageToClipboard(await previewImageBlob(preview));
+    await copyImageToClipboard(await load());
     if (isAlive()) toast.success('Изображение скопировано');
     return;
    } catch {

@@ -646,21 +646,51 @@ impl Remote {
         let message = request["message"].as_str().unwrap_or_default().to_owned();
         let selected = request.get("attachment_id").and_then(Value::as_str).map(str::to_owned);
         let attachment_id = selected.as_deref();
+        let preview = op == "attachment_file" && request["thumbnail"] == true;
         let mut expected_attachment = None;
+        let mut history_metadata = None;
         let revision = if op == "attachment_file" {
             self.ensure_cache_scope().await?;
-            let mut cache = self.cache.lock().map_err(|_| "Cache unavailable")?;
-            if cache.metadata(&message, attachment_id).is_none() && !cache.supports_attachment_metadata {
-                return Err("Сообщение не найдено".into());
+            let (metadata, scope_revision, cache_revision) = {
+                let cache = self.cache.lock().map_err(|_| "Cache unavailable")?;
+                let metadata = cache.metadata(&message, attachment_id).cloned();
+                if metadata.is_none() && !cache.supports_attachment_metadata {
+                    return Err("Сообщение не найдено".into());
+                }
+                (metadata, cache.scope_revision, cache.revision)
+            };
+            expected_attachment = metadata;
+            if preview && expected_attachment.is_none() {
+                // History outside the snapshot can reuse disk bytes after a small authorization request.
+                drop(order.take());
+                let mut lookup = json!({"op":"attachment_file","message":message,"metadata_only":true});
+                if let Some(id) = attachment_id { lookup["attachment_id"] = json!(id); }
+                let meta = self.http_at(lookup, generation).await?;
+                order = Some(self.requests.lock().await);
+                let cache = self.cache.lock().map_err(|_| "Cache unavailable")?;
+                if generation != self.generation.load(std::sync::atomic::Ordering::SeqCst)
+                    || cache.scope_revision != scope_revision
+                    || meta["id"].as_str().is_none()
+                    || attachment_id.is_some_and(|id| meta["id"] != id)
+                {
+                    return Err("Сообщение не найдено".into());
+                }
+                history_metadata = Some(meta);
             }
-            if let Some(payload) = cache.read(&message, attachment_id) {
+            let mut cache = self.cache.lock().map_err(|_| "Cache unavailable")?;
+            let cached = if preview {
+                expected_attachment.as_ref().or(history_metadata.as_ref())
+                    .and_then(|meta| cache.read_preview(&message, meta))
+            } else {
+                cache.read(&message, attachment_id)
+            };
+            if let Some(payload) = cached {
                 return Ok(payload);
             }
-            expected_attachment = cache.metadata(&message, attachment_id).cloned();
             if expected_attachment.is_none() || attachment_id.is_some() {
                 request["with_attachment_id"] = json!(true);
             }
-            cache.revision
+            cache_revision
         } else {
             0
         };
@@ -674,10 +704,9 @@ impl Remote {
             drop(order.take());
         }
         let mut result = self.http_at(request, generation).await;
-        let mut history_metadata = None;
         if op == "attachment_file" {
-            // Older files are online-only. Keep both HTTP requests outside the lock used by state and logout.
-            if result.is_ok() && expected_attachment.is_none()
+            // Older originals are online-only. Keep both HTTP requests outside the lock used by state and logout.
+            if result.is_ok() && expected_attachment.is_none() && history_metadata.is_none()
                 && generation == self.generation.load(std::sync::atomic::Ordering::SeqCst)
             {
                 let mut lookup = json!({"op":"attachment_file","message":message,"metadata_only":true});
@@ -744,9 +773,12 @@ impl Remote {
             if cache.scope_revision != state_revision || !cache.supports_attachment_metadata
                 || metadata["id"].as_str().is_none() || metadata["id"] != data["id"]
                 || attachment_id.is_some_and(|id| metadata["id"] != id)
-                || !crate::attachment_cache::Cache::matches_payload(&metadata, &data)
+                || !crate::attachment_cache::Cache::matches_variant(&metadata, &data, preview)
             {
                 return Err("Сообщение не найдено".into());
+            }
+            if preview {
+                cache.write_preview(&message, &metadata, &data, revision);
             }
         } else if op == "attachment_file" {
             let authorized = expected_attachment
@@ -758,10 +790,17 @@ impl Remote {
             if !authorized {
                 return Err("Сообщение не найдено".into());
             }
-            if !cache.valid(&message, attachment_id, &data) || (data["id"].is_string() && attachment_id.is_some_and(|id| data["id"] != id)) {
+            let metadata = expected_attachment.as_ref().unwrap();
+            if !crate::attachment_cache::Cache::matches_variant(metadata, &data, preview)
+                || (data["id"].is_string() && attachment_id.is_some_and(|id| data["id"] != id))
+            {
                 return Err("Некорректное вложение".into());
             }
-            cache.write(&message, attachment_id, &data, revision);
+            if preview {
+                cache.write_preview(&message, metadata, &data, revision);
+            } else {
+                cache.write(&message, attachment_id, &data, revision);
+            }
         }
         drop(order);
         Ok(data)
@@ -1115,12 +1154,15 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
     #[tokio::test]
-    async fn historical_files_require_current_metadata_and_never_enter_the_disk_cache() {
-        use std::sync::atomic::{AtomicBool, Ordering};
+    async fn attachment_cache_historical_previews_require_current_metadata_and_originals_stay_online() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         let allowed = Arc::new(AtomicBool::new(true));
         let check = allowed.clone();
+        let previews = Arc::new(AtomicUsize::new(0));
+        let server_previews = previews.clone();
         let app = axum::Router::new().route("/", axum::routing::post(move |axum::Json(request): axum::Json<Value>| {
             let check = check.clone();
+            let server_previews = server_previews.clone();
             async move {
                 let data = if request["op"] == "state" {
                     json!({"me":{"id":"reader"},"messages":[],"features":{"attachmentMetadata":true}})
@@ -1129,6 +1171,9 @@ mod tests {
                         return (axum::http::StatusCode::BAD_REQUEST, axum::Json(json!({"error":"Сообщение не найдено"})));
                     }
                     json!({"id":"photo","name":"x","mime":"image/png","size":1})
+                } else if request["thumbnail"] == true {
+                    server_previews.fetch_add(1, Ordering::SeqCst);
+                    json!({"id":"photo","name":"x","mime":"image/webp","thumbnail":true,"data":"UklGRjEyMzRXRUJQ"})
                 } else {
                     json!({"id":"photo","name":"x","mime":"image/png","data":"eA=="})
                 };
@@ -1144,6 +1189,21 @@ mod tests {
         let request = json!({"op":"attachment_file","message":"older"});
         assert_eq!(remote.request(request.clone()).await.unwrap()["data"], "eA==");
         assert_eq!(remote.cache.lock().unwrap().info()["files"], 0);
+        #[cfg(windows)]
+        {
+            let preview = json!({"op":"attachment_file","message":"older","attachment_id":"photo","thumbnail":true});
+            assert_eq!(remote.request(preview.clone()).await.unwrap()["thumbnail"], true);
+            remote.request(json!({"op":"state"})).await.unwrap();
+            assert_eq!(remote.request(preview.clone()).await.unwrap()["cached"], true);
+            assert_eq!(previews.load(Ordering::SeqCst), 1);
+            assert_eq!(remote.request(request.clone()).await.unwrap()["data"], "eA==");
+            remote.cache.lock().unwrap().clear();
+            assert_ne!(remote.request(preview.clone()).await.unwrap()["cached"], true);
+            assert_eq!(previews.load(Ordering::SeqCst), 2);
+            allowed.store(false, Ordering::SeqCst);
+            assert_eq!(remote.request(preview).await.unwrap_err(), "Сообщение не найдено");
+            assert_eq!(previews.load(Ordering::SeqCst), 2);
+        }
         allowed.store(false, Ordering::SeqCst);
         assert_eq!(remote.request(request).await.unwrap_err(), "Сообщение не найдено");
         server.abort();

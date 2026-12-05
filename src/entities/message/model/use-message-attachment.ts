@@ -4,6 +4,7 @@ import type {AttachmentFile, MessageAttachmentMetadata} from '@/shared/types';
 import {attachmentCategory} from './conversation-materials';
 import {attachmentPreviews, previewScope, syncPreviewScope} from './attachment-preview';
 import {hasImageSize} from './attachment-preview-cache';
+import {observeAttachmentVisibility} from './attachment-preview-observer';
 import {createMessageAttachmentModel} from './message-attachment';
 import {
  attachmentAvailable,
@@ -28,19 +29,22 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
  const [model] = useState(createMessageAttachmentModel);
  const state = useStore(model.store);
  const alive = useRef(true);
- const viewportObserver = useRef<IntersectionObserver | undefined>(undefined);
+ const viewportObserver = useRef<ReturnType<typeof observeAttachmentVisibility> | undefined>(undefined);
  const isImage = isImageMime(attachment.mime);
  const isAudio = !isImage && attachmentCategory(attachment.name, attachment.mime) === 'audio';
  const available = attachmentAvailable(attachment);
  const scope = previewScope();
  const identity = attachmentIdentity(scope, messageId, attachment);
- const samePreview = state.previewIdentity === identity;
+ const useThumbnail = isImage && attachment.mime !== 'image/gif' && !attachment.expired;
+ const previewKey = useThumbnail ? identity + ':thumbnail' : identity;
+ const [original, setOriginal] = useState<{identity: string; url?: string; error?: string}>();
+ const samePreview = state.previewIdentity === previewKey;
  const shownPreview = samePreview ? state.preview : undefined;
  const imageSize = hasImageSize(attachment)
   ? attachment
   : samePreview
     ? state.imageSize
-    : attachmentPreviews.imageSize(identity);
+    : attachmentPreviews.imageSize(previewKey);
 
  useEffect(() => {
   alive.current = true;
@@ -52,7 +56,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
  // Предпросмотр идёт через общий кэш; устаревшие ответы гасит область аккаунта.
  useEffect(() => {
   syncPreviewScope();
-  model.actions.startPreview(identity);
+  model.actions.startPreview(previewKey);
   if (!isImage || !available) return;
   let current = true;
   const owner = {
@@ -64,9 +68,14 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    }
   };
   const handle = attachmentPreviews.acquire(
-   identity,
+   previewKey,
    owner,
-   () => messageService.attachment<AttachmentFile>({message: messageId, attachment_id: attachment.id}),
+   () =>
+    messageService.attachment<AttachmentFile>({
+     message: messageId,
+     attachment_id: attachment.id,
+     ...(useThumbnail && {thumbnail: true})
+    }),
    value => {
     const file = value as AttachmentFile;
     // Растровый MIME проверяется до кэша: SVG, HTML и внешние ссылки не принимаются.
@@ -87,32 +96,24 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    if (next.open !== previous.open) update();
   });
   const element = root.current;
-  let preloadObserver: IntersectionObserver | undefined;
+  let preloadObserver: ReturnType<typeof observeAttachmentVisibility> | undefined;
   if (element && typeof IntersectionObserver !== 'undefined') {
    let scrollRoot: HTMLElement | null = element.parentElement;
    while (scrollRoot && !/(auto|scroll)/.test(getComputedStyle(scrollRoot).overflowY))
     scrollRoot = scrollRoot.parentElement;
-   preloadObserver = new IntersectionObserver(
-    entries => {
-     near = entries[entries.length - 1].isIntersecting;
-     update();
-    },
-    {root: scrollRoot, rootMargin: '600px 0px'}
-   );
-   viewportObserver.current = new IntersectionObserver(
-    entries => {
-     if (!current) return;
-     visible = entries[entries.length - 1].isIntersecting;
-     if (!visible) {
-      const size = attachmentPreviews.imageSize(identity);
-      if (size) model.actions.applyImageSize(size);
-     }
-     update();
-    },
-    {root: scrollRoot}
-   );
-   preloadObserver.observe(element);
-   viewportObserver.current.observe(element);
+   preloadObserver = observeAttachmentVisibility(scrollRoot, element, '600px 0px', intersects => {
+    near = intersects;
+    update();
+   });
+   viewportObserver.current = observeAttachmentVisibility(scrollRoot, element, '0px', intersects => {
+    if (!current) return;
+    visible = intersects;
+    if (!visible) {
+     const size = attachmentPreviews.imageSize(previewKey);
+     if (size) model.actions.applyImageSize(size);
+    }
+    update();
+   });
   } else {
    near = true;
   }
@@ -138,18 +139,50 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    window.removeEventListener('authchange', reset);
    window.removeEventListener('attachmentcachechange', reset);
   };
- }, [model, root, identity, scope, messageId, isImage, available, state.retry]);
+ }, [model, root, previewKey, scope, messageId, attachment.id, isImage, available, useThumbnail, state.retry]);
+
+ useEffect(() => {
+  if (!available || !useThumbnail || !state.open) return;
+  const handle = attachmentPreviews.acquire(
+   identity,
+   {
+    active: true,
+    priority: 3,
+    notify: (url, reason) =>
+     setOriginal({
+      identity,
+      url,
+      error: reason instanceof Error ? reason.message : reason ? 'Не удалось открыть изображение.' : undefined
+     })
+   },
+   () => messageService.attachment<AttachmentFile>({message: messageId, attachment_id: attachment.id}),
+   value => {
+    const file = value as AttachmentFile;
+    if (!isImageMime(file.mime) || file.thumbnail) throw new Error('Полное изображение недоступно.');
+    return attachmentBlob(file);
+   },
+   () => previewScope() === scope
+  );
+  return handle.release;
+ }, [identity, useThumbnail, available, state.open, state.retry, messageId, attachment.id, scope]);
 
  useEffect(() => {
   if (!available || !isImage) model.actions.setOpen(false);
  }, [available, isImage, model]);
 
+ const originalPreview = useThumbnail
+  ? original?.identity === identity
+    ? original
+    : undefined
+  : {url: shownPreview, error: state.error};
  return {
   isImage,
   imageSize,
   isAudio,
   available,
   preview: shownPreview,
+  fullPreview: originalPreview?.url,
+  fullError: originalPreview?.error,
   error: state.error,
   busy: state.busy,
   copying: state.copying,
@@ -159,24 +192,38 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    rememberImageSize: (image: HTMLImageElement) => {
     if (
      imageSize ||
-     !attachmentPreviews.rememberImageSize(identity, image.currentSrc, {
+     !attachmentPreviews.rememberImageSize(previewKey, image.currentSrc, {
       width: image.naturalWidth,
       height: image.naturalHeight
      })
     )
      return;
     // Recheck even if the photo finished loading while already outside the viewport.
-    if (root.current && viewportObserver.current) {
-     viewportObserver.current.unobserve(root.current);
-     viewportObserver.current.observe(root.current);
-    }
+    viewportObserver.current?.recheck();
    },
-   setOpen: model.actions.setOpen,
+   setOpen: (open: boolean) => {
+    if (!open) setOriginal(undefined);
+    model.actions.setOpen(open);
+   },
    setError: model.actions.setError,
-   retry: model.actions.retryLoad,
+   setViewerError: () => setOriginal({identity, error: 'Не удалось показать полное изображение.'}),
+   retry: () => {
+    setOriginal(undefined);
+    model.actions.retryLoad();
+   },
    copy: () =>
     model.actions.copy({
-     preview: shownPreview,
+     preview: originalPreview?.url,
+     loadOriginal: useThumbnail
+      ? async () => {
+         const file = await messageService.attachment<AttachmentFile>({
+          message: messageId,
+          attachment_id: attachment.id
+         });
+         if (!isImageMime(file.mime) || file.thumbnail) throw new Error('Полное изображение недоступно.');
+         return attachmentBlob(file);
+        }
+      : undefined,
      available,
      mime: attachment.mime,
      isAlive: () => alive.current

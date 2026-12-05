@@ -1,3 +1,4 @@
+import {usePackStickerDrafts, type PackStickerDraft} from '../model/sticker-draft-store';
 import {Input} from '@/shared/ui/input';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {cn} from '@/shared/lib/utils';
@@ -435,11 +436,9 @@ type LibraryProps = {
  sharingRecipients?: readonly {id: string; name: string}[];
  refresh: () => Promise<unknown>;
  initialAiPackId?: string;
- renderPackAgent?: (packId: string) => ReactNode;
- renderAiDrafts?: (
-  target: {packId: string; name: string} | null,
-  onSaved: (pack: string) => Promise<void>
- ) => ReactNode;
+ draftPacks?: readonly {id: string; name: string}[];
+ renderPackAgent?: (packId: string | undefined, onStarted: (id: string) => void) => ReactNode;
+ onSaveDraft?: (packId: string, draft: PackStickerDraft) => Promise<void>;
 };
 
 /** Компонент только показывает: наборы, прогресс и удаление приходят из модели среза. */
@@ -457,7 +456,8 @@ export function StickerLibrary({
  transferSupported,
  sharingRecipients,
  refresh,
- renderAiDrafts,
+ draftPacks = [],
+ onSaveDraft,
  initialAiPackId,
  renderPackAgent
 }: LibraryProps) {
@@ -615,7 +615,7 @@ export function StickerLibrary({
    ([key, items]) =>
     selection &&
     ('key' in selection ? key === selection.key : items[0].owner === user && items[0].pack === selection.title)
-  ) ?? (settingsWorkspace && selection ? packs[0] : undefined);
+  ) ?? (!workshop && settingsWorkspace && selection ? packs[0] : undefined);
  const selectedPack = activePack?.[0];
  function packLabel(items: Sticker[]) {
   const source = items[0];
@@ -708,19 +708,21 @@ export function StickerLibrary({
   source?.owner === user && !source.packInstalled && source.packId
    ? {packId: source.packId, name: source.pack || ''}
    : undefined;
- const workspaceAiTarget = adding ? null : aiTarget;
- const packAgent = workspaceAiTarget && renderPackAgent?.(workspaceAiTarget.packId);
+ const draftPack =
+  !adding && !activePack && selection && 'key' in selection
+   ? draftPacks.find(pack => pack.id === selection.key)
+   : undefined;
+ const agentPackId = adding ? undefined : (draftPack?.id ?? aiTarget?.packId);
+ const drafts = usePackStickerDrafts(user, agentPackId);
+ const saveDraft =
+  agentPackId && onSaveDraft ? (draft: PackStickerDraft) => onSaveDraft(agentPackId, draft) : undefined;
  const aiContent =
-  workspaceAiTarget === undefined
-   ? null
-   : packAgent ||
-     renderAiDrafts?.(workspaceAiTarget, async pack => {
-      await refresh();
-      if (adding) {
-       setSelection({title: pack});
-       actions.backToPacks();
-      }
-     });
+  (adding || agentPackId) &&
+  renderPackAgent?.(agentPackId, id => {
+   setSelection({key: id});
+   actions.backToPacks();
+   void refresh();
+  });
  const openAiButton = workshop && aiContent && !aiSidebarOpen && (
   <Button
    ref={aiOpenButton}
@@ -750,6 +752,8 @@ export function StickerLibrary({
          : 'Личный'
    }
    items={activePack[1]}
+   drafts={drafts}
+   onSaveDraft={saveDraft}
    gridSettings={gridSettings}
    headerAction={openAiButton}
    transfer={transfer && {...transfer, canMove: source?.owner === user && !source.packInstalled}}
@@ -791,11 +795,42 @@ export function StickerLibrary({
    </div>
   )
  ) : (
-  (packDetails ?? <p className="text-muted-foreground text-sm">Пока нет личных наборов.</p>)
+  (packDetails ??
+  (draftPack && (
+   <StickerPackDetails
+    key={draftPack.id}
+    id={packPanelId}
+    title={draftPack.name}
+    badge="Черновик"
+    items={[]}
+    drafts={drafts}
+    onSaveDraft={saveDraft}
+    gridSettings={gridSettings}
+    headerAction={openAiButton}
+   />
+  )) ?? <p className="text-muted-foreground text-sm">Пока нет личных наборов.</p>)
  );
  const packList = settingsLayout ? (
   <div className="grid gap-4">
    <div className={packColumns}>
+    {workshop &&
+     draftPacks
+      .filter(pack => matchesPackName(pack.name, query) && !packs.some(([key]) => key === pack.id))
+      .map(pack => (
+       <WorkshopPackCard
+        key={pack.id}
+        name={pack.name}
+        count={0}
+        draft
+        variant={draftPack?.id === pack.id ? 'secondary' : 'outline'}
+        aria-pressed={draftPack?.id === pack.id}
+        onClick={() => {
+         actions.backToPacks();
+         setCatalogPreview(undefined);
+         setSelection({key: pack.id});
+        }}
+       />
+      ))}
     {visiblePacks.map(([key, items]) => {
      const variant = key === selectedPack && !(workshop && adding) ? 'secondary' : 'outline';
      function openPack(event: MouseEvent<HTMLButtonElement>) {
@@ -881,7 +916,7 @@ export function StickerLibrary({
   !workshop && aiContent
    ? {
       key: adding ? 'new' : (aiTarget?.packId ?? 'pack'),
-      defaultValue: packAgent && selection && 'key' in selection && selection.openAi ? 'ai' : 'pack',
+      defaultValue: agentPackId && selection && 'key' in selection && selection.openAi ? 'ai' : 'pack',
       list: (
        <TabsList aria-label="Редактор стикерпака" className="shrink-0">
         <TabsTrigger value="pack">{adding ? 'Импорт' : 'Стикеры'}</TabsTrigger>
@@ -893,12 +928,7 @@ export function StickerLibrary({
  const editor = editorTabs ? (
   <>
    <TabsContent value="pack">{workspaceContent}</TabsContent>
-   <TabsContent
-    value="ai"
-    forceMount={packAgent ? undefined : true}
-    data-full-height={packAgent ? true : undefined}
-    className="sticker-workspace-ai data-[state=inactive]:hidden"
-   >
+   <TabsContent value="ai" data-full-height className="sticker-workspace-ai data-[state=inactive]:hidden">
     {aiContent}
    </TabsContent>
   </>
@@ -1022,7 +1052,7 @@ export function StickerLibrary({
           Редактирование стикеров доступно после обновления сервера.
          </p>
         )}
-        {!query && !packs.length && (
+        {!query && !packs.length && !draftPacks.length && (
          <div className="grid gap-2 rounded-lg border p-4">
           <p className="text-muted-foreground text-sm">Пока нет личных наборов.</p>
           {catalog && (
@@ -1038,7 +1068,11 @@ export function StickerLibrary({
           )}
          </div>
         )}
-        {query && !visiblePacks.length ? <p className="text-muted-foreground text-sm">Наборы не найдены.</p> : packList}
+        {query && !visiblePacks.length && !draftPacks.some(pack => matchesPackName(pack.name, query)) ? (
+         <p className="text-muted-foreground text-sm">Наборы не найдены.</p>
+        ) : (
+         packList
+        )}
        </>
       )}
      </TabsContent>
@@ -1168,7 +1202,7 @@ export function StickerLibrary({
          >
           <aside
            id={aiPanelId}
-           key={workspaceAiTarget?.packId ?? 'new'}
+           key={agentPackId ?? 'new'}
            aria-label="Чат с ИИ"
            hidden={!aiSidebarOpen}
            className="sticker-workshop-ai bg-background/65 relative z-[1] h-full min-h-0 min-w-0 flex-col backdrop-blur-md"

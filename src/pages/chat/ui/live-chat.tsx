@@ -1,6 +1,6 @@
 import {ResizableHandle, ResizablePanel, ResizablePanelGroup} from '@/shared/ui/resizable';
 import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
-import {AttachmentDropZone} from '@/features/message-composer';
+import {AttachmentDropZone} from '@/shared/ui/attachment-drop-zone';
 import {useDirectMessageNotifications, useNotificationActivation} from '@/features/notifications';
 import {useStickerAgentNotifications} from '@/features/sticker-agent';
 import {bindDesktopVoiceLeave} from '@/features/desktop-accounts';
@@ -261,9 +261,16 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
     }}
    >
     <main
-     className="chat-shell text-foreground relative isolate flex min-h-0 flex-1 bg-transparent [font-family:var(--font-sans),Arial,sans-serif] text-[14px] leading-[normal]"
+     className="chat-shell group/chat text-foreground relative isolate flex min-h-0 flex-1 bg-transparent [font-family:var(--font-sans),Arial,sans-serif] text-[14px] leading-[normal]"
      data-voice-expanded={expandedVoice || undefined}
     >
+     {chat.state?.features?.groupBackground &&
+      !nav.home &&
+      !nav.workshop &&
+      nav.group &&
+      nav.group.channels.some(channel => channel.id === nav.channel?.id) && (
+       <GroupBackground group={nav.group} account={chat.state.me.id} />
+      )}
      {/* Playback belongs to the joined session, never Home/DM/channel navigation. */}
      <VoicePlayback voice={call} volumeForUser={calls.volumeForUser} />
      {!panels.settings && <VoiceDiagnosticIndicator model={voiceDiagnostic} />}
@@ -286,7 +293,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
         maxSize="552px"
         groupResizeBehavior="preserve-pixel-size"
        >
-        <div className="bg-background/65 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md">
+        <div className="bg-background/65 group-has-[[data-group-background]]/chat:bg-background/25 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md group-has-[[data-group-background]]/chat:backdrop-blur-xs">
          <div className="flex min-h-0 flex-1">
           <ChatServerRail state={chat.state} nav={nav} panels={panels} />
           <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
@@ -298,7 +305,12 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
        <ResizablePanel id="conversation" minSize="55%" className="flex min-h-0 flex-col" style={{overflow: 'hidden'}}>
         <AttachmentDropZone
          channel={nav.channel?.id}
-         className={messages.voiceLayout ? 'bg-transparent' : 'bg-card/35'}
+         className={
+          messages.voiceLayout
+           ? 'conversation bg-transparent'
+           : 'conversation bg-card/35 group-has-[[data-group-background]]/chat:bg-transparent'
+         }
+         details="До 10 файлов по 10 МиБ в одном сообщении"
          disabled={
           !!messages.forwardDraft ||
           !!messages.picker ||
@@ -311,12 +323,6 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
          }
          onFiles={messages.actions.selectAttachments}
         >
-         {chat.state?.features?.groupBackground &&
-          !nav.home &&
-          nav.group &&
-          nav.group.channels.some(channel => channel.id === nav.channel?.id) && (
-           <GroupBackground group={nav.group} account={chat.state.me.id} />
-          )}
          <ConversationAudioBar />
          <div className={expandedVoice ? 'hidden' : 'contents'}>
           <ChatHeader

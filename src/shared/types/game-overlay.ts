@@ -74,6 +74,7 @@ export type GameOverlayIntent =
     text: string;
     attachment?: AttachmentDraft;
     captureId?: string;
+    attachmentId?: string;
     capturedGame?: GameActivity;
    }
  | {type: 'sticker'; channel: string; sticker: string}

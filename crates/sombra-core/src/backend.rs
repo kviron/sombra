@@ -931,7 +931,7 @@ impl Backend {
                 Some(sticker)
             })
             .collect();
-        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"klipyManaged":self.admin_klipy_key().is_some(),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"stickerPackTransfer":true,"stickerPackSharing":true,"groupBackground":true,"stickerAgent":self.sticker_drafts_supported(),"stickerAgentChats":self.sticker_drafts_supported(),"stickerDirect":self.sticker_drafts_supported(),"stickerDrafts":self.sticker_drafts_supported(),"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"stickerAgentTurns":self.sticker_agent_summaries(uid),"stickerAgentChatsRevision":self.sticker_agent_chats_revision(uid),"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
+        json!({"features":{"stateEvents":true,"serverAdministration":self.is_superadmin(u),"klipyManaged":self.admin_klipy_key().is_some(),"avatarAssets":true,"stickerThumbnails":true,"stickerPackEditing":true,"stickerPackTransfer":true,"stickerPackSharing":true,"groupBackground":true,"stickerAgent":self.sticker_drafts_supported(),"stickerAgentChats":self.sticker_drafts_supported(),"stickerAgentDraftPacks":self.sticker_drafts_supported(),"stickerDirect":self.sticker_drafts_supported(),"stickerDrafts":self.sticker_drafts_supported(),"botStickerManagement":true,"voiceRoomDiagnostics":true,"voiceRoomDiagnosticsExtended":true,"sombraAllChannels":true,"sombraBuiltIn":self.voice_diagnostics_supported(),"voiceDiagnostics":self.voice_diagnostics_supported(),"attachmentMetadata":true,"messageAttachments":true,"messageReferences":message_references::supported()},"decorationSupported":true,"profileEffectDraftsSupported":self.profile_effect_drafts_supported(u),"effectCatalogSupported":true,"profileEffectUploadsSupported":true,"stickerCatalogSupported":true,"conversationMemberSearchSupported":true,"dialogMetadataSupported":true,"humanTypingSupported":true,"humanTyping":self.visible_human_typing(uid),"readReceiptsSupported":true,"me":me,"email":u["email"],"birthday":u["birthday"],"chatPreferences":self.chat_preferences(u),"botTyping":self.visible_bot_typing(uid),"groups":groups,"voicePresence":voice_presence,"dialogCalls":self.dialog_calls.iter().filter(|c|self.dialog_member(uid,s(c,"dialog"))).map(|c|self.call_dto(c)).collect::<Vec<_>>(),"dialogs":arr(&self.db["dialogs"]).into_iter().filter(|d|arr(&d["members"]).contains(&json!(uid))).map(|d|{let mut dto=self.receipt_dialog(d,uid);dto["unreadMentionCount"]=json!(mention_counts.get(s(&dto,"id")).copied().unwrap_or(0));dto}).collect::<Vec<_>>(),"messages":messages,"historyTruncated":self.channels_with_more(uid),"stickers":stickers,"stickerPackDrafts":self.sticker_pack_drafts(uid),"stickerAgentTurns":self.sticker_agent_summaries(uid),"stickerAgentChatsRevision":self.sticker_agent_chats_revision(uid),"friends":arr(&self.db["friends"]).into_iter().filter(|x|x["from"]==uid||x["to"]==uid).collect::<Vec<_>>(),"bots":self.visible_bots(uid),"users":users})
     }
     /// One avatar for a client that asked for `avatar_assets`. The hash pins the
     /// exact picture the caller saw, so a stale snapshot never returns a newer file.
@@ -1091,7 +1091,15 @@ impl Backend {
             self.write_sticker_asset(image, &digest)?;
         }
         if persist {
-            self.save()?;
+            let draft = personal_pack_id.as_deref().and_then(|id| {
+                self.db["sticker_pack_drafts"].as_object_mut()?.remove(id).map(|draft| (id, draft))
+            });
+            if let Err(error) = self.save() {
+                if let Some((id, draft)) = draft {
+                    self.db["sticker_pack_drafts"][id] = draft;
+                }
+                return Err(error);
+            }
         }
         Ok(json!({"ok":true}))
     }
@@ -2428,6 +2436,22 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 },
                 Err(error) => Err(error),
             })
+        } else if operation == "attachment_file" && request["thumbnail"] == true && request["metadata_only"] != true {
+            static PREVIEWS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+            let slot = PREVIEWS.acquire().await.expect("preview semaphore is never closed");
+            tokio::task::spawn_blocking(move || {
+                let _slot = slot;
+                let prepare = || {
+                    state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE".to_string())?
+                        .prepare_attachment_preview(&request)
+                };
+                let source = prepare()?;
+                let result = source.render()?;
+                if prepare()? != source {
+                    return Err("Вложение не найдено".into());
+                }
+                Ok(result)
+            }).await
         } else if operation == "sticker_thumbnail" {
             state.sticker_thumbnails.request(state.backend, request).await
         } else if operation == "music_stream_chunk" {

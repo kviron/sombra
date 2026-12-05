@@ -9,13 +9,15 @@ export class CacheUnavailable extends Error {
  }
 }
 type Metadata = {id: string; name: string; mime: string; size: number; cached?: boolean};
-type FilePayload = {data: string; name: string; mime: string; cached?: boolean};
+type FilePayload = {data: string; name: string; mime: string; cached?: boolean; thumbnail?: boolean; id?: string};
+type CacheVariant = {preview?: boolean; authorized?: Metadata};
 type Snapshot = {me: {id: string}; messages: Array<{id: string; attachment?: Metadata; attachments?: Metadata[]}>};
 type Entry = {
  key: string;
  account: string;
  message: string;
  attachment: string;
+ preview?: boolean;
  name: string;
  mime: string;
  size: number;
@@ -100,6 +102,11 @@ function checksum(data: string) {
 function key(owner: string, message: string, id: string) {
  return JSON.stringify([owner, message, id]);
 }
+function variantKey(owner: string, message: string, meta: Metadata, preview: boolean) {
+ return preview
+  ? JSON.stringify([owner, message, meta.id, meta.name, meta.mime, meta.size, 'thumbnail'])
+  : key(owner, message, meta.id);
+}
 export function resetAttachmentCacheAccess() {
  generation++;
  account = '';
@@ -109,7 +116,24 @@ export function resetAttachmentCacheAccess() {
 export function attachmentCacheGeneration() {
  return generation;
 }
-function valid(file: FilePayload, meta: Metadata) {
+function valid(file: FilePayload, meta: Metadata, preview = false) {
+ if (file?.thumbnail === true) {
+  if (
+   !preview ||
+   file.id !== meta.id ||
+   file.name !== meta.name ||
+   file.mime !== 'image/webp' ||
+   typeof file.data !== 'string' ||
+   file.data.length > 512 * 1024
+  )
+   return false;
+  try {
+   const bytes = atob(file.data);
+   return bytes.startsWith('RIFF') && bytes.slice(8, 12) === 'WEBP';
+  } catch {
+   return false;
+  }
+ }
  if (
   !file ||
   typeof file.data !== 'string' ||
@@ -184,7 +208,10 @@ export async function acceptAttachmentCacheState<T extends Snapshot>(state: T, e
      const entry = cursor.value as Entry;
      if (entry.account === owner) {
       const meta = nextVisible.get(entry.message)?.find(file => file.id === entry.attachment);
-      if (!meta || entry.name !== meta.name || entry.mime !== meta.mime || entry.size !== meta.size) {
+      if (entry.preview) {
+       // A historical thumbnail is reusable only after a fresh metadata authorization.
+       found.add(entry.key);
+      } else if (!meta || entry.name !== meta.name || entry.mime !== meta.mime || entry.size !== meta.size) {
        cursor.delete();
        payloads.delete(entry.key);
       } else found.add(entry.key);
@@ -203,14 +230,20 @@ export async function acceptAttachmentCacheState<T extends Snapshot>(state: T, e
 export function attachmentCacheNeedsState() {
  return !account || Date.now() - accepted > 5000;
 }
-function visibleAttachment(message: string, id?: string) {
+export function visibleAttachment(message: string, id?: string) {
  const files = visible.get(message);
  return id === undefined ? files?.[0] : files?.find(file => file.id === id);
 }
-export async function readAttachmentCache(message: string, attachmentId?: string): Promise<FilePayload | undefined> {
+export async function readAttachmentCache(
+ message: string,
+ attachmentId?: string,
+ variant: CacheVariant = {}
+): Promise<FilePayload | undefined> {
  const scope = generation,
   owner = account,
-  meta = visibleAttachment(message, attachmentId);
+  meta = variant.authorized ?? visibleAttachment(message, attachmentId);
+ const authorized = () => variant.authorized || visibleAttachment(message, attachmentId)?.id === meta?.id;
+ const preview = variant.preview === true;
  if (!meta || attachmentCacheNeedsState()) return;
  try {
   return await serial(() =>
@@ -221,30 +254,31 @@ export async function readAttachmentCache(message: string, attachmentId?: string
       done(undefined);
       return;
      }
-     const request = files.get(key(owner, message, meta.id));
+     const request = files.get(variantKey(owner, message, meta, preview));
      request.onsuccess = () => {
       const entry = request.result as Entry | undefined;
-      if (
-       !entry ||
-       scope !== generation ||
-       visibleAttachment(message, attachmentId)?.id !== meta.id ||
-       attachmentCacheNeedsState()
-      ) {
+      if (!entry || scope !== generation || !authorized() || attachmentCacheNeedsState()) {
        done(undefined);
        return;
       }
       const payload = payloads.get(entry.key);
       payload.onsuccess = () => {
-       const file = {data: payload.result, name: entry.name, mime: entry.mime};
-       if (
-        scope !== generation ||
-        visibleAttachment(message, attachmentId)?.id !== meta.id ||
-        attachmentCacheNeedsState()
-       ) {
+       const file = {
+        data: payload.result,
+        id: entry.attachment,
+        name: entry.name,
+        mime: entry.mime,
+        thumbnail: entry.preview
+       };
+       if (scope !== generation || !authorized() || attachmentCacheNeedsState()) {
         done(undefined);
         return;
        }
-       if (!valid(file, meta) || checksum(file.data) !== entry.checksum) {
+       if (
+        Boolean(file.thumbnail) !== preview ||
+        !valid(file, meta, preview) ||
+        checksum(file.data) !== entry.checksum
+       ) {
         files.delete(entry.key);
         payloads.delete(entry.key);
         done(undefined);
@@ -267,34 +301,33 @@ export async function writeAttachmentCache(
  file: FilePayload,
  scope: number,
  epoch = writeEpoch,
- attachmentId?: string
+ attachmentId?: string,
+ variant: CacheVariant = {}
 ): Promise<void> {
  const owner = account,
-  meta = visibleAttachment(message, attachmentId);
- if (epoch !== writeEpoch || scope !== generation || !owner || !meta || !valid(file, meta)) return;
+  meta = variant.authorized ?? visibleAttachment(message, attachmentId);
+ const authorized = () => variant.authorized || visibleAttachment(message, attachmentId)?.id === meta?.id;
+ const preview = file.thumbnail === true;
+ if (epoch !== writeEpoch || scope !== generation || !owner || !meta || !valid(file, meta, variant.preview)) return;
  try {
   await serial(() =>
    transaction<void>('readwrite', (files, settings, done, payloads) => {
     const setting = settings.get(key(owner, 'settings', 'limitMiB'));
     setting.onsuccess = () => {
      const limit = setting.result ?? 1024;
-     if (
-      epoch !== writeEpoch ||
-      scope !== generation ||
-      visibleAttachment(message, attachmentId)?.id !== meta.id ||
-      !limit
-     ) {
+     if (epoch !== writeEpoch || scope !== generation || !authorized() || !limit) {
       done();
       return;
      }
      const entry: Entry = {
-      key: key(owner, message, meta.id),
+      key: variantKey(owner, message, meta, preview),
       account: owner,
       message,
       attachment: meta.id,
+      ...(preview && {preview}),
       name: meta.name,
-      mime: meta.mime,
-      size: meta.size,
+      mime: file.mime,
+      size: preview ? atob(file.data).length : meta.size,
       checksum: checksum(file.data),
       used: Date.now()
      };

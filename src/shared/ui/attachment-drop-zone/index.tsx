@@ -1,19 +1,23 @@
 import type {ReactNode} from 'react';
 import {FileUp, Files} from 'lucide-react';
 import {cn} from '@/shared/lib/utils';
-import {useAttachmentDropZone} from '../model/use-attachment-drop-zone';
+import {useAttachmentDropZone} from './use-attachment-drop-zone';
 
 /** Используются только выданные браузером File: произвольные пути файловой системы не открываются. */
 export function AttachmentDropZone({
  channel,
  disabled = false,
  className,
+ label = 'Перетащите файлы сюда',
+ details,
  onFiles,
  children
 }: {
  channel?: string;
  disabled?: boolean;
  className?: string;
+ label?: string;
+ details?: string;
  onFiles: (files: File[]) => void;
  children: ReactNode;
 }) {
@@ -22,7 +26,7 @@ export function AttachmentDropZone({
 
  return (
   <section
-   className={cn('conversation bg-card relative isolate', className)}
+   className={cn('relative isolate', className)}
    onDragEnter={handlers.enter}
    onDragOver={handlers.over}
    onDragLeave={handlers.leave}
@@ -44,12 +48,8 @@ export function AttachmentDropZone({
         size={28}
        />
       </span>
-      <strong className="block text-[22px] leading-[1.35] font-semibold max-[760px]:text-[18px]">
-       Перетащите файлы сюда
-      </strong>
-      <p className="text-foreground my-3 text-[15px] leading-[1.6] max-[760px]:text-[14px]">
-       До 10 файлов по 10 МиБ в одном сообщении
-      </p>
+      <strong className="block text-[22px] leading-[1.35] font-semibold max-[760px]:text-[18px]">{label}</strong>
+      {details && <p className="text-foreground mt-3 text-sm">{details}</p>}
       <small className="text-muted-foreground block text-[13px] leading-[1.6]">
        Файлы добавятся в черновик сообщения.
       </small>

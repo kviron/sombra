@@ -236,3 +236,46 @@ fn album_ids_require_author_channel_permission_and_unexpired_uploads() {
     assert_eq!(b.request(upload).unwrap_err(), "MESSAGE_ATTACHMENTS_LIMIT");
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn attachment_preview_is_small_and_uses_the_original_visibility() {
+    let path = std::env::temp_dir().join(id()).join("db.json");
+    let mut backend = Backend::open(path.clone()).unwrap();
+    let owner = backend.db["users"][0].clone();
+    let token = backend.token(&owner, "preview-owner", false).unwrap();
+    let guest = json!({"id":id(),"name":"Guest","bio":"","created_at":now()});
+    backend.db["users"].as_array_mut().unwrap().push(guest.clone());
+    let guest_token = backend.token(&guest, "preview-outsider", false).unwrap();
+    let channel = backend.db["groups"][0]["channels"][0]["id"].clone();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(1280, 800, image::Rgba([128, 0, 255, 100]))
+        .write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let original = STANDARD.encode(png.into_inner());
+    backend.request(json!({"op":"message","token":token,"channel":channel,
+        "attachment":{"name":"photo.png","data":original}})).unwrap();
+    let message = backend.db["messages"][0]["id"].clone();
+    let request = json!({"op":"attachment_file","token":token,"message":message,"thumbnail":true});
+    let preview = backend.request(request.clone()).unwrap();
+    assert_eq!(preview["thumbnail"], true);
+    assert_eq!(preview["mime"], "image/webp");
+    assert_eq!(preview["id"], backend.db["messages"][0]["attachment"]["id"]);
+    let placeholder = backend.db["messages"][0]["attachment"]["previewPlaceholder"].as_str().unwrap();
+    let tiny = STANDARD.decode(placeholder).unwrap();
+    let tiny = image::load_from_memory(&tiny).unwrap();
+    assert_eq!(tiny.width(), 20);
+    assert!((12..=13).contains(&tiny.height()));
+    let raw = STANDARD.decode(preview["data"].as_str().unwrap()).unwrap();
+    let image = image::load_from_memory(&raw).unwrap().into_rgba8();
+    assert_eq!(image.dimensions(), (640, 400));
+    assert_eq!(image.get_pixel(0, 0)[3], 100);
+    assert!(preview["data"].as_str().unwrap().len() < original.len());
+    let mut whole = request.clone();
+    whole["thumbnail"] = json!(false);
+    assert_eq!(backend.request(whole).unwrap()["data"], original);
+    let mut forbidden = request.clone();
+    forbidden["token"] = json!(guest_token);
+    assert_eq!(backend.request(forbidden).unwrap_err(), "Сообщение не найдено");
+    backend.request(json!({"op":"delete_message","token":token,"message":message})).unwrap();
+    assert_eq!(backend.request(request).unwrap_err(), "Сообщение не найдено");
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}

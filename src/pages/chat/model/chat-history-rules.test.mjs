@@ -16,7 +16,8 @@ import {
  historyTruncated,
  isHistoryCursorInvalid,
  mergeHistoryMessages,
- prependHistoryPage
+ prependHistoryPage,
+ shouldPreloadHistory
 } from './chat-history-rules.ts';
 
 import {filterMessages} from './chat-rules.ts';
@@ -134,4 +135,13 @@ test('догрузка разрешена после ошибки, но не п�
  assert.equal(canLoadOlder({loading: false, loaded: false, hasMore: false}), true);
  assert.equal(canLoadOlder({loading: false, loaded: true, hasMore: true}), true);
  assert.equal(canLoadOlder({loading: false, loaded: true, hasMore: false}), false);
+});
+
+test('история догружается за три экрана до начала и не запрашивается на нижней границе', () => {
+ const viewport = {clientHeight: 600, scrollHeight: 3400};
+ assert.equal(shouldPreloadHistory({...viewport, scrollTop: 1800}), true);
+ assert.equal(shouldPreloadHistory({...viewport, scrollTop: 1801}), false);
+ assert.equal(shouldPreloadHistory({...viewport, scrollHeight: 2000, scrollTop: 1400}), false);
+ assert.equal(shouldPreloadHistory({...viewport, scrollHeight: 550, scrollTop: 0}), true);
+ assert.equal(shouldPreloadHistory({...viewport, clientHeight: 0, scrollTop: 0}), false);
 });

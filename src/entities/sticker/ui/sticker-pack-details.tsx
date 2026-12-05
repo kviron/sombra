@@ -1,3 +1,5 @@
+import {StickerDraftCard} from './sticker-draft-card';
+import type {PackStickerDraft} from '../model/sticker-draft-store';
 import {Fragment, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode} from 'react';
 import {useStore} from 'zustand';
 import {toast} from 'sonner';
@@ -134,6 +136,8 @@ export function StickerPackDetails({
  gridSettings,
  transfer,
  gifted = false,
+ drafts = [],
+ onSaveDraft,
  personal,
  footer
 }: {
@@ -147,6 +151,8 @@ export function StickerPackDetails({
  gridSettings?: StickerGridSettings;
  transfer?: StickerTransferOptions;
  gifted?: boolean;
+ drafts?: readonly PackStickerDraft[];
+ onSaveDraft?: (draft: PackStickerDraft) => Promise<void>;
  personal?: {
   bot?: string;
   catalog?: boolean;
@@ -192,6 +198,9 @@ export function StickerPackDetails({
  const installed = !!source?.packInstalled;
  const editable = !!(personal?.editing && source?.pack && source.packId && !installed);
  const key = query.trim().toLocaleLowerCase('ru');
+ const visibleDrafts = drafts.filter(item =>
+  [item.name, ...(item.keywords ?? [])].some(value => value.toLocaleLowerCase('ru').includes(key))
+ );
  const filtered = items.filter(item =>
   [item.name, ...(item.keywords ?? [])].some(value => value.toLocaleLowerCase('ru').includes(key))
  );
@@ -547,11 +556,19 @@ export function StickerPackDetails({
      }
     }}
    >
-    {visible.length ? (
+    {visible.length || visibleDrafts.length ? (
      <div
       className={cn('grid gap-2', !columns && 'grid-cols-[repeat(auto-fill,minmax(min(100%,88px),1fr))]')}
       style={columns ? {gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`} : undefined}
      >
+      {onSaveDraft &&
+       visibleDrafts.map(draft => (
+        <StickerDraftCard
+         key={[draft.chatId, draft.turnId, draft.index].join(':')}
+         draft={draft}
+         onSave={onSaveDraft}
+        />
+       ))}
       {visible.map(item => {
        const contents = (
         <>

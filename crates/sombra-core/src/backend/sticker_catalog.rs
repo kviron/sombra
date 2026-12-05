@@ -108,8 +108,14 @@ impl Backend {
             .and_then(sticker_pack_id)
     }
 
+    pub(super) fn sticker_pack_draft_id(&self, owner: &str, name: &str) -> Option<String> {
+        self.db["sticker_pack_drafts"].as_object()?.iter()
+            .find(|(_, draft)| draft["owner"] == owner && draft["name"] == name)
+            .map(|(id, _)| id.clone())
+    }
+
     pub(super) fn personal_import_pack_id(&self, owner: &str, name: &str) -> String {
-        self.personal_pack_id(owner, name).unwrap_or_else(|| {
+        self.personal_pack_id(owner, name).or_else(|| self.sticker_pack_draft_id(owner, name)).unwrap_or_else(|| {
             let candidate = pack_id(owner, name);
             if self.db["stickers"]
                 .as_array()

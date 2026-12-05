@@ -1,4 +1,4 @@
-import {BookOpen, Check, CircleAlert, ImagePlus, Search, Square, Wrench} from 'lucide-react';
+import {BookOpen, ImagePlus, Search, Wrench} from 'lucide-react';
 import type {StickerAgentState} from '@/shared/types';
 import {stickerActivitySteps, type StickerRunStatus, type StickerStepStatus} from '../model/sticker-run-activity';
 import {RunActivity} from './elements/run-activity';
@@ -37,36 +37,7 @@ export function StickerAgentActivity({
  const events = stickerActivitySteps(steps, running);
  const entries = events.map(event => {
   const tool = tools[event.name as keyof typeof tools] ?? {label: event.name, icon: Wrench};
-  const Icon = tool.icon;
-  const StatusIcon =
-   event.status === 'done'
-    ? Check
-    : event.status === 'error'
-      ? CircleAlert
-      : event.status === 'interrupted'
-        ? Square
-        : undefined;
-  return {
-   id: event.id,
-   content: (
-    <div
-     className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs"
-     data-step-status={event.status}
-    >
-     <span className="text-foreground flex min-w-0 items-center gap-2 wrap-anywhere">
-      <Icon aria-hidden="true" className="text-muted-foreground size-3.5 shrink-0" />
-      {tool.label}
-     </span>
-     <span
-      className="bg-muted text-muted-foreground data-[error=true]:text-destructive inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px]"
-      data-error={event.status === 'error'}
-     >
-      {StatusIcon && <StatusIcon aria-hidden="true" className="size-3" />}
-      {stepLabels[event.status]}
-     </span>
-    </div>
-   )
-  };
+  return {id: event.id, label: tool.label, icon: tool.icon, status: event.status, chip: stepLabels[event.status]};
  });
  const active = [...events].reverse().find(step => step.status === 'running');
  const statusLabel = running

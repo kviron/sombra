@@ -7,6 +7,7 @@ import {
  attachmentCacheGeneration,
  attachmentCacheNeedsState,
  readAttachmentCache,
+ visibleAttachment,
  writeAttachmentCache,
  resetAttachmentCacheAccess,
  getBrowserAttachmentCacheInfo,
@@ -188,7 +189,23 @@ async function perform<T>(op: string, payload: Record<string, unknown>): Promise
     await browserRaw<ChatState>('state').then(state => acceptAttachmentCacheState(state, scope));
    if (scope !== attachmentCacheGeneration()) throw new Error('Сессия изменилась. Повторите загрузку.');
    const attachmentId = typeof payload.attachment_id === 'string' ? payload.attachment_id : undefined;
-   const cached = await readAttachmentCache(String(payload.message), attachmentId);
+   const message = String(payload.message);
+   const preview = payload.thumbnail === true;
+   const authorized =
+    preview && !visibleAttachment(message, attachmentId)
+     ? await browserRaw<NonNullable<ReturnType<typeof visibleAttachment>>>(op, {
+        message,
+        attachment_id: attachmentId,
+        metadata_only: true
+       })
+     : undefined;
+   if (authorized && (typeof authorized.id !== 'string' || (attachmentId && attachmentId !== authorized.id)))
+    throw new Error('Сервер вернул другое вложение.');
+   if (scope !== attachmentCacheGeneration()) throw new Error('Сессия изменилась.');
+   const cached = preview
+    ? ((await readAttachmentCache(message, attachmentId, {preview, authorized})) ??
+      (await readAttachmentCache(message, attachmentId, {authorized})))
+    : await readAttachmentCache(message, attachmentId);
    if (scope !== attachmentCacheGeneration()) throw new Error('Сессия изменилась.');
    if (cached) return cached as T;
    const file = await browserRaw<AttachmentFile & {id?: string}>(
@@ -199,7 +216,7 @@ async function perform<T>(op: string, payload: Record<string, unknown>): Promise
     throw new Error('Сервер вернул другое вложение.');
    file.cached = false;
    if (scope !== attachmentCacheGeneration()) throw new Error('Сессия изменилась. Повторите загрузку.');
-   await writeAttachmentCache(String(payload.message), file, scope, writeEpoch, attachmentId);
+   await writeAttachmentCache(message, file, scope, writeEpoch, attachmentId, {preview, authorized});
    if (scope !== attachmentCacheGeneration()) throw new Error('Сессия изменилась.');
    return file as T;
   })();

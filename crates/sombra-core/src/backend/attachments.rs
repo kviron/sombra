@@ -289,6 +289,12 @@ impl Backend {
         if let Some((width, height)) = display_dimensions(&bytes, mime) {
             metadata["width"] = json!(width);
             metadata["height"] = json!(height);
+            // A small inline image reserves no extra request for the first paint.
+            if u64::from(width) * u64::from(height) <= 12_000_000 {
+                if let Some(preview) = inline_attachment_preview(&bytes) {
+                    metadata["previewPlaceholder"] = json!(STANDARD.encode(preview));
+                }
+            }
         }
         let path = self
             .attachment_path(&metadata)
@@ -321,7 +327,7 @@ impl Backend {
         Ok(metadata)
     }
 
-    pub(super) fn attachment_file(&self, value: &Value) -> Result<Value, String> {
+    fn authorized_attachment(&self, value: &Value) -> Result<&Value, String> {
         let user = self.authenticate(s(value, "token"))?;
         let message = self.db["messages"]
             .as_array()
@@ -331,12 +337,24 @@ impl Backend {
                 message["id"] == value["message"] && self.message_visible(message, s(&user, "id"))
             })
             .ok_or("Сообщение не найдено")?;
-        let metadata = selected_attachment(message, value.get("attachment_id"))
-            .ok_or("Вложение не найдено")?;
+        selected_attachment(message, value.get("attachment_id")).ok_or("Вложение не найдено".into())
+    }
+
+    pub(super) fn prepare_attachment_preview(&self, value: &Value) -> Result<AttachmentPreview, String> {
+        let metadata = self.authorized_attachment(value)?;
+        let path = self.attachment_path(metadata).ok_or("Вложение не найдено")?;
+        Ok(AttachmentPreview {path, metadata: metadata.clone()})
+    }
+
+    pub(super) fn attachment_file(&self, value: &Value) -> Result<Value, String> {
+        let metadata = self.authorized_attachment(value)?;
         if value["metadata_only"].as_bool() == Some(true) {
             self.attachment_path(metadata)
                 .ok_or("Вложение не найдено")?;
             return Ok(metadata.clone());
+        }
+        if value["thumbnail"] == true {
+            return self.prepare_attachment_preview(value)?.render();
         }
         let bytes = self.attachment_bytes(metadata)?;
         let mut payload =
@@ -351,27 +369,103 @@ impl Backend {
         let path = self
             .attachment_path(metadata)
             .ok_or("Вложение не найдено")?;
-        let file = match std::fs::File::open(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(EXPIRED.into())
-            }
-            Err(_) => return Err("STORAGE_UNAVAILABLE".into()),
-        };
-        let mut bytes = Vec::new();
-        file.take((MAX_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "STORAGE_UNAVAILABLE")?;
-        if bytes.len() > MAX_BYTES || metadata["size"].as_u64() != Some(bytes.len() as u64) {
-            return Err("STORAGE_UNAVAILABLE".into());
-        }
-        Ok(bytes)
+        read_attachment_bytes(path, metadata)
     }
 
     pub(super) fn attachment_expired(&self, attachment: &Value) -> bool {
         self.attachment_path(attachment)
             .is_none_or(|path| !path.is_file())
     }
+}
+
+#[derive(PartialEq)]
+pub(super) struct AttachmentPreview {
+    path: PathBuf,
+    metadata: Value,
+}
+
+impl AttachmentPreview {
+    pub(super) fn render(&self) -> Result<Value, String> {
+        let bytes = read_attachment_bytes(self.path.clone(), &self.metadata)?;
+        let preview = encode_attachment_preview(&bytes);
+        let mime = if preview.is_some() { "image/webp" } else { sniff(&bytes) };
+        Ok(json!({"id":self.metadata["id"],"name":self.metadata["name"],"mime":mime,
+            "thumbnail":preview.is_some(),"data":STANDARD.encode(preview.unwrap_or(bytes))}))
+    }
+}
+
+fn decode_attachment_image(bytes: &[u8], max_alloc: u64) -> Option<image::DynamicImage> {
+    use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+    let format = match sniff(bytes) {
+        "image/jpeg" => ImageFormat::Jpeg,
+        "image/png" => ImageFormat::Png,
+        "image/webp" => ImageFormat::WebP,
+        _ => return None,
+    };
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(max_alloc);
+    let mut reader = ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = decoder.orientation().ok()?;
+    let mut decoded = DynamicImage::from_decoder(decoder).ok()?;
+    decoded.apply_orientation(orientation);
+    Some(decoded)
+}
+
+fn encode_attachment_webp(image: &image::RgbaImage) -> Option<Vec<u8>> {
+    let mut output = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut output)
+        .encode(image.as_raw(), image.width(), image.height(), image::ExtendedColorType::Rgba8)
+        .ok()?;
+    Some(output)
+}
+
+fn inline_attachment_preview(bytes: &[u8]) -> Option<Vec<u8>> {
+    let image = decode_attachment_image(bytes, 48 * 1024 * 1024)?;
+    let preview = encode_attachment_webp(&image.thumbnail(20, 20).into_rgba8())?;
+    if preview.len() <= 1024 {
+        return Some(preview);
+    }
+    encode_attachment_webp(&image.thumbnail(12, 12).into_rgba8()).filter(|image| image.len() <= 1024)
+}
+
+fn encode_attachment_preview(bytes: &[u8]) -> Option<Vec<u8>> {
+    let decoded = decode_attachment_image(bytes, 96 * 1024 * 1024)?;
+    let mut image = decoded.thumbnail(640, 640).into_rgba8();
+    loop {
+        let output = encode_attachment_webp(&image)?;
+        if output.len() <= (384 * 1024).min(bytes.len()) {
+            return Some(output);
+        }
+        if image.width().max(image.height()) <= 160 && bytes.len() <= 384 * 1024 {
+            return None;
+        }
+        image = image::imageops::resize(
+            &image, (image.width() / 2).max(1), (image.height() / 2).max(1),
+            image::imageops::FilterType::Triangle,
+        );
+    }
+}
+
+fn read_attachment_bytes(path: PathBuf, metadata: &Value) -> Result<Vec<u8>, String> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(EXPIRED.into())
+        }
+        Err(_) => return Err("STORAGE_UNAVAILABLE".into()),
+    };
+    let mut bytes = Vec::new();
+    file.take((MAX_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "STORAGE_UNAVAILABLE")?;
+    if bytes.len() > MAX_BYTES || metadata["size"].as_u64() != Some(bytes.len() as u64) {
+        return Err("STORAGE_UNAVAILABLE".into());
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]

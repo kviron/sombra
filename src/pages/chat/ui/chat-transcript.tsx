@@ -38,7 +38,8 @@ import {
  historyButtonVisible,
  historyErrorText,
  historyLoadingVisible,
- historyRetryVisible
+ historyRetryVisible,
+ shouldPreloadHistory
 } from '../model/chat-history-rules';
 
 type Props = {
@@ -129,7 +130,6 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
   }),
   []
  );
- const historyMarker = useRef<HTMLDivElement>(null);
  const rows = useRef<HTMLDivElement>(null);
  const historyVisible = !!state && !!channel && !search;
  const references = messages.referencesSupported && !chat.busy;
@@ -149,19 +149,28 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
 
  useEffect(() => {
   const root = viewport.current;
-  const marker = historyMarker.current;
-  if (!root || !marker || !historyVisible || !hasMore || loading || error) return;
-  const observer = new IntersectionObserver(
-   entries => {
-    if (!entries.some(entry => entry.isIntersecting)) return;
-    observer.disconnect();
-    loadOlder();
-   },
-   {root}
-  );
-  observer.observe(marker);
-  return () => observer.disconnect();
- }, [historyVisible, hasMore, loading, error, loadOlder]);
+  if (!root || !historyVisible || hidden || !hasMore || loading || error) return;
+  let requested = false;
+  const preload = () => {
+   if (requested || !shouldPreloadHistory(root)) return;
+   requested = true;
+   loadOlder();
+  };
+  let previousTop = root.scrollTop;
+  const onScroll = () => {
+   const top = root.scrollTop;
+   if (top < previousTop) preload();
+   previousTop = top;
+  };
+  root.addEventListener('scroll', onScroll, {passive: true});
+  const frame = requestAnimationFrame(() => {
+   if (root.scrollHeight <= root.clientHeight + 1) preload();
+  });
+  return () => {
+   cancelAnimationFrame(frame);
+   root.removeEventListener('scroll', onScroll);
+  };
+ }, [historyVisible, hidden, hasMore, loading, error, loadOlder]);
 
  const [selectRowState] = useState(createMessageRowSelector);
  const rowState = useMemo(() => state && selectRowState(state, channel?.id), [selectRowState, state, channel?.id]);
@@ -238,7 +247,7 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
          )}
         </div>
        )}
-       <div ref={historyMarker} className="pointer-events-none h-px" aria-hidden="true" />
+       <div className="pointer-events-none h-px" aria-hidden="true" />
       </MessageScrollerItem>
      )}
      {!visibleMessages.length && (

@@ -84,3 +84,14 @@ type LoadGuard = {loading: boolean; loaded: boolean; hasMore: boolean};
  * либо сервер обещал продолжение (`hasMore`). Так повтор после ошибки остаётся возможен.
  */
 export const canLoadOlder = ({loading, loaded, hasMore}: LoadGuard) => !loading && (!loaded || hasMore);
+
+// Stay at the latest page on entry. While reading upwards, keep older history one request ahead.
+export function shouldPreloadHistory({
+ scrollTop,
+ clientHeight,
+ scrollHeight
+}: Pick<HTMLElement, 'scrollTop' | 'clientHeight' | 'scrollHeight'>) {
+ if (clientHeight <= 0) return false;
+ if (scrollTop <= 1) return true;
+ return scrollTop <= 3 * clientHeight && scrollHeight - clientHeight - scrollTop > 1;
+}
