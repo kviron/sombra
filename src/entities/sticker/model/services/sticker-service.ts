@@ -34,6 +34,7 @@ export const stickerService = {
  transferItems: (payload: StickerTransferRequest) => api.sticker.transferItems<StickerTransferResult>(payload),
  sharePack: (payload: StickerPackShareRequest) => api.sticker.sharePack(payload),
  removeInstalledPack: (payload: Record<string, unknown>) => api.sticker.removeInstalledPack(payload),
+ setPackCover: (packId: string, sticker: string) => api.sticker.setPackCover({packId, sticker}),
  setPackPublic: (payload: Record<string, unknown>) => api.sticker.setPackPublic(payload),
  // Сервер удаляет либо один стикер, либо весь набор — различает поле `sticker`.
  remove: (payload: {group?: string; pack: string; sticker?: string; bot?: string}) =>

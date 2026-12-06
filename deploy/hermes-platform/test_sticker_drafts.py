@@ -48,6 +48,44 @@ class StickerDraftTests(unittest.TestCase):
             with self.assertRaisesRegex(runner.PolicyError, "Invalid attachment index"):
                 workspace_call({"name":"draft_sticker", "arguments":{**fields, "attachmentIndex":1}}, root, guard)
 
+    def test_edit_uses_uploaded_appearance_and_keeps_later_page_target(self):
+        workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
+        def broker(action, **fields):
+            if action == "reference":
+                self.assertEqual(fields["sticker"], "agree")
+                return {"image": REFERENCE}
+            later = fields["cursor"] == 10
+            return {"stickers": [{"id": "agree", "name": "Согласна", "image": "sombra:sticker:agree"}] if later else [],
+                    "nextCursor": None if later else 10}
+        with TemporaryDirectory() as temporary, patch.object(workspace, "sdk_public_wrappers") as provider:
+            root = Path(temporary) / "output"
+            upload = Path(temporary) / "user.png"
+            upload.write_bytes(b"uploaded character")
+            render = provider.return_value.get.return_value
+            render.handler.return_value = {"media": [{}]}
+            call = workspace.workspace_wrappers(broker, root, [upload], {})["tool_call"].handler
+            listing = call({"name": "read_sticker_pack", "arguments": {"listCursor": 10}}, root, lambda: None)
+            self.assertEqual(listing["stickers"][0]["name"], "Согласна")
+            self.assertNotIn("image", listing["stickers"][0])
+            self.assertNotIn("inspect", listing)
+            found = call({"name": "read_sticker_pack", "arguments": {"query": "согласна"}}, root, lambda: None)
+            target = found["stickers"][0]["id"]
+            result = call({"name": "draft_sticker", "arguments": {"targetId": target, "attachmentIndex": 0,
+                           "prompt": "Внешность как на вложении", "name": "Согласна", "keywords": ["да"]}}, root, lambda: None)
+            self.assertEqual(provider.call_args.args[0], (upload,))
+            self.assertEqual(render.handler.call_args.args[0]["source_image"], 0)
+            self.assertEqual(result["media"][0]["metadata"]["targetId"], target)
+            other_upload = Path(temporary) / "second.png"
+            inherited = workspace.workspace_wrappers(
+                broker, root, [upload, other_upload], {}, inherited_references=True,
+            )["tool_call"].handler
+            inherited({"name": "read_sticker_pack", "arguments": {"listCursor": 0}}, root, lambda: None)
+            fields = {"prompt": "Новая эмоция", "name": "Привет", "keywords": ["да"]}
+            inherited({"name": "draft_sticker", "arguments": fields}, root, lambda: None)
+            self.assertEqual(provider.call_args.args[0], ())
+            inherited({"name": "draft_sticker", "arguments": {**fields, "attachmentIndices": [1, 0]}}, root, lambda: None)
+            self.assertEqual(provider.call_args.args[0], (other_upload, upload))
+
     def test_codex_requests_transparent_png_only_for_stickers(self):
         requests = []
         status = 200
@@ -402,7 +440,7 @@ class StickerDraftTests(unittest.TestCase):
                    "prompt":"Нарисуй злость", "references":[REFERENCE, attached_reference],
                    "history":[{"prompt":"Сохрани стиль", "reply":"Понял"}]}
         approved_draft = {"prompt":"annoyed cat", "name":"Злость", "keywords":["злость"],
-                          "targetId":"sticker", "attachmentIndex":1}
+                          "targetId":"sticker", "attachmentIndex":1, "reference":"sombra:sticker:sticker"}
         if approved:
             payload["approvedDraft"] = approved_draft
         uploads = [PNG, attached]
@@ -476,7 +514,7 @@ class StickerDraftTests(unittest.TestCase):
                 images = [part for part in replies[-1]["content"] if part["type"] == "image_url"]
                 assert [part["image_url"]["url"] for part in images] == [REFERENCE] * 3
                 draft = call("render","draft_sticker",{"prompt":"strong anger","name":"Злость",
-                    "keywords":["злость"],"targetId":"sticker","attachmentIndex":1})
+                    "keywords":["злость"],"targetId":"sticker","attachmentIndex":1,"reference":"sombra:sticker:sticker"})
                 failed_draft = call("failed-render", "draft_sticker", {"prompt":"fail", "name":"Злость",
                     "keywords":["злость"], "targetId":"sticker"})
                 self._execute_tool_calls(SimpleNamespace(tool_calls=[failed_draft]), replies, "test")
@@ -513,8 +551,9 @@ class StickerDraftTests(unittest.TestCase):
                 if direct:
                     self.assertEqual(args["prompt"], "Нарисуй злость")
                 else:
-                    self.assertIn("первого изображения", args["prompt"])
-                    self.assertIn("второго изображения", args["prompt"])
+                    self.assertIn("Первое изображение — стикер из набора", args["prompt"])
+                    self.assertIn("Второе — вложение пользователя", args["prompt"])
+                    self.assertNotIn("Сохрани внешность", args["prompt"])
                 if blocked:
                     raise runner.StickerImageError("safety", 400)
                 return runner.save_generated(root, PNG, ".png", guard)

@@ -1,3 +1,5 @@
+export type StickerAgentDraftEdit = {name: string; keywords: string[]; image?: string};
+
 export type StickerAgentDraft = {
  name: string;
  keywords: string[];
@@ -8,12 +10,15 @@ export type StickerAgentDraft = {
 
 type TraceStep = {name: string; status: 'running' | 'done' | 'error'};
 
+export type StickerAgentStickerReference = {id: string; packId: string; name: string; keywords: string[]};
+
 export type StickerAgentTurn = {
  id: string;
  prompt: string;
  reply?: string;
  steps?: TraceStep[];
  references?: string[];
+ stickerReferences?: StickerAgentStickerReference[];
  generationError?: 'safety' | 'temporary' | 'unknown';
 };
 
@@ -37,7 +42,7 @@ type StickerAgentDraftTurn = {
  id: string;
  chatId?: string;
  status: StickerAgentState['status'];
- drafts?: StickerAgentDraft[];
+ drafts?: (StickerAgentDraft | null)[];
  savedDrafts?: number[];
 };
 
@@ -46,7 +51,7 @@ export type StickerAgentState = StickerAgentTurn & {
  status: 'running' | 'review' | 'answer' | 'saved' | 'error' | 'cancelled';
  history: StickerAgentTurn[];
  steps: TraceStep[];
- drafts?: StickerAgentDraft[];
+ drafts?: (StickerAgentDraft | null)[];
  savedDrafts?: number[];
  draftQueue?: StickerAgentDraftTurn[];
  proposedPrompt?: string;

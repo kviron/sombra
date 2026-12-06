@@ -10,7 +10,7 @@ export function useStickerAgent(packId: string | undefined, chatId: string | und
  const [busy, setBusy] = useState(false);
  const [error, setError] = useState('');
  const pending = useRef(false);
- const request = useRef<{id: string; prompt: string; references: string[]} | null>(null);
+ const request = useRef<{id: string; prompt: string; references: string[]; stickerIds: string[]} | null>(null);
  const newPack = useRef<string>(undefined);
  const responseOrder = useRef(0);
  const approval = useRef<{draftId: string; requestId: string} | undefined>(undefined);
@@ -67,15 +67,19 @@ export function useStickerAgent(packId: string | undefined, chatId: string | und
   }
  }
 
- async function send(prompt: string, references: string[], packName?: string) {
+ async function send(prompt: string, references: string[], stickerIds: string[], packName?: string) {
   if (!prompt || thread?.status === 'running' || (packId && thread === undefined)) throw new MessageNotSentError();
   const current = request.current;
-  if (current?.prompt !== prompt || current.references.join() !== references.join()) {
-   request.current = {id: crypto.randomUUID(), prompt, references};
+  if (
+   current?.prompt !== prompt ||
+   current.references.join() !== references.join() ||
+   current.stickerIds.join() !== stickerIds.join()
+  ) {
+   request.current = {id: crypto.randomUUID(), prompt, references, stickerIds};
   }
   const id = request.current!.id;
   const target = packId ?? (newPack.current ??= crypto.randomUUID());
-  if (!(await run(() => stickerAgentService.start(target, chatId, prompt, id, references, packName)))) {
+  if (!(await run(() => stickerAgentService.start(target, chatId, prompt, id, references, stickerIds, packName)))) {
    throw new MessageNotSentError();
   }
   request.current = null;

@@ -3,6 +3,9 @@ import {prepareReference, stickerReferenceTypes} from '@/entities/sticker';
 import type {StickerAgentState, StickerAgentTurn} from '@/shared/types';
 import {stickerRunStatus, type StickerRunStatus} from './sticker-run-activity';
 
+export const stickerAttachmentType = 'sombra-sticker';
+export const stickerAttachmentMime = 'application/x-sombra-sticker';
+
 export type StickerAssistantData = Pick<StickerAgentState, 'steps' | 'results' | 'status'> & {
  error?: string;
  activityStatus?: StickerRunStatus;
@@ -16,13 +19,22 @@ export function stickerThreadMessages(thread: StickerAgentState | null | undefin
    id: 'user-' + turn.id,
    role: 'user',
    content: turn.prompt,
-   attachments: turn.references?.map((image, index) => ({
-    id: `${turn.id}-reference-${index}`,
-    name: `Референс ${index + 1}`,
-    type: 'image',
-    status: {type: 'complete'},
-    content: [{type: 'image', image}]
-   }))
+   attachments: [
+    ...(turn.references ?? []).map((image, index) => ({
+     id: `${turn.id}-reference-${index}`,
+     name: `Референс ${index + 1}`,
+     type: 'image',
+     status: {type: 'complete' as const},
+     content: [{type: 'image' as const, image}]
+    })),
+    ...(turn.stickerReferences ?? []).map(sticker => ({
+     id: sticker.id,
+     name: sticker.name,
+     type: stickerAttachmentType,
+     status: {type: 'complete' as const},
+     content: []
+    }))
+   ]
   });
   const steps = turn.steps ?? [];
   if (turn.reply || steps.length || active) {
@@ -56,7 +68,7 @@ export function stickerThreadMessages(thread: StickerAgentState | null | undefin
 export function stickerAttachmentAdapter(count: () => number, setError: (message: string) => void): AttachmentAdapter {
  let pending = 0;
  return {
-  accept: stickerReferenceTypes.join(','),
+  accept: [...stickerReferenceTypes, stickerAttachmentMime].join(','),
   async add({file}) {
    if (count() + pending >= 3) {
     const message = 'Можно приложить до трёх референсов.';

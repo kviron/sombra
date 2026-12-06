@@ -13,12 +13,14 @@ export function WorkshopPackCard({
  count,
  cover,
  draft,
+ generating,
  ...props
 }: Omit<ComponentProps<typeof Button>, 'children' | 'asChild'> & {
  name: string;
  count: number;
  cover?: Sticker;
  draft?: boolean;
+ generating?: boolean;
 }) {
  return (
   <Button
@@ -26,13 +28,19 @@ export function WorkshopPackCard({
    className={cn(shape, 'h-auto justify-stretch text-left')}
    data-slot="workshop-pack-card"
    aria-label={name}
-   aria-description={draft ? 'Черновик набора' : 'Стикеров: ' + count}
+   aria-description={(draft ? 'Черновик набора' : 'Стикеров: ' + count) + (generating ? '. Агент работает' : '')}
    {...props}
   >
    <span
     aria-hidden="true"
     className="bg-muted/50 relative grid min-h-0 w-full place-items-center self-stretch overflow-hidden rounded-md"
    >
+    {generating && (
+     <span
+      data-slot="sticker-pack-generating"
+      className="bg-primary ring-background absolute top-2 right-2 z-10 size-2.5 rounded-full ring-2 motion-safe:animate-pulse"
+     />
+    )}
     {cover ? (
      <StickerImage className="absolute inset-2 size-auto" sticker={cover} />
     ) : draft ? (

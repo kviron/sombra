@@ -9,6 +9,7 @@ export type PublicPack = {
  count: number;
  installed: boolean;
  gifted?: boolean;
+ cover?: Sticker | null;
  stickers: Sticker[];
 };
 

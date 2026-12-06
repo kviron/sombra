@@ -1,13 +1,17 @@
+import type {UserChoice} from '@/shared/ui/user-choice-row';
+import {UserChoiceRow} from '@/shared/ui/user-choice-row';
+import {AvatarEdit} from '@/shared/ui/avatar-edit';
 import {SettingsField} from '@/shared/ui/settings-field';
-import {useEffect, useRef, useState, type ReactNode} from 'react';
+import {useEffect, useState, type ReactNode} from 'react';
 import {AlertDialog, Dialog} from 'radix-ui';
 import {cn} from '@/shared/lib/utils';
-import {Plus, Smile, Sticker as StickerIcon, Trash2, X} from 'lucide-react';
+import {ChevronDown, Plus, Smile, Sticker as StickerIcon, Trash2, X} from 'lucide-react';
 import {Popover, PopoverTrigger, PopoverContent} from '@/shared/ui/popover';
 import {EmojiPicker} from '@/shared/ui/emoji-picker';
 import {Badge} from '@/shared/ui/badge';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
+import {DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger} from '@/shared/ui/dropdown-menu';
 import {Label} from '@/shared/ui/label';
 import {Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue} from '@/shared/ui/select';
 import type {Sticker} from '@/shared/types';
@@ -98,7 +102,7 @@ export function StickerConfirmationDialog({
  );
 }
 
-type Save = (edit: StickerPackEdit) => Promise<boolean>;
+type Save = (edit: StickerPackEdit, publish?: boolean) => Promise<boolean>;
 
 function EditorDialog({
  title,
@@ -179,7 +183,7 @@ export function StickerPackShareDialog({
 }: {
  title: string;
  mode: StickerPackShareMode;
- recipients: readonly {id: string; name: string}[];
+ recipients: readonly UserChoice[];
  busy: boolean;
  error: string;
  onShare: (recipient: string) => Promise<boolean>;
@@ -187,6 +191,11 @@ export function StickerPackShareDialog({
  restoreFocus: () => void;
 }) {
  const [recipient, setRecipient] = useState('');
+ const [query, setQuery] = useState('');
+ const search = query.trim().replace(/^@/, '').toLocaleLowerCase();
+ const matches = recipients.filter(friend =>
+  [friend.name, friend.username ?? ''].some(value => value.toLocaleLowerCase().includes(search))
+ );
  const giving = mode === 'give';
  const label = giving ? 'Отдать' : 'Подарить';
  const valid = recipients.some(friend => friend.id === recipient);
@@ -209,20 +218,30 @@ export function StickerPackShareDialog({
      if (valid && !busy) void onShare(recipient);
     }}
    >
-    <Select value={recipient} onValueChange={setRecipient} disabled={busy}>
-     <SelectTrigger className="w-full" aria-label="Выберите друга">
-      <SelectValue placeholder="Выберите друга" />
-     </SelectTrigger>
-     <SelectContent position="popper" className="z-[1060]">
-      <SelectGroup>
-       {recipients.map(friend => (
-        <SelectItem key={friend.id} value={friend.id}>
-         {friend.name}
-        </SelectItem>
-       ))}
-      </SelectGroup>
-     </SelectContent>
-    </Select>
+    <Input
+     type="search"
+     placeholder="Имя или логин"
+     aria-label="Поиск друзей"
+     value={query}
+     disabled={busy}
+     onChange={event => setQuery(event.target.value)}
+     onKeyDown={event => {
+      if (event.key === 'Enter') event.preventDefault();
+     }}
+    />
+    <ul aria-label="Друзья" className="max-h-[min(40dvh,16rem)] overflow-y-auto">
+     {matches.map(friend => (
+      <li key={friend.id}>
+       <UserChoiceRow
+        user={friend}
+        selected={recipient === friend.id}
+        disabled={busy}
+        onSelect={() => setRecipient(current => (current === friend.id ? '' : friend.id))}
+       />
+      </li>
+     ))}
+    </ul>
+    {!matches.length && <p className="text-muted-foreground text-sm">Друзья не найдены.</p>}
     {error && (
      <p role="alert" className="text-destructive text-sm">
       {error}
@@ -401,6 +420,7 @@ export function PackNameEditor({
 
 export function EmotionEditor({
  item,
+ mode,
  packTitle,
  busy,
  error,
@@ -410,6 +430,7 @@ export function EmotionEditor({
  restoreFocus
 }: {
  item?: Sticker;
+ mode?: 'draft';
  packTitle: string;
  busy: boolean;
  error: string;
@@ -425,7 +446,7 @@ export function EmotionEditor({
  const [file, setFile] = useState<File>();
  const [preview, setPreview] = useState('');
  const [fileError, setFileError] = useState('');
- const input = useRef<HTMLInputElement>(null);
+ const [imageBusy, setImageBusy] = useState(false);
  const allWords = stickerKeywords([...keywords, draft]) ?? [];
  const valid = !!name.trim() && !!(item || file) && allWords.length > 0 && !fileError;
  useEffect(() => {
@@ -441,11 +462,19 @@ export function EmotionEditor({
   setDraft('');
  }
 
+ function submit(publish?: boolean) {
+  if (valid && !busy && !imageBusy) {
+   void onSave({type: 'save', sticker: item?.id, name: name.trim(), keywords: allWords, file}, publish).then(saved => {
+    if (saved) onClose();
+   });
+  }
+ }
+
  return (
   <EditorDialog
-   title={item ? 'Редактировать эмоцию' : 'Новая эмоция'}
+   title={mode === 'draft' ? 'Редактировать черновик' : item ? 'Редактировать эмоцию' : 'Новая эмоция'}
    description={`Набор «${packTitle}»`}
-   busy={busy}
+   busy={busy || imageBusy}
    onClose={onClose}
    restoreFocus={restoreFocus}
   >
@@ -453,41 +482,32 @@ export function EmotionEditor({
     className="grid gap-4"
     onSubmit={event => {
      event.preventDefault();
-     if (valid && !busy)
-      void onSave({type: 'save', sticker: item?.id, name: name.trim(), keywords: allWords, file}).then(saved => {
-       if (saved) onClose();
-      });
+     submit();
     }}
    >
     <div className="grid items-start gap-4 sm:grid-cols-[auto_minmax(0,1fr)]">
-     <div className="grid justify-items-center gap-2">
-      <span className="grid size-24 place-items-center rounded-lg border">
-       {preview ? (
-        <img src={preview} className="size-20 object-contain" alt="Предпросмотр изображения" />
-       ) : item ? (
-        <StickerImage sticker={item} className="size-20" />
-       ) : (
-        <StickerIcon className="text-muted-foreground" aria-hidden="true" />
-       )}
-      </span>
-      <input
-       hidden
-       ref={input}
-       type="file"
-       accept="image/png,image/webp"
-       onChange={event => {
-        const next = event.target.files?.[0];
-        event.target.value = '';
-        if (!next) return;
+     <AvatarEdit
+      label="Изменить изображение стикера"
+      disabled={busy}
+      onBusyChange={setImageBusy}
+      fileOnly={{
+       accept: 'image/png,image/webp',
+       onFile: next => {
         const problem = stickerImageError(next);
         setFileError(problem);
         if (!problem) setFile(next);
-       }}
-      />
-      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => input.current?.click()}>
-       {item || file ? 'Заменить' : 'Выбрать файл'}
-      </Button>
-     </div>
+       }
+      }}
+      preview={
+       preview ? (
+        <img src={preview} className="size-full object-contain" alt="Предпросмотр изображения" />
+       ) : item ? (
+        <StickerImage sticker={item} className="size-full" />
+       ) : (
+        <StickerIcon className="text-muted-foreground" aria-hidden="true" />
+       )
+      }
+     />
      <div className="grid gap-3">
       <SettingsField
        label={<Label htmlFor="sticker-edit-name">Название</Label>}
@@ -607,9 +627,29 @@ export function EmotionEditor({
        Отмена
       </Button>
      </Dialog.Close>
-     <Button size="sm" isLoading={busy} loadingText={item ? 'Сохраняем…' : 'Добавляем…'} disabled={!valid}>
-      {item ? 'Сохранить' : 'Добавить в набор'}
-     </Button>
+     {mode === 'draft' ? (
+      <DropdownMenu>
+       <DropdownMenuTrigger asChild>
+        <Button type="button" size="sm" isLoading={busy} disabled={!valid || imageBusy}>
+         Сохранить <ChevronDown data-icon="inline-end" />
+        </Button>
+       </DropdownMenuTrigger>
+       <DropdownMenuContent align="end" className="z-[1060]">
+        <DropdownMenuItem onSelect={() => submit(false)}>Сохранить</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => submit(true)}>Сохранить и опубликовать</DropdownMenuItem>
+       </DropdownMenuContent>
+      </DropdownMenu>
+     ) : (
+      <Button
+       type="submit"
+       size="sm"
+       isLoading={busy}
+       loadingText={item ? 'Сохраняем…' : 'Добавляем…'}
+       disabled={!valid || imageBusy}
+      >
+       {item ? 'Сохранить' : 'Добавить в набор'}
+      </Button>
+     )}
     </footer>
    </form>
   </EditorDialog>

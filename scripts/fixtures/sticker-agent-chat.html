@@ -14,10 +14,11 @@
   const root = createRoot(document.getElementById('app'));
   const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQ9y0HAAFyAORF3QdWAAAAAElFTkSuQmCC';
   const state = {
-   me: {id: 'owner'}, friends: [], users: [], stickers: [], stickerPackDrafts: [],
-   features: {stickerAgent: true, stickerAgentChats: true, stickerAgentDraftPacks: true, stickerDirect: true}
+   me: {id: 'owner'}, friends: [{from:'owner', to:'friend', accepted:true}], users: [{id:'friend', name:'Милана', username:'milana'}], stickers: [], stickerPackDrafts: [],
+   features: {stickerPackSharing: true, stickerAgent: true, stickerAgentChats: true, stickerAgentDraftPacks: true, stickerAgentDiscardDraft: true, stickerAgentStickerReferences: true, stickerPackEditing: true, stickerPackCover: true, stickerDirect: true}
   };
   const calls = [];
+  const manual = new URLSearchParams(location.search).has('manual');
   let current;
   let key = 0;
   const response = data => Response.json({data});
@@ -33,6 +34,7 @@
      references: request.references ?? []};
     return response(current);
    }
+   if (request.op === 'sticker_image') return response({image});
    if (request.op === 'sticker_agent_state') return response(current ?? null);
    if (request.op === 'sticker_agent_seen') return response({ok: true});
    if (request.op === 'sticker_agent_chats') {
@@ -41,12 +43,27 @@
     }
     return response({chats: current ? [{id: 'default', title: 'Стикеры'}] : []});
    }
+   if (request.op === 'sticker_agent_discard_one') {
+    const turn = [current, ...(current.draftQueue ?? [])].find(turn => turn.id === request.draftId);
+    turn.drafts[request.stickerIndex] = null;
+    turn.savedDrafts = [...(turn.savedDrafts ?? []), request.stickerIndex];
+    return response(current);
+   }
+   if (request.op === 'set_sticker_pack_cover') {
+    state.stickers.find(item => item.id === request.sticker && item.packId === packId).packCover = true;
+    return response({ok:true});
+   }
+   if (request.op === 'sticker_agent_edit_one') {
+    const turn = current.draftQueue?.find(turn => turn.id === request.draftId) ?? current;
+    turn.drafts[request.stickerIndex] = {...turn.drafts[request.stickerIndex], ...request.edit};
+    return response(current);
+   }
    if (request.op === 'sticker_agent_confirm_one') {
-    const turn = current.draftQueue[0];
+    const turn = current.draftQueue?.[0] ?? current;
     if (turn.id !== request.draftId) throw Error('Save targeted a different turn');
     turn.savedDrafts = [...(turn.savedDrafts ?? []), request.stickerIndex];
     state.stickerPackDrafts = [];
-    state.stickers = [{id: 'saved', owner: 'owner', packId, pack: 'Коты', name: turn.drafts[request.stickerIndex].name, image}];
+    state.stickers = [{id: 'saved', owner: 'owner', packId, pack: 'Коты', name: request.edit?.name ?? turn.drafts[request.stickerIndex].name, image}];
     return response(current);
    }
    throw Error('Unexpected operation: ' + request.op);
@@ -73,7 +90,8 @@
   const action = text => [...document.querySelectorAll('button')].find(node => !node.disabled && node.checkVisibility() && node.textContent.trim() === text);
   async function click(text) {
    const button = await until(() => action(text), text);
-   button.click();
+   if (button.getAttribute("role") === "tab") button.dispatchEvent(new MouseEvent("mousedown", {bubbles:true, button:0}));
+   else button.click();
   }
   function fill(element, text) {
    const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value').set;
@@ -84,7 +102,18 @@
   const activity = () => document.querySelector('[data-slot="run-activity"]');
   const cards = () => [...document.querySelectorAll('[data-slot="sticker-draft-card"]')];
 
-  try {
+  if (manual) {
+   state.stickerPackDrafts = [{id:'demo', name:'Проверка черновиков'}];
+   const assets = import.meta.glob('../../crates/sombra-core/src/backend/sombra-stickers/stickers/*.webp', {eager: true, query: '?url', import: 'default'});
+   current = {id:'demo-turn', status:'review', steps:[], history:[], prompt:'Проверка черновиков',
+    reply:'Готовы три тестовых черновика.',
+    drafts: ['Привет', 'Радость', 'Удивление'].map((name, index) => ({
+     name, keywords:[name], image:Object.values(assets)[index] ?? image
+    }))};
+   document.getElementById('result').textContent = 'Локальный стенд · при обновлении страницы черновики восстановятся';
+   render();
+   (await until(() => label('Проверка черновиков'), 'demo pack')).click();
+  } else try {
    render();
    await click('Создать стикерпак');
    const name = await until(() => label('Название набора'), 'name field');
@@ -111,6 +140,12 @@
    assert(start?.packName === 'Коты', 'First turn creates the named draft pack');
    assert(start.references.length === 1 && start.references[0].startsWith('data:image/webp'), 'Dropped image is sent as a reference');
    await until(() => label('Коты')?.getAttribute('aria-description') === 'Черновик набора', 'draft pack in the sidebar');
+   state.stickerAgentTurns = [{id:start.requestId, packId:start.packId, status:'running', revision:0}];
+   render();
+   await until(() => label('Коты')?.querySelector('[data-slot="sticker-pack-generating"]'), 'running pack indicator');
+   state.stickerAgentTurns[0] = {...state.stickerAgentTurns[0], status:'review'};
+   render();
+   await until(() => !label('Коты')?.querySelector('[data-slot="sticker-pack-generating"]'), 'indicator clears on review');
    current = {...current, steps: [{name: 'Генерация изображения', status: 'running'}]};
    const disclosure = await until(() => activity()?.querySelector('button'), 'tool disclosure');
    disclosure.focus();
@@ -135,10 +170,92 @@
    await click('Очистить чат');
    await click('Очистить');
    await until(() => !document.querySelector('[data-slot="sticker-agent-user"]') && cards().length === 2, 'clear preserves drafts');
-   label('Сохранить «Удивление»').click();
-   await until(() => cards().length === 1 && cards()[0].textContent.includes('Радость'), 'only the selected emotion is saved');
+   current.draftQueue[0].drafts.push({name:'Третий вариант', image, keywords:['пример']});
+   cards()[1].dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, button:2}));
+   const editDraft = await until(() => [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === 'Редактировать'), 'single draft edit action');
+   editDraft.click();
+   const draftName = await until(() => document.querySelector('#sticker-edit-name'), 'draft editor opens');
+   fill(draftName, 'Удивление после правки');
+   async function saveDraftEditor(option) {
+    const saveMenu = await until(() => action('Сохранить'), 'draft editor save menu');
+    saveMenu.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+    const item = await until(() => [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent.trim() === option), option);
+    item.click();
+   }
+   await saveDraftEditor('Сохранить');
+   await until(() => !draftName.isConnected && cards().some(card => card.textContent.includes('Удивление после правки')), 'draft edit saved without publishing');
+   assert(!state.stickers.length, 'edit only keeps sticker in drafts');
+   cards().find(card => card.textContent.includes('Удивление после правки')).querySelector('img').dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+   await saveDraftEditor('Сохранить и опубликовать');
+   await until(() => label('Коты')?.getAttribute('aria-description') === 'Стикеров: 1', 'draft pack promoted');
+   await click('Черновики');
+   await until(() => cards().length === 2 && cards()[0].textContent.includes('Радость'), 'only the selected emotion is saved');
    assert(label('Коты')?.getAttribute('aria-description') === 'Стикеров: 1', 'First saved emotion promotes the same draft pack');
    assert(calls.find(call => call.op === 'sticker_agent_confirm_one')?.stickerIndex === 1, 'Save targets the correct card');
+   async function chooseMenu(card, text) {
+    card.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, button:2}));
+    const item = await until(() => [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent.trim() === text && !node.hasAttribute('data-disabled')), text);
+    item.click();
+   }
+   cards()[0].querySelector('img').click();
+   label('Выбрать черновик «Третий вариант»').click();
+   cards()[0].dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, button:2}));
+   const contextSave = await until(() => [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === 'Сохранить выбранные'), 'bulk save context action');
+   assert(![...document.querySelectorAll('[role="menuitem"]')].some(item => item.textContent.trim() === 'Редактировать'), 'no edit action for multiple drafts');
+   contextSave.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+   await until(() => !contextSave.isConnected, 'draft context menu closed');
+   const draftMenu = await until(() => action('Действия'), 'selected drafts actions');
+   draftMenu.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+   const removeSelected = await until(() => [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.trim() === 'Удалить выбранные'), 'bulk discard action');
+   removeSelected.click();
+   await click('Удалить (2)');
+   await until(() => !cards().length, 'discard removes the remaining draft');
+   assert(calls.filter(call => call.op === 'sticker_agent_discard_one').map(call => call.stickerIndex).join(',') === '0,2', 'Discard targets both selected cards');
+   await click('Сохранённые');
+   await until(() => document.querySelector('[data-sticker-id="saved"]:enabled'), 'saved card available after batch');
+   const savedSelection = await until(() => label('Выбрать «Удивление после правки»'), 'saved sticker checkbox');
+   document.querySelector('[data-sticker-id="saved"]').click();
+   await until(() => savedSelection.getAttribute('aria-checked') === 'true', 'clicking saved sticker selects its checkbox');
+   await chooseMenu(await until(() => document.querySelector('[data-sticker-id="saved"]'), 'saved card tab'), 'Установить как превью набора');
+   await until(() => state.stickers[0].packCover, 'saved sticker becomes cover');
+   const savedCard = document.querySelector('[data-sticker-id="saved"]');
+   await chooseMenu(savedCard, 'Прикрепить к запросу ИИ');
+   const references = () => document.querySelectorAll('button[aria-label^="Удалить референс"]');
+   await until(() => references().length === 1, 'sticker attached via menu');
+   references()[0].click();
+   const drag = new DataTransfer();
+   savedCard.dispatchEvent(new DragEvent('dragstart', {bubbles:true, dataTransfer:drag}));
+   await until(() => label('История диалога'));
+   label('История диалога').dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer:drag}));
+   await until(() => references().length === 1, 'sticker attached via drag');
+   const cardToEdit = await until(() => document.querySelector('[data-sticker-id="saved"]:enabled'), 'saved card to edit');
+   cardToEdit.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+   const imageEditor = await until(() => document.querySelector('button[aria-label="Изменить изображение стикера"]'), 'sticker image editor');
+   const editor = imageEditor.closest('[role="dialog"]');
+   const pasted = new DataTransfer();
+   pasted.items.add(new File([blob], 'paste.png', {type:'image/png'}));
+   editor.querySelector('#sticker-edit-name').dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:pasted}));
+   await until(() => editor.querySelector('img[alt="Предпросмотр изображения"]'), 'pasted replacement preview');
+   assert(![...editor.querySelectorAll('button')].some(button => button.textContent.trim() === 'Заменить'), 'standalone replace button removed');
+   editor.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+   await until(() => !editor.isConnected, 'sticker editor closed');
+   await until(() => label('Коты'), 'pack card');
+   await chooseMenu(label('Коты'), 'Подарить…');
+   const searchFriends = await until(() => label('Поиск друзей'), 'searchable friend list');
+   fill(searchFriends, 'missing');
+   await until(() => !label('Друзья')?.querySelector('button'), 'search filters out nonmatching friends');
+   fill(searchFriends, '@milana');
+   const friendRow = await until(() => label('Друзья')?.querySelector('button'), 'friend found by login');
+   friendRow.click();
+   await until(() => friendRow.getAttribute('aria-pressed') === 'true' && action('Подарить'), 'gift enabled after selection');
+   await click('Отмена');
+   const assetCalls = calls.filter(call => call.op === 'sticker_image').length;
+   fill(field(), 'Используй прикреплённый стикер');
+   await until(() => label('Отправить сообщение') && !label('Отправить сообщение').disabled, 'reference can be sent');
+   label('Отправить сообщение').click();
+   const refRequest = await until(() => calls.find(call => call.op === 'sticker_agent_start' && call.prompt === 'Используй прикреплённый стикер'), 'metadata reference request');
+   assert(refRequest.stickerIds?.join() === 'saved' && !refRequest.references.length, 'only sticker ID is sent');
+   assert(calls.filter(call => call.op === 'sticker_image').length === assetCalls, 'sending a sticker reference does not fetch its image');
    document.getElementById('result').textContent = 'OK';
   } catch (error) {
    document.getElementById('result').textContent = error.message;

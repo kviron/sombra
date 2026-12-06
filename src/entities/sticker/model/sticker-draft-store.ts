@@ -1,6 +1,9 @@
 import {create} from 'zustand';
 import type {StickerAgentDraft} from '@/shared/types';
 
+import type {StickerPackEdit} from './sticker-library';
+
+export type StickerDraftEdit = Extract<StickerPackEdit, {type: 'save'}> & {keepDraft?: boolean};
 export type PackStickerDraft = StickerAgentDraft & {turnId: string; index: number; chatId?: string};
 const empty: readonly PackStickerDraft[] = [];
 const scope = (owner: string, pack: string) => JSON.stringify([owner, pack]);

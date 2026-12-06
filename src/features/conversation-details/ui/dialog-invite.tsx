@@ -1,7 +1,7 @@
 import {Dialog as Modal} from 'radix-ui';
 import {X} from 'lucide-react';
 import type {ChatState, Dialog} from '@/shared/types';
-import {UserAvatar} from '@/shared/ui/user-avatar';
+import {UserChoiceRow} from '@/shared/ui/user-choice-row';
 import {Input} from '@/shared/ui/input';
 import {Button} from '@/shared/ui/button';
 import {useDialogInvite} from '../model/use-dialog-invite';
@@ -61,18 +61,13 @@ export function DialogInvite({
        Выбрано {model.selected.length} · можно добавить {model.limit}. Всего в чате до 10 участников.
       </p>
       {model.candidates.map(user => (
-       <button
-        type="button"
-        className="hover:bg-accent flex w-full items-center gap-3 rounded-lg p-2 text-left disabled:opacity-50"
+       <UserChoiceRow
         key={user.id}
-        aria-pressed={model.selected.includes(user.id)}
+        user={user}
+        selected={model.selected.includes(user.id)}
         disabled={model.busy || (!model.selected.includes(user.id) && model.selected.length >= model.limit)}
-        onClick={() => model.toggle(user.id)}
-       >
-        <UserAvatar user={user} />
-        <span className="min-w-0 flex-1 truncate">{user.name}</span>
-        <span aria-hidden="true">{model.selected.includes(user.id) ? '✓' : '+'}</span>
-       </button>
+        onSelect={() => model.toggle(user.id)}
+       />
       ))}
       {!model.candidates.length && <p className="text-muted-foreground py-5 text-sm">Нет доступных участников</p>}
       {model.error && (

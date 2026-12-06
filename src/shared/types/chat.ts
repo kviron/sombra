@@ -87,6 +87,7 @@ export type Sticker = {
  archived?: boolean;
  keywords?: string[];
  packId?: string;
+ packCover?: boolean;
  packPublic?: boolean;
  packInstalled?: boolean;
  packAdded?: boolean;
@@ -104,6 +105,8 @@ export type ChatState = {
   groupBackground?: boolean;
   stickerAgent?: boolean;
   stickerAgentChats?: boolean;
+  stickerAgentStickerReferences?: boolean;
+  stickerAgentDiscardDraft?: boolean;
   stickerAgentDraftPacks?: boolean;
   stickerDirect?: boolean;
   serverAdministration?: boolean;
@@ -114,6 +117,7 @@ export type ChatState = {
   sombraBuiltIn?: boolean;
   messageReferences?: boolean;
   stickerThumbnails?: boolean;
+  stickerPackCover?: boolean;
   stickerPackEditing?: boolean;
   stickerPackTransfer?: boolean;
   stickerPackSharing?: boolean;

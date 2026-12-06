@@ -186,6 +186,9 @@ impl Backend {
             return;
         };
         let installed = self.sticker_pack_installed(original, uid);
+        if self.db["sticker_pack_covers"][&id] == original["id"] && original["archived"] != true {
+            dto["packCover"] = json!(true);
+        }
         dto["packGifted"] = json!(installed && self.sticker_pack_gifted(uid, &id));
         dto["packId"] = json!(id);
         dto["packInstalled"] = json!(installed);
@@ -247,16 +250,35 @@ impl Backend {
                         let items = self.public_pack_items(row);
                         if items.is_empty() { return None; }
                         let count = items.len();
+                        let cover = items.iter().find(|item| item["id"] == self.db["sticker_pack_covers"][key])
+                            .map(|item| json!({"id":item["id"], "name":item["name"], "pack":item["pack"], "owner":item["owner"]}));
                         let stickers: Vec<_> = items.into_iter().take(if id.is_empty() { 4 } else { 200 }).map(|item| {
                             json!({"id":item["id"],"name":item["name"],"owner":item["owner"],"pack":item["pack"],"keywords":item["keywords"].as_array().cloned().unwrap_or_default()})
                         }).collect();
-                        Some(json!({"id":key,"name":row["pack"],"owner":row["owner"],"count":count,
+                        Some(json!({"id":key,"name":row["pack"],"owner":row["owner"],"count":count,"cover":cover,
                             "installed":self.db["installed_sticker_packs"][uid][key].is_array(),
                             "gifted":self.sticker_pack_gifted(uid, key), "stickers":stickers}))
                     }).skip(if id.is_empty() { offset } else { 0 }).take(25).collect::<Vec<_>>();
                 let next = (packs.len() == 25).then(|| offset + 24);
                 packs.truncate(24);
                 return Ok(json!({"packs":packs,"nextOffset":next}));
+            }
+            "set_sticker_pack_cover" => {
+                let sticker = s(v, "sticker");
+                let allowed = self.db["stickers"].as_array().into_iter().flatten().any(|row|
+                    row["id"] == sticker && row["owner"] == uid && row["archived"] != true
+                    && sticker_pack_id(row).as_deref() == Some(id));
+                if !allowed {
+                    return Err("Стикер не найден в вашем наборе".into());
+                }
+                let previous = self.db["sticker_pack_covers"].clone();
+                self.db["sticker_pack_covers"][id] = json!(sticker);
+                if let Err(error) = self.save() {
+                    self.db["sticker_pack_covers"] = previous;
+                    return Err(error);
+                }
+                self.state_events.notify();
+                return Ok(json!({"ok":true}));
             }
             "set_sticker_pack_public" => {
                 let pack = s(v, "pack");
@@ -819,12 +841,20 @@ mod tests {
         let first = &items[0]["id"];
         let second = &items[1]["id"];
         let third = &items[2]["id"];
+        let cover = |token: &str, sticker: &Value| json!({"op":"set_sticker_pack_cover","token":token,"packId":pack_id,"sticker":sticker});
+        assert!(backend.request(cover(&guest_token, third)).is_err());
+        assert!(backend.request(cover(&owner_token, &json!("missing"))).is_err());
+        backend.request(cover(&owner_token, third)).unwrap();
+        let snapshot = backend.request(json!({"op":"state","token":owner_token,"sticker_assets":true})).unwrap();
+        assert_eq!(snapshot["stickers"][2]["packCover"], true);
         backend.request(json!({"op":"set_sticker_pack_public","token":owner_token,"pack":"Original","packId":pack_id,"public":true})).unwrap();
         backend
             .request(
                 json!({"op":"install_public_sticker_pack","token":guest_token,"packId":pack_id}),
             )
             .unwrap();
+        let listing = backend.request(json!({"op":"list_public_sticker_packs","token":guest_token})).unwrap();
+        assert_eq!(listing["packs"][0]["cover"]["id"], *third);
         let rename = |token: &str| json!({"op":"rename_sticker_pack","token":token,"pack":"Original","packId":pack_id,"name":"Renamed"});
         assert!(backend.request(rename(&guest_token)).is_err());
         backend.request(rename(&owner_token)).unwrap();

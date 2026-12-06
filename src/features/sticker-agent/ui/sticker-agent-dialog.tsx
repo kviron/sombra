@@ -1,4 +1,11 @@
-import {directStickerPrompt, setPackStickerDrafts, StickerConfirmationDialog} from '@/entities/sticker';
+import {
+ stickerService,
+ stickerReferenceDragType,
+ useStickerReferenceSelection,
+ directStickerPrompt,
+ setPackStickerDrafts,
+ StickerConfirmationDialog
+} from '@/entities/sticker';
 import {
  AssistantRuntimeProvider,
  MessageNotSentError,
@@ -10,7 +17,7 @@ import {ImagePlus, Sparkles, Trash2} from 'lucide-react';
 import {Dialog} from 'radix-ui';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {ApprovalCard} from './elements/approval-card';
-import {useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import {Button} from '@/shared/ui/button';
 import {AttachmentDropZone} from '@/shared/ui/attachment-drop-zone';
 import {ConversationMapAui} from './elements/conversation-map.aui';
@@ -18,6 +25,8 @@ import {ErrorState} from './elements/error-state';
 import {StickerAgentActivity} from './sticker-agent-activity';
 import {
  stickerAttachmentAdapter,
+ stickerAttachmentType,
+ stickerAttachmentMime,
  stickerThreadMessages,
  type StickerAssistantData
 } from '../model/sticker-agent-runtime';
@@ -73,6 +82,7 @@ function StickerSession({
  transition,
  canStop,
  directEnabled,
+ stickerMetadataEnabled,
  owner,
  packName,
  onPackStarted,
@@ -85,6 +95,7 @@ function StickerSession({
  transition: boolean;
  canStop: boolean;
  directEnabled: boolean;
+ stickerMetadataEnabled: boolean;
  owner: string;
  packName?: string;
  onPackStarted?: (id: string) => void;
@@ -95,6 +106,8 @@ function StickerSession({
  const loading = !!packId && thread === undefined;
  const [dismissedProposal, setDismissedProposal] = useState<string>();
  const proposal = thread?.proposedPrompt;
+ const referenceRequest = useStickerReferenceSelection(state => state.request);
+ const attaching = useRef(false);
  const composerCount = useRef<() => number>(() => 0);
  const attachments = useMemo(() => stickerAttachmentAdapter(() => composerCount.current(), setError), [setError]);
  const messages = useMemo(() => stickerThreadMessages(thread), [thread]);
@@ -120,16 +133,66 @@ function StickerSession({
     setError(directEnabled ? 'Напишите описание после /direct.' : 'Команда /direct недоступна на этом сервере.');
     throw new MessageNotSentError();
    }
-   if (references.length > 3) {
+   const stickerIds = (message.attachments ?? [])
+    .filter(attachment => attachment.type === stickerAttachmentType)
+    .map(attachment => attachment.id);
+   if (references.length + stickerIds.length > 3) {
     setError('Можно приложить до трёх референсов.');
     throw new MessageNotSentError();
    }
-   const target = await send(prompt, references, packName);
+   const target = await send(prompt, references, stickerIds, packName);
    if (!packId) onPackStarted?.(target);
    void onSent();
   }
  });
  composerCount.current = () => runtime.thread.composer.getState().attachments.length;
+ const attachStickers = useCallback(
+  async (ids: string[]) => {
+   if (attaching.current || busy || running || loading || transition) {
+    setError('Дождитесь завершения текущего действия.');
+    return;
+   }
+   if (ids.length + composerCount.current() > 3) {
+    setError('Можно приложить до трёх референсов.');
+    return;
+   }
+   attaching.current = true;
+   setError('');
+   try {
+    for (const id of new Set(ids)) {
+     if (!runtime.thread.composer.getState().attachments.some(attachment => attachment.id === id)) {
+      if (stickerMetadataEnabled) {
+       await runtime.thread.composer.addAttachment({
+        id,
+        type: stickerAttachmentType,
+        name: 'Стикер из набора',
+        contentType: stickerAttachmentMime,
+        content: []
+       });
+      } else {
+       const {image} = await stickerService.image({sticker: id});
+       const match = /^data:image\/(png|webp|jpeg);base64,(.+)$/.exec(image);
+       if (!match) throw new Error('Не удалось прочитать изображение стикера.');
+       const [, format, encoded] = match;
+       const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+       await runtime.thread.composer.addAttachment(new File([bytes], `Стикер.${format}`, {type: `image/${format}`}));
+      }
+     }
+    }
+   } catch (reason) {
+    setError(reason instanceof Error ? reason.message : 'Не удалось прикрепить стикеры.');
+   } finally {
+    attaching.current = false;
+   }
+  },
+  [busy, loading, running, runtime, setError, stickerMetadataEnabled, transition]
+ );
+
+ useEffect(() => {
+  if (!referenceRequest || referenceRequest.packId !== packId || loading || transition) return;
+  useStickerReferenceSelection.setState({request: undefined});
+  void attachStickers(referenceRequest.ids);
+ }, [attachStickers, loading, packId, referenceRequest, transition]);
 
  useEffect(() => {
   if (!packId || thread === undefined) return;
@@ -137,7 +200,9 @@ function StickerSession({
    ? [...(thread.draftQueue ?? []), thread].flatMap(turn =>
       turn.status === 'review'
        ? (turn.drafts ?? []).flatMap((draft, index) =>
-          turn.savedDrafts?.includes(index) ? [] : [{...draft, turnId: turn.id, index, chatId: turn.chatId ?? chatId}]
+          !draft || turn.savedDrafts?.includes(index)
+           ? []
+           : [{...draft, turnId: turn.id, index, chatId: turn.chatId ?? chatId}]
          )
        : []
      )
@@ -167,7 +232,25 @@ function StickerSession({
      void Promise.allSettled(files.map(file => runtime.thread.composer.addAttachment(file)));
     }}
    >
-    <ThreadPrimitive.Root className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+    <ThreadPrimitive.Root
+     onDragOver={event => {
+      if (event.dataTransfer.types.includes(stickerReferenceDragType)) event.preventDefault();
+     }}
+     onDrop={event => {
+      const payload = event.dataTransfer.getData(stickerReferenceDragType);
+      if (!payload) return;
+      event.preventDefault();
+      try {
+       const {packId: source, ids} = JSON.parse(payload);
+       if (source === packId && Array.isArray(ids) && ids.every(id => typeof id === 'string')) {
+        void attachStickers([...new Set<string>(ids)]);
+       }
+      } catch {
+       setError('Не удалось прочитать выделение.');
+      }
+     }}
+     className="flex min-h-0 min-w-0 flex-1 flex-col gap-2"
+    >
      {header}
      <ThreadPrimitive.Viewport
       className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 @lg:px-10"
@@ -266,6 +349,7 @@ export function StickerAgentDialog({
  owner,
  onPackStarted,
  chatsEnabled = true,
+ stickerMetadataEnabled = false,
  directEnabled = false
 }: {
  packId?: string;
@@ -274,6 +358,7 @@ export function StickerAgentDialog({
  onPackStarted?: (id: string) => void;
  chatsEnabled?: boolean;
  directEnabled?: boolean;
+ stickerMetadataEnabled?: boolean;
 }) {
  const [name, setName] = useState('');
  const [clearOpen, setClearOpen] = useState(false);
@@ -348,6 +433,7 @@ export function StickerAgentDialog({
     onPackStarted={onPackStarted}
     transition={busy || (!!packId && chatsEnabled && !loaded)}
     canStop={chatsEnabled}
+    stickerMetadataEnabled={stickerMetadataEnabled}
     directEnabled={directEnabled}
     onSent={refresh}
    />

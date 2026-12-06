@@ -117,6 +117,7 @@ export const api = {
   transferItems: method('transfer_sticker_items'),
   sharePack: method('share_sticker_pack'),
   removePack: method('remove_sticker_pack'),
+  setPackCover: method('set_sticker_pack_cover'),
   setPackPublic: method('set_sticker_pack_public')
  },
  stickerAgent: {
@@ -125,6 +126,8 @@ export const api = {
   start: method('sticker_agent_start'),
   approve: method('sticker_agent_approve'),
   confirm: method('sticker_agent_confirm_one'),
+  discard: method('sticker_agent_discard_one'),
+  edit: method('sticker_agent_edit_one'),
   cancel: method('sticker_agent_cancel'),
   seen: method('sticker_agent_seen')
  },

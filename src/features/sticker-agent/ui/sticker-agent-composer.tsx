@@ -1,7 +1,8 @@
 import {AttachmentPrimitive, ComposerPrimitive, MessagePrimitive, useAuiState} from '@assistant-ui/react';
-import {ArrowUp, ImagePlus, Square, X} from 'lucide-react';
+import {ArrowUp, ImagePlus, Square, Sticker, X} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
 import {ComposerCommandMenu} from '@/shared/ui/elements-composer';
+import {stickerAttachmentType} from '../model/sticker-agent-runtime';
 import {directStickerCommands, directStickerPrompt} from '@/entities/sticker';
 
 function ReferenceAttachment({removable = false}: {removable?: boolean}) {
@@ -16,6 +17,12 @@ function ReferenceAttachment({removable = false}: {removable?: boolean}) {
      className="size-full rounded-lg object-contain"
      title={attachment.name}
     />
+   )}
+   {attachment.type === stickerAttachmentType && (
+    <span className="flex size-full flex-col items-center justify-center gap-1 p-1 text-xs" title={attachment.name}>
+     <Sticker className="size-4" aria-hidden />
+     <span className="max-w-full truncate">{attachment.name}</span>
+    </span>
    )}
    {removable && (
     <AttachmentPrimitive.Remove asChild>

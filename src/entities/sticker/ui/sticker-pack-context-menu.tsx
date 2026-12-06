@@ -1,3 +1,4 @@
+import type {UserChoice} from '@/shared/ui/user-choice-row';
 import {useRef, type ReactElement} from 'react';
 import {Download, Gift, HandHeart, Pencil, Plus, Trash2, Upload} from 'lucide-react';
 import type {Sticker} from '@/shared/types';
@@ -20,7 +21,7 @@ export function StickerPackContextMenu({
  publicPack?: PublicPack;
  editing?: boolean;
  catalog?: boolean;
- recipients?: readonly {id: string; name: string}[];
+ recipients?: readonly UserChoice[];
  busy: boolean;
  refresh: () => Promise<unknown>;
  children: ReactElement;

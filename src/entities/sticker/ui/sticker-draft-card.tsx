@@ -1,64 +1,119 @@
-import {FilePenLine, Save} from 'lucide-react';
-import {useRef, useState} from 'react';
-import {Button} from '@/shared/ui/button';
+import {Pencil, Save, Trash2} from 'lucide-react';
+import {useRef, useState, type ComponentProps, type MouseEvent} from 'react';
+import {EntityContextMenu} from '@/shared/ui/entity-context-menu';
+import {Checkbox} from '@/shared/ui/checkbox';
 import type {PackStickerDraft} from '../model/sticker-draft-store';
 
 export function StickerDraftCard({
  draft,
- onSave
+ onSave,
+ onDiscard,
+ disabled,
+ selected,
+ onSelectedChange,
+ onSelectCard,
+ onEdit,
+ contextActions
 }: {
  draft: PackStickerDraft;
+ disabled?: boolean;
+ selected?: boolean;
+ contextActions?: ComponentProps<typeof EntityContextMenu>['actions'];
+ onEdit?: (trigger: HTMLElement) => void;
+ onSelectCard?: (event: MouseEvent<HTMLElement>) => void;
+ onSelectedChange?: (selected: boolean) => void;
+ onDiscard?: (draft: PackStickerDraft) => Promise<void>;
  onSave: (draft: PackStickerDraft) => Promise<void>;
 }) {
+ const card = useRef<HTMLElement>(null);
  const pending = useRef(false);
- const [busy, setBusy] = useState(false);
+ const [pendingAction, setPendingAction] = useState(false);
+ const busy = disabled || pendingAction;
  const [error, setError] = useState('');
- async function save() {
-  if (pending.current) return;
+ async function act(action: 'save' | 'discard') {
+  if (disabled || pending.current) return;
   pending.current = true;
-  setBusy(true);
+  setPendingAction(true);
   setError('');
   try {
-   await onSave(draft);
+   if (action === 'save') await onSave(draft);
+   else await onDiscard?.(draft);
   } catch (reason) {
-   setError(reason instanceof Error ? reason.message : 'Не удалось сохранить стикер.');
+   setError(reason instanceof Error ? reason.message : 'Не удалось выполнить действие.');
   } finally {
    pending.current = false;
-   setBusy(false);
+   setPendingAction(false);
   }
  }
  return (
-  <article
-   className="bg-muted dark:bg-card border-border relative grid min-w-0 content-start justify-items-center gap-1 rounded-lg border p-2 text-center"
-   data-slot="sticker-draft-card"
+  <EntityContextMenu
+   actions={
+    contextActions ?? [
+     {label: 'Сохранить', icon: Save, disabled: busy, onSelect: () => void act('save')},
+     ...(onEdit
+      ? [
+         {
+          label: 'Редактировать',
+          icon: Pencil,
+          disabled: busy,
+          onSelect: () => {
+           if (card.current) onEdit(card.current);
+          }
+         }
+        ]
+      : []),
+     ...(onDiscard
+      ? [{label: 'Удалить черновик', icon: Trash2, disabled: busy, onSelect: () => void act('discard')}]
+      : [])
+    ]
+   }
   >
-   <span
-    className="bg-background/90 text-muted-foreground absolute top-2 left-2 grid size-6 place-items-center rounded-md"
-    title="Черновик"
+   <article
+    ref={card}
+    tabIndex={0}
+    className="bg-muted dark:bg-card border-border data-[selected]:border-primary relative grid min-w-0 content-start justify-items-center gap-1 rounded-lg border p-2 text-center"
+    data-slot="sticker-draft-card"
+    data-selected={selected || undefined}
+    onDoubleClick={event => {
+     if (
+      !busy &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      event.target instanceof Element &&
+      !event.target.closest('button')
+     )
+      onEdit?.(event.currentTarget);
+    }}
+    onKeyDown={event => {
+     if (!busy && event.target === event.currentTarget && event.key === 'Enter' && onEdit) {
+      event.preventDefault();
+      onEdit(event.currentTarget);
+     }
+    }}
+    onClick={event => {
+     if (!busy && event.target instanceof Element && !event.target.closest('button')) onSelectCard?.(event);
+    }}
    >
-    <FilePenLine className="size-3.5" aria-hidden />
-    <span className="sr-only">Черновик</span>
-   </span>
-   <img src={draft.image} alt="" className="aspect-square w-full max-w-44 object-contain" />
-   <p className="w-full truncate text-xs font-medium" title={draft.name}>
-    {draft.name}
-   </p>
-   <Button
-    type="button"
-    variant="secondary"
-    size="xs"
-    className="max-w-full"
-    aria-label={'Сохранить «' + draft.name + '»'}
-    isLoading={busy}
-    onClick={() => void save()}
-   >
-    <Save data-icon="inline-start" /> <span className="min-w-0 truncate">Сохранить</span>
-   </Button>
-   {error && (
-    <p role="alert" className="text-destructive text-xs wrap-anywhere">
-     {error}
+    {onSelectedChange ? (
+     <Checkbox
+      className="bg-background absolute top-2 left-2 z-10"
+      checked={selected}
+      disabled={busy}
+      onCheckedChange={value => onSelectedChange(value === true)}
+      aria-label={`Выбрать черновик «${draft.name}»`}
+     />
+    ) : null}
+    <img src={draft.image} alt="" className="aspect-square w-full max-w-44 object-contain" />
+    <p className="w-full truncate text-xs font-medium" title={draft.name}>
+     {draft.name}
     </p>
-   )}
-  </article>
+    {error && (
+     <p role="alert" className="text-destructive text-xs wrap-anywhere">
+      {error}
+     </p>
+    )}
+   </article>
+  </EntityContextMenu>
  );
 }

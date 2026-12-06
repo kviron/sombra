@@ -1,4 +1,6 @@
-import {usePackStickerDrafts, type PackStickerDraft} from '../model/sticker-draft-store';
+import type {UserChoice} from '@/shared/ui/user-choice-row';
+import {queueStickerReferences} from '../model/sticker-reference-selection';
+import {usePackStickerDrafts, type PackStickerDraft, type StickerDraftEdit} from '../model/sticker-draft-store';
 import {Input} from '@/shared/ui/input';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {cn} from '@/shared/lib/utils';
@@ -30,6 +32,7 @@ import {WorkshopPackCard, WorkshopPackSkeletons} from './workshop-pack-card';
 import {WorkshopPackToolbar} from './workshop-pack-toolbar';
 import {WorkshopPackImport} from './workshop-pack-import';
 import {catalogPageSize} from '../model/sticker-catalog';
+import {stickerService} from '../model/services/sticker-service';
 import {useStickerLibrary} from '../model/use-sticker-library';
 import {useStickerCatalog} from '../model/use-sticker-catalog';
 import {useStickerPackPreview} from '../model/use-sticker-pack-preview';
@@ -57,6 +60,7 @@ function StickerPackPreview({
  installed,
  gridSettings,
  transfer,
+ onSetCover,
  inline
 }: {
  id: string;
@@ -65,6 +69,7 @@ function StickerPackPreview({
  onClose: () => void;
  trigger: React.RefObject<HTMLButtonElement | null>;
  inline?: boolean;
+ onSetCover?: (pack: string, sticker: string) => Promise<void>;
  installed?: boolean;
  gridSettings?: StickerGridSettings;
  transfer?: Omit<StickerTransferOptions, 'canMove'>;
@@ -84,6 +89,7 @@ function StickerPackPreview({
    <StickerPackDetails
     title={pack.name}
     items={pack.stickers}
+    onSetCover={pack.owner === user && onSetCover ? item => onSetCover(pack.id, item.id) : undefined}
     count={pack.count}
     gridSettings={gridSettings}
     transfer={transfer && {...transfer, canMove: pack.owner === user}}
@@ -241,7 +247,7 @@ function PublicStickerCatalog({
  query?: string;
  ownedPacks?: [string, Sticker[]][];
  editingSupported?: boolean;
- sharingRecipients?: readonly {id: string; name: string}[];
+ sharingRecipients?: readonly UserChoice[];
 }) {
  const {packs, next, offset, busy, error, preview, actions} = useStickerCatalog({
   user,
@@ -274,7 +280,7 @@ function PublicStickerCatalog({
          key={pack.id}
          name={pack.name}
          count={pack.count}
-         cover={pack.stickers[0]}
+         cover={pack.cover ?? pack.stickers[0]}
          variant={inlinePackId === pack.id ? 'secondary' : 'outline'}
          aria-pressed={inlinePackId === pack.id}
          onClick={event => {
@@ -431,14 +437,17 @@ type LibraryProps = {
  workshop?: boolean;
  workshopSidebar?: {navigation: ReactNode; footer: ReactNode};
  loading?: boolean;
+ coverSupported?: boolean;
  editingSupported?: boolean;
  transferSupported?: boolean;
- sharingRecipients?: readonly {id: string; name: string}[];
+ sharingRecipients?: readonly UserChoice[];
  refresh: () => Promise<unknown>;
  initialAiPackId?: string;
- draftPacks?: readonly {id: string; name: string}[];
+ generatingPackIds?: readonly string[];
+ draftPacks?: readonly UserChoice[];
  renderPackAgent?: (packId: string | undefined, onStarted: (id: string) => void) => ReactNode;
- onSaveDraft?: (packId: string, draft: PackStickerDraft) => Promise<void>;
+ onDiscardDraft?: (packId: string, draft: PackStickerDraft) => Promise<void>;
+ onSaveDraft?: (packId: string, draft: PackStickerDraft, edit?: StickerDraftEdit) => Promise<void>;
 };
 
 /** Компонент только показывает: наборы, прогресс и удаление приходят из модели среза. */
@@ -452,12 +461,15 @@ export function StickerLibrary({
  workshop = false,
  workshopSidebar,
  loading = false,
+ coverSupported,
  editingSupported,
  transferSupported,
  sharingRecipients,
  refresh,
+ generatingPackIds = [],
  draftPacks = [],
  onSaveDraft,
+ onDiscardDraft,
  initialAiPackId,
  renderPackAgent
 }: LibraryProps) {
@@ -687,6 +699,11 @@ export function StickerLibrary({
   );
  }
  const source = activePack?.[1][0];
+ async function setCover(packId: string, stickerId: string) {
+  await stickerService.setPackCover(packId, stickerId);
+  await refresh();
+  setCatalogRevision(revision => revision + 1);
+ }
  function transferOptions(sourcePackId?: string): Omit<StickerTransferOptions, 'canMove'> | undefined {
   if (!workshop || !transferSupported || !sourcePackId) return;
   return {
@@ -714,8 +731,12 @@ export function StickerLibrary({
    : undefined;
  const agentPackId = adding ? undefined : (draftPack?.id ?? aiTarget?.packId);
  const drafts = usePackStickerDrafts(user, agentPackId);
+ const discardDraft =
+  agentPackId && onDiscardDraft ? (draft: PackStickerDraft) => onDiscardDraft(agentPackId, draft) : undefined;
  const saveDraft =
-  agentPackId && onSaveDraft ? (draft: PackStickerDraft) => onSaveDraft(agentPackId, draft) : undefined;
+  agentPackId && onSaveDraft
+   ? (draft: PackStickerDraft, edit?: StickerDraftEdit) => onSaveDraft(agentPackId, draft, edit)
+   : undefined;
  const aiContent =
   (adding || agentPackId) &&
   renderPackAgent?.(agentPackId, id => {
@@ -752,8 +773,22 @@ export function StickerLibrary({
          : 'Личный'
    }
    items={activePack[1]}
+   onAttachReferences={
+    workshop && agentPackId && aiContent
+     ? ids => {
+        setAiOpen(true);
+        queueStickerReferences(agentPackId, ids);
+       }
+     : undefined
+   }
+   onSetCover={
+    coverSupported && source?.owner === user && !source.packInstalled
+     ? item => setCover(activePack[0], item.id)
+     : undefined
+   }
    drafts={drafts}
    onSaveDraft={saveDraft}
+   onDiscardDraft={discardDraft}
    gridSettings={gridSettings}
    headerAction={openAiButton}
    transfer={transfer && {...transfer, canMove: source?.owner === user && !source.packInstalled}}
@@ -805,6 +840,7 @@ export function StickerLibrary({
     items={[]}
     drafts={drafts}
     onSaveDraft={saveDraft}
+    onDiscardDraft={discardDraft}
     gridSettings={gridSettings}
     headerAction={openAiButton}
    />
@@ -820,6 +856,7 @@ export function StickerLibrary({
        <WorkshopPackCard
         key={pack.id}
         name={pack.name}
+        generating={generatingPackIds.includes(pack.id)}
         count={0}
         draft
         variant={draftPack?.id === pack.id ? 'secondary' : 'outline'}
@@ -846,7 +883,8 @@ export function StickerLibrary({
       <WorkshopPackCard
        name={items[0].pack || 'Без набора'}
        count={items.length}
-       cover={items[0]}
+       generating={generatingPackIds.includes(key)}
+       cover={items.find(item => item.packCover) ?? items[0]}
        variant={variant}
        aria-pressed={!adding && key === selectedPack}
        onClick={openPack}
@@ -1144,7 +1182,7 @@ export function StickerLibrary({
        <ResizablePanel id="sticker-editor-content" style={{overflow: 'visible'}}>
         <section
          aria-label="Редактор стикерпаков"
-         className="sticker-workshop-editor-content flex h-full min-h-0 min-w-0 flex-col overflow-auto p-4 sm:p-6"
+         className="sticker-workshop-editor-content isolate flex h-full min-h-0 min-w-0 flex-col overflow-auto p-4 sm:p-6"
         >
          {catalogPreview ? (
           <StickerPackPreview
@@ -1152,6 +1190,7 @@ export function StickerLibrary({
            id={catalogPreview.id}
            user={user}
            inline
+           onSetCover={coverSupported ? setCover : undefined}
            trigger={packTrigger}
            gridSettings={gridSettings}
            transfer={transferOptions(catalogPreview.id)}

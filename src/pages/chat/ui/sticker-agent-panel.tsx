@@ -23,6 +23,7 @@ export function StickerAgentPanel({
    owner={state.me.id}
    onPackStarted={onPackStarted}
    chatsEnabled={state.features?.stickerAgentChats === true}
+   stickerMetadataEnabled={state.features?.stickerAgentStickerReferences === true}
    directEnabled={state.features?.stickerDirect === true}
   />
  );

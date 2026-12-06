@@ -1,3 +1,4 @@
+import type {UserChoice} from '@/shared/ui/user-choice-row';
 import type {StickerPackActions} from '../model/use-sticker-pack-actions';
 import {PackNameEditor, StickerConfirmationDialog, StickerPackShareDialog} from './sticker-pack-dialogs';
 
@@ -9,7 +10,7 @@ export function StickerPackActionDialogs({
 }: {
  title: string;
  actions: StickerPackActions;
- recipients?: readonly {id: string; name: string}[];
+ recipients?: readonly UserChoice[];
  restoreFocus: () => void;
 }) {
  return (

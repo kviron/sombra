@@ -14,11 +14,12 @@ export type AvatarEditProps = {
  disabled?: boolean;
  label?: string;
  preview?: ReactNode;
- /** Empty value removes the image. Prepared metadata is supplied for all new images. */
- onChange: (value: string, result?: PreparedProfileImage) => void | Promise<void>;
  /** Includes clipboard reads, crop/emoji editing and saving; use to guard parent dismissal/save. */
  onBusyChange?: (busy: boolean) => void;
-};
+} & (
+ | {fileOnly?: undefined; onChange: (value: string, result?: PreparedProfileImage) => void | Promise<void>}
+ | {fileOnly: {accept: string; onFile: (file: File) => void}; onChange?: never}
+);
 
 /** Image input only: owners keep their own permissions, draft and save semantics. */
 export function AvatarEdit({
@@ -28,7 +29,8 @@ export function AvatarEdit({
  label = 'Изменить аватар',
  preview,
  onChange,
- onBusyChange
+ onBusyChange,
+ fileOnly
 }: AvatarEditProps) {
  const trigger = useRef<HTMLButtonElement>(null);
  const root = useRef<HTMLDivElement>(null);
@@ -73,12 +75,13 @@ export function AvatarEdit({
    if (file) {
     event.preventDefault();
     setError('');
-    setCrop(file);
+    if (fileOnly) fileOnly.onFile(file);
+    else setCrop(file);
    }
   }
   container.addEventListener('paste', handlePaste);
   return () => container.removeEventListener('paste', handlePaste);
- }, [locked, crop, choosingEmoji]);
+ }, [locked, crop, choosingEmoji, fileOnly]);
  function focus() {
   requestAnimationFrame(() => {
    if (alive.current && trigger.current?.isConnected) trigger.current.focus();
@@ -92,10 +95,11 @@ export function AvatarEdit({
   if (locked || operation.current) return;
   setError('');
   setChoosingEmoji(false);
-  setCrop(file);
+  if (fileOnly) fileOnly.onFile(file);
+  else setCrop(file);
  }
  async function change(next: string, result?: PreparedProfileImage) {
-  if (operation.current) return;
+  if (!onChange || operation.current) return;
   operation.current = true;
   setPending(true);
   setError('');
@@ -123,7 +127,8 @@ export function AvatarEdit({
    const file = await clipboardAvatar();
    if (alive.current) {
     setChoosingEmoji(false);
-    setCrop(file);
+    if (fileOnly) fileOnly.onFile(file);
+    else setCrop(file);
    }
   } catch (reason) {
    if (alive.current) setError(reason instanceof Error ? reason.message : 'Не удалось прочитать буфер обмена');
@@ -184,22 +189,24 @@ export function AvatarEdit({
      >
       <DropdownMenuItem onSelect={() => picker.current?.click()}>
        <Image />
-       Фото с диска
+       {fileOnly ? 'Загрузить файл' : 'Фото с диска'}
       </DropdownMenuItem>
       <DropdownMenuItem onSelect={() => void paste()}>
        <Clipboard />
        Из буфера обмена
       </DropdownMenuItem>
-      <DropdownMenuItem
-       onSelect={() => {
-        setError('');
-        openEmojiAfterMenu.current = true;
-       }}
-      >
-       <Smile />
-       Эмодзи как аватар
-      </DropdownMenuItem>
-      {value && (
+      {!fileOnly && (
+       <DropdownMenuItem
+        onSelect={() => {
+         setError('');
+         openEmojiAfterMenu.current = true;
+        }}
+       >
+        <Smile />
+        Эмодзи как аватар
+       </DropdownMenuItem>
+      )}
+      {!fileOnly && value && (
        <DropdownMenuItem onSelect={() => void change('').catch(() => {})}>
         <Trash2 />
         Удалить аватар
@@ -207,22 +214,24 @@ export function AvatarEdit({
       )}
      </DropdownMenuContent>
     </DropdownMenu>
-    <div className="grid gap-1">
-     <span className="text-sm font-medium">{label}</span>
-     <span className="text-muted-foreground text-xs">Фото с диска, из буфера или эмодзи</span>
-     {pending && (
-      <span role="status" className="text-muted-foreground text-xs">
-       Обработка…
-      </span>
-     )}
-    </div>
+    {!fileOnly && (
+     <div className="grid gap-1">
+      <span className="text-sm font-medium">{label}</span>
+      <span className="text-muted-foreground text-xs">Фото с диска, из буфера или эмодзи</span>
+      {pending && (
+       <span role="status" className="text-muted-foreground text-xs">
+        Обработка…
+       </span>
+      )}
+     </div>
+    )}
    </div>
    <input
     ref={picker}
     hidden
     type="file"
-    accept="image/png,image/jpeg,image/webp"
-    aria-label="Фото аватара"
+    accept={fileOnly?.accept ?? 'image/png,image/jpeg,image/webp'}
+    aria-label={fileOnly ? label : 'Фото аватара'}
     disabled={locked}
     onChange={event => {
      const file = event.target.files?.[0];
@@ -230,74 +239,76 @@ export function AvatarEdit({
      if (file) openCrop(file);
     }}
    />
-   <Popover
-    open={choosingEmoji}
-    onOpenChange={open => {
-     if (!pending) setChoosingEmoji(open);
-    }}
-   >
-    <PopoverAnchor asChild>
-     <span className="block" />
-    </PopoverAnchor>
-    <PopoverContent
-     align="start"
-     collisionPadding={16}
-     className="z-[1450] w-[min(340px,calc(100vw-32px))] space-y-3"
-     onCloseAutoFocus={event => {
-      event.preventDefault();
-      focus();
+   {!fileOnly && (
+    <Popover
+     open={choosingEmoji}
+     onOpenChange={open => {
+      if (!pending) setChoosingEmoji(open);
      }}
     >
-     <div className="flex items-center gap-3">
-      <span
-       className="grid size-16 place-items-center rounded-2xl text-4xl"
-       style={{
-        background: `linear-gradient(135deg,${background.join(',')}${background.length === 1 ? `,${background[0]}` : ''})`
-       }}
-      >
-       {emoji}
-      </span>
-      <span className="text-sm font-medium">Эмодзи и фон аватара</span>
-     </div>
-     <fieldset disabled={locked} className="space-y-3">
-      <legend className="sr-only">Эмодзи и фон аватара</legend>
-      <div className="flex flex-wrap items-center gap-2">
-       {avatarBackgrounds.map((colors, index) => (
-        <Button
-         key={index}
-         type="button"
-         variant="ghost"
-         size="icon-sm"
-         aria-label={`Фон ${index + 1}`}
-         aria-pressed={background === colors}
-         className="aria-pressed:border-primary size-8 rounded-full border-2"
-         style={{background: `linear-gradient(135deg,${colors.join(',')})`}}
-         onClick={() => setBackground(colors)}
-        />
-       ))}
-       <label className="text-muted-foreground flex items-center gap-2 text-xs">
-        Свой цвет
-        <input
-         type="color"
-         aria-label="Цвет фона аватара"
-         value={background[0]}
-         onChange={event => setBackground([event.target.value])}
-         className="size-8"
-        />
-       </label>
+     <PopoverAnchor asChild>
+      <span className="block" />
+     </PopoverAnchor>
+     <PopoverContent
+      align="start"
+      collisionPadding={16}
+      className="z-[1450] w-[min(340px,calc(100vw-32px))] space-y-3"
+      onCloseAutoFocus={event => {
+       event.preventDefault();
+       focus();
+      }}
+     >
+      <div className="flex items-center gap-3">
+       <span
+        className="grid size-16 place-items-center rounded-2xl text-4xl"
+        style={{
+         background: `linear-gradient(135deg,${background.join(',')}${background.length === 1 ? `,${background[0]}` : ''})`
+        }}
+       >
+        {emoji}
+       </span>
+       <span className="text-sm font-medium">Эмодзи и фон аватара</span>
       </div>
-      <EmojiPicker onSelect={setEmoji} />
-     </fieldset>
-     <div className="flex justify-end gap-2">
-      <Button variant="ghost" disabled={pending} onClick={() => setChoosingEmoji(false)}>
-       Отмена
-      </Button>
-      <Button disabled={locked} onClick={applyEmoji}>
-       Применить
-      </Button>
-     </div>
-    </PopoverContent>
-   </Popover>
+      <fieldset disabled={locked} className="space-y-3">
+       <legend className="sr-only">Эмодзи и фон аватара</legend>
+       <div className="flex flex-wrap items-center gap-2">
+        {avatarBackgrounds.map((colors, index) => (
+         <Button
+          key={index}
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Фон ${index + 1}`}
+          aria-pressed={background === colors}
+          className="aria-pressed:border-primary size-8 rounded-full border-2"
+          style={{background: `linear-gradient(135deg,${colors.join(',')})`}}
+          onClick={() => setBackground(colors)}
+         />
+        ))}
+        <label className="text-muted-foreground flex items-center gap-2 text-xs">
+         Свой цвет
+         <input
+          type="color"
+          aria-label="Цвет фона аватара"
+          value={background[0]}
+          onChange={event => setBackground([event.target.value])}
+          className="size-8"
+         />
+        </label>
+       </div>
+       <EmojiPicker onSelect={setEmoji} />
+      </fieldset>
+      <div className="flex justify-end gap-2">
+       <Button variant="ghost" disabled={pending} onClick={() => setChoosingEmoji(false)}>
+        Отмена
+       </Button>
+       <Button disabled={locked} onClick={applyEmoji}>
+        Применить
+       </Button>
+      </div>
+     </PopoverContent>
+    </Popover>
+   )}
    {error && (
     <p role="alert" className="text-destructive text-sm">
      {error}

@@ -15,6 +15,15 @@ export {StickerPackActionDialogs} from './ui/sticker-pack-action-dialogs';
 export {StickerPackContextMenu} from './ui/sticker-pack-context-menu';
 export {directStickerCommands, directStickerPrompt} from './model/sticker-direct';
 
-export {usePackStickerDrafts, setPackStickerDrafts, type PackStickerDraft} from './model/sticker-draft-store';
+export {
+ usePackStickerDrafts,
+ setPackStickerDrafts,
+ type PackStickerDraft,
+ type StickerDraftEdit
+} from './model/sticker-draft-store';
 
 export {StickerConfirmationDialog} from './ui/sticker-pack-dialogs';
+
+export * from './model/sticker-reference-selection';
+
+export {encodeSticker} from './model/sticker-archive';
