@@ -1,14 +1,18 @@
 import {strToU8, zipSync} from 'fflate';
+import {tauri} from '@/shared/api/tauri';
 import type {Sticker} from '@/shared/types';
+import {showSavedFileToast} from '@/shared/ui/saved-file-actions';
 import {requestStickerImage} from './sticker-image-cache';
 
 async function readStickerFile(sticker: Sticker) {
  const image = sticker.image || (await requestStickerImage(sticker, 'original'));
  const match = /^data:image\/(png|webp);base64,(.+)$/.exec(image);
  if (!match) throw new Error(`Не удалось прочитать стикер «${sticker.name}».`);
- const extension = match[1];
- const bytes = Uint8Array.from(atob(match[2]), value => value.charCodeAt(0));
- return {extension, bytes};
+ return {extension: match[1], data: match[2]};
+}
+
+function decodeStickerFile(data: string) {
+ return Uint8Array.from(atob(data), value => value.charCodeAt(0));
 }
 
 function downloadFile(blob: Blob, name: string, extension: string, fallback: string) {
@@ -31,8 +35,13 @@ function downloadFile(blob: Blob, name: string, extension: string, fallback: str
 }
 
 export async function downloadSticker(sticker: Sticker) {
- const {extension, bytes} = await readStickerFile(sticker);
- downloadFile(new Blob([bytes], {type: `image/${extension}`}), sticker.name, extension, 'Стикер');
+ const {extension, data} = await readStickerFile(sticker);
+ if (tauri.isTauri()) {
+  const path = await tauri.commands.files.saveStickerDownload(sticker.name, data);
+  showSavedFileToast({path});
+  return;
+ }
+ downloadFile(new Blob([decodeStickerFile(data)], {type: `image/${extension}`}), sticker.name, extension, 'Стикер');
 }
 
 export function downloadSelectedStickers(title: string, stickers: Sticker[]) {
@@ -46,9 +55,9 @@ export async function stickerPackArchive(title: string, stickers: Sticker[]) {
  const files: Record<string, Uint8Array> = {};
  const manifest = [];
  for (const [index, sticker] of stickers.entries()) {
-  const {extension, bytes} = await readStickerFile(sticker);
+  const {extension, data} = await readStickerFile(sticker);
   const file = `stickers/${String(index + 1).padStart(4, '0')}.${extension}`;
-  files[file] = bytes;
+  files[file] = decodeStickerFile(data);
   manifest.push({file, name: sticker.name, keywords: sticker.keywords ?? []});
  }
  files['manifest.json'] = strToU8(JSON.stringify({name: title, stickers: manifest}, null, 2));

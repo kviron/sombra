@@ -24,6 +24,76 @@ REFERENCE = "data:image/png;base64," + base64.b64encode(PNG).decode("ascii")
 
 
 class StickerDraftTests(unittest.TestCase):
+    def test_whole_pack_streams_every_sticker_without_paginating_or_running_the_chat_model(self):
+        workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
+        targets = [f"sticker-{index}" for index in range(24)]
+        payload = {"id":"draft", "job":"job", "owner":"owner", "lease":"lease",
+                   "prompt":"Переделай все стикеры под мои референсы", "references":[REFERENCE] * 8, "history":[],
+                   "streamDrafts":True, "supportsPackSeries":True}
+        calls = []
+        published = []
+        yielded = 0
+
+        async def broker(operation, action, **fields):
+            nonlocal yielded
+            self.assertEqual(operation, "bot_sticker_agent")
+            calls.append((action, fields))
+            if action == "claim":
+                return {"draft": {**payload, "nextBatch":len(published), "activePackSeries":bool(yielded)}}
+            if action == "begin_pack_series":
+                return {"targets":targets[len(published):len(published) + 3], "completed":len(published),
+                        "hasMore":len(targets) - len(published) > 3,
+                        "total":len(targets), "prompt":payload["prompt"]}
+            if action == "reference":
+                return {"name":fields["sticker"], "keywords":["поза"], "image":REFERENCE}
+            if action == "finish" and fields.get("more"):
+                self.assertEqual(fields["batch"], len(published))
+                published.append(fields["drafts"][0]["targetId"])
+            if action == "yield_pack_series":
+                yielded += 1
+            self.assertIn(action, ("authorize", "begin_preview", "step", "finish", "yield_pack_series"))
+            return {"ok":True}
+
+        @asynccontextmanager
+        async def runtime_scope():
+            yield lambda: self.fail("Whole-pack requests should not initialize a chat model")
+
+        def image_tools(paths, **kwargs):
+            self.assertEqual([path.read_bytes() for path in paths], [PNG] * 9)
+            self.assertTrue(kwargs["combine_image_references"])
+            def render(args, root, guard):
+                self.assertIn("позу", args["prompt"])
+                return runner.save_generated(root, PNG, ".png", guard)
+            return {"image_generate":runner.ConfinedTool(lambda args:None, render, {"name":"image_generate"})}
+
+        with TemporaryDirectory() as temporary, patch.object(workspace, "sdk_public_wrappers", side_effect=image_tools):
+            async def run():
+                for _ in range(8):
+                    await delivery.deliver(SimpleNamespace(acall=broker), Path(temporary).resolve(), "bot", {},
+                                           runtime_scope=runtime_scope, allow_workspace=True)
+            asyncio.run(run())
+        streamed = [fields for action, fields in calls if action == "finish" and fields.get("more")]
+        self.assertEqual([row["drafts"][0]["targetId"] for row in streamed], targets)
+        self.assertEqual([fields["sticker"] for action, fields in calls if action == "reference"], targets)
+        self.assertEqual(yielded, 7)
+        self.assertFalse(any(action in ("page", "list_pack") for action, _ in calls))
+        self.assertIn("24 из 24", calls[-1][1]["text"])
+
+    def test_full_list_returns_metadata_once_and_fetches_only_the_selected_image(self):
+        workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
+        stickers = [{"id":f"id-{index}", "name":f"Эмоция {index}", "keywords":[]} for index in range(132)]
+        actions = []
+
+        def broker(action, **fields):
+            actions.append((action, fields))
+            return {"stickers":stickers} if action == "list_pack" else {"image":REFERENCE}
+
+        call = workspace.workspace_wrappers(broker, None, [], {}, full_list=True)["tool_call"].handler
+        self.assertEqual(call({"name":"list_pack_stickers", "arguments":{}}, None, None)["stickers"], stickers)
+        result = call({"name":"read_sticker_pack", "arguments":{"query":"id-131"}}, None, None)
+        self.assertEqual(result["stickers"][0]["name"], "Эмоция 131")
+        self.assertEqual(actions, [("list_pack", {}), ("reference", {"sticker":"id-131"})])
+
     def test_workspace_uses_pack_reference_when_default_attachment_is_missing(self):
         workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
         sticker = {"id":"fox", "image":"sombra:sticker:fox"}
@@ -85,6 +155,22 @@ class StickerDraftTests(unittest.TestCase):
             self.assertEqual(provider.call_args.args[0], ())
             inherited({"name": "draft_sticker", "arguments": {**fields, "attachmentIndices": [1, 0]}}, root, lambda: None)
             self.assertEqual(provider.call_args.args[0], (other_upload, upload))
+            third_upload = Path(temporary) / "third.png"
+            uploads = (upload, other_upload, third_upload)
+            revise = workspace.workspace_wrappers(
+                broker, root, uploads, {}, inherited_references=True,
+            )["tool_call"].handler
+            revise({"name": "read_sticker_pack", "arguments": {"query": "agree"}}, root, lambda: None)
+            revision = {**fields, "targetId": target, "reference": "sombra:sticker:agree"}
+            revise({"name": "draft_sticker", "arguments": revision}, root, lambda: None)
+            self.assertEqual(provider.call_args.args[0], uploads)
+            (root.parent / "inbound").mkdir()
+            revise({"name": "draft_sticker", "arguments": {**revision, "attachmentIndices": [0, 1, 2]}},
+                   root, lambda: None)
+            pack_image, *selected_uploads = provider.call_args.args[0]
+            self.assertEqual(pack_image.read_bytes(), PNG)
+            self.assertEqual(tuple(selected_uploads), uploads)
+            self.assertTrue(provider.call_args.kwargs["combine_image_references"])
 
     def test_codex_requests_transparent_png_only_for_stickers(self):
         requests = []
@@ -432,7 +518,28 @@ class StickerDraftTests(unittest.TestCase):
     def test_direct_sticker_reports_refusal_without_retry_or_proposal(self):
         self.run_workspace_test(direct=True, blocked=True)
 
-    def run_workspace_test(self, *, blocked=False, approved=False, direct=False):
+    def test_workspace_retries_format_error_without_inlining_inherited_images(self):
+        self.run_workspace_test(malformed=True)
+
+    def test_workspace_continues_with_new_targets_and_publishes_before_later_failure(self):
+        self.run_workspace_test(stream=True)
+
+    def test_workspace_finishes_five_distinct_edits_after_an_early_answer(self):
+        self.run_workspace_test(batch=True)
+
+    def test_batch_size_uses_the_current_generation_request(self):
+        examples = {
+            "а можешь переделать 5 стикеров под мои референсы": (5, True),
+            "Сгенерируй несколько стикеров": (3, False),
+            "Переделай ещё два других стикера": (2, True),
+            "Переделай один стикер из 5": (0, False),
+            "Почему на «переделай 5 стикеров» был только один?": (0, False),
+        }
+        for prompt, expected in examples.items():
+            with self.subTest(prompt=prompt):
+                self.assertEqual(runner.sticker_batch_request(prompt), expected)
+
+    def run_workspace_test(self, *, blocked=False, approved=False, direct=False, malformed=False, stream=False, batch=False):
         workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
         attached = PNG + b"attachment fixture"
         attached_reference = "data:image/png;base64," + base64.b64encode(attached).decode("ascii")
@@ -443,6 +550,14 @@ class StickerDraftTests(unittest.TestCase):
                           "targetId":"sticker", "attachmentIndex":1, "reference":"sombra:sticker:sticker"}
         if approved:
             payload["approvedDraft"] = approved_draft
+        if malformed:
+            payload["inheritedReferences"] = True
+        if stream:
+            payload.update(prompt="Продолжи", streamDrafts=True, completedTargets=["sticker"])
+        if batch:
+            payload.update(prompt="а можешь переделать 5 стикеров под мои референсы",
+                           streamDrafts=True, completedTargets=["laugh"],
+                           history=[{"prompt":"Переделай Смех", "reply":"Готов черновик «Смех»."}])
         uploads = [PNG, attached]
         if direct:
             uploads.append(PNG + b"third attachment")
@@ -452,9 +567,12 @@ class StickerDraftTests(unittest.TestCase):
             payload["prompt"] = "/direct Нарисуй злость"
             payload["directPrompt"] = "Нарисуй злость"
         completed = []
+        began = []
         pack_calls = []
         render_calls = []
         sticker_ids = ["sticker", "second", "third", "fourth"]
+        if batch:
+            sticker_ids += ["fifth", "sixth"]
 
         @asynccontextmanager
         async def runtime_scope():
@@ -474,6 +592,8 @@ class StickerDraftTests(unittest.TestCase):
                 return {"image":REFERENCE}
             if action == "finish":
                 completed.append(fields)
+            if action == "begin_preview":
+                began.append(fields["name"])
             return {"ok":True}
 
         class Agent:
@@ -487,14 +607,45 @@ class StickerDraftTests(unittest.TestCase):
             def run_conversation(self, message, **kwargs):
                 assert not (approved or direct), "The direct draft should go straight to the image tool"
                 assert self.valid_tool_names == {"tool_search", "tool_call"}
-                assert kwargs["conversation_history"][-1]["content"] == "Понял"
-                assert [part['image_url']['url'] for part in message[1:]] == [REFERENCE, attached_reference]
+                assert kwargs["conversation_history"][-1]["content"] == (
+                    "Готов черновик «Смех»." if batch else "Понял")
+                if malformed and isinstance(message, str):
+                    assert message.endswith(payload["prompt"])
+                    assert "из последнего сообщения" in message
+                else:
+                    assert [part['image_url']['url'] for part in message[1:]] == [REFERENCE, attached_reference]
+                    if malformed:
+                        return {"failed": True, "failure_reason": "format_error", "final_response": "private provider detail"}
                 instructions = Path(workspace.__file__).with_name("sticker-workspace.md").read_text(encoding="utf-8")
-                assert kwargs["system_message"].endswith(instructions.strip())
+                assert instructions.strip() in kwargs["system_message"]
                 def call(identifier, name, fields):
                     args = {"name":name,"arguments":fields}
                     return SimpleNamespace(id=identifier, function=SimpleNamespace(name="tool_call", arguments=json.dumps(args)))
                 replies = []
+                if batch:
+                    assert "5 разных" in kwargs["system_message"]
+                    def draft_target(target, success):
+                        fields = {"prompt":"strong anger","name":target or "Новинка","keywords":["злость"],
+                                  "targetId":target,"attachmentIndex":1,"reference":"sombra:sticker:sticker"}
+                        self._execute_tool_calls(SimpleNamespace(tool_calls=[call("render", "draft_sticker", fields)]),
+                                                 replies, "test")
+                        verdict = json.loads(replies[-1]["content"])
+                        assert (verdict.get("generated") == 1) == success, verdict
+
+                    if not completed:
+                        self._execute_tool_calls(SimpleNamespace(tool_calls=[call("pack", "read_sticker_pack", {})]),
+                                                 replies, "test")
+                        draft_target(None, False)
+                        draft_target("sticker", True)
+                        return {"final_response":"Готов один черновик."}
+                    assert "осталось 4" in message[0]["text"]
+                    draft_target("sticker", False)
+                    for target in sticker_ids[1:]:
+                        self._execute_tool_calls(SimpleNamespace(tool_calls=[
+                            call("target", "read_sticker_pack", {"query":target})
+                        ]), replies, "test")
+                        draft_target(target, target != "sixth")
+                    return {"final_response":"Готово."}
                 early_draft = call("early", "draft_sticker", {"prompt":"strong anger", "name":"Злость",
                     "keywords":["злость"]})
                 self._execute_tool_calls(SimpleNamespace(tool_calls=[early_draft]), replies, "test")
@@ -513,15 +664,30 @@ class StickerDraftTests(unittest.TestCase):
                 assert json.loads(replies[2]["content"]).get("error")
                 images = [part for part in replies[-1]["content"] if part["type"] == "image_url"]
                 assert [part["image_url"]["url"] for part in images] == [REFERENCE] * 3
+                if stream:
+                    assert 'Пропусти уже обработанные ID: ["sticker"]' in kwargs["system_message"]
+                    for target, name, prompt in [
+                        ("sticker", "Умоляю", "duplicate"), ("second", "Привет", "ready"),
+                        ("third", "Радость", "ready"), ("third", "Радость", "duplicate"),
+                        (None, "Новинка", "fail"),
+                    ]:
+                        self._execute_tool_calls(SimpleNamespace(tool_calls=[call(name, "draft_sticker", {
+                            "prompt": prompt, "name": name, "keywords": [name], "targetId": target,
+                            "attachmentIndex": 1, "reference": "sombra:sticker:sticker",
+                        })]), replies, "test")
+                        verdict = json.loads(replies[-1]["content"])
+                        assert bool(verdict.get("error")) == (prompt != "ready"), verdict
+                    assert [row["drafts"][0]["targetId"] for row in completed] == ["second", "third"]
+                    return {"failed": True, "failure_reason": "timeout"}
                 draft = call("render","draft_sticker",{"prompt":"strong anger","name":"Злость",
                     "keywords":["злость"],"targetId":"sticker","attachmentIndex":1,"reference":"sombra:sticker:sticker"})
                 failed_draft = call("failed-render", "draft_sticker", {"prompt":"fail", "name":"Злость",
                     "keywords":["злость"], "targetId":"sticker"})
                 self._execute_tool_calls(SimpleNamespace(tool_calls=[failed_draft]), replies, "test")
                 assert json.loads(replies[-1]["content"]).get("error")
-                for fields in ({"reference":"sombra:sticker:fourth"}, {"targetId":"fourth"}, {"attachmentIndex":2}):
+                for fields in ({"prompt":"private prompt marker" * 100}, {"name":"private name marker" * 4}, {"reference":"sombra:sticker:fourth"}, {"targetId":"fourth"}, {"attachmentIndex":2}):
                     denied = call("denied", "draft_sticker", {"prompt":"strong anger", "name":"Злость",
-                        "keywords":["злость"], **fields})
+                        "keywords":["злость"], } | fields)
                     self._execute_tool_calls(SimpleNamespace(tool_calls=[denied]), replies, "test")
                     assert json.loads(replies[-1]["content"]).get("error")
                 self._execute_tool_calls(SimpleNamespace(tool_calls=[draft]), replies, "test")
@@ -581,6 +747,18 @@ class StickerDraftTests(unittest.TestCase):
               (self.assertLogs(runner.LOGGER, "WARNING") if not (approved or direct) else nullcontext()) as diagnostics):
             asyncio.run(delivery.deliver(SimpleNamespace(acall=broker), Path(temporary).resolve(), "bot", {},
                 runtime_scope=runtime_scope, callback_factory=callback_factory, allow_workspace=True))
+        if stream:
+            self.assertEqual(began, ["Привет", "Радость", "Новинка"])
+            self.assertEqual([row["batch"] for row in completed[:-1]], [0, 1])
+            self.assertTrue(all(row["more"] for row in completed[:-1]))
+            self.assertTrue(completed[-1]["error"])
+            return
+        if batch:
+            self.assertEqual([row["drafts"][0]["targetId"] for row in completed[:-1]], sticker_ids[:5])
+            self.assertEqual(len(render_calls), 5)
+            self.assertEqual(completed[-1]["drafts"], [])
+            self.assertIn("5 из 5", completed[-1]["text"])
+            return
         if direct:
             self.assertFalse(pack_calls)
             self.assertEqual(render_calls, [{"prompt": "Нарисуй злость"}])
@@ -598,7 +776,13 @@ class StickerDraftTests(unittest.TestCase):
             self.assertEqual(len(completed[0]["drafts"]), 1)
             return
         self.assertTrue(any("sombra_public_failure type=RuntimeError" in entry for entry in diagnostics.output))
-        self.assertTrue(all("internal provider error detail" not in entry for entry in diagnostics.output))
+        for reason in ("invalid_prompt", "invalid_name", "invalid_attachment_index", "target_not_read"):
+            self.assertTrue(any(f"job=job action=draft_sticker reason={reason}" in entry
+                                for entry in diagnostics.output))
+        if malformed:
+            self.assertTrue(any("reason=inherited_image_request_format" in entry for entry in diagnostics.output))
+        for private in ("internal provider error detail", "private provider detail", "private prompt marker", "private name marker"):
+            self.assertTrue(all(private not in entry for entry in diagnostics.output))
         self.assertEqual(pack_calls, [("page",0), ("reference","sticker"), ("reference","second"), ("reference","third")])
         if blocked:
             self.assertEqual(completed[0]["drafts"], [])

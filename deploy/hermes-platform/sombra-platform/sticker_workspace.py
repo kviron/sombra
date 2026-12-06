@@ -1,23 +1,91 @@
 import base64
 from uuid import uuid4
 
-from .public_runner import ConfinedTool, PolicyError, sdk_public_wrappers
+from .public_runner import (
+    ConfinedTool, PolicyError, StickerImageError, StickerInputError, artifact_file,
+    log_sticker_image_failure, sdk_public_wrappers,
+)
 
 
-def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inherited_references=False):
+def run_pack_series(broker, root, references, provider_snapshot, guard, renew, *, resume, job):
+    if not references:
+        return {"text": "Приложите референсы внешности, чтобы обработать весь набор.", "media": []}
+    series = broker("begin_pack_series", resume=resume)
+    completed, total = series["completed"], series["total"]
+    skipped = series.get("skipped", 0)
+    if not total:
+        return {"text": "В наборе пока нет стикеров для правки.", "media": []}
+    prompt = (
+        "Перерисуй только один стикер на прозрачном фоне. С первого изображения сохрани позу, "
+        "жест и эмоцию. С остальных изображений возьми внешность персонажа и стиль. "
+        "Пожелания для всего набора примени к этой одной картинке: " + series["prompt"]
+    )
+    for target in series["targets"]:
+        renew()
+        guard()
+        source = broker("reference", sticker=target)
+        if source.get("missing"):
+            broker("skip_pack_target", targetId=target)
+            skipped += 1
+            continue
+        prefix, encoded = source["image"].split(",", 1)
+        suffix = {"data:image/png;base64": ".png", "data:image/webp;base64": ".webp"}[prefix]
+        path = root.parent / "inbound" / ("series-source" + suffix)
+        path.write_bytes(base64.b64decode(encoded, validate=True))
+        wrapper = sdk_public_wrappers((path, *references), provider_snapshot=provider_snapshot,
+                                      combine_image_references=True, transparent_sticker=True).get("image_generate")
+        try:
+            if wrapper is None:
+                raise StickerImageError("temporary")
+            args = {"prompt": prompt}
+            wrapper.validate(args)
+            broker("begin_preview", name=source["name"])
+            broker("step", name="Генерация изображения", status="running")
+            result = wrapper.handler(args, root, guard)
+            (item,) = result["media"]
+            output = artifact_file(root, item["path"])
+            broker("publish_preview", media={"path": str(output), "name": source["name"],
+                   "keywords": source.get("keywords") or [source["name"]], "targetId": target})
+        except StickerImageError as error:
+            broker("step", name="Генерация изображения", status="error")
+            log_sticker_image_failure(error, job)
+            if error.reason == "safety":
+                broker("skip_pack_target", targetId=target)
+                skipped += 1
+                continue
+            return {"text": f"Готово {completed} из {total}. {error} Чтобы возобновить серию, напишите «продолжи».",
+                    "media": [], "generation_error": error.reason}
+        broker("step", name="Генерация изображения", status="done")
+        output.unlink()
+        completed += 1
+    if series["hasMore"]:
+        return {"pack_series_more": True}
+    message = f"Готово {completed} из {total}."
+    if skipped:
+        message += f" Пропущено карточек: {skipped}."
+    if completed:
+        message += " Черновики можно проверить и сохранить."
+    return {"text": message, "media": []}
+
+
+def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inherited_references=False,
+                       stream_drafts=False, completed_targets=(), require_target=False, full_list=False):
     pack_read = False
     reference_images = {}
+    listed_stickers = {}
 
     def search(args, root, guard):
         if args:
             raise PolicyError("Invalid tool search")
         return {
+            **({"list_pack_stickers": "Весь список карточек набора за один вызов: ID, названия и ключевые слова без изображений."}
+               if full_list else {}),
             "read_sticker_pack": "Без аргументов — первые три стикера. С listCursor (начни с 0) — страница названий, ID и ключевых слов без изображений. При наличии nextCursor её можно продолжить. С query — до трёх совпадений по названию, ID или ключевым словам во всём наборе, с изображениями.",
-            "draft_sticker": {"prompt": "описание", "name": "название", "keywords": ["слово"],
-                              "reference": "Дополнительный визуальный образец из пака (image). Если образец — вложение пользователя, опусти reference. В prompt укажи назначение каждого образца.",
+            "draft_sticker": {"prompt": "описание, от 1 до 1600 символов", "name": "название, от 1 до 40 символов", "keywords": ["слово"],
+                              "reference": "Дополнительный визуальный образец из пака (image). При замене по вложению опусти reference, если пользователь не просит сохранить конкретную деталь с исходного стикера. В prompt укажи назначение каждого образца.",
                               **({"attachmentIndex": f"индекс вложения от 0 до {len(inbound_paths) - 1}"}
                                  if inbound_paths else {}),
-                              **({"attachmentIndices": "Индексы до трёх нужных вложений. Используй вместо attachmentIndex для нескольких изображений."}
+                              **({"attachmentIndices": "Индексы до восьми нужных вложений. Используй вместо attachmentIndex для нескольких изображений."}
                                  if len(inbound_paths) > 1 else {}),
                               "targetId": "ID заменяемого стикера при правке. Сам по себе не задаёт внешность при наличии вложения."},
         }
@@ -26,12 +94,17 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
         nonlocal pack_read, reference_images
         name, fields = args.get("name"), args.get("arguments")
         if not isinstance(fields, dict):
-            raise PolicyError("Invalid tool arguments")
+            raise StickerInputError("invalid_arguments", "Invalid tool arguments")
+        if name == "list_pack_stickers" and full_list and not fields:
+            pack_read = True
+            page = broker("list_pack")
+            listed_stickers.update((item["id"], item) for item in page["stickers"])
+            return page
         if name == "read_sticker_pack":
             if set(fields) == {"listCursor"}:
                 cursor = fields["listCursor"]
                 if type(cursor) is not int or not 0 <= cursor < 200:
-                    raise PolicyError("Invalid sticker list cursor")
+                    raise StickerInputError("invalid_list_cursor", "Invalid sticker list cursor")
                 pack_read = True
                 page = broker("page", cursor=cursor)
                 return {**page, "stickers": [
@@ -41,10 +114,15 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
             query = fields.get("query", "")
             if (set(fields) - {"query"} or not isinstance(query, str) or len(query) > 100
                     or (not query.strip() and pack_read)):
-                raise PolicyError("Invalid sticker pack query")
+                raise StickerInputError("invalid_pack_query", "Invalid sticker pack query")
             pack_read = True
             query = query.strip().casefold()
-            page = broker("page", cursor=0)
+            if query and listed_stickers:
+                page = {"total": len(listed_stickers), "stickers": [
+                    {**item, "image": "sombra:sticker:" + item["id"]} for item in listed_stickers.values()
+                ]}
+            else:
+                page = broker("page", cursor=0)
             stickers = page["stickers"][:3]
             if query:
                 matches = []
@@ -73,44 +151,59 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
             page.pop("nextCursor", None)
             return {**page, "stickers": stickers, "inspect": images}
         if name != "draft_sticker" or set(fields) - {"prompt", "name", "keywords", "reference", "targetId", "attachmentIndex", "attachmentIndices"}:
-            raise PolicyError("Unknown sticker tool")
+            raise StickerInputError("unknown_tool", "Unknown sticker tool")
         if not pack_read:
-            raise PolicyError("Read the sticker pack before drafting")
+            raise StickerInputError("pack_not_read", "Read the sticker pack before drafting")
         prompt, title, words = fields.get("prompt"), fields.get("name"), fields.get("keywords")
-        if not isinstance(prompt, str) or not 1 <= len(prompt) <= 1600 or not isinstance(title, str) or not 1 <= len(title.strip()) <= 40:
-            raise PolicyError("Invalid sticker prompt or name")
+        if not isinstance(prompt, str) or not 1 <= len(prompt) <= 1600 or not prompt.strip():
+            raise StickerInputError("invalid_prompt", "Укажите описание стикера от 1 до 1600 символов.")
+        if not isinstance(title, str) or not 1 <= len(title.strip()) <= 40:
+            raise StickerInputError("invalid_name", "Укажите название стикера от 1 до 40 символов.")
         if not isinstance(words, list) or not 1 <= len(words) <= 20 or any(not isinstance(word, str) or not 1 <= len(word.strip()) <= 64 for word in words):
-            raise PolicyError("Invalid sticker keywords")
+            raise StickerInputError("invalid_keywords", "Invalid sticker keywords")
         target = fields.get("targetId")
         reference = fields.get("reference")
         if target is not None and (not isinstance(target, str) or not target):
-            raise PolicyError("Invalid sticker target")
+            raise StickerInputError("invalid_target", "Invalid sticker target")
+        if require_target and target is None:
+            raise StickerInputError("missing_batch_target", "Выберите карточку набора и укажите её ID в targetId.")
+        if target in completed_targets:
+            raise StickerInputError("already_drafted", "Для этого стикера уже есть результат. Выберите другой стикер.")
         attachment = fields.get("attachmentIndex")
         # A model may still emit its default index when only pack references exist.
         if attachment is not None and (type(attachment) is not int or not 0 <= attachment < max(1, len(inbound_paths))):
-            raise PolicyError("Invalid attachment index")
+            raise StickerInputError("invalid_attachment_index", "Invalid attachment index")
         indices = fields.get("attachmentIndices")
         if indices is not None:
-            if (attachment is not None or not isinstance(indices, list) or not 1 <= len(indices) <= 3
+            if (attachment is not None or not isinstance(indices, list) or not 1 <= len(indices) <= 8
                     or any(type(index) is not int or not 0 <= index < len(inbound_paths) for index in indices)
                     or len(set(indices)) != len(indices)):
-                raise PolicyError("Invalid attachment indices")
-        elif inbound_paths and (attachment is not None or not inherited_references):
-            indices = [attachment if attachment is not None else 0]
+                raise StickerInputError("invalid_attachment_indices", "Invalid attachment indices")
+        elif attachment is not None and inbound_paths:
+            indices = [attachment]
+        elif inbound_paths and not inherited_references:
+            indices = list(range(len(inbound_paths)))
+        # A follow-up edit keeps the previous uploaded appearance unless the
+        # agent explicitly selects another pack reference.
+        if indices is None and inherited_references and target and reference in (None, "sombra:sticker:" + target):
+            indices = list(range(len(inbound_paths)))
+            reference = None
         paths = [inbound_paths[index] for index in indices or []]
         if target:
             target_ref = "sombra:sticker:" + target
-            if target_ref not in reference_images:
-                raise PolicyError("Read the target sticker before editing")
+            if target_ref not in reference_images and target not in listed_stickers:
+                raise StickerInputError("target_not_read", "Read the target sticker before editing")
             if reference is None and not paths:
                 reference = target_ref
         if reference is None and not paths:
             reference = next(iter(reference_images), None)
         if reference is not None:
+            if isinstance(reference, str) and reference.startswith("sombra:sticker:") and reference not in reference_images:
+                identifier = reference.removeprefix("sombra:sticker:")
+                if identifier in listed_stickers:
+                    reference_images[reference] = broker("reference", sticker=identifier)["image"]
             if not isinstance(reference, str) or reference not in reference_images:
-                raise PolicyError("Invalid reference")
-            if len(paths) == 3:
-                raise PolicyError("Use up to three images total")
+                raise StickerInputError("invalid_pack_reference", "Invalid reference")
             image = reference_images[reference]
             prefix, data = image.split(",", 1)
             suffix = {"data:image/png;base64": ".png", "data:image/webp;base64": ".webp"}[prefix]
@@ -137,6 +230,8 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
         if len(paths) == 1:
             image_args["source_image"] = 0
         wrapper.validate(image_args)
+        if stream_drafts:
+            broker("begin_preview", name=title.strip())
         output = wrapper.handler(image_args, root, guard)
         for part in output["media"]:
             part["metadata"] = {"name": title.strip(), "keywords": words, "targetId": target}

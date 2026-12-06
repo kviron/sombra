@@ -88,6 +88,12 @@ class PolicyError(RuntimeError):
     pass
 
 
+class StickerInputError(PolicyError):
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
 class StickerImageError(PolicyError):
     def __init__(self, reason, status=None, provider_code=None):
         super().__init__({
@@ -100,8 +106,48 @@ class StickerImageError(PolicyError):
         self.provider_code = provider_code
 
 
+def is_sticker_continuation(text):
+    return text.casefold().strip().strip(".!?… ") in {
+        "продолжи", "продолжай", "продолжи дальше", "продолжай дальше",
+        "давай дальше", "дальше", "continue", "keep going",
+    }
+
+
+def sticker_batch_request(text):
+    numbers = {"несколько": 3, "два": 2, "три": 3, "четыре": 4, "пять": 5,
+               "шесть": 6, "семь": 7, "восемь": 8, "девять": 9, "десять": 10}
+    quantities = "|".join(numbers)
+    match = re.match(
+        r"\s*(?:а\s+)?(?:(?:ты\s+)?(?:можешь|можно|сможешь)\s+)?(?:пожалуйста[,]?\s+)?"
+        r"(передела(?:й|ть|ем)|замен(?:и|ить|им)|перерису(?:й|овать|ем)|"
+        r"сгенериру(?:й|ем)|сгенерировать|созда(?:й|ть|дим)|сдела(?:й|ть|ем)|нарису(?:й|ем)|нарисовать)"
+        rf"\s+(?:ещ[её]\s+)?([0-9]{{1,3}}|{quantities})\s+"
+        r"(?:(?:других|новых|разных|старых)\s+)?стикер(?:а|ов|ы)?\b",
+        text.casefold(),
+    )
+    if not match:
+        return 0, False
+    verb, quantity = match.groups()
+    count = int(quantity) if quantity.isdecimal() else numbers[quantity]
+    return (count, verb.startswith(("передел", "замен", "перерис"))) if count > 1 else (0, False)
+
+
+def is_whole_sticker_pack_request(text):
+    return bool(re.match(
+        r"\s*(?:а\s+)?(?:(?:ты\s+)?(?:можешь|можно|сможешь)\s+)?(?:пожалуйста[,]?\s+)?"
+        r"(?:передела(?:й|ть|ем)|поменя(?:й|ть|ем)|замен(?:и|ить|им)|перерису(?:й|ем)|"
+        r"перерисовать|обнов(?:и|ить|им)|измен(?:и|ить|им)|сдела(?:й|ть|ем))\s+"
+        r"(?:вс[её]\s+стикеры|весь\s+(?:набор|стикерпак))\b",
+        text.casefold(),
+    ))
+
+
+def sticker_log_job(job):
+    return job if isinstance(job, str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', job) else None
+
+
 def log_sticker_image_failure(error, job):
-    job = job if isinstance(job, str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', job) else None
+    job = sticker_log_job(job)
     LOGGER.warning('sombra_sticker_image_failure job=%s status=%s reason=%s provider_code=%s',
                    job, error.status, error.reason, error.provider_code)
 
@@ -451,7 +497,7 @@ def sdk_public_wrappers(inbound_paths=(), provider_snapshot=None, *, combine_ima
             def image_validate(args):
                 clean = {key: value for key, value in args.items() if key != 'source_image'}
                 prompt_args(clean)
-                if combine_image_references and (not 2 <= len(inbound_paths) <= 3 or 'source_image' in args):
+                if combine_image_references and (len(inbound_paths) < 2 or 'source_image' in args):
                     raise PolicyError('Image reference set denied')
                 if 'source_image' in args and (type(args['source_image']) is not int or not 0 <= args['source_image'] < len(inbound_paths)):
                     raise PolicyError('Source image denied')
@@ -574,6 +620,10 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                     raise PolicyError('Budget exhausted')
                 return asyncio.run_coroutine_threadsafe(reauthorize(), loop).result(timeout=max(.01, deadline-time.monotonic()))
 
+            def renew_series_step():
+                nonlocal deadline
+                deadline = time.monotonic() + budget
+
             def turn():
                 agent = None
                 try:
@@ -602,9 +652,18 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         return asyncio.run_coroutine_threadsafe(workspace_call(action, **fields), loop).result(
                             timeout=max(.01, deadline-time.monotonic()))
 
+                    stream_drafts = bool(workspace_call and frozen.get('stream_sticker_drafts') is True)
+                    full_list = stream_drafts and frozen.get('supports_pack_series') is True
+                    if full_list and frozen.get('approved_sticker_draft') is None:
+                        request_text = frozen['update']['message']['text']
+                        resume = frozen.get('can_resume_pack_series') is True and is_sticker_continuation(request_text)
+                        if resume or frozen.get('active_pack_series') is True or is_whole_sticker_pack_request(request_text):
+                            from .sticker_workspace import run_pack_series
+                            return run_pack_series(workspace_broker, root, inbound_paths, provider_snapshot, guard,
+                                                   renew_series_step, resume=resume, job=frozen.get('sticker_job'))
                     direct_prompt = frozen.get('direct_sticker_prompt') if sticker_workspace else None
                     if direct_prompt is not None:
-                        if not isinstance(direct_prompt, str) or len(inbound_paths) > 3:
+                        if not isinstance(direct_prompt, str) or len(inbound_paths) > (8 if workspace_call else 3):
                             raise PolicyError('Invalid direct sticker request')
                         step = (lambda status: workspace_broker('step', name='Генерация изображения', status=status)
                                 if workspace_call else None)
@@ -619,11 +678,15 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             if len(inbound_paths) == 1:
                                 args['source_image'] = 0
                             tool.validate(args)
+                            title = ' '.join(direct_prompt.split())[:40].strip()
+                            if stream_drafts:
+                                workspace_broker('begin_preview', name=title)
                             result = tool.handler(args, root, guard)
                             guard()
-                            title = ' '.join(direct_prompt.split())[:40].strip()
                             media = [{'path': str(artifact_file(root, item['path'])), 'name': title,
                                       'keywords': [title], 'targetId': None} for item in result['media']]
+                            if stream_drafts:
+                                workspace_broker('publish_preview', media=media[0])
                         except StickerImageError as error:
                             step('error')
                             log_sticker_image_failure(error, frozen.get('sticker_job'))
@@ -636,9 +699,32 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                     # The operator loader owns the fixed protected clean-profile path.
                     # Snapshot once per turn; model text cannot select a file or reload.
                     turn_system = persona_system(get_persona()) if get_persona is not None else system
+                    continuation = False
+                    batch_count, batch_edits = 0, False
+                    completed_targets = set()
                     if workspace_call:
                         instructions = Path(__file__).with_name('sticker-workspace.md').read_text(encoding='utf-8')
                         turn_system += '\n\n' + instructions.strip()
+                        request_text = frozen['update']['message']['text']
+                        continuation = is_sticker_continuation(request_text)
+                        batch_count, batch_edits = sticker_batch_request(request_text)
+                        if continuation:
+                            completed_targets.update(frozen.get('completed_sticker_targets', ()))
+                            turn_system += ('\n\nВозобнови последнюю задачу пользователя в истории с места остановки. '
+                                            'Пропусти уже обработанные ID: ' + json.dumps(sorted(completed_targets)))
+                        if batch_count:
+                            turn_system += (f'\n\nТекущий запрос требует {min(batch_count, 20)} разных стикеров. '
+                                            'Сделай отдельный вызов draft_sticker для каждого. '
+                                            'Опирайся на референсы текущего сообщения. '
+                                            'Завершай серию после достижения количества или при явной причине остановки.')
+                        if batch_edits:
+                            turn_system += (' При отсутствии списка целей сам выбери разные карточки текущего набора. '
+                                            'Цель одиночной правки из предыдущего сообщения не задаёт цели серии. '
+                                            'Указывай targetId и применяй референсы ко всем выбранным карточкам.')
+                            previous_targets = frozen.get('completed_sticker_targets')
+                            if previous_targets:
+                                turn_system += (' Если пользователь не указал цели, по возможности выбери другие ID. '
+                                                'Ранее обработанные ID: ' + json.dumps(previous_targets))
                     elif sticker_workspace:
                         turn_system += '\n\n' + STICKER_SYSTEM
                     if context := game_turn_context(fresh):
@@ -669,6 +755,9 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         active_wrappers = workspace_wrappers(
                             workspace_broker, root, inbound_paths, provider_snapshot,
                             inherited_references=frozen.get('inherited_sticker_references') is True,
+                            stream_drafts=stream_drafts, completed_targets=completed_targets,
+                            require_target=batch_edits,
+                            full_list=full_list,
                         )
                         allowed_names = frozenset(active_wrappers)
                         entries = dict.fromkeys(allowed_names)
@@ -710,7 +799,9 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                     proposed_draft = None
                     approved_draft = frozen.get('approved_sticker_draft') if workspace_call else None
                     gif_delivered = False
-                    tool_calls_left = 28 if workspace_call else 8 if sticker_workspace else 32
+                    tool_budget = 28 if workspace_call else 8 if sticker_workspace else 32
+                    tool_calls_left = tool_budget
+                    batch_limit = min(batch_count, 20) if batch_count else 20
                     inspected_parts = []
 
                     def dispatch(name, args):
@@ -737,14 +828,26 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                                 proposed_draft = {**rejected_draft, 'prompt': prompt.strip()}
                                 return json.dumps({'awaiting_confirmation': True})
                             step_name = {'tool_search': 'tool_search', 'read_sticker_pack': 'tool_call · read_sticker_pack',
+                                         'list_pack_stickers': 'tool_call · read_sticker_pack',
                                          'draft_sticker': 'Генерация изображения'}.get(action)
-                            if not step_name or (action == 'draft_sticker' and len(media) >= 20):
+                            if not step_name:
                                 raise PolicyError('Tool denied or budget exhausted')
+                            if action == 'draft_sticker' and len(media) >= batch_limit:
+                                return json.dumps({'error': 'Количество стикеров для этого запроса уже достигнуто.'},
+                                                  ensure_ascii=False)
                             if action == 'draft_sticker' and sticker_image_failure is not None:
                                 return json.dumps({'error': str(sticker_image_failure)})
                             workspace_broker('step', name=step_name, status='running')
                             try:
                                 result = active_wrappers[name].handler(args, root, guard)
+                                if action == 'draft_sticker' and stream_drafts:
+                                    part, = result['media']
+                                    preview = {'path': str(artifact_file(root, part['path'])), **part['metadata']}
+                                    workspace_broker('publish_preview', media=preview)
+                                    media.append(preview)
+                                    if (continuation or batch_edits) and preview.get('targetId'):
+                                        completed_targets.add(preview['targetId'])
+                                    result = {'success': True, 'generated': 1}
                             except StickerImageError as error:
                                 workspace_broker('step', name=step_name, status='error')
                                 sticker_image_failure = error
@@ -757,6 +860,11 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                                                         'вызови propose_sticker_retry с arguments.prompt. '
                                                         'Не перефразируй тот же отклонённый запрос для обхода фильтра.')
                                 return json.dumps(response, ensure_ascii=False)
+                            except StickerInputError as error:
+                                LOGGER.warning('sombra_sticker_tool_rejected job=%s action=%s reason=%s',
+                                               sticker_log_job(frozen.get('sticker_job')), action, error.reason)
+                                workspace_broker('step', name=step_name, status='error')
+                                return json.dumps({'error': str(error)}, ensure_ascii=False)
                             except Exception as error:
                                 if action == 'draft_sticker' and not cancelled.is_set():
                                     log_public_failure(error)
@@ -785,6 +893,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             if len(media)+len(pending) > 31 or sum(Path(item['path']).stat().st_size for item in media+pending) > 20*1024*1024:
                                 raise PolicyError('Media budget exhausted')
                             media.extend(pending)
+                            if workspace_call and (continuation or batch_edits):
+                                completed_targets.update(part['targetId'] for part in pending if part.get('targetId'))
                             if sticker_workspace:
                                 return json.dumps({'success': True, 'generated': len(pending)})
                         # Provider error bodies and raw credentials never enter public context.
@@ -799,7 +909,12 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             return json.dumps({'error': 'Tool unavailable'})
                         if name == 'sombra_gif_send' and parsed.get('sent') is True:
                             gif_delivered = True
-                        return json.dumps(parsed, ensure_ascii=False)[:32000]
+                        encoded = json.dumps(parsed, ensure_ascii=False)
+                        if workspace_call and action == 'list_pack_stickers' and len(encoded) > 32000:
+                            encoded = json.dumps({'stickers': [
+                                {'id': item['id'], 'name': item['name']} for item in parsed['stickers']
+                            ]}, ensure_ascii=False)
+                        return encoded[:32000]
 
                     class PublicAgent(agent_class):
                         def _build_system_prompt(self, system_message=None):
@@ -881,7 +996,7 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         from agent.image_routing import build_native_content_parts, decide_image_input_mode
                         from hermes_cli.config import load_config
                         mode = decide_image_input_mode(provider['provider'], provider['model'], load_config())
-                        image_paths = inbound_paths[:3] if workspace_call else inbound_paths[:1]
+                        image_paths = inbound_paths if workspace_call else inbound_paths[:1]
                         parts, skipped = (build_native_content_parts(text or SCREENSHOT_PROMPT, [str(path) for path in image_paths])
                                           if mode == 'native' else ([], []))
                         if len(parts) == len(image_paths) + 1 and not skipped:
@@ -896,10 +1011,46 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                         if isinstance(m, dict) and m.get('role') in ('user', 'assistant') and isinstance(m.get('content'), str)]
                     result = agent.run_conversation(prompt, system_message=turn_system, conversation_history=clean_history)
                     guard()
+                    if (workspace_call and (frozen.get('inherited_sticker_references') is True or len(inbound_paths) > 3)
+                            and isinstance(prompt, list) and tool_calls_left == tool_budget
+                            and result.get('failure_reason') == 'format_error'):
+                        LOGGER.warning('sombra_sticker_agent_retry job=%s reason=inherited_image_request_format',
+                                       sticker_log_job(frozen.get('sticker_job')))
+                        prompt = text
+                        result = agent.run_conversation(prompt, system_message=turn_system,
+                                                        conversation_history=clean_history)
+                        guard()
+                    if (batch_count and len(media) < batch_limit and tool_calls_left > 0
+                            and sticker_image_failure is None and not result.get('failed')):
+                        remaining = (f'{text}\n\nГотово: {len(media)}, осталось {batch_limit - len(media)}. '
+                                     'Доделай серию. Пропусти уже обработанные ID: '
+                                     + json.dumps(sorted(completed_targets)))
+                        follow_up = ([dict(prompt[0], text=remaining), *prompt[1:]]
+                                     if isinstance(prompt, list) else remaining)
+                        result = agent.run_conversation(follow_up, system_message=turn_system,
+                                                        conversation_history=clean_history)
+                        guard()
                     if sticker_image_failure is not None:
-                        return {'text': str(sticker_image_failure), 'media': media,
+                        message = str(sticker_image_failure)
+                        if batch_count:
+                            message = f'Готово {len(media)} из {batch_count}. {message}'
+                        return {'text': message, 'media': media,
                                 'generation_error': sticker_image_failure.reason, 'proposal': proposed_draft}
+                    if workspace_call and result.get('failed') is True:
+                        reason = result.get('failure_reason')
+                        reason = reason if reason in ('format_error', 'role_alternation', 'rate_limit',
+                                                      'timeout', 'content_policy_blocked') else 'unknown'
+                        LOGGER.warning('sombra_sticker_agent_failed job=%s reason=%s',
+                                       sticker_log_job(frozen.get('sticker_job')), reason)
+                        message = ('Сервис агента отклонил формат запроса. Попробуйте отправить сообщение ещё раз.'
+                                   if reason in ('format_error', 'role_alternation') else GENERIC_ERROR)
+                        if batch_count and media:
+                            message = f'Готово {len(media)} из {batch_count}. {message}'
+                        return {'text': message, 'media': media, 'generation_error': 'unknown'}
                     answer = result.get('final_response', '')
+                    if batch_count:
+                        progress = f'Готово {len(media)} из {batch_count}.'
+                        answer = f'{progress} {answer}'.strip() if not media and isinstance(answer, str) else progress
                     if not isinstance(answer, str) or not answer.strip():
                         if not media and not gif_delivered:
                             raise PolicyError('Empty response')

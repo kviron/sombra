@@ -38,22 +38,23 @@ export type StickerAgentSummary = {
 
 export type StickerAgentNotificationTarget = {account: string; stickerPack: string};
 
+type StickerAgentStatus = 'running' | 'review' | 'answer' | 'saved' | 'error' | 'cancelled';
+
 type StickerAgentDraftTurn = {
  id: string;
  chatId?: string;
- status: StickerAgentState['status'];
+ status: StickerAgentStatus;
  drafts?: (StickerAgentDraft | null)[];
  savedDrafts?: number[];
+ generatingDraft?: {name: string; generating: true};
 };
 
-export type StickerAgentState = StickerAgentTurn & {
- chatId?: string;
- status: 'running' | 'review' | 'answer' | 'saved' | 'error' | 'cancelled';
- history: StickerAgentTurn[];
- steps: TraceStep[];
- drafts?: (StickerAgentDraft | null)[];
- savedDrafts?: number[];
- draftQueue?: StickerAgentDraftTurn[];
- proposedPrompt?: string;
- results?: {name: string; error: string | null}[];
-};
+export type StickerAgentState = StickerAgentTurn &
+ StickerAgentDraftTurn & {
+  history: StickerAgentTurn[];
+  steps: TraceStep[];
+  draftQueue?: StickerAgentDraftTurn[];
+  seriesProgress?: {completed: number; total: number};
+  proposedPrompt?: string;
+  results?: {name: string; error: string | null}[];
+ };

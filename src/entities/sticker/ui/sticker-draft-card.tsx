@@ -3,6 +3,7 @@ import {useRef, useState, type ComponentProps, type MouseEvent} from 'react';
 import {EntityContextMenu} from '@/shared/ui/entity-context-menu';
 import {Checkbox} from '@/shared/ui/checkbox';
 import type {PackStickerDraft} from '../model/sticker-draft-store';
+import {GenerationLoader} from './generation-loader';
 
 export function StickerDraftCard({
  draft,
@@ -104,7 +105,11 @@ export function StickerDraftCard({
       aria-label={`Выбрать черновик «${draft.name}»`}
      />
     ) : null}
-    <img src={draft.image} alt="" className="aspect-square w-full max-w-44 object-contain" />
+    {draft.generating ? (
+     <GenerationLoader />
+    ) : (
+     <img src={draft.image} alt="" className="aspect-square w-full max-w-44 object-contain" />
+    )}
     <p className="w-full truncate text-xs font-medium" title={draft.name}>
      {draft.name}
     </p>
