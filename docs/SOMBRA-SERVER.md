@@ -10,6 +10,12 @@
 
 При развёртывании проверены публичный HTTPS, ответ 401 для запроса без сессии, вход, авторизованный запрос `me` и выход.
 
+## Релиз 0.1.58 — 6 декабря 2026
+
+Установлены Linux-бинарник и обе копии плагина Hermes из [релиза v0.1.58](https://github.com/kviron/sombra/releases/tag/v0.1.58), коммит `85beeaf`. SHA-256 архива — `5ef479254cc0961ab113d42001deaf73feb70a99548842681d2e02a027316233`, бинарника — `839cf9a7cf18c6e1f52970fc5649ea632edea8e6588c852b43b3ea71b43a03c6`. Предыдущий бинарник, плагины и копия данных сохранены в `/root/sombra-backups/release-0.1.58-FrYvHgZh/`.
+
+Сверены бинарник и 38 файлов Hermes. Службы `sombra`, `roxy-hermes` и `nginx` активны. Публичный `/health` вернул `Mines ready`, а `me`, `sticker_agent_edit_one`, `sticker_agent_discard_one`, `set_sticker_pack_cover` и `sticker_agent_start` без сессии вернули HTTP 401.
+
 ## Навык редактора стикеров — 6 декабря 2026
 
 В обеих копиях плагина Hermes обновлён `sticker-workspace.md`. Навык поясняет, как учитывать последнее уточнение пользователя и назначение каждого референса. На начало каждого сообщения редактора Hermes читает этот файл с диска. SHA-256 обеих установленных копий — `85fc5808882ec370a93b32198f1e4d39a1ff4571c052ff1e1e091eedaf52f9ed`. Прежние файлы сохранены в `/root/sombra-backups/sticker-skill-0ubd32iy/`.
