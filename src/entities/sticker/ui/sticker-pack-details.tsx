@@ -222,7 +222,8 @@ export function StickerPackDetails({
  const page = Math.min(requestedPage, pages);
  const start = (page - 1) * pageSize;
  const visible = filtered.slice(start, start + pageSize);
- const selectedDrafts = showDrafts ? visibleDrafts.filter(draft => selected.has(draftKey(draft))) : [];
+ const selectableDrafts = visibleDrafts.filter(draft => !draft.locked);
+ const selectedDrafts = showDrafts ? selectableDrafts.filter(draft => selected.has(draftKey(draft))) : [];
  const selectedItems = items.filter(item => selected.has(item.id));
  const selectionCount = showDrafts ? selectedDrafts.length : selectedItems.length;
  const selectedIds = selectedItems.map(item => item.id);
@@ -659,16 +660,18 @@ export function StickerPackDetails({
          visibleDrafts.map(draft => (
           <StickerDraftCard
            key={draftKey(draft)}
-           disabled={busy}
+           disabled={busy || draft.locked}
            selected={selected.has(draftKey(draft))}
            contextActions={selectedDrafts.length > 1 && selected.has(draftKey(draft)) ? draftActions : undefined}
-           onSelectedChange={showDrafts ? checked => selection.mark([draftKey(draft)], checked) : undefined}
+           onSelectedChange={
+            showDrafts && !draft.locked ? checked => selection.mark([draftKey(draft)], checked) : undefined
+           }
            onSelectCard={
             showDrafts
              ? event =>
                 selection.select(
                  draftKey(draft),
-                 event.shiftKey ? visibleDrafts.map(draftKey) : [],
+                 event.shiftKey ? selectableDrafts.map(draftKey) : [],
                  event.shiftKey,
                  event.ctrlKey || event.metaKey
                 )

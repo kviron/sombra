@@ -63,6 +63,43 @@ pub async fn save_message_attachment(app: tauri::AppHandle, state: tauri::State<
     let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "Сервер вернул повреждённое вложение.")?;
     if bytes.len() > MAX_BYTES { return Err("Размер вложения превышает 10 МиБ.".into()); }
     let name = response["name"].as_str().unwrap_or("Вложение").to_owned();
+    save_download(app, name, bytes).await
+}
+
+fn sticker_download_name(name: &str, bytes: &[u8]) -> Result<String, String> {
+    let extension = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        "webp"
+    } else {
+        return Err("Не удалось прочитать изображение стикера.".into());
+    };
+    let mut name = safe_name(name);
+    name.truncate(name.floor_char_boundary(160 - extension.len() - 1));
+    Ok(format!("{name}.{extension}"))
+}
+
+#[tauri::command]
+pub async fn save_sticker_download(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    name: String,
+    data: String,
+) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Это действие доступно в главном окне Sombra.".into());
+    }
+    if data.len() > MAX_BYTES.div_ceil(3) * 4 {
+        return Err("Размер стикера превышает 10 МиБ.".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| "Не удалось прочитать изображение стикера.")?;
+    let name = sticker_download_name(&name, &bytes)?;
+    save_download(app, name, bytes).await
+}
+
+async fn save_download(app: tauri::AppHandle, name: String, bytes: Vec<u8>) -> Result<String, String> {
     let directory = app.path().download_dir().map_err(|_| "Не удалось найти папку Загрузки.")?;
     tauri::async_runtime::spawn_blocking(move || {
         std::fs::create_dir_all(&directory).map_err(|error| format!("Не удалось открыть папку Загрузки: {error}"))?;
@@ -121,6 +158,17 @@ pub async fn open_saved_attachment(window: tauri::WebviewWindow, app: tauri::App
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sticker_download_preserves_image_extension_and_sanitizes_name() {
+        let png = b"\x89PNG\r\n\x1a\n";
+        assert_eq!(sticker_download_name("../CON", png).unwrap(), "_CON.png");
+        let webp = b"RIFF\x00\x00\x00\x00WEBP";
+        let long_name = sticker_download_name(&"😀".repeat(45), webp).unwrap();
+        assert_eq!(safe_name(&long_name), long_name);
+        assert!(long_name.ends_with(".webp"));
+        assert!(sticker_download_name("image.png", b"MZ").is_err());
+    }
+
     #[test]
     fn sanitize_paths_devices_and_unicode() {
         assert_eq!(safe_name("../dir\\file:bad?.txt"), "_dir_file_bad_.txt");

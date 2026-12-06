@@ -60,8 +60,20 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
     scope = {"id": draft["id"], "lease": draft["lease"]}
     authority = {"bot_id": bot_id, "channel": draft["id"], "chat": draft["id"],
                  "sender": draft["owner"], "update_id": draft["id"]}
+    published = draft.get("nextBatch", 0) if contextual else 0
 
     async def workspace_call(action, **fields):
+        nonlocal published
+        if action == "publish_preview":
+            media = fields["media"]
+            file = artifact_file(output, media["path"])
+            if file.stat().st_size > MAX_OUTPUT:
+                raise ValueError("Sticker draft output exceeds budget")
+            preview = {key: media.get(key) for key in ("name", "keywords", "targetId")}
+            preview["image"] = sticker_image_data(file)
+            await workspace_call("finish", batch=published, drafts=[preview], more=True)
+            published += 1
+            return
         return await broker.acall("bot_sticker_agent", job=draft["job"], lease=draft["lease"], action=action, **fields)
 
     async def authorize(_payload):
@@ -120,6 +132,11 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                     "approved_sticker_draft": draft.get("approvedDraft"),
                     "direct_sticker_prompt": direct,
                     "sticker_references": draft.get("stickerReferences"),
+                    "stream_sticker_drafts": draft.get("streamDrafts") is True,
+                    "supports_pack_series": draft.get("supportsPackSeries") is True,
+                    "can_resume_pack_series": draft.get("canResumePackSeries") is True,
+                    "active_pack_series": draft.get("activePackSeries") is True,
+                    "completed_sticker_targets": draft.get("completedTargets", []),
                     "sticker_job": draft.get("job"), "sticker_pack": draft.get("pack"), "media_urls": paths, "media_types": types,
                     "explicit_sticker_references": draft.get("explicitReferences", len(paths)),
                     "inherited_sticker_references": draft.get("inheritedReferences") is True,
@@ -128,11 +145,14 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                 result = await run_workspace_turn(turn, workspace_call) if contextual else await turn
             if result is None:
                 return
+            if contextual and result.get("pack_series_more") is True:
+                await workspace_call("yield_pack_series")
+                return
             if result["text"] == GENERIC_ERROR:
                 raise RuntimeError("Sticker agent unavailable")
             images, total = [], 0
-            batch, skipped = 0, 0
-            for media in result["media"]:
+            batch, skipped = published, 0
+            for media in result["media"][published:]:
                 file = artifact_file(output, media["path"])
                 size = file.stat().st_size
                 if contextual:
@@ -146,10 +166,7 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                 elif len(images) >= 4 or total + size > MAX_OUTPUT:
                     raise ValueError("Sticker draft output exceeds budget")
                 total += size
-                data = file.read_bytes()
-                if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-                    raise ValueError("Unexpected sticker output")
-                image = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+                image = sticker_image_data(file)
                 images.append({"image":image, **{key:media.get(key) for key in ("name", "keywords", "targetId")}} if contextual else image)
             if contextual:
                 text = result["text"][:1880]
@@ -174,6 +191,13 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                     raise
         else:
             await broker.acall("bot_finish_sticker_draft", **scope, error=True)
+
+
+def sticker_image_data(file):
+    data = file.read_bytes()
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("Unexpected sticker output")
+    return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
 
 
 async def run_delivery(broker, artifact_base, bot_id, provider_snapshot, semaphore, *, runtime_scope, allow_workspace=False):

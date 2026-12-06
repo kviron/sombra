@@ -4,7 +4,8 @@ import {
  useStickerReferenceSelection,
  directStickerPrompt,
  setPackStickerDrafts,
- StickerConfirmationDialog
+ StickerConfirmationDialog,
+ type PackStickerDraft
 } from '@/entities/sticker';
 import {
  AssistantRuntimeProvider,
@@ -27,6 +28,10 @@ import {
  stickerAttachmentAdapter,
  stickerAttachmentType,
  stickerAttachmentMime,
+ stickerObjectLimit,
+ stickerObjectLimitMessage,
+ stickerReferenceLimit,
+ stickerReferenceLimitMessage,
  stickerThreadMessages,
  type StickerAssistantData
 } from '../model/sticker-agent-runtime';
@@ -55,7 +60,11 @@ function AssistantMessage({data, running}: {data: StickerAssistantData | undefin
    data-slot="sticker-agent-assistant"
    className="text-foreground grid min-w-0 justify-items-start gap-2 py-1"
   >
-   <StickerAgentActivity steps={data?.steps} status={data?.activityStatus ?? (running ? 'running' : undefined)} />
+   <StickerAgentActivity
+    steps={data?.steps}
+    status={data?.activityStatus ?? (running ? 'running' : undefined)}
+    progress={data?.seriesProgress}
+   />
    {data?.error ? (
     <ErrorState title="Генерация не завершилась" detail={data.error} className="max-w-md" />
    ) : (
@@ -136,8 +145,12 @@ function StickerSession({
    const stickerIds = (message.attachments ?? [])
     .filter(attachment => attachment.type === stickerAttachmentType)
     .map(attachment => attachment.id);
-   if (references.length + stickerIds.length > 3) {
-    setError('Можно приложить до трёх референсов.');
+   if (references.length > stickerReferenceLimit || stickerIds.length > stickerObjectLimit) {
+    setError(references.length > stickerReferenceLimit ? stickerReferenceLimitMessage : stickerObjectLimitMessage);
+    throw new MessageNotSentError();
+   }
+   if (direct !== undefined && stickerIds.length) {
+    setError('Для работы с прикреплёнными стикерами отправьте обычный запрос, без /direct.');
     throw new MessageNotSentError();
    }
    const target = await send(prompt, references, stickerIds, packName);
@@ -145,21 +158,28 @@ function StickerSession({
    void onSent();
   }
  });
- composerCount.current = () => runtime.thread.composer.getState().attachments.length;
+ composerCount.current = () =>
+  runtime.thread.composer.getState().attachments.filter(attachment => attachment.type !== stickerAttachmentType).length;
  const attachStickers = useCallback(
   async (ids: string[]) => {
    if (attaching.current || busy || running || loading || transition) {
     setError('Дождитесь завершения текущего действия.');
     return;
    }
-   if (ids.length + composerCount.current() > 3) {
-    setError('Можно приложить до трёх референсов.');
+   const attached = runtime.thread.composer.getState().attachments;
+   const pendingIds = [...new Set(ids)].filter(id => !attached.some(attachment => attachment.id === id));
+   const limit = stickerMetadataEnabled ? stickerObjectLimit : stickerReferenceLimit;
+   const count = stickerMetadataEnabled
+    ? attached.filter(attachment => attachment.type === stickerAttachmentType).length
+    : composerCount.current();
+   if (pendingIds.length + count > limit) {
+    setError(stickerMetadataEnabled ? stickerObjectLimitMessage : stickerReferenceLimitMessage);
     return;
    }
    attaching.current = true;
    setError('');
    try {
-    for (const id of new Set(ids)) {
+    for (const id of pendingIds) {
      if (!runtime.thread.composer.getState().attachments.some(attachment => attachment.id === id)) {
       if (stickerMetadataEnabled) {
        await runtime.thread.composer.addAttachment({
@@ -197,15 +217,26 @@ function StickerSession({
  useEffect(() => {
   if (!packId || thread === undefined) return;
   const pending = thread
-   ? [...(thread.draftQueue ?? []), thread].flatMap(turn =>
-      turn.status === 'review'
-       ? (turn.drafts ?? []).flatMap((draft, index) =>
-          !draft || turn.savedDrafts?.includes(index)
-           ? []
-           : [{...draft, turnId: turn.id, index, chatId: turn.chatId ?? chatId}]
-         )
-       : []
-     )
+   ? [...(thread.draftQueue ?? []), thread].flatMap(turn => {
+      if (turn.status !== 'running' && turn.status !== 'review') return [];
+      const location = {turnId: turn.id, chatId: turn.chatId ?? chatId};
+      const drafts: PackStickerDraft[] = (turn.drafts ?? []).flatMap((draft, index) =>
+       !draft || turn.savedDrafts?.includes(index)
+        ? []
+        : [{...draft, ...location, index, locked: turn.status === 'running'}]
+      );
+      if (turn.generatingDraft) {
+       drafts.push({
+        ...turn.generatingDraft,
+        ...location,
+        index: turn.drafts?.length ?? 0,
+        image: '',
+        keywords: [],
+        locked: true
+       });
+      }
+      return drafts;
+     })
    : [];
   setPackStickerDrafts(owner, packId, pending);
  }, [owner, packId, chatId, thread]);
@@ -223,10 +254,10 @@ function StickerSession({
     disabled={running || busy || loading || transition}
     className="flex min-h-0 min-w-0 flex-1 flex-col"
     label="Перетащите изображения сюда"
-    details="До трёх PNG, JPEG или WebP"
+    details="До восьми PNG, JPEG или WebP"
     onFiles={files => {
-     if (runtime.thread.composer.getState().attachments.length + files.length > 3) {
-      setError('Можно приложить до трёх референсов.');
+     if (composerCount.current() + files.length > stickerReferenceLimit) {
+      setError(stickerReferenceLimitMessage);
       return;
      }
      void Promise.allSettled(files.map(file => runtime.thread.composer.addAttachment(file)));

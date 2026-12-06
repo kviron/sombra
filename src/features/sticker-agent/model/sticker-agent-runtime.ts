@@ -5,8 +5,12 @@ import {stickerRunStatus, type StickerRunStatus} from './sticker-run-activity';
 
 export const stickerAttachmentType = 'sombra-sticker';
 export const stickerAttachmentMime = 'application/x-sombra-sticker';
+export const stickerReferenceLimit = 8;
+export const stickerObjectLimit = 20;
+export const stickerReferenceLimitMessage = 'Можно приложить до восьми изображений.';
+export const stickerObjectLimitMessage = 'Можно приложить до 20 стикеров из набора.';
 
-export type StickerAssistantData = Pick<StickerAgentState, 'steps' | 'results' | 'status'> & {
+export type StickerAssistantData = Pick<StickerAgentState, 'steps' | 'results' | 'status' | 'seriesProgress'> & {
  error?: string;
  activityStatus?: StickerRunStatus;
 };
@@ -40,6 +44,7 @@ export function stickerThreadMessages(thread: StickerAgentState | null | undefin
   if (turn.reply || steps.length || active) {
    const custom: StickerAssistantData = {
     steps,
+    seriesProgress: active?.seriesProgress,
     activityStatus: stickerRunStatus(active, !!turn.generationError),
     error:
      active?.status === 'error' ||
@@ -70,8 +75,8 @@ export function stickerAttachmentAdapter(count: () => number, setError: (message
  return {
   accept: [...stickerReferenceTypes, stickerAttachmentMime].join(','),
   async add({file}) {
-   if (count() + pending >= 3) {
-    const message = 'Можно приложить до трёх референсов.';
+   if (count() + pending >= stickerReferenceLimit) {
+    const message = stickerReferenceLimitMessage;
     setError(message);
     throw new Error(message);
    }

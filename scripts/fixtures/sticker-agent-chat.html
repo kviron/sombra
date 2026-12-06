@@ -10,6 +10,7 @@
   import {createRoot} from 'react-dom/client';
   import {StickerWorkshop} from '@/pages/chat/ui/sticker-workshop';
   import {TooltipProvider} from '@/shared/ui/tooltip';
+  import {Toaster} from '@/shared/ui/sonner';
 
   const root = createRoot(document.getElementById('app'));
   const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQ9y0HAAFyAORF3QdWAAAAAElFTkSuQmCC';
@@ -70,7 +71,7 @@
   };
 
   function render() {
-   root.render(h(TooltipProvider, null, h(StickerWorkshop, {
+   root.render(h(TooltipProvider, null, h(Toaster), h(StickerWorkshop, {
     key, state: {...state}, refresh: async () => render()
    })));
   }
@@ -102,6 +103,20 @@
   const activity = () => document.querySelector('[data-slot="run-activity"]');
   const cards = () => [...document.querySelectorAll('[data-slot="sticker-draft-card"]')];
 
+  let recognition;
+  if (!manual) {
+   window.SpeechRecognition = class extends EventTarget {
+    start() { recognition = this; }
+    stop() { this.dispatchEvent(new Event('end')); }
+    abort() { this.aborted = true; }
+    say(transcript) {
+     this.dispatchEvent(Object.assign(new Event('result'), {
+      resultIndex: 0, results: [Object.assign([{transcript}], {isFinal: true})]
+     }));
+    }
+   };
+  }
+
   if (manual) {
    state.stickerPackDrafts = [{id:'demo', name:'Проверка черновиков'}];
    const assets = import.meta.glob('../../crates/sombra-core/src/backend/sombra-stickers/stickers/*.webp', {eager: true, query: '?url', import: 'default'});
@@ -129,7 +144,19 @@
    await until(() => log.closest('[data-file-drag="true"]'), 'highlight over the full chat');
    log.dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
    await until(() => textarea.form.querySelector('img[alt="reference.png"]'), 'dropped reference appears in the composer');
-   fill(textarea, 'Создай две эмоции');
+   (await until(() => label('Начать диктовку'), 'dictation button')).click();
+   recognition.dispatchEvent(Object.assign(new Event('error'), {error: 'not-allowed'}));
+   await until(() => textarea.form.querySelector('[role="alert"]')?.textContent.includes('доступ Sombra к микрофону'),
+    'microphone denial is displayed');
+   fill(textarea, 'Создай');
+   (await until(() => label('Начать диктовку'), 'dictation button')).click();
+   await until(() => recognition && label('Остановить диктовку'), 'recording state');
+   assert(recognition.lang === 'ru-RU', 'Russian recognition');
+   recognition.say('две эмоции');
+   await until(() => textarea.value === 'Создай две эмоции', 'recognized text appended to draft');
+   assert(!calls.some(call => call.op === 'sticker_agent_start'), 'Dictation does not send the prompt');
+   label('Остановить диктовку').click();
+   await until(() => label('Начать диктовку'), 'dictation stops');
    const send = await until(() => {
     const button = label('Отправить сообщение');
     return button && !button.disabled && button;
@@ -146,25 +173,39 @@
    state.stickerAgentTurns[0] = {...state.stickerAgentTurns[0], status:'review'};
    render();
    await until(() => !label('Коты')?.querySelector('[data-slot="sticker-pack-generating"]'), 'indicator clears on review');
-   current = {...current, steps: [{name: 'Генерация изображения', status: 'running'}]};
+   current = {...current, generatingDraft: {name: 'Радость', generating: true},
+    steps: [{name: 'Генерация изображения', status: 'running'}]};
    const disclosure = await until(() => activity()?.querySelector('button'), 'tool disclosure');
    disclosure.focus();
    disclosure.click();
    await until(() => activity()?.querySelector('[data-slot="tool-timeline"] [data-step-status="running"]'), 'tool timeline');
+   await until(() => cards()[0]?.querySelector('[data-slot="generation-loader"]'), 'loader in the draft grid');
+   assert(!cards()[0].querySelector('img') && !cards()[0].querySelector('[role="checkbox"]'), 'Generating draft has no image or selection');
+   current = {...current, generatingDraft: {name: 'Удивление', generating: true},
+    drafts: [{name: 'Радость', keywords: ['Радость'], image}]};
+   state.stickerAgentTurns[0].revision++;
+   render();
+   await until(() => cards()[0]?.querySelector('img') && cards()[1]?.querySelector('[data-slot="generation-loader"]'),
+    'ready draft remains visible while the next image generates');
    current = {...current, status: 'review', reply: 'Варианты готовы.',
+    generatingDraft: undefined,
     steps: [{name: 'Генерация изображения', status: 'done'}],
     drafts: ['Радость', 'Удивление'].map(name => ({name, keywords: [name], image}))};
-   await until(() => cards().length === 2, 'drafts in the sticker grid');
+   await until(() => cards().length === 2 && cards().every(card => card.querySelector('img')), 'drafts in the sticker grid');
    assert(disclosure.getAttribute('aria-expanded') === 'true', 'Activity stays open after completion');
    const reply = document.querySelector('[data-slot="sticker-agent-assistant"]');
    assert(reply.textContent.includes('Варианты готовы.') && getComputedStyle(reply).backgroundColor === 'rgba(0, 0, 0, 0)', 'Assistant message is transparent');
    assert(!reply.querySelector('img') && !reply.querySelector('[data-slot="image-gallery"]'), 'Draft cards stay out of chat');
    assert(!action('Новый чат'), 'Single chat has no chat creation action');
 
+   (await until(() => label('Начать диктовку'), 'dictation available after generation')).click();
+   await until(() => label('Остановить диктовку'), 'dictation before remount');
+   const closingRecognition = recognition;
    const previousCard = label('Коты');
    key++;
    render();
    const reopened = await until(() => label('Коты') !== previousCard && label('Коты')?.checkVisibility() && label('Коты'), 'reopened draft pack');
+   assert(closingRecognition.aborted, 'Closing the chat aborts microphone capture');
    reopened.click();
    await until(() => field() && cards().length === 2, 'drafts and chat after remount');
    await click('Очистить чат');
@@ -219,6 +260,26 @@
    await chooseMenu(await until(() => document.querySelector('[data-sticker-id="saved"]'), 'saved card tab'), 'Установить как превью набора');
    await until(() => state.stickers[0].packCover, 'saved sticker becomes cover');
    const savedCard = document.querySelector('[data-sticker-id="saved"]');
+   const nativeCalls = [];
+   const downloadPath = 'C:/Downloads/Удивление после правки (1).png';
+   window.__TAURI_INTERNALS__ = {invoke: async (command, args) => {
+    nativeCalls.push({command, args});
+    if (command === 'save_sticker_download') return downloadPath;
+    if (command === 'open_saved_attachment') return;
+    throw Error('Unexpected native command: ' + command);
+   }};
+   window.isTauri = true;
+   await chooseMenu(savedCard, 'Скачать');
+   await until(() => label('Открыть файл') && label('Показать в папке'), 'saved sticker download actions');
+   assert(nativeCalls[0]?.args.name === 'Удивление после правки' && nativeCalls[0]?.args.data === image.split(',')[1],
+    'desktop download sends the original sticker data');
+   label('Открыть файл').click();
+   label('Показать в папке').click();
+   assert(nativeCalls.slice(1).length === 2 && nativeCalls.slice(1).every(call => call.args.path === downloadPath),
+    'download actions use the actual saved path');
+   assert(nativeCalls[1].args.reveal === false && nativeCalls[2].args.reveal === true, 'open and reveal are separate actions');
+   delete window.isTauri;
+   delete window.__TAURI_INTERNALS__;
    await chooseMenu(savedCard, 'Прикрепить к запросу ИИ');
    const references = () => document.querySelectorAll('button[aria-label^="Удалить референс"]');
    await until(() => references().length === 1, 'sticker attached via menu');
@@ -228,6 +289,15 @@
    await until(() => label('История диалога'));
    label('История диалога').dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer:drag}));
    await until(() => references().length === 1, 'sticker attached via drag');
+   const styleImages = new DataTransfer();
+   for (let index = 0; index < 8; index++) {
+    styleImages.items.add(new File([blob], `style-${index}.png`, {type:'image/png'}));
+   }
+   label('История диалога').dispatchEvent(new DragEvent('drop', {
+    bubbles:true, cancelable:true, dataTransfer:styleImages
+   }));
+   await until(() => references().length === 9, 'eight image references and one sticker object coexist');
+   assert(label('Приложить изображения').disabled, 'only images fill the upload limit');
    const cardToEdit = await until(() => document.querySelector('[data-sticker-id="saved"]:enabled'), 'saved card to edit');
    cardToEdit.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
    const imageEditor = await until(() => document.querySelector('button[aria-label="Изменить изображение стикера"]'), 'sticker image editor');
@@ -254,7 +324,8 @@
    await until(() => label('Отправить сообщение') && !label('Отправить сообщение').disabled, 'reference can be sent');
    label('Отправить сообщение').click();
    const refRequest = await until(() => calls.find(call => call.op === 'sticker_agent_start' && call.prompt === 'Используй прикреплённый стикер'), 'metadata reference request');
-   assert(refRequest.stickerIds?.join() === 'saved' && !refRequest.references.length, 'only sticker ID is sent');
+   assert(refRequest.stickerIds?.join() === 'saved' && refRequest.references.length === 8,
+    'one sticker object and eight uploaded images are sent separately');
    assert(calls.filter(call => call.op === 'sticker_image').length === assetCalls, 'sending a sticker reference does not fetch its image');
    document.getElementById('result').textContent = 'OK';
   } catch (error) {

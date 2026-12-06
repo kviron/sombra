@@ -27,10 +27,12 @@ const stepLabels: Record<StickerStepStatus, string> = {
 
 export function StickerAgentActivity({
  steps = [],
- status
+ status,
+ progress
 }: {
  steps?: StickerAgentState['steps'];
  status?: StickerRunStatus;
+ progress?: StickerAgentState['seriesProgress'];
 }) {
  if (!steps.length && (!status || status === 'complete')) return null;
  const running = status === 'running';
@@ -41,11 +43,13 @@ export function StickerAgentActivity({
  });
  const active = [...events].reverse().find(step => step.status === 'running');
  const statusLabel = running
-  ? active
-    ? (tools[active.name as keyof typeof tools]?.label ?? active.name)
-    : events.length
-      ? 'Подготовка результата'
-      : 'Подготовка запроса'
+  ? progress
+    ? `Готово ${progress.completed} из ${progress.total}`
+    : active
+      ? (tools[active.name as keyof typeof tools]?.label ?? active.name)
+      : events.length
+        ? 'Подготовка результата'
+        : 'Подготовка запроса'
   : status
     ? runLabels[status]
     : 'Шаги агента';
