@@ -1,0 +1,31 @@
+[Unit]
+Description=Sombra ChatGPT subscription voice bridge
+After=network-online.target sombra.service
+Wants=network-online.target
+
+[Service]
+User=sombra-live
+Group=sombra-live
+WorkingDirectory=/opt/sombra-live/app
+StateDirectory=sombra-live
+StateDirectoryMode=0700
+Environment=CODEX_HOME=/var/lib/sombra-live/.codex
+Environment=SOMBRA_CODEX_BIN=/opt/sombra-live/bin/codex
+Environment=SOMBRA_CORE_API=http://127.0.0.1:3847/api
+Environment=SOMBRA_LIVE_PORT=17888
+Environment=SOMBRA_LIVE_MAX_SECONDS=1800
+Environment=SOMBRA_SOUL_FILE=%d/sombra-soul
+EnvironmentFile=/etc/sombra/voice-assistant.env
+LoadCredential=sombra-soul:/home/hermes/.hermes/profiles/sombra/SOUL.md
+ExecStart=/opt/sombra-live/venv/bin/python -u subscription.py
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+OOMScoreAdjust=500
+
+[Install]
+WantedBy=multi-user.target
