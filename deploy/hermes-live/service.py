@@ -428,7 +428,7 @@ class Service:
                 self.core, json={"op": "voice_assistant_worker_poll", "room": room,
                                  "generation": generation, "inputRequestId": request_id},
                 headers={"Authorization": f"Bearer {self.worker_token}"},
-                timeout=aiohttp.ClientTimeout(total=2.5), allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=4.5), allow_redirects=False,
             ) as response:
                 if response.status != 200:
                     raise EndSession("lease_lost")

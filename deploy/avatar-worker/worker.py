@@ -340,8 +340,12 @@ class Publisher:
         result = json.loads(raw) if isinstance(raw, str) else {}
         if result.get("type") != "ready":
             raise RuntimeError("voice provider unavailable")
+        # Voice negotiation can outlast the initial short-lived LiveKit ticket.
+        ticket = await self.core.request("voice_assistant_worker_update", **self.fields)
+        if not ticket or ticket["generation"] != self.lease["generation"]:
+            raise RuntimeError("startup lease ended")
         await asyncio.wait_for(self.room.connect(
-            self.lease["url"], self.lease["token"], rtc.RoomOptions(auto_subscribe=False)), 8)
+            ticket["url"], ticket["token"], rtc.RoomOptions(auto_subscribe=False)), 8)
         mic = rtc.LocalAudioTrack.create_audio_track("sombra-voice", self.source)
         await asyncio.wait_for(self.room.local_participant.publish_track(
             mic, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)), 3)
