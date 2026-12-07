@@ -428,12 +428,13 @@ class Service:
                 self.core, json={"op": "voice_assistant_worker_poll", "room": room,
                                  "generation": generation, "inputRequestId": request_id},
                 headers={"Authorization": f"Bearer {self.worker_token}"},
-                timeout=aiohttp.ClientTimeout(total=0.8), allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=2.5), allow_redirects=False,
             ) as response:
                 if response.status != 200:
                     raise EndSession("lease_lost")
                 return (await bounded_json(response))["data"].get("lease")
         except (aiohttp.ClientError, TimeoutError, ValueError, AttributeError, KeyError, TypeError) as error:
+            LOG.info("worker_lease_probe_failed reason=%s", type(error).__name__)
             raise EndSession("lease_lost") from error
 
     def open_provider(self):
