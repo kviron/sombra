@@ -152,7 +152,12 @@ export const api = {
   join: method('voice_join'),
   poll: method('voice_poll'),
   leave: method('voice_leave'),
-  signal: method('voice_signal')
+  signal: method('voice_signal'),
+  assistantStart: method('voice_assistant_start'),
+  assistantStop: method('voice_assistant_stop'),
+  assistantListen: method('voice_assistant_listen'),
+  assistantVideoReady: method('voice_assistant_video_ready'),
+  assistantInput: method('voice_assistant_input')
  },
  voiceDiagnostics: {
   join: method('voice_diag_join'),

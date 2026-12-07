@@ -8,7 +8,7 @@ test('idle voice polls keep the same list without exposing our own client', () =
  const previous = [peer];
  assert.equal(reconcileVoicePeers(previous, [own, {...peer}], own.client), previous);
  assert.deepEqual(reconcileVoicePeers(previous, [own], own.client), []);
- for (const change of [{muted: true}, {deaf: true}, {client: 'rejoined'}, {user: 'changed'}]) {
+ for (const change of [{muted: true}, {deaf: true}, {client: 'rejoined'}, {user: 'changed'}, {kind: 'assistant'}]) {
   const next = {...peer, ...change};
   assert.deepEqual(reconcileVoicePeers(previous, [next, own], own.client), [next]);
  }

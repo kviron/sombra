@@ -1,6 +1,18 @@
-export type VoicePresence = {user: string; muted: boolean; deaf: boolean};
+export type VoicePresence = {user: string; muted: boolean; deaf: boolean; kind?: 'assistant'};
 
-export type VoicePeer = {client: string; user: string; muted?: boolean; deaf?: boolean};
+export type VoicePeer = {client: string; user: string; muted?: boolean; deaf?: boolean; kind?: 'assistant'};
+export type VoiceAssistant = {
+ state: 'idle' | 'starting' | 'active' | 'stopping' | 'failed';
+ generation?: string;
+ canStart: boolean;
+ canStop: boolean;
+ listening: boolean;
+ pushToTalk?: boolean;
+ listeningApplied?: boolean;
+ camera: boolean;
+ awaitingVideo?: boolean;
+ reason?: string;
+};
 export type VoiceAvailability = {muted: boolean; deaf: boolean};
 export type VoiceClient = {room: string; client: string};
 export type VoiceSignalPayload = {
@@ -14,6 +26,7 @@ export type VoiceSignalPayload = {
  candidates?: RTCIceCandidateInit[];
 };
 export type VoicePoll = {
+ assistant?: VoiceAssistant;
  peers: VoicePeer[];
  signals: {
   id: number;

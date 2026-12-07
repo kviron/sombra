@@ -13,6 +13,7 @@ export type Call = {
  stop: boolean;
  changingMedia?: boolean;
  stopTransport?: () => void;
+ refreshAssistant?: () => void;
  replaceTransportTrack?: (kind: TrackKind, track: MediaStreamTrack | null) => Promise<void>;
  setTransportMuted?: (muted: boolean) => void;
  audioOnly?: boolean;

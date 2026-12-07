@@ -57,7 +57,11 @@ class Provider:
         return bool(status and status.account and status.account.uid and status.account.service_available)
 
     def resolve(self, query, limit):
-        if 'id' in query:
+        searching = 'search' in query
+        if searching:
+            result = self.client.search(query['search'], type_='track', timeout=8)
+            tracks = getattr(getattr(result, 'tracks', None), 'results', None) or []
+        elif 'id' in query:
             tracks = self.client.tracks([query['id']], timeout=8)
         else:
             deadline = time.monotonic() + RESOLVE_TIMEOUT
@@ -83,12 +87,24 @@ class Provider:
             # The provider need not return metadata in playlist order.
             tracks = [by_id[i] for i in candidates if i in by_id]
         result = []
-        for t in tracks[:limit]:
+        seen = set()
+        for t in tracks[:20 if searching else limit]:
             tid, duration = str(t.id), t.duration_ms
             if not TRACK_ID.fullmatch(tid) or not isinstance(duration, int) or not 0 < duration <= 86400000 or not t.available:
                 continue
             title = ' '.join((t.title or '').split())[:120] or 'Яндекс Музыка'
-            result.append(dict(id=tid, title=title, durationMs=duration, **track_metadata(t)))
+            metadata = track_metadata(t)
+            if searching:
+                version = ' '.join((getattr(t, 'version', None) or '').split())
+                if version and version.casefold() not in title.casefold():
+                    title = f'{title} ({version})'[:120]
+                key = (title.casefold(), metadata.get('artist', '').casefold())
+                if key in seen:
+                    continue
+                seen.add(key)
+            result.append(dict(id=tid, title=title, durationMs=duration, **metadata))
+            if len(result) == limit:
+                break
         return result
 
     def url(self, track, refresh=False):
@@ -163,7 +179,7 @@ def server(provider, port, configure=None):
         def do_GET(self):
             parsed = urlsplit(self.path)
             try:
-                fields = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=8) if len(self.path) <= 256 else {}
+                fields = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=8) if len(self.path) <= 2048 else {}
                 query = {key: values[0] for key, values in fields.items() if len(values) == 1}
                 if len(query) != len(fields):
                     raise ValueError()
@@ -234,6 +250,7 @@ def server(provider, port, configure=None):
                 self.send_error(400)
                 return
             valid = ((set(query) == {'id'} and TRACK_ID.fullmatch(query['id'])) or
+                     (set(query) == {'search'} and 0 < len(query['search'].strip()) <= 160 and int(limit) <= 5) or
                      (set(query) == {'playlist'} and PLAYLIST_ID.fullmatch(query['playlist'])) or
                      (set(query) == {'owner', 'kind'} and OWNER.fullmatch(query['owner']) and TRACK_ID.fullmatch(query['kind'])))
             if not valid:

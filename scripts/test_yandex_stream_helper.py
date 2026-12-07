@@ -9,6 +9,21 @@ from yandex_stream_helper import CHUNK, Provider, server, track_metadata
 
 
 class ResolverTests(unittest.TestCase):
+    def test_search_resolves_only_available_tracks(self):
+        provider = Provider.__new__(Provider)
+        def search(query, *, type_, timeout):
+            self.assertEqual((query, type_, timeout), ('Animals', 'track', 8))
+            return SimpleNamespace(tracks=SimpleNamespace(results=[
+                SimpleNamespace(id=9, title='Animals', duration_ms=1234, available=True),
+                SimpleNamespace(id=8, title='Animals', duration_ms=1234, available=True),
+                SimpleNamespace(id=3, title='Animals', duration_ms=1234, available=False),
+                SimpleNamespace(id=6, title='Animals', version='Live', duration_ms=1234, available=True),
+            ]))
+        provider.client = SimpleNamespace(search=search)
+        self.assertEqual(provider.resolve({'search': 'Animals'}, 5),
+                         [{'id': '9', 'title': 'Animals', 'durationMs': 1234},
+                          {'id': '6', 'title': 'Animals (Live)', 'durationMs': 1234}])
+
     def test_track_metadata_accepts_yandex_artwork_and_optional_artist(self):
         track = SimpleNamespace(
             artists=[SimpleNamespace(name='First'), SimpleNamespace(name='Second')],

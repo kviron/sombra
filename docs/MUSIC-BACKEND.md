@@ -39,9 +39,11 @@ When `MINES_MUSIC_STREAM_HELPER` is configured, the closed test room accepts Yan
 
 The helper binds only to loopback. It resolves metadata and fetches MP3 byte ranges without writing audio files. The browser requests `music_stream_chunk` with room ID, opaque current asset ID and byte offset. Every request requires an active voice lease from the same authenticated session; no source URL or provider token is returned.
 
+For a separate assistant room, set `MINES_MUSIC_STREAM_ROOM` to its channel ID on the dev backend. The assistant search returns available tracks with artist and version and collapses equivalent search results. The existing closed room remains enabled by default. Local development can connect to a temporary VPS helper through an SSH tunnel bound to `127.0.0.1`. The helper uses the VPS service credential and the dev backend sees only the search results and audio ranges.
+
 ## Yandex authorization
 
-A personal subscription is not authorization for third-party room streaming (see [Yandex Music Terms, §2.7](https://yandex.ru/legal/music_termsofuse/ru)). Before enabling a provider, obtain a documented authorization flow and permission for the target playback scenario. Store any authorized tokens only in the provider service's protected secret store, never in chat, the desktop client, the test catalog, or API responses. The current build deliberately has no login flow or account token field and has not tested a real Yandex account.
+A personal subscription is not authorization for third-party room streaming (see [Yandex Music Terms, §2.7](https://yandex.ru/legal/music_termsofuse/ru)). Before enabling a provider, obtain a documented authorization flow and permission for the target playback scenario. Store any authorized tokens only in the provider service's protected secret store, never in chat, the desktop client, the test catalog, or API responses. The desktop client has no Yandex login or token field. Dev and closed-room tests use the separately configured provider service.
 
 ## API
 

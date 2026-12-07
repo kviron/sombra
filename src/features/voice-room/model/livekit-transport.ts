@@ -1,10 +1,12 @@
 import type {VoiceAvailability, VoicePeer, VoicePoll} from '@/shared/types';
+import {liveKitRemoteTracks} from './livekit-remote-tracks';
 import {createVoicePresence} from './voice-presence';
 import type {Call} from './voice-call';
 import type {StatsSource} from './voice-inspection';
 
 type Options = {
  availability: () => VoiceAvailability;
+ onAssistant: (assistant: VoicePoll['assistant']) => void;
  onPeers: (peers: VoicePeer[]) => void;
  onStream: (id: string, stream: MediaStream | null) => void;
  onConnection: (id: string, state: string | null) => void;
@@ -15,19 +17,21 @@ type Options = {
 export async function startLiveKitTransport(
  call: Call,
  first: VoicePoll & {liveKit: NonNullable<VoicePoll['liveKit']>},
- {availability, onPeers, onStream, onConnection, onError, onPresenceDelay}: Options
+ {availability, onAssistant, onPeers, onStream, onConnection, onError, onPresenceDelay}: Options
 ) {
  const {Room, RoomEvent, Track, LocalAudioTrack} = await import('livekit-client');
  if (call.stop) return;
  const room = new Room();
  const streams = new Map<string, MediaStream>();
- let peers = first.peers;
+ let connectedPeers = new Set<string>();
+ let snapshot: VoicePoll = first;
  let joined = false;
  let timer: ReturnType<typeof setTimeout> | undefined;
  const presence = createVoicePresence(call, availability, onPresenceDelay);
 
  call.stopTransport = () => {
   clearTimeout(timer);
+  presence.stop();
   room.removeAllListeners();
   void room.disconnect(false).catch(() => {});
  };
@@ -35,23 +39,26 @@ export async function startLiveKitTransport(
  function sync() {
   if (call.stop || !joined) return;
   const participants = room.remoteParticipants;
-  onPeers(peers.filter(peer => participants.has(peer.client)));
-  for (const id of streams.keys()) {
-   if (participants.has(id)) continue;
+  const peers = snapshot.peers.filter(peer => participants.has(peer.client));
+  const authorized = new Set(peers.map(peer => peer.client));
+  onPeers(peers);
+  for (const id of connectedPeers) {
+   if (authorized.has(id)) continue;
    streams.delete(id);
    onStream(id, null);
    onConnection(id, null);
   }
-  for (const [id, participant] of participants) {
-   const track = participant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack;
+  connectedPeers = authorized;
+  for (const peer of peers) {
+   const id = peer.client;
+   const {audio, video} = liveKitRemoteTracks(peer, participants, Track.Source);
    const previous = streams.get(id);
-   if (track && previous?.getAudioTracks()[0] !== track) {
-    const stream = new MediaStream([track]);
-    streams.set(id, stream);
+   if (previous?.getAudioTracks()[0] !== audio || previous?.getVideoTracks()[0] !== video) {
+    const tracks = [audio, video].filter(track => track !== undefined);
+    const stream = tracks.length ? new MediaStream(tracks) : null;
+    if (stream) streams.set(id, stream);
+    else streams.delete(id);
     onStream(id, stream);
-   } else if (!track && previous) {
-    streams.delete(id);
-    onStream(id, null);
    }
    onConnection(id, room.state === 'connected' ? 'connected' : 'connecting');
   }
@@ -60,11 +67,15 @@ export async function startLiveKitTransport(
  room
   .on(RoomEvent.ParticipantConnected, sync)
   .on(RoomEvent.ParticipantDisconnected, sync)
-  .on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
+  .on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
    if (track.kind === Track.Kind.Audio) call.tracePeer?.(participant.identity, 'livekit_audio_subscribed', {});
    sync();
+   if (publication.source === Track.Source.Camera && !snapshot.peers.some(peer => peer.client === participant.identity))
+    call.refreshAssistant?.();
   })
   .on(RoomEvent.TrackUnsubscribed, sync)
+  .on(RoomEvent.TrackMuted, sync)
+  .on(RoomEvent.TrackUnmuted, sync)
   .on(RoomEvent.ConnectionStateChanged, state => call.trace?.('livekit_connection_state', {state}))
   .on(RoomEvent.Reconnecting, () => {
    for (const id of streams.keys()) onConnection(id, 'connecting');
@@ -110,23 +121,37 @@ export async function startLiveKitTransport(
   });
  };
 
+ let polling = false;
+ let refreshPending = false;
+ call.refreshAssistant = () => {
+  clearTimeout(timer);
+  if (polling) refreshPending = true;
+  else void pollPresence();
+ };
  async function pollPresence() {
   if (call.stop) return;
+  polling = true;
   try {
    const result = await presence.poll(0);
    if (call.stop) return;
    if (result) {
-    peers = result.data.peers;
-    if (room.state === 'connected') sync();
+    snapshot = result.data;
+    onAssistant(snapshot.assistant);
+    sync();
    }
   } catch (error) {
    if (!call.stop) onError(error);
   }
-  if (!call.stop) timer = setTimeout(() => void pollPresence(), 5000);
+  polling = false;
+  if (call.stop) return;
+  const delay = refreshPending ? 0 : presence.interval(5000);
+  refreshPending = false;
+  timer = setTimeout(() => void pollPresence(), delay);
  }
 
  return () => {
   joined = true;
+  onAssistant(snapshot.assistant);
   sync();
   timer = setTimeout(() => void pollPresence(), 5000);
  };

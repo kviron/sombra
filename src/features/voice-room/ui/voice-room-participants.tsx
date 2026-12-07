@@ -1,5 +1,5 @@
 import {TooltipLabel} from '@/shared/ui/tooltip';
-import {useEffect, useRef, useState, type ReactNode} from 'react';
+import {useEffect, useEffectEvent, useRef, useState, type ReactNode} from 'react';
 import {Maximize2, Minimize2, Users} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
 import {UserAvatar} from '@/shared/ui/user-avatar';
@@ -14,18 +14,37 @@ function hasVisibleVideo(stream?: MediaStream): boolean {
  return !!stream?.getVideoTracks().some(track => track.readyState === 'live' && track.enabled && !track.muted);
 }
 
-function VoiceTileVideo({stream, contain}: {stream: MediaStream; contain: boolean}) {
+function VoiceTileVideo({
+ stream,
+ contain,
+ onFirstFrame
+}: {
+ stream: MediaStream;
+ contain: boolean;
+ onFirstFrame?: () => Promise<void>;
+}) {
  const playback = useMediaPlayback({stream, volume: 0, audioOnly: false});
  const video = useRef<HTMLVideoElement>(null);
+ const confirmFrame = useEffectEvent(() => onFirstFrame?.());
 
  useEffect(() => {
   const element = video.current;
   if (!element) return;
+  let active = true;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  function confirm() {
+   void confirmFrame()?.catch(() => {
+    if (active) retry = setTimeout(confirm, 1000);
+   });
+  }
   function hide() {
    if (element) delete element.dataset.receiving;
   }
   function show() {
-   if (element) element.dataset.receiving = 'true';
+   if (element && hasVisibleVideo(stream) && !element.dataset.receiving) {
+    element.dataset.receiving = 'true';
+    confirm();
+   }
   }
   hide();
   const frame = element.requestVideoFrameCallback?.(show);
@@ -36,6 +55,8 @@ function VoiceTileVideo({stream, contain}: {stream: MediaStream; contain: boolea
   element.addEventListener('emptied', hide);
   element.addEventListener('error', hide);
   return () => {
+   active = false;
+   clearTimeout(retry);
    if (frame !== undefined) element.cancelVideoFrameCallback(frame);
    element.removeEventListener('loadeddata', show);
    element.removeEventListener('emptied', hide);
@@ -89,6 +110,7 @@ function VoicePeerVisual({
  user,
  onOpen,
  onFocus,
+ onFirstFrame,
  compact,
  selected
 }: {
@@ -96,6 +118,7 @@ function VoicePeerVisual({
  user: User;
  onOpen: () => void;
  onFocus: () => void;
+ onFirstFrame?: () => Promise<void>;
  compact: boolean;
  selected: boolean;
 }) {
@@ -115,7 +138,7 @@ function VoicePeerVisual({
    </TooltipLabel>
    {stream && videoVisible && !selected && (
     <>
-     <VoiceTileVideo stream={stream} contain />
+     <VoiceTileVideo stream={stream} contain onFirstFrame={onFirstFrame} />
      <TooltipLabel content={`Развернуть видео · ${user.name}`}>
       <Button
        type="button"
@@ -159,6 +182,11 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
   : selectedParticipant && voice.streams[selectedParticipant.key];
  const hasSelectedVideo = useVisibleVideo(selectedStream);
  const focused = hasSelectedVideo && !!selectedStream && !!selectedParticipant;
+ const assistant = voice.assistant;
+ const assistantClient = voice.peers.find(peer => peer.kind === 'assistant')?.client;
+ const confirmAssistantFrame = assistant?.awaitingVideo
+  ? () => voice.controlAssistant({type: 'video-ready'}, assistant.generation)
+  : undefined;
 
  if (selected && !focused) {
   setSelected(undefined);
@@ -198,6 +226,7 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
      user={identity}
      compact={focused}
      selected={focused && key === selected}
+     onFirstFrame={key === assistantClient ? confirmAssistantFrame : undefined}
      onOpen={() => {
       if (identity.id) actions?.openProfile(identity.id);
      }}
@@ -230,7 +259,12 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
     aria-label={`Видео · ${name}`}
    >
     <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl bg-black/70">
-     <VoiceTileVideo key={selectedParticipant.key} stream={selectedStream} contain />
+     <VoiceTileVideo
+      key={selectedParticipant.key}
+      stream={selectedStream}
+      contain
+      onFirstFrame={selectedParticipant.key === assistantClient ? confirmAssistantFrame : undefined}
+     />
      <div className="absolute inset-x-2 top-12 flex items-center justify-between gap-2">
       <span className="truncate rounded-md bg-black/70 px-2 py-1 text-xs text-white">{name}</span>
       <div className="flex shrink-0 gap-1">

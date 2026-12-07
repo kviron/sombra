@@ -144,7 +144,7 @@ test('the first connected snapshot includes existing participants before the fir
 
 test('sidebar keeps existing members across join and avoids duplicating self when chat catches up', () => {
  const friend = {user: 'friend', muted: false, deaf: false};
- const local = {room: '', muted: true, deaf: false};
+ const local = {room: '', peers: [], muted: true, deaf: false};
  const before = selectVoiceChannelMembers(local, 'team', 'me', [friend]);
  const joined = {...local, room: 'team'};
  const during = selectVoiceChannelMembers(joined, 'team', 'me', [friend]);
@@ -154,4 +154,23 @@ test('sidebar keeps existing members across join and avoids duplicating self whe
   during
  );
  assert.deepEqual(selectVoiceChannelMembers(joined, 'team', 'me', []), [during[1]]);
+});
+
+test('sidebar follows the live assistant in the joined room and uses presence in other rooms', () => {
+ const assistant = {user: 'sombra', muted: false, deaf: false, kind: 'assistant'};
+ const voice = {room: 'team', peers: [{...assistant, client: 'assistant-session'}], muted: false, deaf: false};
+ const row = {id: 'sombra', self: false, muted: false, deaf: false};
+ assert.deepEqual(
+  selectVoiceChannelMembers(voice, 'team', 'me').filter(p => !p.self),
+  [row]
+ );
+ assert.deepEqual(
+  selectVoiceChannelMembers(voice, 'team', 'me', [assistant]).filter(p => !p.self),
+  [row]
+ );
+ assert.deepEqual(
+  selectVoiceChannelMembers({...voice, peers: []}, 'team', 'me', [assistant]).filter(p => !p.self),
+  []
+ );
+ assert.deepEqual(selectVoiceChannelMembers(voice, 'other-room', 'me', [assistant]), [row]);
 });

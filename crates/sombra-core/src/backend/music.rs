@@ -12,6 +12,8 @@ use std::{fs, io::Read, path::Path};
 
 const MAX_QUEUE: usize = 1000;
 const DEFAULT_ADD_LIMIT: usize = 32;
+pub(super) const ASSISTANT_SEARCH_LIMIT: usize = 5;
+const ASSISTANT_MUSIC_LIMIT: usize = 64;
 
 fn music_add_limit(request: &Value) -> Result<usize, String> {
     match request.get("limit") {
@@ -38,7 +40,7 @@ struct Source {
     duration_ms: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Track {
     id: String,
@@ -147,6 +149,7 @@ fn yandex_track_key(input: &str) -> Option<String> {
 
 pub(super) enum YandexInput {
     Track(String),
+    Search(String),
     Playlist(String),
     UserPlaylist { owner: String, kind: String },
 }
@@ -261,6 +264,71 @@ impl Catalog {
             source: source.clone(),
         })
     }
+
+    fn search(&self, query: &str) -> Result<Vec<Track>, String> {
+        let query = music_search_key(query);
+        let mut sources: Vec<_> = self.sources.values()
+            .filter(|source| music_search_key(&source.title).contains(&query)).collect();
+        sources.sort_by(|a, b| (&a.title, &a.url).cmp(&(&b.title, &b.url)));
+        sources.into_iter().take(ASSISTANT_SEARCH_LIMIT).map(|source| self.resolve(&source.url)).collect()
+    }
+}
+
+fn music_search_key(text: &str) -> String {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|part| !part.is_empty())
+        .collect::<Vec<_>>().join(" ").to_lowercase().replace('ё', "е")
+}
+
+fn base_track_title(title: &str) -> String {
+    music_search_key(title.split_once(" (").map_or(title, |(base, _)| base))
+}
+
+fn artist_word_in_query(name: &str, words: &[&str]) -> bool {
+    words.contains(&name)
+        || name.strip_suffix("ия").is_some_and(|stem| {
+            // Spoken Russian often inflects a band name: «песню Эпидемии».
+            !stem.is_empty()
+                && words.iter().any(|word| {
+                    matches!(word.strip_prefix(stem), Some("ии" | "ию" | "ией" | "иею"))
+                })
+        })
+}
+
+fn select_music_track(tracks: &[Track], query: &str) -> Option<usize> {
+    let key = music_search_key(query);
+    let exact: Vec<_> = tracks.iter().enumerate().filter_map(|(index, track)| {
+        let title = music_search_key(&track.source.title);
+        let artist = music_search_key(track.source.artist.as_deref().unwrap_or(""));
+        (key == title || key == format!("{artist} {title}") || key == format!("{title} {artist}"))
+            .then_some(index)
+    }).collect();
+    match exact.as_slice() {
+        [index] => return Some(*index),
+        [] => (),
+        _ => return None,
+    }
+
+    let mut base_matches = tracks.iter().enumerate()
+        .filter(|(_, track)| {
+            let title = base_track_title(&track.source.title);
+            let artist = music_search_key(track.source.artist.as_deref().unwrap_or(""));
+            key == title || key == format!("{artist} {title}") || key == format!("{title} {artist}")
+        });
+    if let Some((index, _)) = base_matches.next() {
+        return base_matches.next().is_none().then_some(index);
+    }
+
+    // Ask for clarification when more than one title matches the artist and spoken words.
+    let words: Vec<_> = key.split_whitespace().collect();
+    let mut approximate = tracks.iter().enumerate().filter(|(_, track)| {
+        let artist = music_search_key(track.source.artist.as_deref().unwrap_or(""));
+        let title = base_track_title(&track.source.title);
+        !artist.is_empty() && artist.split_whitespace().all(|word| artist_word_in_query(word, &words))
+            && title.split_whitespace().any(|word| word.chars().count() >= 4
+                && words.contains(&word) && !artist.split_whitespace().any(|name| name == word))
+    });
+    let (index, _) = approximate.next()?;
+    approximate.next().is_none().then_some(index)
 }
 
 #[derive(Default)]
@@ -320,6 +388,17 @@ impl Playback {
 
     fn command(&mut self, action: &str, track: Option<Track>, at: Instant) -> Result<(), String> {
         match action {
+            "play_now" => {
+                let track = track.ok_or("MUSIC_INVALID_URL")?;
+                let waiting = self.queue.iter().position(|queued| match &track.provider_id {
+                    Some(provider) => queued.provider_id.as_ref() == Some(provider),
+                    None => !track.source.url.is_empty() && queued.source.url == track.source.url,
+                });
+                let track = waiting
+                    .and_then(|index| self.queue.remove(index))
+                    .unwrap_or(track);
+                self.start(Some(track), at);
+            }
             "add" => {
                 let track = track.ok_or("MUSIC_INVALID_URL")?;
                 if self.track.is_none() {
@@ -470,6 +549,9 @@ impl StreamHelper {
         {
             let mut query = url.query_pairs_mut();
             match &input {
+                YandexInput::Search(text) => {
+                    query.append_pair("search", text);
+                }
                 YandexInput::Track(id) => {
                     query.append_pair("id", id);
                 }
@@ -508,7 +590,7 @@ impl StreamHelper {
             bytes.extend_from_slice(&chunk);
         }
         let Resolved { tracks } = serde_json::from_slice(&bytes).map_err(|_| STREAM_UNAVAILABLE)?;
-        if tracks.is_empty() {
+        if tracks.is_empty() && !matches!(&input, YandexInput::Search(_)) {
             return Err("MUSIC_SOURCE_NOT_APPROVED".into());
         }
         if tracks.len() > limit
@@ -764,6 +846,7 @@ pub(super) struct Music {
     private: Option<PrivateTrack>,
     stream: Option<StreamHelper>,
     managed_credentials: bool,
+    stream_room: Option<String>,
     rooms: HashMap<String, Playback>,
 }
 
@@ -784,6 +867,10 @@ impl Music {
             Err(std::env::VarError::NotPresent) => None,
             Err(_) => return Err(STREAM_CONFIG_ERROR.into()),
         };
+        let stream_room = std::env::var("MINES_MUSIC_STREAM_ROOM").ok();
+        if stream_room.as_deref().is_some_and(|room| uuid::Uuid::parse_str(room).is_err()) {
+            return Err(STREAM_CONFIG_ERROR.into());
+        }
         let private = if stream.is_none() {
             match std::env::var("MINES_MUSIC_PRIVATE_TRACK").as_deref() {
                 Ok("1") => {
@@ -804,8 +891,13 @@ impl Music {
             private,
             stream,
             managed_credentials: std::env::var("MINES_YANDEX_MANAGED_TOKEN").as_deref() == Ok("1"),
+            stream_room,
             ..Self::default()
         })
+    }
+
+    fn stream_allowed(&self, room: &str) -> bool {
+        room == APPROVED_ROOM || self.stream_room.as_deref() == Some(room)
     }
 
     fn resolve(&self, room: &str, group_room: bool, input: &str) -> Result<Track, String> {
@@ -853,6 +945,118 @@ impl Music {
 }
 
 impl Backend {
+    pub(super) fn prepare_assistant_music(
+        &mut self,
+        v: &Value,
+    ) -> Result<Option<(StreamHelper, YandexInput)>, String> {
+        let request = uuid::Uuid::parse_str(s(v, "requestId")).map_err(|_| "MUSIC_INVALID_REQUEST")?;
+        let lease = self.assistant_tool_lease(v)?;
+        if lease.music_results.contains_key(&request) {
+            return Ok(None);
+        }
+        if lease.music_results.len() >= ASSISTANT_MUSIC_LIMIT {
+            return Err("MUSIC_COMMAND_LIMIT".into());
+        }
+        if matches!(s(v, "action"), "status" | "pause" | "resume" | "skip" | "stop") {
+            return Ok(None);
+        }
+        if let Some(track_id) = v["trackId"].as_str() {
+            return if matches!(s(v, "action"), "add" | "play_now")
+                && lease.music_tracks.contains_key(track_id)
+            {
+                Ok(None)
+            } else {
+                Err("MUSIC_INVALID_REQUEST".into())
+            };
+        }
+        let query = s(v, "query").trim();
+        if query.chars().count() > 160
+            || music_search_key(query).is_empty()
+            || !matches!(s(v, "action"), "search" | "add" | "play_now")
+        {
+            return Err("MUSIC_INVALID_REQUEST".into());
+        }
+        let Some(helper) = self.music_helper() else {
+            return Ok(None);
+        };
+        if !self.music.stream_allowed(s(v, "room")) {
+            return Err("MUSIC_PROVIDER_NOT_CONFIGURED".into());
+        }
+        Ok(Some((helper, YandexInput::Search(query.into()))))
+    }
+
+    pub(super) fn finish_assistant_music(
+        &mut self,
+        v: &Value,
+        tracks: Option<Vec<Track>>,
+    ) -> Result<Value, String> {
+        let request = uuid::Uuid::parse_str(s(v, "requestId")).map_err(|_| "MUSIC_INVALID_REQUEST")?;
+        let lease = self.assistant_tool_lease(v)?;
+        if let Some(result) = lease.music_results.get(&request) {
+            return Ok(result.clone());
+        }
+        if lease.music_results.len() >= ASSISTANT_MUSIC_LIMIT {
+            return Err("MUSIC_COMMAND_LIMIT".into());
+        }
+        let action = s(v, "action");
+        if action == "status" {
+            let at = Instant::now();
+            let playback = self.music.rooms.entry(s(v, "room").into()).or_default();
+            playback.advance(at);
+            let track = playback.track.as_ref().map(|track| {
+                json!({"title": track.source.title, "artist": track.source.artist})
+            });
+            return Ok(json!({
+                "status": if track.is_none() { "idle" } else if playback.running_since.is_some() {
+                    "playing"
+                } else { "paused" },
+                "track": track,
+            }));
+        }
+        if matches!(action, "pause" | "resume" | "skip" | "stop") {
+            let at = Instant::now();
+            let playback = self.music.rooms.entry(s(v, "room").into()).or_default();
+            playback.advance(at);
+            let revision = playback.revision;
+            playback.command(action, None, at)?;
+            let result = json!({"changed": playback.revision != revision});
+            self.remember_assistant_music(request, result.clone());
+            return Ok(result);
+        }
+        let description = |track: &Track| json!({"trackId":track.id,"title":track.source.title,"artist":track.source.artist});
+        let query = s(v, "query");
+        let (mut tracks, selected) = if let Some(track_id) = v["trackId"].as_str() {
+            let track = lease.music_tracks.get(track_id).ok_or("MUSIC_INVALID_REQUEST")?;
+            (vec![track.clone()], Some(0))
+        } else {
+            let tracks = match tracks {
+                Some(tracks) => tracks,
+                None => self.music.catalog.search(query)?,
+            };
+            let selected = if action == "search" { None } else { select_music_track(&tracks, query) };
+            (tracks, selected)
+        };
+        let result = if let Some(index) = selected {
+            let track = tracks.swap_remove(index);
+            let selected = description(&track);
+            let playback = self.music.rooms.entry(s(v, "room").into()).or_default();
+            let at = Instant::now();
+            playback.advance(at);
+            let starts = playback.track.is_none() || action == "play_now";
+            playback.command(action, Some(track), at)?;
+            json!({"selected":selected,"playing":starts})
+        } else {
+            let matches: Vec<_> = tracks.iter().take(3).map(description).collect();
+            let lease = self.assistant_tool_lease(v)?;
+            for track in tracks.into_iter().take(3) {
+                lease.music_tracks.insert(track.id.clone(), track);
+            }
+            json!({"matches":matches})
+        };
+        self.remember_assistant_music(request, result.clone());
+        Ok(result)
+    }
+
     pub(super) fn music_action(
         &mut self,
         v: &Value,
@@ -941,7 +1145,7 @@ impl Backend {
         let Some(helper) = self.music_helper() else {
             return Ok(None);
         };
-        if !group_room || room != APPROVED_ROOM {
+        if !group_room || !self.music.stream_allowed(room) {
             return Err("MUSIC_PROVIDER_NOT_CONFIGURED".into());
         }
         let limit = self
@@ -968,7 +1172,7 @@ impl Backend {
         self.cleanup_calls(super::now());
         let room = s(v, "room");
         if !self.authorize_music_room(room, s(&user, "id"), &super::token_hash(token))?
-            || room != APPROVED_ROOM
+            || !self.music.stream_allowed(room)
         {
             return Err("MUSIC_ROOM_FORBIDDEN".into());
         }
@@ -995,7 +1199,7 @@ impl Backend {
         self.cleanup_calls(super::now());
         let room = s(v, "room");
         let session = super::token_hash(token);
-        if !self.authorize_music_room(room, s(&user, "id"), &session)? || room != APPROVED_ROOM {
+        if !self.authorize_music_room(room, s(&user, "id"), &session)? || !self.music.stream_allowed(room) {
             return Err("MUSIC_ROOM_FORBIDDEN".into());
         }
         let helper = self.music_helper().ok_or("MUSIC_FILE_NOT_AVAILABLE")?;
@@ -1053,6 +1257,28 @@ mod tests {
     use std::time::Duration;
 
     const FIXTURE_URL: &str = "http://127.0.0.1:8765/test.wav";
+
+    #[test]
+    fn approximate_track_matching_requires_an_unambiguous_result() {
+        let candidate = |id: &str, title: &str, artist: &str| ResolvedTrack {
+            id: id.into(), title: title.into(), duration_ms: 60_000,
+            artist: Some(artist.into()), cover_url: None,
+        }.into_track().unwrap();
+        let mut tracks = vec![
+            candidate("1", "Ледяной всадник", "Другой исполнитель"),
+            candidate("2", "Всадник из льда (Bonus Track)", "Эпидемия"),
+            candidate("3", "Дует Ветер Ледяной", "Эпидемия"),
+        ];
+        assert_eq!(select_music_track(&tracks, "Эпидемия ледяной всадник"), None);
+        assert_eq!(select_music_track(&tracks, "Эпидемии ледяной всадник"), None);
+        assert_eq!(select_music_track(&tracks, "Эпидемия Всадник из льда"), Some(1));
+        assert_eq!(select_music_track(&tracks, "Всадник из льда"), Some(1));
+        assert_eq!(select_music_track(&tracks, "Эпидемия ничего похожего"), None);
+        tracks.push(candidate("4", "Всадник из льда (Live)", "Эпидемия"));
+        assert_eq!(select_music_track(&tracks, "Всадник из льда"), None);
+        assert_eq!(select_music_track(&tracks, "Эпидемия ледяной всадник"), None);
+    }
+
     fn catalog() -> Catalog {
         Catalog::parse(
             &json!([{ "url":FIXTURE_URL, "title":"Test", "durationMs":1000 }]).to_string(),

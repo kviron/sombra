@@ -21,19 +21,24 @@ export const selectVoiceMicVolume = (state: VoiceState) => state.micVolume;
 export const selectVoiceActions = (state: VoiceState) => state.actions;
 
 export function selectVoiceChannelMembers(
- voice: Pick<VoiceState, 'room'> & {muted: boolean; deaf: boolean},
+ voice: Pick<VoiceState, 'room'> & Partial<Pick<VoiceState, 'peers'>> & {muted: boolean; deaf: boolean},
  room: string,
  ownUser: string,
  presence: readonly VoicePresence[] = []
 ) {
  const joined = voice.room === room;
- const members = presence.map(({user, muted, deaf}) => {
-  const self = joined && user === ownUser;
-  return {id: user, self, muted: self ? voice.muted : muted, deaf: self ? voice.deaf : deaf};
- });
+ const members = presence
+  .filter(peer => !joined || !voice.peers || peer.kind !== 'assistant')
+  .map(({user, muted, deaf}) => {
+   const self = joined && user === ownUser;
+   return {id: user, self, muted: self ? voice.muted : muted, deaf: self ? voice.deaf : deaf};
+  });
  // Admission can finish before the next chat snapshot.
  if (joined && !members.some(member => member.self))
   members.push({id: ownUser, self: true, muted: voice.muted, deaf: voice.deaf});
+ const assistant = joined && voice.peers?.find(peer => peer.kind === 'assistant');
+ if (assistant && !members.some(member => member.id === assistant.user))
+  members.push({id: assistant.user, self: false, muted: !!assistant.muted, deaf: !!assistant.deaf});
  return members;
 }
 
@@ -44,6 +49,7 @@ export const selectVoiceView = (state: VoiceState) => ({
  camera: state.camera,
  presenting: state.presenting,
  audioOnly: state.audioOnly,
+ assistant: state.assistant,
  local: state.local,
  peers: state.peers,
  streams: state.streams,

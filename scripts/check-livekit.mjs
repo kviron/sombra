@@ -12,7 +12,8 @@ const liveKit = process.env.SOMBRA_LIVEKIT_BIN || (windows ? 'livekit-server.exe
 const api = process.env.SOMBRA_RUST_BIN || resolve('target', 'debug', windows ? 'mines-server.exe' : 'mines-server');
 const apiUrl = 'http://127.0.0.1:38479';
 const externalUrl = process.env.SOMBRA_TEST_LIVEKIT_URL;
-const liveKitUrl = externalUrl ?? 'http://127.0.0.1:17880';
+const liveKitPort = 18880;
+const liveKitUrl = externalUrl ?? `http://127.0.0.1:${liveKitPort}`;
 const temp = await realpath(tmpdir());
 const dir = await mkdtemp(join(temp, 'sombra-livekit-smoke-'));
 const processes = [];
@@ -23,7 +24,11 @@ for (const name of ['MINES_LIVEKIT_ROOM', 'MINES_LIVEKIT_URL', 'MINES_LIVEKIT_KE
  delete env[name];
 
 function start(bin, args, env) {
- const child = spawn(bin, args, {env, stdio: 'ignore', windowsHide: true});
+ const child = spawn(bin, args, {
+  env,
+  stdio: process.env.SOMBRA_TEST_VERBOSE === '1' ? 'inherit' : 'ignore',
+  windowsHide: true
+ });
  const exited = once(child, 'exit');
  exited.catch(() => {});
  processes.push({child, exited});
@@ -66,7 +71,10 @@ try {
    throw new Error('External smoke test requires HTTPS and test credentials');
  } else {
   const config = join(dir, 'livekit.yaml');
-  await writeFile(config, `port: 17880\nrtc:\n  tcp_port: 17881\n  udp_port: 17882\nkeys:\n  ${key}: ${secret}\n`);
+  await writeFile(
+   config,
+   `port: ${liveKitPort}\nrtc:\n  tcp_port: ${liveKitPort + 1}\n  udp_port: ${liveKitPort + 2}\nkeys:\n  ${key}: ${secret}\n`
+  );
   const media = start(liveKit, ['--bind', '127.0.0.1', '--node-ip', '127.0.0.1', '--config', config]);
   await waitFor(liveKitUrl, media);
  }

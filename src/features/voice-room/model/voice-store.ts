@@ -1,5 +1,5 @@
 import {createStore} from 'zustand/vanilla';
-import type {VoiceAvailability, VoicePeer} from '@/shared/types';
+import type {VoiceAssistant, VoiceAvailability, VoicePeer} from '@/shared/types';
 import type {MediaPreferences} from './voice-input';
 import {reconcileVoicePeers} from './voice-peers.ts';
 
@@ -26,6 +26,7 @@ type VoiceActions = {
  setAvailability: (availability: VoiceAvailability) => void;
  toggleMic: () => VoiceAvailability;
  toggleDeaf: () => VoiceAvailability;
+ setAssistant: (assistant?: VoiceAssistant) => void;
  setPeers: (incoming: VoicePeer[], ownClient: string) => void;
  setRemoteStream: (id: string, stream: MediaStream | null) => void;
  setConnection: (id: string, connection: string | null) => void;
@@ -33,6 +34,7 @@ type VoiceActions = {
 
 export type VoiceState = {
  room: string;
+ assistant?: VoiceAssistant;
  busy: boolean;
  error: string;
  presenceDelayed: boolean;
@@ -78,6 +80,7 @@ export function createVoiceStore(preferences: MediaPreferences) {
    resetCall: micVolume =>
     set({
      room: '',
+     assistant: undefined,
      presenceDelayed: false,
      busy: false,
      local: null,
@@ -108,6 +111,7 @@ export function createVoiceStore(preferences: MediaPreferences) {
     set({availability});
     return availability;
    },
+   setAssistant: assistant => set({assistant}),
    setPeers: (incoming, ownClient) =>
     set(state => {
      const peers = reconcileVoicePeers(state.peers, incoming, ownClient);

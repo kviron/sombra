@@ -1,4 +1,5 @@
 """Loopback-only, seekable WAV fixture for the local Sombra room-music MVP."""
+import argparse
 import io
 import math
 import re
@@ -7,14 +8,18 @@ import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-with io.BytesIO() as output:
-    with wave.open(output, "wb") as wav:
-        wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
-        wav.writeframes(b"".join(
-            struct.pack("<h", int(1400 * math.sin(2 * math.pi * 440 * i / 8000)))
-            for i in range(8000 * 30)
-        ))
-    AUDIO = output.getvalue()
+def tone(frequency):
+    with io.BytesIO() as output:
+        with wave.open(output, "wb") as wav:
+            wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            wav.writeframes(b"".join(
+                struct.pack("<h", int(1400 * math.sin(2 * math.pi * frequency * i / 8000)))
+                for i in range(8000 * 30)
+            ))
+        return output.getvalue()
+
+
+AUDIO = {"/test.wav": tone(440), "/second.wav": tone(660)}
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -25,10 +30,11 @@ class Fixture(BaseHTTPRequestHandler):
         self._audio(body=False)
 
     def _audio(self, *, body):
-        if self.path != "/test.wav":
+        audio = AUDIO.get(self.path)
+        if audio is None:
             self.send_error(404)
             return
-        size = len(AUDIO)
+        size = len(audio)
         start, end = 0, size - 1
         requested = self.headers.get("Range")
         if requested is not None:
@@ -55,10 +61,12 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()
         if body:
-            self.wfile.write(AUDIO[start:end + 1])
+            self.wfile.write(audio[start:end + 1])
 
 
 if __name__ == "__main__":
-    with ThreadingHTTPServer(("127.0.0.1", 8765), Fixture) as httpd:
-        print("Local 30-second WAV: http://127.0.0.1:8765/test.wav", flush=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8765)
+    with ThreadingHTTPServer(("127.0.0.1", parser.parse_args().port), Fixture) as httpd:
+        print(f"Local 30-second WAV: http://127.0.0.1:{httpd.server_port}/test.wav", flush=True)
         httpd.serve_forever()

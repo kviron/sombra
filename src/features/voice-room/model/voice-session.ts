@@ -133,6 +133,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
     availability,
     availabilityRevision: () => runtime.availabilityRevision,
     preferences: preferred,
+    onAssistant: stateActions.setAssistant,
     onPresenceDelay: stateActions.setPresenceDelayed,
     onPeers: (incoming: typeof first.peers) => stateActions.setPeers(incoming, c.client),
     onStream: stateActions.setRemoteStream,
@@ -154,7 +155,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
     }
     const start = await startLiveKitTransport(c, {...first, liveKit: first.liveKit}, callbacks);
     if (c.stop || !start) return false;
-    stateActions.connected(destination, acquired, false, first.peers, c.client, true);
+    stateActions.connected(destination, acquired, false, [], c.client, true);
     start();
    } else {
     stateActions.connected(destination, acquired, withVideo, first.peers, c.client);
@@ -228,10 +229,44 @@ export function createVoiceSession(preferences: MediaPreferences) {
    recordDesktopDiagnostic('voice_output', desired.deaf ? 'output_deafened' : 'output_undeafened');
   applyAvailability(availability(), previous, 'mcp');
  }
+ async function controlAssistant(
+  command:
+   | {type: 'start'; requestId: string}
+   | {type: 'stop'}
+   | {type: 'listen'; enabled: boolean; holdSequence?: number}
+   | {type: 'video-ready'}
+   | {type: 'input'; requestId: string; text: string},
+  expectedGeneration?: string
+ ) {
+  const c = runtime.call;
+  const assistant = store.getState().assistant;
+  if (!c?.audioOnly || c.stop || !assistant || assistant.generation !== expectedGeneration)
+   throw new Error('Состояние Сомбры изменилось. Повторите действие.');
+  const client = {room: c.room, client: c.client};
+  if (command.type === 'start' && assistant.canStart) {
+   await voiceService.assistantStart({...client, requestId: command.requestId});
+   if (!c.stop) c.refreshAssistant?.();
+   return;
+  }
+  if (!assistant.generation) throw new Error('Сомбра сейчас недоступна.');
+  const session = {...client, generation: assistant.generation};
+  if (command.type === 'stop' && assistant.canStop) await voiceService.assistantStop(session);
+  else if (command.type === 'video-ready' && assistant.awaitingVideo) await voiceService.assistantVideoReady(session);
+  else if (command.type === 'listen' && assistant.state === 'active')
+   await voiceService.assistantListen({
+    ...session,
+    enabled: command.enabled,
+    ...(command.holdSequence !== undefined && {holdSequence: command.holdSequence})
+   });
+  else if (command.type === 'input' && assistant.state === 'active')
+   await voiceService.assistantInput({...session, requestId: command.requestId, text: command.text});
+  else throw new Error('Действие сейчас недоступно.');
+  if (!c.stop) c.refreshAssistant?.();
+ }
  return {
   store,
   inspection,
   roomInspection,
-  actions: {join, leave, finishCall, toggleMic, toggleDeaf, setVoiceAvailability, ...media.actions}
+  actions: {join, leave, finishCall, toggleMic, toggleDeaf, setVoiceAvailability, controlAssistant, ...media.actions}
  };
 }

@@ -283,6 +283,7 @@ fn session_active(session: &Value, timestamp: u64) -> bool {
                 > timestamp)
 }
 mod livekit;
+mod voice_assistant;
 
 pub struct Backend {
     db: Value,
@@ -294,6 +295,7 @@ pub struct Backend {
     signals: Vec<Value>,
     voice_seq: u64,
     livekit: Option<livekit::Pilot>,
+    assistant: voice_assistant::Assistant,
     dialog_calls: Vec<Value>,
     diagnostics: Arc<diagnostics::Diagnostics>,
     presence: std::collections::HashMap<String, u64>,
@@ -337,6 +339,7 @@ impl Backend {
             signals: Vec::new(),
             voice_seq: 0,
             livekit: livekit::Pilot::configured()?,
+            assistant: voice_assistant::Assistant::configured(),
             dialog_calls: Vec::new(),
             diagnostics: Arc::default(),
             presence: Default::default(),
@@ -580,6 +583,10 @@ impl Backend {
         if !self.allowed(uid, channel) {
             return Err("Нет доступа к чату".into());
         }
+        self.store_message(v, uid, channel)
+    }
+
+    fn store_message(&mut self, v: &Value, uid: &str, channel: &str) -> Result<Value, String> {
         let text = s(v, "text").trim();
         let sticker = s(v, "sticker");
         let ids = attachments::attachment_ids(v)?;
@@ -683,7 +690,7 @@ impl Backend {
         let op = s(v, "op");
         let client = s(v, "client");
         let room = s(v, "room");
-        if client.len() < 16 || client.len() > 64 {
+        if client.len() < 16 || client.len() > 64 || client.starts_with(voice_assistant::PREFIX) {
             return Err("Некорректное подключение".into());
         }
         let call_index = self.dialog_calls.iter().position(|c| c["id"] == room);
@@ -701,6 +708,7 @@ impl Backend {
             return Err("Нет доступа к голосовой комнате".into());
         }
         let pilot = self.livekit.as_ref().filter(|pilot| call_index.is_none() && pilot.room == room);
+        let is_pilot = pilot.is_some();
         let ticket = match (op, pilot) {
             ("voice_join", Some(pilot)) if v["supportsLiveKit"] == true => Some(pilot.ticket(client)),
             ("voice_join" | "voice_signal", Some(_)) => {
@@ -716,12 +724,14 @@ impl Backend {
             if self.voice.iter().any(|p| p["client"] == client && !owns) {
                 return Err("Подключение уже используется".into());
             }
-            let limit = if call_index.is_some() { 10 } else { 8 };
+            let limit = if call_index.is_some() { 10 } else { 8 }
+                - usize::from(self.assistant_reserved(room));
             if self.voice.iter().filter(|p| p["room"] == room).count() >= limit && !owns {
                 return Err(format!("Комната заполнена ({limit} участников)"));
             }
+            self.clear_assistant_consent(client);
             self.voice.retain(|p| p["client"] != client);
-            self.voice.push(json!({"client":client,"user":uid,"session":session,"room":room,"seen":now(),"muted":false,"deaf":false}));
+            self.voice.push(json!({"client":client,"user":uid,"session":session,"room":room,"seen":now(),"muted":false,"deaf":false,"assistantCapability":v["supportsVoiceAssistant"] == true}));
             if let Some(index) = call_index {
                 self.dialog_calls[index]["declined"]
                     .as_array_mut()
@@ -737,9 +747,13 @@ impl Backend {
                 !(p["client"] == client && p["session"] == session && p["room"] == room)
             });
             self.cleanup_calls(now());
+            self.sync_assistant();
             return Ok(json!({}));
         } else if !owns {
             return Err("Соединение завершено. Войдите в комнату снова.".into());
+        }
+        if op.starts_with("voice_assistant_") {
+            return self.assistant_control(v, uid, client, room);
         }
         if op == "voice_signal" {
             let target = s(v, "target");
@@ -774,7 +788,11 @@ impl Backend {
             }
         }
         let after = v["after"].as_u64().unwrap_or(0);
-        let peers:Vec<_>=self.voice.iter().filter(|p|p["room"]==room).map(|p|json!({"client":p["client"],"user":p["user"],"muted":p["muted"].as_bool().unwrap_or(false),"deaf":p["deaf"].as_bool().unwrap_or(false)})).collect();
+        let mut peers:Vec<_>=self.voice.iter().filter(|p|p["room"]==room).map(|p|json!({"client":p["client"],"user":p["user"],"muted":p["muted"].as_bool().unwrap_or(false),"deaf":p["deaf"].as_bool().unwrap_or(false)})).collect();
+        self.sync_assistant();
+        if let Some(peer) = self.assistant_peer(room) {
+            peers.push(peer);
+        }
         let signals: Vec<_> = self
             .signals
             .iter()
@@ -786,7 +804,7 @@ impl Backend {
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or(json!([]));
         let refresh_ice = op == "voice_poll" && v["refreshIce"] == true;
-        let (ice, ttl) = if pilot.is_none() && (op == "voice_join" || refresh_ice) {
+        let (ice, ttl) = if !is_pilot && (op == "voice_join" || refresh_ice) {
             voice_ice_servers(
                 ice,
                 std::env::var("MINES_TURN_URLS").ok().as_deref(),
@@ -798,6 +816,9 @@ impl Backend {
             (ice, None)
         };
         let mut response = json!({"peers":peers,"signals":signals,"cursor":self.voice_seq,"iceServers":ice});
+        if let Some(assistant) = self.assistant_snapshot(room, uid, client) {
+            response["assistant"] = assistant;
+        }
         if let Some(seconds) = ttl {
             response["iceTtlSeconds"] = json!(seconds);
         }
@@ -832,7 +853,7 @@ impl Backend {
             status.0 &= muted || deaf;
             status.1 &= deaf;
         }
-        json!(presence
+        let mut roster = presence
             .into_iter()
             .map(|(room, people)| {
                 let peers = people
@@ -841,7 +862,18 @@ impl Backend {
                     .collect::<Vec<_>>();
                 (room, peers)
             })
-            .collect::<std::collections::BTreeMap<_, _>>())
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if let Some(pilot) = &self.livekit {
+            let room = pilot.room.as_str();
+            if rooms.contains(room) {
+                if let Some(peer) = self.assistant_peer(room) {
+                    roster.entry(room).or_default().push(json!({
+                        "user":peer["user"],"muted":peer["muted"],"deaf":peer["deaf"],"kind":"assistant"
+                    }));
+                }
+            }
+        }
+        json!(roster)
     }
     #[cfg(test)]
     fn state(&self, u: &Value, separate_assets: bool) -> Value {
@@ -1104,6 +1136,12 @@ impl Backend {
         Ok(json!({"ok":true}))
     }
     fn request_inner(&mut self, v: Value) -> Result<Value, String> {
+        if matches!(s(&v, "op"), "voice_assistant_worker_poll" | "voice_assistant_worker_update") {
+            return self.assistant_worker(&v);
+        }
+        if v["op"] == "voice_assistant_chat" {
+            return self.assistant_chat(&v);
+        }
         // Typing is strictly ephemeral: bypass even read-migration/session writes.
         if v["op"] == "set_typing" {
             return self.set_human_typing(&v);
@@ -2473,6 +2511,23 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 }
                 Err(error) => Err(error),
             })
+        } else if operation == "voice_assistant_music" {
+            let prepare = || {
+                state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE".to_string())?
+                    .prepare_assistant_music(&request)
+            };
+            let finish = |tracks| {
+                state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE".to_string())?
+                    .finish_assistant_music(&request, tracks)
+            };
+            Ok(match prepare() {
+                Ok(Some((helper, input))) => match helper.resolve(input, music::ASSISTANT_SEARCH_LIMIT).await {
+                    Ok(tracks) => finish(Some(tracks)),
+                    Err(error) => Err(error),
+                },
+                Ok(None) => finish(None),
+                Err(error) => Err(error),
+            })
         } else if operation == "music_command" && request["action"] == "add" {
             // Never hold the backend mutex during a provider lookup. Authenticate and
             // check the voice lease again before writing the resulting tracks.
@@ -2588,7 +2643,8 @@ pub fn api_router(backend: Backend) -> axum::Router {
                 "MESSAGE_REFERENCE_UNAVAILABLE" | "MESSAGE_FORWARD_TARGET_UNAVAILABLE" => {
                     (StatusCode::NOT_FOUND, "authorization", error)
                 }
-                "MESSAGE_READ_FORBIDDEN"
+                "FORBIDDEN"
+                | "MESSAGE_READ_FORBIDDEN"
                 | "MESSAGE_REFERENCES_DISABLED"
                 | "BOT_SETTINGS_FORBIDDEN"
                 | "BOT_POLICY_FORBIDDEN"
@@ -2641,6 +2697,7 @@ pub fn api_router(backend: Backend) -> axum::Router {
         sticker_thumbnails: Arc::default(),
         gifs: gifs::GifService::from_env(),
     };
+    voice_assistant::spawn_reconciliation(state.backend.clone());
     // Weak ownership makes the maintenance task stop when the router is dropped.
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         let backend = Arc::downgrade(&state.backend);

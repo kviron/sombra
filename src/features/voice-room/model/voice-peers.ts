@@ -8,7 +8,13 @@ export function reconcileVoicePeers(previous: VoicePeer[], incoming: VoicePeer[]
   previous.length === next.length &&
   next.every((peer, i) => {
    const old = previous[i];
-   return peer.client === old.client && peer.user === old.user && peer.muted === old.muted && peer.deaf === old.deaf;
+   return (
+    peer.client === old.client &&
+    peer.user === old.user &&
+    peer.muted === old.muted &&
+    peer.deaf === old.deaf &&
+    peer.kind === old.kind
+   );
   })
  )
   return previous;

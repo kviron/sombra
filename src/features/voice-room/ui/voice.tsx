@@ -15,6 +15,7 @@ import type {Voice} from '../model/use-voice';
 import type {User, VoicePresence} from '@/shared/types';
 import '@/shared/ui/account-media-settings.css';
 import {RoomMusicControl} from './room-music';
+import {VoiceAssistantControls} from './voice-assistant-controls';
 import {PresentationControl} from './presentation-control';
 import {useMediaPlayback} from '../model/use-media-playback';
 import {useVoiceSettings, type VoiceSettingsModel} from '../model/use-voice-settings';
@@ -187,6 +188,9 @@ export function VoiceStage({
      </p>
     )}
    </VoiceRoomParticipants>
+   {joined && v.assistant && (
+    <VoiceAssistantControls key={v.assistant.generation ?? id} voice={v} assistant={v.assistant} />
+   )}
    {joined && (
     <div
      className="voice-controls relative mx-3 mb-3 flex shrink-0 flex-wrap items-center justify-center gap-2 self-center motion-safe:transition-[opacity,transform] motion-safe:duration-200 motion-safe:ease-out"
@@ -230,7 +234,7 @@ export function VoiceStage({
       <TooltipLabel
        content={
         v.audioOnly
-         ? 'Пилотная комната LiveKit поддерживает только звук'
+         ? 'В пилотной комнате LiveKit камера участников выключена'
          : v.camera
            ? 'Выключить камеру'
            : 'Включить камеру'

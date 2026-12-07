@@ -8,7 +8,7 @@ import {UserRow} from '@/entities/user';
 import {useUserActions} from '@/shared/lib/user-actions';
 
 type Props = {
- voice: Pick<Voice, 'room' | 'muted' | 'deaf' | 'micVolume' | 'setMicVolume' | 'leave'>;
+ voice: Pick<Voice, 'room' | 'muted' | 'deaf' | 'micVolume' | 'setMicVolume' | 'leave'> & Partial<Pick<Voice, 'peers'>>;
  room: string;
  title: string;
  me?: User;
@@ -56,7 +56,7 @@ export function VoiceParticipants({voice, room, title, me, users, presence, volu
       as="li"
       variant="voice"
       className="rounded-[6px] [&_svg]:shrink-0"
-      identity={user ?? {id, name}}
+      identity={user?.bot ? {...user, online: true} : (user ?? {id, name})}
       title={name}
       meta={self ? <small>Вы</small> : null}
       controls={controls}
