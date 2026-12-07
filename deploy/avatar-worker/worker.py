@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import struct
+import subprocess
 import time
 import urllib.request
 from urllib.parse import urlsplit
@@ -93,6 +94,7 @@ class Renderer:
             *self.argv, *(('--size', str(self.size)) if self.size != 512 else ()),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
         )
 
     async def frame(self, command, pcm):

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 from uuid import uuid4
@@ -114,6 +115,7 @@ async def codex_connection(codex):
             codex, "app-server", "--disable", "shell_tool", "--disable", "apps",
             cwd=cwd, env=environment, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             limit=262_144,
         )
         events = []
