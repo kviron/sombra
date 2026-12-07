@@ -252,6 +252,9 @@ class Publisher:
             if first != self.sample:
                 raise ValueError("discontinuous PCM")
             self.sample += count
+            # Keep current audio when playback falls behind instead of ending the call.
+            if self.output.full():
+                self.output.get_nowait()
             self.output.put_nowait((turn, pcm))
 
     async def playback(self):

@@ -10,6 +10,7 @@ import socket
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 
 from livekit import rtc
@@ -32,6 +33,20 @@ class FramesTest(unittest.TestCase):
             Config("http://server.invalid/api", "ws://localhost", "credential")
         with self.assertRaises(ValueError):
             Config("https://server.invalid/api", "ws://server.invalid/live", "credential")
+
+
+class AudioBufferTest(unittest.IsolatedAsyncioTestCase):
+    async def test_output_overflow_keeps_the_latest_audio_and_continues(self):
+        worker = SimpleNamespace(interrupted=0, turn=0, sample=0, output=asyncio.Queue(maxsize=2))
+
+        async def packets():
+            for index in range(5):
+                yield OUTPUT.pack(1, index, 1) + index.to_bytes(2, "little")
+
+        await Publisher.receive(worker, packets())
+        self.assertEqual(worker.sample, 5)
+        self.assertEqual(worker.output.get_nowait(), (1, bytes([3, 0])))
+        self.assertEqual(worker.output.get_nowait(), (1, bytes([4, 0])))
 
 
 def ticket(secret, identity, sources):
