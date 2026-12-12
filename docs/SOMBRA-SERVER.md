@@ -18,6 +18,8 @@
 
 После запуска локальный и публичный /health вернули Mines ready. Запросы set_profile_cover, profile_cover, messages_page и voice_join без сессии вернули HTTP 401. Службы sombra, roxy-hermes и coturn активны.
 
+GitHub и зеркало автообновлений отдают 0.1.61. Подпись Sombra_0.1.61_x64-setup.exe проверена ключом клиента. SHA-256 обеих копий — a1b846227aec7b6321add413f32ba99fde2905b8d18f59104a0ee5ead4f0c829. Копия предыдущего манифеста находится в /root/sombra-backups/release-manifest-20261212T185214Z.
+
 ## Правка черновиков стикер-агентом — 11 декабря 2026
 
 На VPS установлен Linux-бинарник на базе коммита `96a5d5f` с правками стикер-агента. SHA-256 — `081f83c605c3c5382d06bfe331a2730a151f9c74b3ce8ff632be413e8490f518`. В обеих копиях плагина Hermes обновлены `public_runner.py`, `sticker_drafts.py`, `sticker_workspace.py` и `sticker-workspace.md`. Резервные копии прежнего бинарника, этих файлов и остановленной базы сохранены в `/root/sombra-backups/sticker-agent-0.1.60-bNojXmw8`.
