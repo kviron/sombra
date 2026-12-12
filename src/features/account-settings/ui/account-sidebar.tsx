@@ -1,3 +1,4 @@
+import {highlightSetting} from './highlight-setting';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {useState, type ReactNode} from 'react';
 import {LogOut, Pencil, Search} from 'lucide-react';
@@ -40,7 +41,7 @@ export function AccountSidebar<T extends string>({
 }) {
  const [query, setQuery] = useState('');
  const filtered = sections.filter(item =>
-  item.label.toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru'))
+  [item.label, item.keywords].join(' ').toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru'))
  );
  return (
   <Sidebar className="settings-sidebar border-r p-3">
@@ -83,6 +84,13 @@ export function AccountSidebar<T extends string>({
      type="search"
      aria-label="Поиск по настройкам"
      placeholder="Поиск по настройкам"
+     onKeyDown={event => {
+      if (event.key === 'Enter' && filtered.length) {
+       event.preventDefault();
+       onSection(filtered[0].id);
+       highlightSetting(query);
+      }
+     }}
      value={query}
      onChange={event => setQuery(event.target.value)}
     />
@@ -103,7 +111,10 @@ export function AccountSidebar<T extends string>({
          isActive={section === id}
          aria-current={section === id ? 'page' : undefined}
          aria-controls="account-panel"
-         onClick={() => onSection(id)}
+         onClick={() => {
+          onSection(id);
+          highlightSetting(query);
+         }}
         >
          <Icon />
          <span>{label}</span>

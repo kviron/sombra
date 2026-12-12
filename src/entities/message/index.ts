@@ -9,3 +9,5 @@ export * from './model/services/message-service';
 export * from './ui/message-attachments';
 export * from './ui/message-text';
 export {ConversationAudioProvider, ConversationAudioBar} from './ui/conversation-audio';
+
+export {beginTransfer, clearTransfers, useTransfers} from './model/transfers';

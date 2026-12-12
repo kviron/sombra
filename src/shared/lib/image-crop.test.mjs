@@ -28,6 +28,23 @@ test('GIF headers validate and original bytes remain exact', () => {
  assert.deepEqual(inspectImage(gif, 'image/gif', 'cover'), {width: 1, height: 1, mime: 'image/gif', frames: 1});
  assert.deepEqual(Buffer.from(bytesDataUrl(gif, 'image/gif').split(',')[1], 'base64'), Buffer.from(gif));
 });
+test('a 10 MiB GIF cover passes both file and container checks', async () => {
+ const bytes = new Uint8Array(10 * 1024 * 1024);
+ bytes.set(gif.subarray(0, -1));
+ // Fill a GIF comment with sub-blocks, then terminate the comment and file.
+ let offset = gif.length - 1;
+ bytes.set([0x21, 0xfe], offset);
+ offset += 2;
+ while (offset < bytes.length - 2) {
+  const size = Math.min(255, bytes.length - offset - 3);
+  bytes[offset] = size;
+  offset += size + 1;
+ }
+ bytes[bytes.length - 1] = 0x3b;
+ const source = await readImageSource(new File([bytes], 'cover.gif', {type: 'image/gif'}), 'cover');
+ assert.equal(source.info.frames, 1);
+ assert.equal(source.bytes.length, bytes.length);
+});
 test('GIF avatar explicitly rejects animation', () =>
  assert.throws(() => inspectImage(gif, 'image/gif', 'avatar'), /статическое/));
 test('GIF malformed trailer, truncation and huge logical canvas reject before decoder', () => {
@@ -70,7 +87,7 @@ test('oversized source rejected before parsing', () =>
 test('file byte reads never start for oversized GIF/static or unsupported MIME', async () => {
  for (const [size, type, kind] of [
   [20 * 1024 * 1024 + 1, 'image/png', 'cover'],
-  [2 * 1024 * 1024 + 1, 'image/gif', 'cover'],
+  [10 * 1024 * 1024 + 1, 'image/gif', 'cover'],
   [10, 'image/gif', 'avatar'],
   [10, 'text/html', 'cover']
  ]) {

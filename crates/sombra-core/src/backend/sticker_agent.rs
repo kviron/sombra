@@ -17,6 +17,7 @@ struct Job {
     lease: Option<(String, String)>,
     created: u64,
     next_batch: usize,
+    revised_previews: usize,
     pack_series: bool,
 }
 
@@ -28,6 +29,7 @@ const PACK_SERIES_STAGE_SIZE: usize = 3;
 const MAX_CHATS: usize = 3;
 const DEFAULT_CHAT: &str = "default";
 const CHAT_NOT_FOUND: &str = "Чат не найден";
+const PREVIEW_STALE: &str = "STICKER_PREVIEW_STALE";
 
 fn pack_items<'a>(backend: &'a Backend, user: &str, pack: &str) -> Vec<&'a Value> {
     backend.db["stickers"]
@@ -120,6 +122,25 @@ fn pending_sticker_turns(thread: &Value) -> Vec<Value> {
             "drafts":thread["drafts"],"savedDrafts":thread["savedDrafts"]}));
     }
     pending
+}
+
+fn pending_previews(turn: &Value) -> impl Iterator<Item = (usize, &Value)> {
+    turn["drafts"].as_array().into_iter().flatten().enumerate()
+        .filter(|(index, item)| item.is_object()
+            && !turn["savedDrafts"].as_array().is_some_and(|saved| saved.contains(&json!(index))))
+}
+
+fn latest_preview_turn(queue: &[Value]) -> Option<usize> {
+    queue.iter().rposition(|turn| turn["status"] == "review" && pending_previews(turn).next().is_some())
+}
+
+fn preview_id(turn: &Value, index: usize, item: &Value) -> String {
+    format!("{}:{index}:{}", s(turn, "id"), token_hash(&item.to_string()))
+}
+
+fn preview_metadata(turn: &Value, position: usize, index: usize, item: &Value) -> Value {
+    json!({"id":preview_id(turn, index, item), "position":position, "name":item["name"],
+        "keywords":item["keywords"], "targetId":item["targetId"]})
 }
 
 fn interrupt_thread(thread: &mut Value, status: &str, message: &str) {
@@ -521,6 +542,7 @@ impl Backend {
                 lease: None,
                 created: super::now(),
                 next_batch: 0,
+                revised_previews: 0,
                 pack_series: false,
             },
         );
@@ -631,6 +653,26 @@ impl Backend {
             "list_pack" => Ok(json!({"stickers":items.iter().map(|item| json!({
                 "id":item["id"], "name":item["name"], "keywords":item["keywords"]
             })).collect::<Vec<_>>()})),
+            action @ ("list_previews" | "read_preview") => {
+                let thread = &self.db["sticker_agent_threads"][key];
+                if thread["status"] != "running" || thread["owner"] != job.owner || thread["packId"] != job.pack {
+                    return Err(DENIED.into());
+                }
+                let queue = thread["draftQueue"].as_array().map(Vec::as_slice).unwrap_or_default();
+                let mut previews = latest_preview_turn(queue).into_iter().flat_map(|index| {
+                    let turn = &queue[index];
+                    pending_previews(turn).enumerate().map(move |(position, (index, item))|
+                        (preview_metadata(turn, position + 1, index, item), item))
+                });
+                if action == "list_previews" {
+                    return Ok(json!({"items":previews.map(|(metadata, _)| metadata).collect::<Vec<_>>()}));
+                }
+                let (mut metadata, item) = previews
+                    .find(|(metadata, _)| metadata["id"] == request["previewId"])
+                    .ok_or(PREVIEW_STALE)?;
+                metadata["image"] = json!(self.sticker_image(item)?);
+                Ok(metadata)
+            }
             "begin_pack_series" => {
                 let mut next = self.db["sticker_agent_threads"][key].clone();
                 if job.approved_draft.is_some() || (!job.pack_series && (job.next_batch != 0 || !next["drafts"].is_null())) {
@@ -766,6 +808,8 @@ impl Backend {
                 let failed = request["error"] == true;
                 let reply = s(request, "text");
                 let mut previews = arr(&previous["drafts"]);
+                let mut queue = arr(&previous["draftQueue"]);
+                let mut revised_previews = job.revised_previews;
                 let mut targets = arr(&previous["completedTargets"]);
                 let series_targets = arr(&previous["packSeries"]["targets"]);
                 let limit = if job.pack_series { series_targets.len() } else { 20 };
@@ -779,48 +823,64 @@ impl Backend {
                 if !failed {
                     let drafts = request["drafts"]
                         .as_array()
-                        .filter(|drafts| drafts.len() <= 10 && previews.len() + drafts.len() <= limit)
+                        .filter(|drafts| drafts.len() <= 10
+                            && previews.len() + revised_previews + drafts.len() <= limit)
                         .ok_or("STICKER_DRAFT_INVALID")?;
-                    for draft in drafts {
-                        let name = s(draft, "name").trim();
-                        if name.is_empty() || name.chars().count() > 40 {
+                    if drafts.iter().any(|draft| !draft["previewId"].is_null()) {
+                        if job.pack_series || job.approved_draft.is_some() || !previews.is_empty()
+                            || drafts.iter().any(|draft| draft["previewId"].is_null())
+                        {
                             return Err("STICKER_DRAFT_INVALID".into());
                         }
-                        let keywords = super::parse_sticker_keywords(&draft["keywords"])?;
-                        if keywords.is_empty() {
-                            return Err("STICKER_DRAFT_INVALID".into());
-                        }
-                        let target = draft["targetId"]
-                            .as_str()
-                            .map(|id| items.iter().find(|item| item["id"] == id).ok_or(DENIED))
-                            .transpose()?;
-                        if job.pack_series && !target.is_some_and(|item| {
-                            series_targets.contains(&item["id"]) && !targets.contains(&item["id"])
-                                && !arr(&previous["packSeries"]["skipped"]).contains(&item["id"])
-                        }) {
-                            return Err("STICKER_DRAFT_INVALID".into());
-                        }
-                        let image = super::sticker_drafts::output_image(s(draft, "image"))?;
-                        let asset = token_hash(&image);
-                        self.write_sticker_asset(&image, &asset)?;
-                        if let Some(target) = target {
-                            if !targets.contains(&target["id"]) {
-                                targets.push(target["id"].clone());
+                        let turn = latest_preview_turn(&queue).ok_or(PREVIEW_STALE)?;
+                        self.revise_sticker_previews(&mut queue[turn], drafts)?;
+                        revised_previews += drafts.len();
+                    } else if revised_previews > 0 && !drafts.is_empty() {
+                        return Err("STICKER_DRAFT_INVALID".into());
+                    } else {
+                        for draft in drafts {
+                            let name = s(draft, "name").trim();
+                            if name.is_empty() || name.chars().count() > 40 {
+                                return Err("STICKER_DRAFT_INVALID".into());
                             }
+                            let keywords = super::parse_sticker_keywords(&draft["keywords"])?;
+                            if keywords.is_empty() {
+                                return Err("STICKER_DRAFT_INVALID".into());
+                            }
+                            let target = draft["targetId"]
+                                .as_str()
+                                .map(|id| items.iter().find(|item| item["id"] == id).ok_or(DENIED))
+                                .transpose()?;
+                            if job.pack_series && !target.is_some_and(|item| {
+                                series_targets.contains(&item["id"]) && !targets.contains(&item["id"])
+                                    && !arr(&previous["packSeries"]["skipped"]).contains(&item["id"])
+                            }) {
+                                return Err("STICKER_DRAFT_INVALID".into());
+                            }
+                            let image = super::sticker_drafts::output_image(s(draft, "image"))?;
+                            let asset = token_hash(&image);
+                            self.write_sticker_asset(&image, &asset)?;
+                            if let Some(target) = target {
+                                if !targets.contains(&target["id"]) {
+                                    targets.push(target["id"].clone());
+                                }
+                            }
+                            previews.push(json!({"name":name,"keywords":keywords,"asset":asset,
+                                "targetId":target.map(|item| &item["id"]), "targetName":target.map(|item| &item["name"])}));
                         }
-                        previews.push(json!({"name":name,"keywords":keywords,"asset":asset,
-                            "targetId":target.map(|item| &item["id"]), "targetName":target.map(|item| &item["name"])}));
                     }
                 }
                 if !failed && request["more"] == true {
                     let mut next = previous;
                     next["drafts"] = json!(previews);
+                    next["draftQueue"] = json!(queue);
                     next["completedTargets"] = json!(targets);
                     next.as_object_mut().unwrap().remove("generatingDraft");
                     next["draftRevision"] = json!(next["draftRevision"].as_u64().unwrap_or_default() + 1);
                     self.write_sticker_chat(key, Some(next))?;
                     let job = self.sticker_agent.0.get_mut(key).ok_or(DENIED)?;
                     job.next_batch += 1;
+                    job.revised_previews = revised_previews;
                     if job.pack_series {
                         job.created = super::now();
                     }
@@ -834,6 +894,7 @@ impl Backend {
                         || generation_error != "safety"
                         || job.approved_draft.is_some()
                         || !previews.is_empty()
+                        || revised_previews > 0
                         || !proposal.is_object()
                         || !(1..=1600).contains(&s(proposal, "prompt").chars().count())
                         || !(1..=40).contains(&s(proposal, "name").chars().count())
@@ -856,13 +917,14 @@ impl Backend {
                 } else {
                     reply.chars().take(2000).collect::<String>()
                 });
-                if !failed && matches!(generation_error, "safety" | "temporary" | "unknown") {
+                if !failed && matches!(generation_error, "safety" | "temporary" | "unknown" | "transparency") {
                     thread["generationError"] = json!(generation_error);
                     if proposal.is_object() {
                         thread["proposal"] = proposal.clone();
                     }
                 }
                 thread["drafts"] = json!(previews);
+                thread["draftQueue"] = json!(queue);
                 thread["completedTargets"] = json!(targets);
                 thread.as_object_mut().unwrap().remove("generatingDraft");
                 if failed {
@@ -878,6 +940,37 @@ impl Backend {
             }
             _ => Err("STICKER_DRAFT_INVALID".into()),
         }
+    }
+
+    fn revise_sticker_previews(&self, turn: &mut Value, drafts: &[Value]) -> Result<(), String> {
+        const INVALID: &str = "STICKER_DRAFT_INVALID";
+        let mut replacements = Vec::new();
+        let mut selected = HashSet::new();
+        for draft in drafts {
+            let id = s(draft, "previewId");
+            let (index, original) = pending_previews(turn)
+                .find(|(index, item)| preview_id(turn, *index, item) == id)
+                .ok_or(PREVIEW_STALE)?;
+            if !selected.insert(index) || !draft["targetId"].is_null() {
+                return Err(INVALID.into());
+            }
+            let name = s(if draft["name"].is_null() { original } else { draft }, "name").trim();
+            let keywords = super::parse_sticker_keywords(
+                if draft["keywords"].is_null() { &original["keywords"] } else { &draft["keywords"] },
+            )?;
+            if !(1..=40).contains(&name.chars().count()) || keywords.is_empty() {
+                return Err(INVALID.into());
+            }
+            let image = super::sticker_drafts::output_image(s(draft, "image"))?;
+            let asset = token_hash(&image);
+            self.write_sticker_asset(&image, &asset)?;
+            replacements.push((index, json!({"name":name,"keywords":keywords,"asset":asset,
+                "targetId":original["targetId"],"targetName":original["targetName"]})));
+        }
+        for (index, replacement) in replacements {
+            turn["drafts"][index] = replacement;
+        }
+        Ok(())
     }
 }
 
@@ -1242,6 +1335,12 @@ mod tests {
     use super::*;
     const IMAGE: &str = "data:image/png;base64,iVBORw0KGgo=";
 
+    fn preview_fixture() -> image::DynamicImage {
+        let mut pixels = image::RgbaImage::new(2, 2);
+        pixels.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+        image::DynamicImage::ImageRgba8(pixels)
+    }
+
     #[test]
     fn saved_chats_are_pack_scoped_bounded_and_cancel_their_own_jobs() {
         const REFERENCE: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOQ9y0HAAFyAORF3QdWAAAAAElFTkSuQmCC";
@@ -1460,11 +1559,12 @@ mod tests {
         assert_eq!(page["name"], "Черновой набор");
         assert_eq!(page["total"], 0);
         let mut png = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::new_rgba8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        preview_fixture().write_to(&mut png, image::ImageFormat::Png).unwrap();
         let image = format!("data:image/png;base64,{}", base64::Engine::encode(
             &base64::engine::general_purpose::STANDARD, png.into_inner()));
         backend.sticker_agent_worker(&json!({"action":"finish","job":job["job"],"lease":job["lease"],
-            "drafts":[{"name":"Радость","keywords":["кот"],"image":image}]}), &bot).unwrap();
+            "drafts":[{"name":"Радость","keywords":["кот"],"image":image},
+                {"name":"Сон","keywords":["отдых"],"image":image}]}), &bot).unwrap();
         let key = thread_key(user, &pack);
         let draft = &backend.db["sticker_agent_threads"][&key]["drafts"][0];
         let saved_preview = backend.sticker_image(draft).unwrap();
@@ -1472,6 +1572,31 @@ mod tests {
         backend.db["sticker_agent_threads"][&key]["referenceAssets"] = json!([asset]);
         let second = super::super::id();
         backend.request(start(&second)).unwrap();
+        let job = backend.sticker_agent_worker(&claim, &bot).unwrap()["draft"].clone();
+        let scoped = |action: &str| json!({"action":action,"job":job["job"],"lease":job["lease"]});
+        let listed = backend.sticker_agent_worker(&scoped("list_previews"), &bot).unwrap();
+        let preview_id = s(&listed["items"][1], "id");
+        assert_eq!(listed["items"][1]["position"], 2);
+        assert_eq!(listed["items"][1]["name"], "Сон");
+        let mut read = scoped("read_preview");
+        read["previewId"] = json!(preview_id);
+        assert_eq!(backend.sticker_agent_worker(&read, &bot).unwrap()["image"], saved_preview);
+        let mut forged = read.clone();
+        forged["lease"] = json!("foreign");
+        assert!(backend.sticker_agent_worker(&forged, &bot).is_err());
+        forged = read.clone();
+        forged["previewId"] = json!("foreign:0:invalid");
+        assert!(backend.sticker_agent_worker(&forged, &bot).is_err());
+        let mut revise = scoped("finish");
+        revise["more"] = json!(true);
+        revise["drafts"] = json!([{"previewId":preview_id,"name":"Дрёма","image":image}]);
+        backend.sticker_agent_worker(&revise, &bot).unwrap();
+        backend.sticker_agent_worker(&revise, &bot).unwrap();
+        assert!(backend.sticker_agent_worker(&read, &bot).is_err());
+        let mut finish = scoped("finish");
+        finish["batch"] = json!(1);
+        finish["drafts"] = json!([]);
+        backend.sticker_agent_worker(&finish, &bot).unwrap();
         backend.request(json!({"op":"sticker_agent_chats","action":"clear","packId":pack,"token":token})).unwrap();
         drop(backend);
 
@@ -1482,6 +1607,8 @@ mod tests {
         assert_eq!(state["draftQueue"][0]["id"], first);
         assert_eq!(state["draftQueue"][0]["drafts"][0]["name"], "Радость");
         assert_eq!(state["draftQueue"][0]["drafts"][0]["image"], saved_preview);
+        assert_eq!(state["draftQueue"][0]["drafts"][1]["name"], "Дрёма");
+        assert_eq!(state["draftQueue"][0]["drafts"][1]["keywords"], json!(["отдых"]));
         let confirm = json!({"op":"sticker_agent_confirm_one","packId":pack,"token":token,"draftId":first,"stickerIndex":0});
         backend.request(confirm.clone()).unwrap();
         backend.request(confirm).unwrap();
@@ -1525,7 +1652,7 @@ mod tests {
         assert_eq!(series["targets"], json!(ids[..3]));
         assert_eq!(series["hasMore"], true);
         let mut png = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::new_rgba8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        preview_fixture().write_to(&mut png, image::ImageFormat::Png).unwrap();
         use base64::{engine::general_purpose::STANDARD, Engine};
         let image = format!("data:image/png;base64,{}", STANDARD.encode(png.into_inner()));
         let publish = |job: &Value, batch, target: &Value| {
@@ -1622,7 +1749,7 @@ mod tests {
         step["status"] = json!("done");
         backend.sticker_agent_worker(&step, &bot).unwrap();
         let mut png = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::new_rgba8(2, 2)
+        preview_fixture()
             .write_to(&mut png, image::ImageFormat::Png)
             .unwrap();
         use base64::{engine::general_purpose::STANDARD, Engine};

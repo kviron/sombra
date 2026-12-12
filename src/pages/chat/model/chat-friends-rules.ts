@@ -16,7 +16,7 @@ export function friendOf(friends: readonly Friend[], me: string, id: string) {
 }
 
 export function matchesFriendName(user: User, query: string) {
- return user.name.toLowerCase().includes(query.toLowerCase());
+ return user.name.toLowerCase().includes(query.trim().toLowerCase());
 }
 
 type TabArgs = {users: readonly User[]; friends: readonly Friend[]; me: string; tab: FriendTab; query: string};
@@ -57,7 +57,13 @@ export const friendsCountLabel = (tab: FriendTab) =>
  tab === 'pending' ? 'Ожидают ответа' : tab === 'add' ? 'Люди в Sombra' : 'Ваши друзья';
 
 /** Пустая вкладка: заголовок, подсказка и только на «Все друзья» — кнопка перехода. */
-export function friendsEmptyText(tab: FriendTab) {
+export function friendsEmptyText(tab: FriendTab, query = '') {
+ if (query.trim())
+  return {
+   title: tab === 'all' ? 'Нет друзей с таким именем' : 'Совпадений нет',
+   note: 'Проверьте имя или очистите поиск.',
+   add: false
+  };
  if (tab === 'pending')
   return {title: 'Новых заявок пока нет', note: 'Попробуйте поискать по имени или загляните позже.', add: false};
  if (tab === 'add')

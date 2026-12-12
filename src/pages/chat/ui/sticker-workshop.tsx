@@ -73,9 +73,10 @@ export function StickerWorkshop({
    }
    renderPackAgent={
     state?.features?.stickerAgent
-     ? (packId, onPackStarted) =>
+     ? (packId, onPackStarted, packName) =>
         packId || state.features?.stickerAgentDraftPacks ? (
          <StickerAgentPanel
+          packName={packName}
           key={packId ?? 'new'}
           state={state}
           packId={packId}

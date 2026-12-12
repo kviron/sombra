@@ -1,3 +1,4 @@
+import {canDiscardRole} from '../model/group-roles';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
@@ -33,6 +34,7 @@ export type GroupSettingsDialogProps = {
  onClose: () => void;
  refresh: () => Promise<ChatState>;
  onError?: (message: string) => void;
+ onManageBots?: () => void;
  onManageStickers: (groupId: string) => void;
  diagnostics?: ReactNode;
 };
@@ -43,6 +45,7 @@ export function GroupSettingsDialog({
  onClose,
  refresh,
  onError,
+ onManageBots,
  onManageStickers,
  diagnostics
 }: GroupSettingsDialogProps) {
@@ -70,6 +73,14 @@ export function GroupSettingsDialog({
  const locked = busy || avatarEditing || backgroundBusy;
  const backgroundSupported = state.features?.groupBackground === true;
  const activeSection = section === 'background' && !backgroundSupported ? 'general' : section;
+ function leave(action: () => void) {
+  if (isCloseBlocked() || avatarEditing || backgroundBusy) return;
+  if ((nameChanged || avatarChanged) && !window.confirm('Отменить несохранённые изменения группы?')) return;
+  if (activeSection !== 'roles' || canDiscardRole()) action();
+ }
+ function selectSection(next: GroupSettingsSection) {
+  if (next !== activeSection && (activeSection !== 'roles' || canDiscardRole())) actions.setSection(next);
+ }
  const panelId = useId();
  const sections = [
   {id: 'general', label: 'Общее', icon: Settings, disabled: rolePending || avatarEditing || backgroundBusy},
@@ -83,7 +94,7 @@ export function GroupSettingsDialog({
   <Dialog.Root
    open
    onOpenChange={open => {
-    if (!open && !isCloseBlocked() && !avatarEditing && !backgroundBusy) onClose();
+    if (!open) leave(onClose);
    }}
   >
    <Dialog.Portal>
@@ -114,7 +125,7 @@ export function GroupSettingsDialog({
              aria-current={activeSection === id ? 'page' : undefined}
              aria-controls={panelId}
              disabled={disabled}
-             onClick={() => actions.setSection(id)}
+             onClick={() => selectSection(id)}
             >
              <Icon aria-hidden="true" />
              <span>{label}</span>
@@ -154,7 +165,7 @@ export function GroupSettingsDialog({
          options={visibleSections.map(({id, label}) => ({value: id, label}))}
          onValueChange={id => {
           const next = visibleSections.find(item => item.id === id);
-          if (next && !next.disabled) actions.setSection(next.id);
+          if (next && !next.disabled) selectSection(next.id);
          }}
         />
        </nav>
@@ -163,7 +174,7 @@ export function GroupSettingsDialog({
          id={panelId}
          group={current}
          state={state}
-         onClose={onClose}
+         onClose={() => leave(onClose)}
          refresh={refresh}
          onError={onError}
          onBusyChange={actions.setRolePending}
@@ -236,11 +247,26 @@ export function GroupSettingsDialog({
             {!rename && !avatarAllowed && (
              <p className="settings-hint">Изменение названия и аватара доступно по отдельным разрешениям.</p>
             )}
+            {member && onManageBots && (
+             <SettingsField
+              label={<span className="font-medium">Боты</span>}
+              control={
+               <Button type="button" variant="outline" disabled={locked} onClick={() => leave(onManageBots)}>
+                Управление ботами
+               </Button>
+              }
+             />
+            )}
             {member && canManageStickers && (
              <SettingsField
               label={<span className="font-medium">Наборы стикеров</span>}
               control={
-               <Button type="button" variant="outline" disabled={locked} onClick={() => onManageStickers(current.id)}>
+               <Button
+                type="button"
+                variant="outline"
+                disabled={locked}
+                onClick={() => leave(() => onManageStickers(current.id))}
+               >
                 Стикеры группы
                </Button>
               }

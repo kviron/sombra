@@ -1,6 +1,6 @@
 import {mediaDevicesStore, selectSpeakerOutput} from '@/shared/lib/media-devices';
 
-const voiceCues = {
+export const voiceCues = {
  joined: new URL('../assets/voice-peer-joined.wav', import.meta.url).href,
  left: new URL('../assets/voice-left.wav', import.meta.url).href
 };

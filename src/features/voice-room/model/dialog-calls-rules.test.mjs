@@ -1,3 +1,4 @@
+import {missedCalls} from './dialog-calls-rules.ts';
 // Правила звонков: срок жизни звонка, выбор входящего, занятость и текст ошибки.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -52,4 +53,27 @@ test('ошибка берётся из сообщения, иначе показ
  assert.equal(callError(new Error('Микрофон занят'), 'Не удалось ответить.'), 'Микрофон занят');
  assert.equal(callError(new Error(''), 'Не удалось ответить.'), 'Не удалось ответить.');
  assert.equal(callError('timeout', 'Не удалось ответить.'), 'Не удалось ответить.');
+});
+
+test('пропущенные звонки исключают исходящие, принятые, отклонённые и активные', () => {
+ const incoming = {id: 'a', caller: 'peer', participants: [], declined: []};
+ const check = (current = [], room = '', handled = new Set()) => missedCalls([incoming], current, 'me', room, handled);
+ assert.deepEqual(check(), [incoming]);
+ assert.deepEqual(check([incoming]), []);
+ assert.deepEqual(check([], 'a'), []);
+ assert.deepEqual(check([], '', new Set(['a'])), []);
+ assert.deepEqual(check([{...incoming, empty_since: 1, declined: ['me']}]), []);
+ assert.deepEqual(
+  missedCalls(
+   [
+    {...incoming, caller: 'me'},
+    {...incoming, participants: ['me']}
+   ],
+   [],
+   'me',
+   '',
+   new Set()
+  ),
+  []
+ );
 });

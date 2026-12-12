@@ -3,11 +3,13 @@ import type {ChatState} from '@/shared/types';
 
 export function StickerAgentPanel({
  state,
+ packName,
  packId,
  draftRevision,
  onPackStarted
 }: {
  state: ChatState;
+ packName?: string;
  packId?: string;
  draftRevision: number;
  onPackStarted: (id: string) => void;
@@ -18,6 +20,7 @@ export function StickerAgentPanel({
   .join(',');
  return (
   <StickerAgentDialog
+   packName={packName}
    packId={packId}
    revision={`${state.stickerAgentChatsRevision ?? ''}|${revisions ?? ''}|${draftRevision}`}
    owner={state.me.id}

@@ -1,3 +1,4 @@
+import {microphoneLevel, storedMicVolume} from '../model/voice-settings-rules';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {selectVoiceChannelMembers} from '../model/voice-selectors';
 import {MicOff, HeadphoneOff, LogOut} from 'lucide-react';
@@ -32,7 +33,7 @@ export function VoiceParticipants({voice, room, title, me, users, presence, volu
     const user = id === me.id ? me : users.find(user => user.id === id);
     const name = user?.name || 'Участник';
     const canAdjustVolume = self || id !== me.id;
-    const volume = self ? voice.micVolume : volumeForUser(id);
+    const volume = self ? microphoneLevel(voice.micVolume) : volumeForUser(id);
     const volumeLabel = self ? 'Громкость микрофона' : 'Громкость пользователя';
     const actions_ = self ? [{label: 'Выйти из голосовой комнаты', icon: LogOut, onSelect: voice.leave}] : undefined;
     const controls = canAdjustVolume && (
@@ -44,9 +45,10 @@ export function VoiceParticipants({voice, room, title, me, users, presence, volu
       <Slider
        aria-label={volumeLabel}
        min={0}
-       max={200}
+       max={self ? 400 : 200}
+       step={self ? 2 : 1}
        value={[volume]}
-       onValueChange={([value]) => (self ? voice.setMicVolume(value) : setUserVolume(id, value))}
+       onValueChange={([value]) => (self ? voice.setMicVolume(storedMicVolume(value)) : setUserVolume(id, value))}
       />
      </div>
     );

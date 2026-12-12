@@ -44,6 +44,12 @@ export function createNewDialogModel() {
   setName(name: string) {
    store.setState({name});
   },
+  clearSelection() {
+   store.setState({selected: [], name: '', query: '', error: ''});
+  },
+  selectOne(id: string) {
+   store.setState({selected: [id], name: '', error: ''});
+  },
   /** Выбор ограничен лимитом; ошибка прошлой попытки сбрасывается. */
   toggle(userId: string) {
    const {busy, created} = store.getState();
@@ -70,6 +76,16 @@ export function createNewDialogModel() {
    submitting = true;
    store.setState({busy: true, error: ''});
    try {
+    const existing =
+     selected.length === 1 &&
+     state.dialogs.find(
+      dialog =>
+       dialog.members.length === 2 && dialog.members.includes(state.me.id) && dialog.members.includes(selected[0])
+     );
+    if (existing) {
+     onCreated(existing);
+     return;
+    }
     const people = dialogPeople(state, friendIds(state), commonMemberIds(state));
     const users = selectedPeople(people, selected);
     const result = created ?? (await conversationService.createDialog<Dialog>(newDialogPayload(selected, users, name)));

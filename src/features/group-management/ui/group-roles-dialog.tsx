@@ -1,3 +1,4 @@
+import {canDiscardRole, groupRolesStore} from '../model/group-roles';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {Dialog as RadixDialog} from 'radix-ui';
@@ -127,10 +128,7 @@ export function GroupRolesPanel({id, group, state, onClose, refresh, onError, on
       Для управления ролями требуется обновление сервера. Сейчас доступен только просмотр.
      </p>
     )}
-    <p className="gr-note">
-     Обычные действия участника (читать/писать/голос/свои сообщения) не меняются. Приглашение по email и доступ к коду
-     требуют права приглашать участников. Назначение ролей — только владелец.
-    </p>
+
     <TabsContent value="roles">
      <div className={cn('gr-role-picker', 'mb-4 flex items-end gap-3')}>
       <label>
@@ -166,7 +164,7 @@ export function GroupRolesPanel({id, group, state, onClose, refresh, onError, on
       </label>
      )}
      {selected === 'member' && (
-      <p className="gr-note">Роль «Участник» обязательна: её нельзя изменить или удалить. Управленческих прав нет.</p>
+      <p className="gr-note">Участник может общаться в каналах. Эта роль всегда доступна и не редактируется.</p>
      )}
      {!role && selected !== 'owner' && selected !== '__new' && (
       <p className="gr-error">Эта роль удалена. Выберите другую роль; несохранённые изменения остались в форме.</p>
@@ -181,7 +179,7 @@ export function GroupRolesPanel({id, group, state, onClose, refresh, onError, on
         <tr>
          <th scope="col">Действие</th>
          <th scope="col">Владелец</th>
-         <th scope="col">{selected === 'owner' ? 'Владелец' : name || 'Новая роль'}</th>
+         {selected !== 'owner' && selected !== 'member' && <th scope="col">{name || 'Новая роль'}</th>}
          <th scope="col">Участник</th>
         </tr>
        </thead>
@@ -202,7 +200,7 @@ export function GroupRolesPanel({id, group, state, onClose, refresh, onError, on
           Управление и назначение ролей<small>Только владелец, не передаётся ролям.</small>
          </th>
          <td>Да</td>
-         <td>{selected === 'owner' ? 'Да' : '—'}</td>
+         {selected !== 'owner' && selected !== 'member' && <td>—</td>}
          <td>—</td>
         </tr>
        </tbody>
@@ -350,8 +348,8 @@ export function GroupRolesPanel({id, group, state, onClose, refresh, onError, on
          'save_group_role',
          {...(selected === '__new' ? {} : {role: selected}), name: name.trim(), permissions},
          () => {
+          clearDirty();
           if (selected === '__new') choose('member');
-          else clearDirty();
          }
         );
        }}
@@ -398,22 +396,17 @@ function FragmentRows({
       </small>
      </th>
      <td>Да</td>
-     <td>
-      {selected === 'owner' ? (
-       'Да'
-      ) : (
+     {selected !== 'member' && selected !== 'owner' && (
+      <td>
        <Checkbox
         className="mx-auto"
         aria-label={item.label}
-        checked={
-         (item.key === 'members.invite' && membersCanInvite) ||
-         (selected !== 'member' && permissions.includes(item.key))
-        }
+        checked={(item.key === 'members.invite' && membersCanInvite) || permissions.includes(item.key)}
         disabled={!editable || (item.key === 'members.invite' && membersCanInvite)}
         onCheckedChange={() => onToggle(item.key)}
        />
-      )}
-     </td>
+      </td>
+     )}
      <td>{item.key === 'members.invite' && membersCanInvite ? 'Да' : '—'}</td>
     </tr>
    ))}
@@ -427,7 +420,7 @@ export function GroupRolesDialog(props: GroupRolesDialogProps) {
   <RadixDialog.Root
    open
    onOpenChange={open => {
-    if (!open) props.onClose();
+    if (!open && !groupRolesStore.getState().busy && canDiscardRole()) props.onClose();
    }}
   >
    <RadixDialog.Portal>
@@ -449,7 +442,12 @@ export function GroupRolesDialog(props: GroupRolesDialogProps) {
        </Button>
       </RadixDialog.Close>
      </header>
-     <GroupRolesPanel {...props} />
+     <GroupRolesPanel
+      {...props}
+      onClose={() => {
+       if (canDiscardRole()) props.onClose();
+      }}
+     />
     </RadixDialog.Content>
    </RadixDialog.Portal>
   </RadixDialog.Root>

@@ -66,7 +66,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
   inspection.joinStarted();
   let acquired: MediaStream | null = null;
   try {
-   if (!navigator.mediaDevices) {
+   if (!navigator.mediaDevices && withVideo) {
     recordDesktopDiagnostic('voice_output', 'input_device_failed');
     throw new Error('Для доступа к устройствам откройте приложение через HTTPS или localhost.');
    }
@@ -79,9 +79,13 @@ export function createVoiceSession(preferences: MediaPreferences) {
      track => inspection.microphoneOpened(track, preferences)
     );
    };
-   acquired = new MediaStream([await capture('audio')]);
-   if (epoch === runtime.generation) inspection.trace('microphone_captured');
-   if (withVideo) acquired.addTrack(await capture('video'));
+   const microphone = await capture('audio').catch(() => undefined);
+   acquired = new MediaStream(microphone ? [microphone] : []);
+   if (epoch === runtime.generation) {
+    if (microphone) inspection.trace('microphone_captured');
+    else stateActions.setMicrophoneLost(true);
+   }
+   if (withVideo && epoch === runtime.generation) acquired.addTrack(await capture('video'));
    if (epoch !== runtime.generation) {
     acquired.getTracks().forEach(stopCapturedTrack);
     return false;
@@ -91,7 +95,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
     client: crypto.randomUUID(),
     stream: acquired,
     stop: false,
-    microphone: acquired.getAudioTracks()[0]
+    microphone
    };
    runtime.call = c;
    c.trace = (event, data) => {
@@ -112,8 +116,10 @@ export function createVoiceSession(preferences: MediaPreferences) {
    };
    inspection.bind(c);
    roomInspection.bind(c);
-   setCapturedTrackEnabled(c.microphone, !availability().muted && !availability().deaf);
-   media.watchInput(c, c.microphone);
+   if (microphone) {
+    setCapturedTrackEnabled(microphone, !availability().muted && !availability().deaf);
+    media.watchInput(c, microphone);
+   }
    const first = await voiceService.join({room: c.room, client: c.client, ...availability()});
    if (c.stop) {
     // Server admission may finish after cancellation; retire only the abandoned client.
@@ -126,7 +132,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
    });
    if (c.stop) return false;
    c.outgoingReady = true;
-   c.trace('outgoing_audio_ready', {gainFactor: c.micGain?.gain.gain.value ?? 1});
+   if (microphone) c.trace('outgoing_audio_ready', {gainFactor: c.micGain?.gain.gain.value ?? 1});
    inspection.mediaChanged(c);
    c.members = otherMembers(first.peers, c.client);
    const callbacks = {
@@ -183,7 +189,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
   const c = runtime.call;
   if (!c) return;
   const enabled = !next.muted && !next.deaf;
-  setCapturedTrackEnabled(c.microphone, enabled);
+  if (c.microphone) setCapturedTrackEnabled(c.microphone, enabled);
   c.stream.getAudioTracks().forEach(track => {
    track.enabled = enabled;
   });

@@ -25,7 +25,7 @@ export function WorkshopPackImport({
    aria-label="Импорт стикерпака"
    aria-busy={busy || undefined}
    className={cn(
-    'border-border bg-card/40 mx-auto my-auto flex min-h-64 w-full max-w-lg flex-col items-center justify-center gap-3 rounded-xl border border-dashed p-6 text-center transition-colors',
+    'border-border bg-card/40 mx-auto flex min-h-44 w-full max-w-lg flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed p-6 text-center transition-colors',
     dragging && !busy && 'border-primary bg-primary/10'
    )}
    onDragEnter={event => {

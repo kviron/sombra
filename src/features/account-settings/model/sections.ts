@@ -1,4 +1,5 @@
 import {
+ Keyboard,
  Bell,
  Bot,
  Activity,
@@ -24,6 +25,7 @@ export type AccountSection =
  | 'ai-agent'
  | 'security'
  | 'sessions'
+ | 'shortcuts'
  | 'voice'
  | 'overlay'
  | 'updates'
@@ -34,20 +36,26 @@ export type AccountSection =
  | 'server';
 
 /** Пункт меню настроек: id, подпись и иконка. */
-export type AccountMenuItem<T extends string = string> = {id: T; label: string; icon: LucideIcon};
+export type AccountMenuItem<T extends string = string> = {id: T; label: string; keywords?: string; icon: LucideIcon};
 
 /** Разделы окна настроек: список собирает срез, меню только показывает его. */
 export const accountSections: readonly AccountMenuItem<AccountSection>[] = [
- {id: 'updates', label: 'Обновления', icon: RefreshCw},
- {id: 'voice', label: 'Голос и видео', icon: Mic},
- {id: 'overlay', label: 'Оверлей', icon: Gamepad2},
- {id: 'appearance', label: 'Внешний вид', icon: Palette},
- {id: 'ai-agent', label: 'ИИ-агент', icon: Bot},
- {id: 'notifications', label: 'Уведомления', icon: Bell},
- {id: 'storage', label: 'Данные и память', icon: HardDrive},
- {id: 'profile', label: 'Учётная запись', icon: UserRound},
- {id: 'security', label: 'Пароль и безопасность', icon: ShieldCheck},
- {id: 'sessions', label: 'Активные сеансы', icon: Monitor},
- {id: 'diagnostics', label: 'Диагностика', icon: Activity},
- {id: 'server', label: 'Сервер', icon: Server}
+ {id: 'updates', keywords: 'версия проверить', label: 'Обновления', icon: RefreshCw},
+ {
+  id: 'voice',
+  keywords: 'микрофон камера шумоподавление эхо наушники звук громкость динамики чувствительность устройство тест',
+  label: 'Голос и видео',
+  icon: Mic
+ },
+ {id: 'shortcuts', label: 'Горячие клавиши', icon: Keyboard, keywords: 'сочетания быстрые команды клавиатура'},
+ {id: 'overlay', keywords: 'игра окно', label: 'Оверлей', icon: Gamepad2},
+ {id: 'appearance', keywords: 'тема фон обои цвет акцент оформление прозрачность', label: 'Внешний вид', icon: Palette},
+ {id: 'ai-agent', keywords: 'модель бот инструменты', label: 'ИИ-агент', icon: Bot},
+ {id: 'notifications', keywords: 'звук исключения упоминания чаты', label: 'Уведомления', icon: Bell},
+ {id: 'storage', keywords: 'кэш кеш файлы вложения очистить загрузки', label: 'Данные и память', icon: HardDrive},
+ {id: 'profile', keywords: 'аватар профиль имя обложка украшения почта', label: 'Учётная запись', icon: UserRound},
+ {id: 'security', keywords: 'почта код вход подтверждение', label: 'Пароль и безопасность', icon: ShieldCheck},
+ {id: 'sessions', keywords: 'устройства выйти завершить сессии', label: 'Активные сеансы', icon: Monitor},
+ {id: 'diagnostics', keywords: 'журнал логи соединение', label: 'Диагностика', icon: Activity},
+ {id: 'server', keywords: 'пользователи метрики управление', label: 'Сервер', icon: Server}
 ];

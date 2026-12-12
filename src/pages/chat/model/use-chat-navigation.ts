@@ -140,7 +140,7 @@ export function useChatNavigation({state, voice}: Options) {
    }
   },
   /** Закрепление и отключение уведомлений: одна операция на переписку, ответ сервера авторитетен. */
-  async changeDialogPreferences(dialog: string, patch: Partial<DialogPreferences>) {
+  async changeDialogPreferences(dialog: string, patch: Partial<DialogPreferences>, undoable = true): Promise<void> {
    const snapshot = chatSnapshotStore.getState().snapshot;
    if (!snapshot || pendingPreferences.current.has(dialog)) return;
    const owner = snapshot.me.id;
@@ -151,6 +151,29 @@ export function useChatNavigation({state, voice}: Options) {
      owner,
      await conversationService.setPreferences<ChatPreferences>({dialog, ...patch})
     );
+    const key = patch.pinned !== undefined ? 'pinned' : 'muted';
+    const previous = preferencesForDialog(snapshot.chatPreferences, dialog)[key];
+    if (undoable && chatSnapshotStore.getState().snapshot?.me.id === owner)
+     toast(
+      key === 'pinned'
+       ? patch.pinned
+         ? 'Чат закреплён'
+         : 'Чат откреплён'
+       : patch.muted
+         ? 'Уведомления отключены'
+         : 'Уведомления включены',
+      {
+       id: 'dialog-' + dialog + '-' + key,
+       action: {
+        label: 'Отменить',
+        onClick: () => {
+         const current = chatSnapshotStore.getState().snapshot;
+         if (current?.me.id === owner && preferencesForDialog(current.chatPreferences, dialog)[key] === patch[key])
+          void actions.changeDialogPreferences(dialog, {[key]: previous}, false);
+        }
+       }
+      }
+     );
    } catch (reason) {
     toast.error(reason instanceof Error ? reason.message : 'Не удалось сохранить настройки чата.');
    } finally {

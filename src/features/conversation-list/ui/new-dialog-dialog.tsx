@@ -1,6 +1,7 @@
-import {useId} from 'react';
+import {Tabs, TabsList, TabsTrigger} from '@/shared/ui/tabs';
+import {useId, useState} from 'react';
 import {Dialog as RadixDialog} from 'radix-ui';
-import {LoaderCircle, Search, X} from 'lucide-react';
+import {LoaderCircle, Search, X, MessageCircle} from 'lucide-react';
 import {type ChatState, type Dialog, type User} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
@@ -59,12 +60,14 @@ function SelectionRow({
 
 export function NewDialogDialog({state, onClose, onCreated, refresh}: NewDialogDialogProps) {
  const id = useId();
+ const [group, setGroup] = useState(false);
  const {
   query,
   selected,
   name,
   busy,
   error,
+  created,
   selectedUsers,
   people,
   locked,
@@ -78,6 +81,7 @@ export function NewDialogDialog({state, onClose, onCreated, refresh}: NewDialogD
   actions
  } = useNewDialog({state, refresh, onCreated});
 
+ const visible = group ? people.filter(user => !user.bot) : people;
  return (
   <RadixDialog.Root
    open
@@ -92,7 +96,7 @@ export function NewDialogDialog({state, onClose, onCreated, refresh}: NewDialogD
       <div>
        <RadixDialog.Title className="m-0 text-xl leading-[1.4] font-[650]">Новый чат</RadixDialog.Title>
        <RadixDialog.Description className="text-muted-foreground m-0 mt-1 text-sm leading-normal">
-        Выберите друзей или участников общих групп.
+        {group ? 'Выберите минимум двух участников.' : 'Нажмите на имя, чтобы открыть переписку.'}
        </RadixDialog.Description>
       </div>
       <RadixDialog.Close asChild>
@@ -108,11 +112,30 @@ export function NewDialogDialog({state, onClose, onCreated, refresh}: NewDialogD
        </Button>
       </RadixDialog.Close>
      </header>
+     <Tabs
+      className="px-6 pb-3"
+      value={group ? 'group' : 'direct'}
+      onValueChange={value => {
+       if (locked) return;
+       actions.clearSelection();
+       setGroup(value === 'group');
+      }}
+     >
+      <TabsList aria-label="Тип чата">
+       <TabsTrigger disabled={locked} value="direct">
+        Написать лично
+       </TabsTrigger>
+       <TabsTrigger disabled={locked} value="group">
+        Групповой чат
+       </TabsTrigger>
+      </TabsList>
+     </Tabs>
      <form
       className="new-dialog-form flex min-h-0 flex-1 flex-col"
       onSubmit={event => {
        event.preventDefault();
-       actions.submit();
+       if (created || (group && selected.length >= 2)) actions.submit();
+       else if (!group && visible.length === 1) actions.write(visible[0].id);
       }}
       aria-busy={busy}
      >
@@ -128,7 +151,7 @@ export function NewDialogDialog({state, onClose, onCreated, refresh}: NewDialogD
          disabled={locked}
         />
        </div>
-       {selectedUsers.length > 0 && (
+       {group && selectedUsers.length > 0 && (
         <ul className="new-dialog-chips mt-4 flex list-none flex-wrap gap-2 p-0" aria-label="Выбранные участники">
          {selectedUsers.map(user => (
           <li key={user.id} className="max-w-full min-w-0">
@@ -148,22 +171,24 @@ export function NewDialogDialog({state, onClose, onCreated, refresh}: NewDialogD
          ))}
         </ul>
        )}
-       <p
-        className="new-dialog-count text-muted-foreground mt-4 mb-2 text-xs leading-normal"
-        id={`${id}-limit`}
-        aria-live="polite"
-       >
-        Выбрано: {selected.length} из 9{limitNote}
-       </p>
+       {group && (
+        <p
+         className="new-dialog-count text-muted-foreground mt-4 mb-2 text-xs leading-normal"
+         id={`${id}-limit`}
+         aria-live="polite"
+        >
+         Выбрано: {selected.length} из 9{limitNote}
+        </p>
+       )}
        {selected.length > 1 && (
         <div className="new-dialog-name my-4 grid gap-2">
          <label htmlFor={`${id}-name`} className="text-sm font-medium">
-          Название группы <span className="text-muted-foreground ml-1 font-normal">необязательно</span>
+          Название чата <span className="text-muted-foreground ml-1 font-normal">необязательно</span>
          </label>
          <Input
           id={`${id}-name`}
           maxLength={60}
-          placeholder="Как назовём группу?"
+          placeholder="Как назовём чат?"
           value={name}
           onChange={event => actions.setName(event.target.value)}
           disabled={locked}
@@ -171,22 +196,46 @@ export function NewDialogDialog({state, onClose, onCreated, refresh}: NewDialogD
         </div>
        )}
        <div
-        className="new-dialog-people grid gap-1"
+        className="new-dialog-people mt-3 grid gap-1"
         role="group"
         aria-label="Друзья и участники общих групп"
-        aria-describedby={`${id}-limit`}
+        aria-describedby={group ? `${id}-limit` : undefined}
        >
-        {people.map(user => (
-         <SelectionRow
-          key={user.id}
-          user={user}
-          checked={selected.includes(user.id)}
-          disabled={unavailable(user)}
-          friend={isFriend(user.id)}
-          onChange={() => actions.toggle(user.id)}
-         />
-        ))}
-        {!people.length && (
+        {visible.map(user =>
+         group ? (
+          <SelectionRow
+           key={user.id}
+           user={user}
+           checked={selected.includes(user.id)}
+           disabled={unavailable(user)}
+           friend={isFriend(user.id)}
+           onChange={() => actions.toggle(user.id)}
+          />
+         ) : (
+          <button
+           type="button"
+           className="hover:bg-accent flex items-center gap-2 rounded-lg pr-3 text-left disabled:opacity-60"
+           key={user.id}
+           aria-label={'Написать ' + user.name}
+           disabled={locked}
+           onClick={() => actions.write(user.id)}
+          >
+           <div className="min-w-0 flex-1">
+            <UserRow
+             identity={user}
+             menu={false}
+             subtitle={user.bot ? 'Бот' : isFriend(user.id) ? 'Друг' : 'Общая группа'}
+            />
+           </div>
+           {busy && selected.includes(user.id) ? (
+            <LoaderCircle className="animate-spin" size={18} />
+           ) : (
+            <MessageCircle size={18} />
+           )}
+          </button>
+         )
+        )}
+        {!visible.length && (
          <p className="new-dialog-empty text-muted-foreground m-0 px-2 py-6 text-center text-sm leading-normal">
           {emptyText}
          </p>
@@ -208,10 +257,12 @@ export function NewDialogDialog({state, onClose, onCreated, refresh}: NewDialogD
           Отмена
          </Button>
         </RadixDialog.Close>
-        <Button type="submit" disabled={busy || selected.length === 0}>
-         {busy && <LoaderCircle className="new-dialog-spinner" size={16} aria-hidden="true" />}
-         {submitLabel}
-        </Button>
+        {(group || created) && (
+         <Button type="submit" disabled={busy || (!created && selected.length < 2)}>
+          {busy && <LoaderCircle className="new-dialog-spinner" size={16} aria-hidden="true" />}
+          {group && selected.length < 2 ? 'Создать групповой чат' : submitLabel}
+         </Button>
+        )}
        </div>
       </footer>
      </form>

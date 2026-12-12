@@ -1,3 +1,4 @@
+import {beginTransfer} from '@/entities/message';
 import {useEffect, useLayoutEffect, useMemo, useRef} from 'react';
 import {useStore} from 'zustand';
 import {toast} from 'sonner';
@@ -23,6 +24,7 @@ import type {OutgoingDraft, OutgoingEntry} from './chat-messages';
 import {chatSnapshotActions, chatSnapshotStore} from './chat-state';
 import {historyTruncated, mergeHistoryMessages} from './chat-history-rules';
 import {chatHistoryActions} from './chat-history';
+import {useHistoryMatches} from './use-history-matches';
 import {useChatHistory} from './use-chat-history';
 import {
  filterMessages,
@@ -113,9 +115,21 @@ export function useChatMessages({
   [history.messages, serverMessages, outbox, destination, meId]
  );
  const audioMessages = useMemo(() => chatMessages.filter(message => !isLocalMessage(message.id)), [chatMessages]);
+ const before = history.hasMore ? chatMessages[0]?.id : undefined;
+ const searchHistory = useHistoryMatches(meId, destination, before, search.trim() || null, users);
+ const materialHistory = useHistoryMatches(meId, destination, before, panels.materialsOpen ? '' : null, users);
+ const materialMessages = useMemo(
+  () => mergeHistoryMessages(materialHistory.rows ?? [], audioMessages),
+  [materialHistory.rows, audioMessages]
+ );
  const visibleMessages = useMemo(
-  () => filterMessages({messages: chatMessages, search, users: users ?? []}),
-  [chatMessages, search, users]
+  () =>
+   filterMessages({
+    messages: searchHistory.rows ? mergeHistoryMessages(searchHistory.rows, chatMessages) : chatMessages,
+    search: search.trim(),
+    users: users ?? []
+   }),
+  [chatMessages, search, users, searchHistory.rows]
  );
 
  const humanTyping = useHumanTyping(
@@ -206,6 +220,7 @@ export function useChatMessages({
   const {draft: outgoing, uploadedIds} = entry;
   const {channel, user, files} = outgoing;
   const session = sessionService.token();
+  const transfers = files.map(file => beginTransfer(file.name, 'Отправка'));
   function requireCurrent() {
    if (
     sessionService.token() !== session ||
@@ -231,13 +246,17 @@ export function useChatMessages({
       requireCurrent();
       return (await messageService.uploadAttachment<{id: string}>({channel, attachment})).id;
      },
-     ids => chatMessagesActions.updateOutgoing(id, {uploadedIds: ids})
+     ids => {
+      transfers.slice(0, ids.length).forEach(update => update('Загружено, идёт отправка', true));
+      chatMessagesActions.updateOutgoing(id, {uploadedIds: ids});
+     }
     );
     media = {attachment_ids: ids};
    }
    requireCurrent();
    const result = await messageService.send<{ok: boolean; id?: string}>({...payload, ...media});
    const publishedId = outgoingAcknowledgementId(result);
+   transfers.forEach(update => update('Отправлено'));
    if (publishedId) {
     chatMessagesActions.updateOutgoing(id, {publishedId});
     if (chatSnapshotStore.getState().snapshot?.messages.some(message => message.id === publishedId))
@@ -255,6 +274,7 @@ export function useChatMessages({
    } else if (reason.includes('MESSAGE_ATTACHMENTS_INVALID')) {
     reason = 'Сервер отклонил список вложений.';
    }
+   transfers.forEach(update => update(reason));
    chatMessagesActions.failOutgoing(id, reason);
    return;
   }
@@ -467,6 +487,9 @@ export function useChatMessages({
   jumpTarget,
   jumpEpoch: messages.jumpEpoch,
   visibleMessages,
+  searchHistory,
+  materialHistory,
+  materialMessages,
   audioMessages,
   /** Исходящие до ответа сервера: по ним транскрипт рисует крутилку или «!». */
   outbox: messages.outbox,

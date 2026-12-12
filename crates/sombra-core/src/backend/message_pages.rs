@@ -83,8 +83,39 @@ impl Backend {
                 // Сообщение удалили или оно вне доступа: курсор больше не действителен.
                 .ok_or("HISTORY_CURSOR_INVALID")?
         };
-        let start = end.saturating_sub(limit);
-        let page = &history[start..end];
+        // Keep the cursor and reply lookup in the complete, access-checked history.
+        let query = s(request, "search").trim().to_lowercase();
+        let materials = request["materials"].as_bool().unwrap_or(false);
+        let mut names = HashMap::new();
+        if !query.is_empty() {
+            for user in self.db["users"].as_array().into_iter().flatten() {
+                names.insert(s(user, "id"), s(user, "name"));
+            }
+        }
+        let mut hits = history[..end]
+            .iter()
+            .copied()
+            .rev()
+            .filter(|message| {
+                let text = s(message, "text");
+                if materials
+                    && message["attachment"].is_null()
+                    && message["attachments"].is_null()
+                    && !text.contains([':', '.'])
+                {
+                    return false;
+                }
+                query.is_empty() || {
+                    let name = names.get(s(message, "user")).copied().unwrap_or("");
+                    format!("{text} {name}").to_lowercase().contains(&query)
+                }
+            })
+            .take(limit + 1)
+            .collect::<Vec<_>>();
+        let has_more = hits.len() > limit;
+        hits.truncate(limit);
+        hits.reverse();
+        let page = hits;
         let messages: Vec<Value> = page
             .iter()
             .map(|message| self.history_dto(message, uid, &refs))
@@ -92,8 +123,8 @@ impl Backend {
         let next_before = page.first().map(|message| json!(s(message, "id")));
         Ok(json!({
             "messages": messages,
-            "hasMore": start > 0,
-            "nextBefore": if start > 0 { next_before.unwrap_or(Value::Null) } else { Value::Null }
+            "hasMore": has_more,
+            "nextBefore": if has_more { next_before.unwrap_or(Value::Null) } else { Value::Null }
         }))
     }
 

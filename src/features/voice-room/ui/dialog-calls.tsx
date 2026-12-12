@@ -1,5 +1,6 @@
+import {createPortal} from 'react-dom';
 import {Dialog as DialogPrimitive} from 'radix-ui';
-import {Phone, PhoneOff, Video, Users} from 'lucide-react';
+import {Phone, PhoneOff, Video, Users, Minimize2, Maximize2} from 'lucide-react';
 import {type ChatState, type DialogCall} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
 import {UserAvatar} from '@/shared/ui/user-avatar';
@@ -53,6 +54,8 @@ export function IncomingDialogCall({
  declining = busy,
  error,
  hasOtherVoice = false,
+ minimized,
+ onMinimizeChange,
  onAccept,
  onDecline
 }: {
@@ -62,18 +65,34 @@ export function IncomingDialogCall({
  declining?: boolean;
  error: string;
  hasOtherVoice?: boolean;
+ minimized: boolean;
+ onMinimizeChange: (value: boolean) => void;
  onAccept: (video: boolean) => void;
  onDecline: () => void;
 }) {
  const caller = state.users.find(user => user.id === call.caller);
  const dialog = state.dialogs.find(item => item.id === call.dialog);
  const group = !!dialog && dialog.members.length > 2;
+ if (minimized)
+  return createPortal(
+   <Button
+    type="button"
+    className="fixed top-24 right-4 z-[131] max-w-xs shadow-lg"
+    aria-label={'Развернуть входящий звонок от ' + (caller?.name || 'участника')}
+    onClick={() => onMinimizeChange(false)}
+   >
+    <Phone />
+    <span className="truncate">{caller?.name || 'Входящий звонок'}</span>
+    <Maximize2 />
+   </Button>,
+   document.body
+  );
  return (
   <DialogPrimitive.Root
    open
    modal={false}
    onOpenChange={open => {
-    if (!open) onDecline();
+    if (!open) onMinimizeChange(true);
    }}
   >
    <DialogPrimitive.Portal>
@@ -86,16 +105,17 @@ export function IncomingDialogCall({
      onInteractOutside={event => event.preventDefault()}
      onEscapeKeyDown={event => {
       event.preventDefault();
-      onDecline();
+      onMinimizeChange(true);
      }}
     >
      <button
       type="button"
       className="incoming-call-close text-muted-foreground focus-visible:outline-ring absolute top-2 right-2 grid size-11 place-items-center rounded-[8px] bg-transparent text-[25px] [border:0] focus-visible:outline-2 disabled:cursor-wait disabled:opacity-50"
-      aria-label="Отклонить звонок"
-      onClick={onDecline}
+      aria-label="Свернуть звонок без звука"
+      title="Свернуть без звука (Esc)"
+      onClick={() => onMinimizeChange(true)}
      >
-      ×
+      <Minimize2 size={18} />
      </button>
      {caller ? <UserAvatar user={caller} size="xl" decoration={caller.decorations?.avatar} /> : <Users size={48} />}
      <DialogPrimitive.Title className="max-w-full text-[23px] [font-weight:650] [overflow-wrap:anywhere]">

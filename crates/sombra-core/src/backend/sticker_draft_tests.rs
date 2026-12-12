@@ -5,7 +5,12 @@ fn image(seed: u8) -> String {
     use image::{codecs::png::PngEncoder, ImageEncoder};
     let mut png = Vec::new();
     PngEncoder::new(&mut png)
-        .write_image(&[seed, 255, 0, 100], 1, 1, image::ExtendedColorType::Rgba8)
+        .write_image(
+            &[seed, 255, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            2,
+            2,
+            image::ExtendedColorType::Rgba8,
+        )
         .unwrap();
     format!("data:image/png;base64,{}", STANDARD.encode(png))
 }

@@ -1,5 +1,6 @@
+import {QuickActions} from './quick-actions';
 import {ResizableHandle, ResizablePanel, ResizablePanelGroup} from '@/shared/ui/resizable';
-import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {Activity, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {AttachmentDropZone} from '@/shared/ui/attachment-drop-zone';
 import {useDirectMessageNotifications, useNotificationActivation} from '@/features/notifications';
 import {useStickerAgentNotifications} from '@/features/sticker-agent';
@@ -91,7 +92,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
   voiceRoom: calls.voiceRoom,
   voice: call,
   panels,
-  incomingCall: !!calls.incoming,
+  incomingCall: !!calls.incoming && !calls.incomingMinimized,
   music: roomMusic
  });
  const [participantsOnlyWhenOpen, setParticipantsOnlyWhenOpen] = useState(readOverlayParticipantsOnlyWhenOpen);
@@ -121,7 +122,11 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
  }
  const voiceExpandButton = useRef<HTMLButtonElement>(null);
  const voiceOverlayOpen =
-  panels.settings || !!panels.modal || !!panels.profileId || panels.infoOpen || !!calls.incoming;
+  panels.settings ||
+  !!panels.modal ||
+  !!panels.profileId ||
+  panels.infoOpen ||
+  (!!calls.incoming && !calls.incomingMinimized);
 
  useEffect(() => {
   if (!expandedVoice || voiceOverlayOpen) return;
@@ -187,9 +192,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
  }, [nav.channel?.id, nav.friends, messages.voiceLayout]);
 
  useModalFocusTrap({
-  active:
-   (!!panels.modal && !['dialog', 'edit-group', 'edit-channel', 'delete-channel'].includes(panels.modal)) ||
-   panels.settings,
+  active: panels.modal === 'group-stickers' || panels.settings,
   busy: chat.busy,
   onEscape: panels.actions.dismiss
  });
@@ -214,15 +217,6 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
   requestAnimationFrame(() => materialsTrigger.current?.focus());
  }
 
- function jumpToMessage(id: string, fromMaterials = true) {
-  messages.actions.jumpTo(id, chat.state?.me.id || '');
-  messages.actions.clearSearch();
-  if (fromMaterials) {
-   panels.actions.closeMaterials();
-   requestAnimationFrame(() => materialsTrigger.current?.focus({preventScroll: true}));
-  }
- }
-
  /** Пересылка: черновик уже в выбранной переписке, курсор — в комментарии. */
  function chooseForward(item: ForwardDestination) {
   messages.actions.chooseForward(item);
@@ -232,6 +226,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
 
  const sidebarFooter = (
   <ChatSidebarFooter
+   stageActive={!nav.workshop && !!stageRoom && stageRoom === call.room}
    state={chat.state}
    panels={panels}
    calls={calls}
@@ -260,6 +255,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
      removeFriend: id => void contacts.remove(id)
     }}
    >
+    <QuickActions chat={chat} nav={nav} panels={panels} call={call} />
     <main
      className="chat-shell group/chat text-foreground relative isolate flex min-h-0 flex-1 bg-transparent [font-family:var(--font-sans),Arial,sans-serif] text-[14px] leading-[normal]"
      data-voice-expanded={expandedVoice || undefined}
@@ -275,15 +271,16 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
      <VoicePlayback voice={call} volumeForUser={calls.volumeForUser} />
      {!panels.settings && <VoiceDiagnosticIndicator model={voiceDiagnostic} />}
      <audio ref={roomMusic.engine} src={roomMusic.playbackUrl} preload="metadata" onError={roomMusic.onAudioError} />
-     {nav.workshop ? (
+     <Activity key={chat.state?.me.id} mode={nav.workshop ? 'visible' : 'hidden'}>
       <StickerWorkshop
        state={chat.state}
        destination={panels.stickerAgentDestination}
        refresh={chat.actions.refresh}
-       navigation={<ChatServerRail state={chat.state} nav={nav} panels={panels} />}
+       navigation={<ChatServerRail calls={calls} state={chat.state} nav={nav} panels={panels} />}
        footer={sidebarFooter}
       />
-     ) : (
+     </Activity>
+     {!nav.workshop && (
       <ResizablePanelGroup orientation="horizontal" className="min-h-0 min-w-0 flex-1" style={{height: 'auto'}}>
        <ResizablePanel
         id="channels"
@@ -295,7 +292,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
        >
         <div className="bg-background/65 group-has-[[data-group-background]]/chat:bg-background/25 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md group-has-[[data-group-background]]/chat:backdrop-blur-xs">
          <div className="flex min-h-0 flex-1">
-          <ChatServerRail state={chat.state} nav={nav} panels={panels} />
+          <ChatServerRail calls={calls} state={chat.state} nav={nav} panels={panels} />
           <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
          </div>
          {sidebarFooter}
@@ -319,7 +316,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
           !!panels.modal ||
           !!panels.profileId ||
           panels.infoOpen ||
-          !!calls.incoming
+          (!!calls.incoming && !calls.incomingMinimized)
          }
          onFiles={messages.actions.selectAttachments}
         >
@@ -359,7 +356,6 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
           forwardCommentRef={forwardCommentRef}
           motionRef={conversationMotion}
           onCloseMaterials={closeMaterials}
-          onJump={jumpToMessage}
          />
         </AttachmentDropZone>
        </ResizablePanel>
@@ -393,7 +389,7 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
       onOpenMaterials={openInfoMaterials}
       onOpenProfileFromInfo={openInfoProfile}
      >
-      <ChatGroupModal chat={chat} state={chat.state} nav={nav} panels={panels} />
+      <ChatGroupModal key={panels.modal} chat={chat} state={chat.state} nav={nav} panels={panels} />
      </ChatOverlays>
     </main>
    </UserActionsProvider>

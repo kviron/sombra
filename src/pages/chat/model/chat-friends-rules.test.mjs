@@ -107,3 +107,9 @@ test('пустое состояние объясняет вкладку и пр�
   ['Все друзья', 'Заявки', 'Добавить друга']
  );
 });
+
+test('пустой поиск отличается от отсутствия друзей', () => {
+ assert.equal(friendsEmptyText('all', 'Мира').add, false);
+ assert.equal(friendsEmptyText('all', 'Мира').title, 'Нет друзей с таким именем');
+ assert.deepEqual(friendsEmptyText('all', '  '), friendsEmptyText('all'));
+});

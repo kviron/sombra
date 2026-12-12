@@ -1,3 +1,4 @@
+import {beginTransfer} from './transfers';
 // Предпросмотр вложений: общий кэш, область аккаунта и единственный путь сохранения файла.
 import {sessionService, tauri} from '@/shared/api';
 import {attachmentCacheGeneration, attachmentCacheWriteEpoch} from '@/shared/api/attachment-cache';
@@ -74,6 +75,7 @@ export async function saveAttachment(
 }
 
 export type DownloadOptions = {
+ name: string;
  messageId: string;
  attachmentId: string;
  isAlive: () => boolean;
@@ -82,16 +84,19 @@ export type DownloadOptions = {
 };
 
 /** Скачивание: состояние кнопки, сообщение об ошибке и разлогин при истёкшей сессии. */
-export async function downloadAttachment({messageId, attachmentId, isAlive, onBusy, onError}: DownloadOptions) {
+export async function downloadAttachment({name, messageId, attachmentId, isAlive, onBusy, onError}: DownloadOptions) {
+ const finish = beginTransfer(name, 'Скачивание');
  onBusy(true);
  try {
   const path = await saveAttachment(messageId, attachmentId, isAlive);
+  finish(path || (tauri.isTauri() || !isAlive() ? 'Отменено' : 'Передано браузеру'));
   if (path) {
    setSavedAttachment(messageId, attachmentId, path);
    if (isAlive()) showSavedFileToast({path, onMissing: () => forgetSavedAttachment(messageId, attachmentId, path)});
   }
  } catch (reason) {
   const failure = attachmentDownloadFailure(reason, 'Не удалось скачать файл.');
+  finish(failure.message);
   if (failure.authRequired && isAlive()) sessionService.clear();
   if (isAlive()) onError(failure.message);
  } finally {

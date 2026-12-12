@@ -1,3 +1,5 @@
+import {ShortcutSettings} from './shortcut-settings';
+import {dialogName} from '../model/chat-rules';
 import {useLayoutEffect, type ReactNode, type RefObject} from 'react';
 import {AccountSecurity} from '@/features/account-security';
 import {ProfileDecorationPicker} from '@/features/profile-decoration';
@@ -10,7 +12,7 @@ import {NotificationSettings} from '@/features/account-notifications';
 import {AiAgentSettings} from '@/features/ai-agent-settings';
 import {UpdateSettings} from '@/features/updates';
 import {ServerSettings} from '@/features/server-settings';
-import {VoiceSettings} from '@/features/voice-room';
+import {VoiceSettings, SettingsCallControls} from '@/features/voice-room';
 import type {Voice} from '@/features/voice-room';
 import type {ChatState} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
@@ -62,6 +64,7 @@ export function ChatSettingsModal({
    onSection={panels.actions.setAccountSection}
    onEditProfile={panels.actions.openOwnProfile}
    accountSwitcher={<DesktopAccountMenu />}
+   callControls={call.room && <SettingsCallControls voice={call} />}
    onLogout={panels.actions.logout}
    onClose={panels.actions.closeSettings}
    panelRef={panelRef}
@@ -72,21 +75,51 @@ export function ChatSettingsModal({
      preferences={state.chatPreferences}
      onSaved={preferences => chat.actions.applyChatPreferences(state.me.id, preferences)}
     />
+   ) : panels.accountSection === 'shortcuts' ? (
+    <ShortcutSettings />
    ) : panels.accountSection === 'appearance' ? (
     appearanceSettings
    ) : accountSection === 'overlay' ? (
-    <SettingsField
-     className="border-b py-3"
-     label="Показывать список участников только в открытом оверлее"
-     htmlFor="overlay-participants-only-when-open"
-     control={
-      <Switch
-       id="overlay-participants-only-when-open"
-       checked={participantsOnlyWhenOpen}
-       onCheckedChange={onParticipantsOnlyWhenOpenChange}
-      />
-     }
-    />
+    <section className="grid gap-3 text-sm">
+     <h3 className="font-semibold">Оверлей в игре</h3>
+     <p className="text-muted-foreground">
+      В игре нажмите <kbd className="bg-muted text-foreground rounded border px-1.5 py-0.5">Ctrl + Shift + Пробел</kbd>,
+      чтобы открыть переписку и управление звонком. Нажмите Esc, чтобы вернуться к игре.
+     </p>
+     <SettingsField
+      className="border-b py-3"
+      label="Скрывать участников при закрытом оверлее"
+      htmlFor="overlay-participants-only-when-open"
+      control={
+       <Switch
+        id="overlay-participants-only-when-open"
+        checked={participantsOnlyWhenOpen}
+        onCheckedChange={onParticipantsOnlyWhenOpenChange}
+       />
+      }
+     />
+     <figure className="grid gap-2">
+      <figcaption className="text-muted-foreground">Во время игры · оверлей закрыт</figcaption>
+      <div className="from-primary/20 via-muted to-primary/5 relative min-h-36 overflow-hidden rounded-xl border bg-linear-to-br p-3">
+       {participantsOnlyWhenOpen ? (
+        <p className="text-muted-foreground absolute inset-0 grid place-items-center">Список скрыт</p>
+       ) : (
+        <div className="bg-popover/90 grid w-fit gap-2 rounded-lg p-3 text-xs shadow-sm">
+         {['Вы', 'Александр'].map((name, i) => (
+          <div key={name} className="flex items-center gap-2">
+           <span
+            className={'bg-muted grid size-6 place-items-center rounded-full ' + (i ? 'ring-2 ring-emerald-500' : '')}
+           >
+            {name[0]}
+           </span>
+           {name}
+          </div>
+         ))}
+        </div>
+       )}
+      </div>
+     </figure>
+    </section>
    ) : panels.accountSection === 'diagnostics' ? (
     <DiagnosticsSettings
      mcp={mcp}
@@ -97,6 +130,8 @@ export function ChatSettingsModal({
     <UpdateSettings inCall={!!call.room || call.busy} />
    ) : panels.accountSection === 'notifications' ? (
     <NotificationSettings
+     key={state?.me.id}
+     dialogs={state?.dialogs.map(dialog => ({id: dialog.id, name: dialogName(state, dialog)})) ?? []}
      preferences={state?.chatPreferences}
      ready={!!state}
      onSaved={preferences => {
@@ -112,6 +147,7 @@ export function ChatSettingsModal({
    ) : null}
    {(showAccountSettings || panels.profileEditor) && (
     <AccountSecurity
+     key={state?.me.id}
      state={state}
      refresh={chat.actions.refresh}
      section={accountSection}

@@ -57,7 +57,7 @@ fn codec_crop_and_strict_uri_validation() {
         assert!(validate(&v).is_err());
     }
     assert!(validate(&payload(&encoded(ImageFormat::Png, 2049, 683), "image/png")).is_err());
-    assert!(validate(&payload(&vec![0; MAX + 1], "image/png")).is_err());
+    assert!(validate(&payload(&vec![0; 2 * 1024 * 1024 + 1], "image/png")).is_err());
     let oversized = encoded(ImageFormat::Png, 2048, 2048);
     let mut v = payload(&oversized, "image/png");
     v["crop"]["height"] = json!(100. / 3.);
@@ -80,6 +80,25 @@ fn gif(frames: usize, w: u32, h: u32) -> Vec<u8> {
             .unwrap();
         }
     }
+    bytes
+}
+// GIF comments let us test byte limits independently of frame and pixel limits.
+fn sized_gif(size: usize) -> Vec<u8> {
+    let mut bytes = gif(3, 12, 4);
+    assert_eq!(bytes.pop(), Some(0x3b));
+    bytes.extend([0x21, 0xfe]);
+    while bytes.len() + 2 < size {
+        let remaining = size - bytes.len() - 2;
+        let block = if remaining == 257 {
+            254
+        } else {
+            (remaining - 1).min(255)
+        };
+        bytes.push(block as u8);
+        bytes.resize(bytes.len() + block, b'a');
+    }
+    bytes.extend([0, 0x3b]);
+    assert_eq!(bytes.len(), size);
     bytes
 }
 #[test]
@@ -210,7 +229,10 @@ async fn http_cookie_auth_no_store_and_safe_diagnostics() {
         assert_eq!(response.status(), 401);
         assert_eq!(diagnostics::operation(op), op);
     }
-    let p = payload(&encoded(ImageFormat::Png, 12, 4), "image/png");
+    let limit = 10 * 1024 * 1024;
+    assert!(validate(&payload(&sized_gif(limit + 1), "image/gif")).is_err());
+    let gif_bytes = sized_gif(limit);
+    let p = payload(&gif_bytes, "image/gif");
     let cookie = format!("mines_session={t}");
     let response = client
         .post(&url)
@@ -231,6 +253,8 @@ async fn http_cookie_auth_no_store_and_safe_diagnostics() {
         .unwrap();
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["cache-control"], "no-store");
+    let downloaded: Value = response.json().await.unwrap();
+    assert_eq!(downloaded["data"]["data"], STANDARD.encode(gif_bytes));
     let response = client
         .post(&url)
         .header("cookie", &cookie)

@@ -45,6 +45,10 @@ const initialState: GroupRolesState = {
 
 export const groupRolesStore = createStore<GroupRolesState>(() => initialState);
 
+export function canDiscardRole() {
+ return !groupRolesStore.getState().dirty || window.confirm(unsavedRoleWarning);
+}
+
 /** Снимок данных, от которого зависит безопасность операции. */
 export type RolesSnapshot = {
  chat: ChatState;
@@ -102,13 +106,11 @@ export const groupRolesActions = {
  },
  /** Смена роли в списке: несохранённый черновик спрашивает подтверждение. */
  choose(value: string) {
-  const {dirty} = groupRolesStore.getState();
-  if (dirty && !window.confirm(unsavedRoleWarning)) return;
+  if (!canDiscardRole()) return;
   groupRolesStore.setState({selected: value, dirty: false, confirmDelete: false, error: ''});
  },
  create() {
-  const {dirty} = groupRolesStore.getState();
-  if (dirty && !window.confirm(unsavedRoleWarning)) return;
+  if (!canDiscardRole()) return;
   groupRolesStore.setState({selected: '__new', name: '', permissions: [], dirty: true, error: ''});
  },
  /** Черновик подтягивается из выбранной роли, пока пользователь его не менял. */

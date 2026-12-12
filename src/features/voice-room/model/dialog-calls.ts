@@ -2,7 +2,7 @@
 import {createStore} from 'zustand/vanilla';
 import type {ChatState, DialogCall} from '@/shared/types';
 import {callService} from './services/call-service';
-import {callError, incomingCall, liveCall} from './dialog-calls-rules';
+import {callError, incomingCall, liveCall, missedCalls} from './dialog-calls-rules';
 import type {Voice} from './use-voice';
 
 export type DialogCallKind = 'join' | 'start' | 'decline';
@@ -13,6 +13,7 @@ export type DialogCallsState = {
  declining: DialogCallOperation | null;
  error: string;
  version: number;
+ missed: DialogCall[];
 };
 
 export type DialogCallsContext = {
@@ -28,11 +29,18 @@ export type DialogCallsContext = {
  * модель не держала React-замыканий.
  */
 export function createDialogCallsModel(context: () => DialogCallsContext) {
- const store = createStore<DialogCallsState>(() => ({operation: null, declining: null, error: '', version: 0}));
+ const store = createStore<DialogCallsState>(() => ({
+  operation: null,
+  declining: null,
+  error: '',
+  version: 0,
+  missed: []
+ }));
  const scope = {
   account: context().state?.me.id as string | undefined,
   epoch: 0,
   handled: new Set<string>(),
+  ringing: [] as DialogCall[],
   pending: null as DialogCallOperation | null
  };
 
@@ -171,14 +179,31 @@ export function createDialogCallsModel(context: () => DialogCallsContext) {
   store,
   incoming,
   tick,
+  syncMissed() {
+   const {state, voice} = context();
+   if (!state || state.me.id !== scope.account) return;
+   const calls = state.dialogCalls ?? [];
+   const missed = missedCalls(scope.ringing, calls, state.me.id, voice.room, scope.handled);
+   for (const call of calls)
+    if (call.declined.includes(state.me.id) || call.participants.includes(state.me.id) || voice.room === call.id)
+     scope.handled.add(call.id);
+   scope.ringing = calls.filter(call => liveCall(call));
+   if (!missed.length) return;
+   for (const call of missed) scope.handled.add(call.id);
+   store.setState(prev => ({missed: [...missed, ...prev.missed].slice(0, 50)}));
+  },
+  dismissMissed(id: string) {
+   store.setState(prev => ({missed: prev.missed.filter(call => call.id !== id)}));
+  },
   /** Другой аккаунт: обработанные звонки и незавершённая операция прошлого больше не действуют. */
   syncAccount(account: string | undefined) {
    if (scope.account === account) return;
    scope.account = account;
    scope.epoch++;
+   scope.ringing = [];
    scope.handled = new Set();
    scope.pending = null;
-   store.setState({operation: null, declining: null, error: ''});
+   store.setState({operation: null, declining: null, error: '', missed: []});
   },
   /** Уход со страницы: незавершённый ответ не оставляет звонок висеть. */
   release() {

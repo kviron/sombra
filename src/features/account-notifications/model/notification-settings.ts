@@ -1,3 +1,4 @@
+import {conversationService} from '@/entities/conversation';
 // Состояние настроек уведомлений: одна операция сохранения на открытый раздел.
 import {createStore} from 'zustand/vanilla';
 import type {ChatPreferences} from '@/shared/types';
@@ -7,7 +8,7 @@ import {notificationError, notificationPayload, type NotificationKey} from './no
 export type NotificationSettingsState = {busy: boolean; error: string};
 
 export type ChangeArgs = {
- key: NotificationKey;
+ key: NotificationKey | {dialog: string};
  enabled: boolean;
  ready: boolean;
  onSaved: (preferences: ChatPreferences) => void;
@@ -27,9 +28,10 @@ export function createNotificationSettingsModel() {
    if (store.getState().busy || !ready) return;
    store.setState({busy: true, error: ''});
    try {
-    const preferences = await accountService.setNotificationPreferences<ChatPreferences>(
-     notificationPayload(key, enabled)
-    );
+    const preferences =
+     typeof key === 'object'
+      ? await conversationService.setPreferences<ChatPreferences>({dialog: key.dialog, muted: !enabled})
+      : await accountService.setNotificationPreferences<ChatPreferences>(notificationPayload(key, enabled));
     if (isAlive()) onSaved(preferences);
    } catch (reason) {
     if (isAlive()) store.setState({error: notificationError(reason)});

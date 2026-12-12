@@ -205,6 +205,7 @@ export function PresentationControl({
      type="button"
      variant={compact ? 'secondary' : 'ghost'}
      size={compact ? 'sm' : 'icon-lg'}
+     data-presentation-control
      aria-label={label}
      aria-haspopup={voice.presenting ? undefined : 'dialog'}
      aria-pressed={voice.presenting}

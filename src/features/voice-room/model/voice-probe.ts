@@ -57,7 +57,7 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
   return run.slots.get(peer)!;
  }
  function watchStages(run: Probe, call: Call) {
-  run.meter.observe('capture', physicalMicrophoneTrack(call.microphone));
+  run.meter.observe('capture', call.microphone && physicalMicrophoneTrack(call.microphone));
   run.meter.observe('post_noise', call.microphone);
   run.meter.observe('outgoing', call.outgoingReady ? call.stream.getAudioTracks()[0] : undefined);
  }
@@ -117,7 +117,7 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
   const call = current();
   if (!call || call.stop) return {callId: null, transport: null, sources: []};
   const {preferences, availability, streams} = store.getState();
-  const raw = physicalMicrophoneTrack(call.microphone);
+  const raw = call.microphone && physicalMicrophoneTrack(call.microphone);
   const outgoing = call.outgoingReady ? call.stream.getAudioTracks()[0] : undefined;
   const outputGain = outgoing && call.micGain?.track === outgoing ? call.micGain.gain.gain.value : 1;
   if (run) watchStages(run, call);

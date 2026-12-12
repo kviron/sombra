@@ -1,6 +1,6 @@
 {
  "productName": "Sombra",
- "version": "0.1.60",
+ "version": "0.1.61",
  "identifier": "local.mines.chat",
  "build": {
   "beforeDevCommand": "npm run dev",

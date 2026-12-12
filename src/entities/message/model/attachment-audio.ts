@@ -59,9 +59,20 @@ export function createAttachmentAudioModel() {
     error: 'Не удалось воспроизвести файл. Скачайте его.'
    });
   },
-  download({messageId, attachmentId, isAlive}: {messageId: string; attachmentId: string; isAlive: () => boolean}) {
+  download({
+   name,
+   messageId,
+   attachmentId,
+   isAlive
+  }: {
+   name: string;
+   messageId: string;
+   attachmentId: string;
+   isAlive: () => boolean;
+  }) {
    if (store.getState().busy) return;
    void downloadAttachment({
+    name,
     messageId,
     attachmentId,
     isAlive,

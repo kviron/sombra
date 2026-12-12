@@ -2,6 +2,7 @@ import asyncio
 import json
 import base64
 import logging
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -13,6 +14,41 @@ FORMATS = {"data:image/png;base64,": ("image/png", ".png"), "data:image/webp;bas
 MAX_OUTPUT = 10 * 1024 * 1024
 LEASE_CHECK_INTERVAL = 2
 WORKSPACE_FORBIDDEN = "STICKER_DRAFT_FORBIDDEN"
+
+
+_FAILURE_QUESTION = re.compile(
+    r"^(?:а\s+)?(?:(?:почему|отчего|из[ -]за чего)(?:\s+это)?(?:\s*\?|\s+.*(?:ошиб|сбо|прерва|генерац|не\s+(?:получ|сработ|удал)))|что\s+(?:за ошибка|пошло не так)|в ч[её]м причина|why\b.*(?:error|fail|stop)|what went wrong)",
+    re.IGNORECASE,
+)
+_EXPLICIT_RETRY = re.compile(
+    r"\b(?:попробуй|повтори|перезапусти|сгенерируй|переделай|try again|retry)\b",
+    re.IGNORECASE,
+)
+_FAILURE_REASONS = {
+    "safety": "Генератор отклонил запрос по правилам безопасности.",
+    "transparency": "Генератор вернул изображение без видимого рисунка на прозрачном фоне.",
+    "temporary": "Генератор был временно недоступен. Точная техническая причина неизвестна.",
+    "unknown": "Генератор сообщил об ошибке. Точная причина неизвестна.",
+}
+
+
+def failure_explanation(prompt, history):
+    if not _FAILURE_QUESTION.search(prompt.strip()) or _EXPLICIT_RETRY.search(prompt):
+        return None
+    for turn in reversed(history):
+        reason = _FAILURE_REASONS.get(turn.get("generationError"))
+        if reason:
+            return reason
+        if str(turn.get("reply", "")).startswith(("Генерация стикеров прервалась", "Генерация стикеров не завершилась")):
+            break
+    return "Генерация прервалась. Точная причина сбоя неизвестна."
+
+
+def preview_metadata(media):
+    metadata = {key: media.get(key) for key in ("name", "keywords", "targetId")}
+    if media.get("previewId"):
+        metadata["previewId"] = media["previewId"]
+    return metadata
 
 
 async def wait_scope_closed(workspace_call):
@@ -69,7 +105,7 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
             file = artifact_file(output, media["path"])
             if file.stat().st_size > MAX_OUTPUT:
                 raise ValueError("Sticker draft output exceeds budget")
-            preview = {key: media.get(key) for key in ("name", "keywords", "targetId")}
+            preview = preview_metadata(media)
             preview["image"] = sticker_image_data(file)
             await workspace_call("finish", batch=published, drafts=[preview], more=True)
             published += 1
@@ -84,6 +120,11 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
         return authority
 
     try:
+        if contextual and draft.get("approvedDraft") is None:
+            explanation = failure_explanation(draft["prompt"], draft.get("history", []))
+            if explanation is not None:
+                await workspace_call("finish", batch=published, text=explanation, drafts=[])
+                return
         # Keep uploaded references and generated files under one disposable turn root.
         if artifact_base.is_symlink():
             raise ValueError("Invalid sticker draft directory")
@@ -167,7 +208,7 @@ async def deliver(broker, artifact_base, bot_id, provider_snapshot, *, runtime_s
                     raise ValueError("Sticker draft output exceeds budget")
                 total += size
                 image = sticker_image_data(file)
-                images.append({"image":image, **{key:media.get(key) for key in ("name", "keywords", "targetId")}} if contextual else image)
+                images.append({"image":image, **preview_metadata(media)} if contextual else image)
             if contextual:
                 text = result["text"][:1880]
                 if skipped:

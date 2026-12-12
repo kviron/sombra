@@ -6,7 +6,12 @@ use std::{
     io::{Cursor, Read, Write},
     path::Path,
 };
-const MAX: usize = 2 * 1024 * 1024;
+fn cover_limit(mime: &str) -> usize {
+    match mime {
+        "image/gif" => 10 * 1024 * 1024,
+        _ => 2 * 1024 * 1024,
+    }
+}
 const INVALID: &str = "Некорректная обложка";
 const STORAGE: &str = "STORAGE_UNAVAILABLE";
 
@@ -134,11 +139,12 @@ fn validate(value: &Value) -> Result<(Value, Vec<u8>), String> {
         "data:image/gif;base64" => ("image/gif", ImageFormat::Gif),
         _ => return Err(INVALID.into()),
     };
-    if encoded.len() > MAX.div_ceil(3) * 4 {
+    let limit = cover_limit(mime);
+    if encoded.len() > limit.div_ceil(3) * 4 {
         return Err(INVALID.into());
     }
     let bytes = STANDARD.decode(encoded).map_err(|_| INVALID)?;
-    if bytes.is_empty() || bytes.len() > MAX || image::guess_format(&bytes).ok() != Some(format) {
+    if bytes.is_empty() || bytes.len() > limit || image::guess_format(&bytes).ok() != Some(format) {
         return Err(INVALID.into());
     }
     let gif_frames = if format == ImageFormat::Gif {
@@ -348,10 +354,11 @@ impl Backend {
         ordinary(&path, false)?;
         let file = std::fs::File::open(path).map_err(|_| STORAGE)?;
         let mut bytes = Vec::new();
-        file.take((MAX + 1) as u64)
+        let limit = cover_limit(s(meta, "mime"));
+        file.take((limit + 1) as u64)
             .read_to_end(&mut bytes)
             .map_err(|_| STORAGE)?;
-        if bytes.len() > MAX
+        if bytes.len() > limit
             || meta["bytes"].as_u64() != Some(bytes.len() as u64)
             || meta["sha256"] != B64.encode(digest::digest(&digest::SHA256, &bytes).as_ref())
         {

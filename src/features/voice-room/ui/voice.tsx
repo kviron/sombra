@@ -1,5 +1,7 @@
+import {microphoneLevel, storedMicVolume} from '../model/voice-settings-rules';
 import {SettingsField} from '@/shared/ui/settings-field';
-import {useEffect} from 'react';
+import './voice-stage.css';
+import {useEffect, type ReactNode} from 'react';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {VoiceRoomParticipants} from './voice-room-participants';
 import type {RoomMusicModel} from '../model/use-room-music';
@@ -19,7 +21,8 @@ import {VoiceAssistantControls} from './voice-assistant-controls';
 import {PresentationControl} from './presentation-control';
 import {useMediaPlayback} from '../model/use-media-playback';
 import {useVoiceSettings, type VoiceSettingsModel} from '../model/use-voice-settings';
-import {MicrophoneTest} from './microphone-test';
+import {defaultMedia} from '../model/voice-input';
+import {SpeakerTest, MicrophoneTest} from './microphone-test';
 
 /** Один поток комнаты: разметка элемента и кнопка возврата звука; воспроизведение — в модели. */
 export function Media({
@@ -104,6 +107,8 @@ export function VoicePlayback({voice, volumeForUser}: {voice: Voice; volumeForUs
  );
 }
 export function VoiceStage({
+ expanded,
+ expandButton,
  voice: v,
  id,
  title,
@@ -117,6 +122,8 @@ export function VoiceStage({
  diagnostics,
  music
 }: {
+ expanded: boolean;
+ expandButton: ReactNode;
  voice: Voice;
  id: string;
  title: string;
@@ -141,7 +148,10 @@ export function VoiceStage({
    error: 'Не удалось отправить данные. Повторяем попытку'
   }[diagnostics.status];
  return (
-  <div className="voice-stage-region [container-type:size] relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+  <div
+   data-expanded={expanded || undefined}
+   className="voice-stage-region [container-type:size] relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+  >
    <VoiceRoomParticipants
     key={id}
     voice={v}
@@ -152,26 +162,19 @@ export function VoiceStage({
     me={me}
     userName={userName}
     intro={
-     <>
-      <h1 className="shrink-0">{title}</h1>
-      <p>
-       {joined
-        ? v.peers.length
-          ? 'Вы в голосовой комнате'
-          : 'Вы в комнате. Пригласите друзей, чтобы начать общение.'
-        : 'Присоединитесь, чтобы общаться голосом и видео'}
-      </p>
-      {!joined && diagnosticsEnabled && (
-       <p className="text-muted-foreground max-w-sm text-sm">
-        В этой комнате включена диагностика. После входа вы можете остановить отправку кнопкой рядом с микрофоном.
-       </p>
-      )}
-      {!joined && (
+     !joined && (
+      <>
+       <h1 className="text-base font-semibold">{title}</h1>
+       {diagnosticsEnabled && (
+        <p className="text-muted-foreground max-w-sm text-sm">
+         В этой комнате включена диагностика. После входа вы можете остановить отправку кнопкой рядом с микрофоном.
+        </p>
+       )}
        <Button type="button" size="lg" className="min-h-10" disabled={v.busy} onClick={() => void v.join(id)}>
-        {v.busy ? 'Подключение…' : 'Присоединиться к голосовому каналу'}
+        {v.busy ? 'Подключение…' : 'Присоединиться'}
        </Button>
-      )}
-     </>
+      </>
+     )
     }
    >
     {joined && v.microphoneLost && (
@@ -194,7 +197,7 @@ export function VoiceStage({
    {joined && (
     <div
      className="voice-controls relative mx-3 mb-3 flex shrink-0 flex-wrap items-center justify-center gap-2 self-center motion-safe:transition-[opacity,transform] motion-safe:duration-200 motion-safe:ease-out"
-     data-auto-hide
+     data-auto-hide={expanded || undefined}
      role="group"
      aria-label="Управление звонком"
     >
@@ -221,16 +224,26 @@ export function VoiceStage({
       <span className="sr-only" role="status">
        {diagnosticStatus}
       </span>
-      <TooltipLabel content={microphoneOff ? 'Включить микрофон' : 'Выключить микрофон'}>
-       <Button variant="ghost" size="icon-lg" aria-label="Микрофон" aria-pressed={microphoneOff} onClick={v.toggleMic}>
-        {microphoneOff ? <MotionIcon icon={MicOff} kind="device" /> : <MotionIcon icon={Mic} kind="device" />}
-       </Button>
-      </TooltipLabel>
-      <TooltipLabel content={v.deaf ? 'Включить звук' : 'Отключить звук'}>
-       <Button variant="ghost" size="icon-lg" aria-label="Наушники" aria-pressed={v.deaf} onClick={v.toggleDeaf}>
-        {v.deaf ? <MotionIcon icon={HeadphoneOff} kind="device" /> : <MotionIcon icon={Headphones} kind="device" />}
-       </Button>
-      </TooltipLabel>
+      {expanded && (
+       <>
+        <TooltipLabel content={microphoneOff ? 'Включить микрофон' : 'Выключить микрофон'}>
+         <Button
+          variant="ghost"
+          size="icon-lg"
+          aria-label="Микрофон"
+          aria-pressed={microphoneOff}
+          onClick={v.toggleMic}
+         >
+          {microphoneOff ? <MotionIcon icon={MicOff} kind="device" /> : <MotionIcon icon={Mic} kind="device" />}
+         </Button>
+        </TooltipLabel>
+        <TooltipLabel content={v.deaf ? 'Включить звук' : 'Отключить звук'}>
+         <Button variant="ghost" size="icon-lg" aria-label="Наушники" aria-pressed={v.deaf} onClick={v.toggleDeaf}>
+          {v.deaf ? <MotionIcon icon={HeadphoneOff} kind="device" /> : <MotionIcon icon={Headphones} kind="device" />}
+         </Button>
+        </TooltipLabel>
+       </>
+      )}
       <TooltipLabel
        content={
         v.audioOnly
@@ -266,6 +279,7 @@ export function VoiceStage({
        <PresentationControl key={`presentation:${id}`} voice={v} />
       </div>
      </div>
+     {expandButton}
      <TooltipLabel content="Отключиться">
       <Button
        type="button"
@@ -324,6 +338,29 @@ function DeviceField({field}: {field: VoiceSettingsModel['fields'][number]}) {
  );
 }
 
+export function SettingsCallControls({voice}: {voice: Voice}) {
+ const muted = voice.muted || voice.deaf;
+ return (
+  <div role="group" aria-label="Управление звонком" className="mr-3 ml-auto flex items-center gap-1 border-r pr-3">
+   <span className="text-primary mr-2 text-xs">На связи</span>
+   <TooltipLabel content={muted ? 'Включить микрофон' : 'Выключить микрофон'}>
+    <Button size="icon-sm" variant="ghost" aria-label="Микрофон" aria-pressed={muted} onClick={voice.toggleMic}>
+     {muted ? <MicOff className="text-destructive" /> : <Mic />}
+    </Button>
+   </TooltipLabel>
+   <TooltipLabel content={voice.deaf ? 'Включить звук' : 'Выключить звук'}>
+    <Button size="icon-sm" variant="ghost" aria-label="Наушники" aria-pressed={voice.deaf} onClick={voice.toggleDeaf}>
+     {voice.deaf ? <HeadphoneOff className="text-destructive" /> : <Headphones />}
+    </Button>
+   </TooltipLabel>
+   <TooltipLabel content="Отключиться от звонка">
+    <Button size="icon-sm" variant="destructive" aria-label="Отключиться от звонка" onClick={voice.leave}>
+     <PhoneOff />
+    </Button>
+   </TooltipLabel>
+  </div>
+ );
+}
 export function VoiceSettings({voice: v}: {voice: Voice}) {
  const settings = useVoiceSettings({voice: v});
  const p = v.preferences;
@@ -337,15 +374,16 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
       <DeviceField key={field.kind} field={field} />
      ))}
      <SettingsField
-      description="100% усиливает сигнал микрофона в два раза. 50% оставляет исходный уровень."
-      label={<Label id="voice-mic-volume-label">Громкость микрофона · {v.micVolume}%</Label>}
+      description="100% — исходный звук. Выше 100% микрофон усиливается, до 400%."
+      label={<Label id="voice-mic-volume-label">Громкость микрофона · {microphoneLevel(v.micVolume)}%</Label>}
       control={
        <Slider
-        aria-labelledby="voice-mic-volume-label"
+        aria-label="Громкость микрофона"
         min={0}
-        max={200}
-        value={[v.micVolume]}
-        onValueChange={([volume]) => v.setMicVolume(volume)}
+        max={400}
+        step={2}
+        value={[microphoneLevel(v.micVolume)]}
+        onValueChange={([volume]) => v.setMicVolume(storedMicVolume(volume))}
        />
       }
      />
@@ -362,6 +400,7 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
       }
      />
     </div>
+    <SpeakerTest key={v.speakerOutput} speaker={v.speakerOutput} volume={p.volume} />
     <MicrophoneTest
      stream={settings.testing === 'microphone' ? settings.preview : null}
      pending={settings.testing === 'microphone' && settings.requesting && !settings.preview}
@@ -373,45 +412,68 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
      onStop={settings.stop}
     />
    </section>
-   <section className="media-settings-panel">
-    <h2>Обработка звука</h2>
-    <div className="voice-processing">
-     <SettingsField
-      label={<Label htmlFor="voice-echo">Эхоподавление</Label>}
-      control={<Switch id="voice-echo" disabled={v.busy} checked={p.echo} onCheckedChange={settings.applyEcho} />}
-     />
-     <SettingsField
-      label={<Label htmlFor="voice-noise">Шумоподавление</Label>}
-      control={
-       <OptionsSelect
-        id="voice-noise"
-        label="Шумоподавление"
-        value={p.noise}
-        disabled={v.busy}
-        options={settings.noiseOptions}
-        onValueChange={settings.applyNoise}
-       />
-      }
-     />
-    </div>
-   </section>
-   <section className="media-settings-panel">
-    <h2>Соединение</h2>
-    <div className="voice-processing">
-     <SettingsField
-      description="Включите, если звук между участниками пропадает при прямом соединении. При наличии TURN новые соединения пойдут через него. По умолчанию маршрут выбирается автоматически. В комнате LiveKit звук всегда идёт через сервер."
-      label={<Label htmlFor="voice-relay">Всегда через сервер</Label>}
-      control={
-       <Switch
-        id="voice-relay"
-        disabled={v.busy}
-        checked={p.relay}
-        onCheckedChange={checked => v.savePreferences('relay', checked)}
-       />
-      }
-     />
-    </div>
-   </section>
+   <div className="mb-3 flex flex-wrap items-center gap-2">
+    <Button
+     type="button"
+     size="sm"
+     variant="outline"
+     disabled={!!v.room || v.busy || settings.requesting}
+     onClick={() => {
+      settings.stop();
+      v.setMicVolume(storedMicVolume(100));
+      for (const key of ['volume', 'echo', 'noise', 'relay'] as const) v.savePreferences(key, defaultMedia[key]);
+     }}
+    >
+     Вернуть рекомендуемые настройки звука
+    </Button>
+    <span className="text-muted-foreground text-xs">
+     {v.room
+      ? 'Проверка микрофона, камеры и сброс доступны после звонка.'
+      : 'Громкость 100% и стандартная обработка. Устройства сохранятся.'}
+    </span>
+   </div>
+   <details className="border-y py-4">
+    <summary className="cursor-pointer font-medium">Дополнительно · обработка звука и соединение</summary>
+    <section className="media-settings-panel">
+     <h2>Обработка звука</h2>
+     <div className="voice-processing">
+      <SettingsField
+       label={<Label htmlFor="voice-echo">Эхоподавление</Label>}
+       control={<Switch id="voice-echo" disabled={v.busy} checked={p.echo} onCheckedChange={settings.applyEcho} />}
+      />
+      <SettingsField
+       label={<Label htmlFor="voice-noise">Шумоподавление</Label>}
+       control={
+        <OptionsSelect
+         id="voice-noise"
+         label="Шумоподавление"
+         value={p.noise}
+         disabled={v.busy}
+         options={settings.noiseOptions}
+         onValueChange={settings.applyNoise}
+        />
+       }
+      />
+     </div>
+    </section>
+    <section className="media-settings-panel">
+     <h2>Соединение</h2>
+     <div className="voice-processing">
+      <SettingsField
+       description="Включите, если звук между участниками пропадает при прямом соединении. При наличии TURN новые соединения пойдут через него. По умолчанию маршрут выбирается автоматически. В комнате LiveKit звук всегда идёт через сервер."
+       label={<Label htmlFor="voice-relay">Всегда через сервер</Label>}
+       control={
+        <Switch
+         id="voice-relay"
+         disabled={v.busy}
+         checked={p.relay}
+         onCheckedChange={checked => v.savePreferences('relay', checked)}
+        />
+       }
+      />
+     </div>
+    </section>
+   </details>
    <section className="media-settings-panel">
     <h2>Камера</h2>
     <div className="voice-device-fields">

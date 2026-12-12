@@ -1,0 +1,32 @@
+.voice-stage-region[data-expanded] {
+ padding-top: 52px;
+}
+@container (height < 350px) {
+ .voice-stage-region .voice-controls {
+  margin: 0 4px 6px;
+  gap: 4px;
+ }
+ .voice-controls button {
+  width: 32px;
+  height: 32px;
+ }
+ .voice-grid .voice-tile-avatar {
+  scale: 0.6;
+  translate: 0 -10px;
+ }
+ .voice-grid .voice-tile > span {
+  bottom: 3px;
+  left: 4px;
+  padding-block: 1px;
+ }
+}
+@container (width < 340px) {
+ .voice-controls {
+  margin-inline: 2px;
+  gap: 2px;
+ }
+ .voice-controls button {
+  width: 28px;
+  height: 30px;
+ }
+}

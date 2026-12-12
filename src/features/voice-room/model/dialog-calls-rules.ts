@@ -50,3 +50,27 @@ export function incomingCallsBusy({
 export function callError(reason: unknown, fallback: string): string {
  return reason instanceof Error && reason.message ? reason.message : fallback;
 }
+
+/** Отмечаем только те входящие, которые этот клиент видел до завершения звонка. */
+export function missedCalls(
+ previous: DialogCall[],
+ current: DialogCall[],
+ account: string,
+ room: string,
+ handled: ReadonlySet<string>,
+ now = Date.now()
+) {
+ return previous.filter(call => {
+  const latest = current.find(item => item.id === call.id);
+  return (
+   (!latest || !liveCall(latest, now)) &&
+   call.caller !== account &&
+   call.id !== room &&
+   !handled.has(call.id) &&
+   !call.participants.includes(account) &&
+   !call.declined.includes(account) &&
+   !latest?.participants.includes(account) &&
+   !latest?.declined.includes(account)
+  );
+ });
+}

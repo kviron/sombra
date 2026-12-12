@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {useRef, useState} from 'react';
 import {Dialog} from 'radix-ui';
 import {Volume2, X} from 'lucide-react';
@@ -56,9 +57,9 @@ export function VoiceInviteDialog({
  return (
   <Dialog.Root open onOpenChange={open => !open && onClose()}>
    <Dialog.Portal>
-    <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
-    <Dialog.Content
-     className="bg-background fixed top-1/2 left-1/2 z-50 grid max-h-[85vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-xl border p-5 shadow-lg outline-none"
+    <DialogBackdrop className="z-[110]" />
+    <DialogSurface
+     className="fixed top-1/2 left-1/2 z-[111] grid max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-hidden rounded-2xl border p-6 outline-none"
      onCloseAutoFocus={event => {
       event.preventDefault();
       onRestoreFocus();
@@ -69,7 +70,7 @@ export function VoiceInviteDialog({
      }}
     >
      <div className="grid gap-1.5 pr-8">
-      <Dialog.Title className="text-lg font-semibold">Пригласить в голосовой канал</Dialog.Title>
+      <Dialog.Title className="text-xl font-[650]">Пригласить в голосовой канал</Dialog.Title>
       <Dialog.Description className="text-muted-foreground flex items-center gap-2 text-sm">
        <Volume2 aria-hidden="true" className="size-4 shrink-0" />
        <span className="truncate">
@@ -79,7 +80,7 @@ export function VoiceInviteDialog({
       <p className="text-muted-foreground text-sm">Участникам группы придёт сообщение в личку.</p>
      </div>
      <Dialog.Close asChild>
-      <Button variant="ghost" size="icon-sm" className="absolute top-4 right-4" aria-label="Закрыть приглашение">
+      <Button variant="ghost" size="icon" className="absolute top-5 right-6" aria-label="Закрыть приглашение">
        <X />
       </Button>
      </Dialog.Close>
@@ -100,7 +101,7 @@ export function VoiceInviteDialog({
       </p>
      )}
      {visible.length ? (
-      <ul className="grid max-h-72 gap-1 overflow-y-auto" aria-label="Участники группы">
+      <ul className="grid max-h-72 min-h-0 gap-1 overflow-y-auto" aria-label="Участники группы">
        {visible.map(user => (
         <li key={user.id} className="flex min-w-0 items-center justify-between gap-2">
          <UserRow identity={user} subtitle={user.username ? `@${user.username}` : undefined} menu={false} />
@@ -122,7 +123,7 @@ export function VoiceInviteDialog({
        {search ? 'Никого не нашли.' : 'В группе пока некого пригласить.'}
       </p>
      )}
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

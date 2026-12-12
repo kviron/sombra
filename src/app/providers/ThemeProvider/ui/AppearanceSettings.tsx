@@ -8,6 +8,7 @@ import {Label} from '@/shared/ui/label';
 import {getAccentColor, normalizeAccentColor} from '../lib/accent';
 import {isAppearance} from '../lib/appearance';
 import {useTheme} from '../lib/useTheme';
+import {AppBackground} from './AppBackground';
 import {BackgroundSettings} from './BackgroundSettings';
 
 const themes = [
@@ -43,6 +44,21 @@ export function AppearanceSettings() {
 
  return (
   <section aria-label="Оформление приложения" className="grid gap-3">
+   <figure
+    className="relative isolate grid gap-2 overflow-hidden rounded-xl border p-4 text-sm"
+    aria-label="Пример оформления чата"
+   >
+    <AppBackground />
+    <figcaption className="text-muted-foreground text-xs">Предпросмотр переписки</figcaption>
+    <div className="flex items-center gap-2">
+     <span className="bg-primary text-primary-foreground grid size-8 place-items-center rounded-full">М</span>
+     <div className="bg-card/90 rounded-xl px-3 py-2">
+      <strong className="text-primary text-xs">Мира</strong>
+      <p>Сегодня в восемь?</p>
+     </div>
+    </div>
+    <div className="bg-primary text-primary-foreground justify-self-end rounded-xl px-3 py-2">Да, до встречи!</div>
+   </figure>
    <div className="grid gap-2">
     <SettingsField
      label={<Label htmlFor="appearance-theme">Тема</Label>}

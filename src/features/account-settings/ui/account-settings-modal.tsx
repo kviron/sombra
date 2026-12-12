@@ -19,6 +19,7 @@ export function AccountSettingsModal({
  onSection,
  onEditProfile,
  accountSwitcher,
+ callControls,
  onLogout,
  onClose,
  panelRef,
@@ -30,6 +31,7 @@ export function AccountSettingsModal({
  onSection: (section: AccountSection) => void;
  onEditProfile: () => void;
  accountSwitcher?: ReactNode;
+ callControls?: ReactNode;
  onLogout: () => void;
  onClose: () => void;
  panelRef?: Ref<HTMLDivElement>;
@@ -61,6 +63,7 @@ export function AccountSettingsModal({
       <h1 id="account-settings-title" className="text-sm font-semibold">
        {sections.find(item => item.id === section)?.label}
       </h1>
+      {callControls}
       <TooltipLabel content="Закрыть настройки">
        <Button variant="ghost" size="icon-sm" aria-label="Закрыть настройки" onClick={onClose}>
         <X />

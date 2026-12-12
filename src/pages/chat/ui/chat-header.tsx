@@ -143,23 +143,33 @@ export function ChatHeader({
        </button>
       </TooltipLabel>
      )}
-     <div className="chat-search relative">
-      <Input
-       className="w-[210px] pr-8"
-       aria-label="Поиск сообщений"
-       placeholder="Поиск сообщений"
-       value={messages.search}
-       onChange={event => {
-        const query = event.target.value;
-        if (query && voiceChat && !voiceChat.open) voiceChat.toggle();
-        messages.actions.setSearch(query);
-       }}
-      />
-      <Search
-       aria-hidden="true"
-       className="text-muted-foreground pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2"
-      />
-     </div>
+     {channel && !friends && (
+      <div className="chat-search relative">
+       <Input
+        className="w-[210px] pr-8"
+        type="search"
+        onKeyDown={event => {
+         if (event.key === 'Escape') {
+          event.preventDefault();
+          messages.actions.setSearch('');
+          event.currentTarget.blur();
+         }
+        }}
+        aria-label="Поиск сообщений"
+        placeholder="Поиск"
+        value={messages.search}
+        onChange={event => {
+         const query = event.target.value;
+         if (query && voiceChat && !voiceChat.open) voiceChat.toggle();
+         messages.actions.setSearch(query);
+        }}
+       />
+       <Search
+        aria-hidden="true"
+        className="text-muted-foreground pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2"
+       />
+      </div>
+     )}
      {voiceChat && (
       <TooltipLabel content={chatToggleLabel}>
        <Button

@@ -35,7 +35,7 @@ export function createVoiceSampling(
     send:
      !availability().muted &&
      !availability().deaf &&
-     c.microphone.readyState === 'live' &&
+     c.microphone?.readyState === 'live' &&
      !c.microphone.muted &&
      pc.getSenders().some(({track}) => track?.kind === 'audio' && track.enabled && track.readyState === 'live'),
     receive:

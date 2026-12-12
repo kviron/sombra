@@ -44,7 +44,7 @@ export function ChatComposer({
  composerRef,
  forwardCommentRef
 }: Props) {
- const {home, channel, group, title} = nav;
+ const {home, channel, group} = nav;
  const {draft, replyDraft, forwardDraft, attachments} = messages;
  const meId = state?.me.id || '';
  const busy = chat.busy;
@@ -133,7 +133,7 @@ export function ChatComposer({
         />
        }
        hasAttachment={attachments.length > 0}
-       placeholder={`Написать в ${title}`}
+       placeholder="Написать сообщение"
        textareaRef={messages.textareaRef}
        onPaste={event => {
         messages.actions.selectAttachments(pastedAttachments(event));

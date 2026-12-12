@@ -1,3 +1,4 @@
+import {Button} from '@/shared/ui/button';
 import {
  Component,
  useCallback,
@@ -9,7 +10,7 @@ import {
  type ReactNode,
  type RefObject
 } from 'react';
-import {ChevronDown} from 'lucide-react';
+import {ChevronDown, MessageCirclePlus} from 'lucide-react';
 import {BotImageActivity, BotTyping} from '@/features/bots';
 import {useMessageReadState} from '@/entities/message';
 import {
@@ -43,6 +44,7 @@ import {
 } from '../model/chat-history-rules';
 
 type Props = {
+ onNewDialog: () => void;
  chat: ChatStateModel;
  state: ChatState | null;
  nav: ChatNavigationModel;
@@ -96,6 +98,19 @@ export function ChatTranscript(props: Props) {
     onDialog={nav.actions.openDialog}
    />
   );
+ if (nav.home && !channel)
+  return (
+   <div className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center">
+    <MessageCirclePlus className="text-primary size-10" aria-hidden="true" />
+    <h2 className="text-lg font-semibold">Личные сообщения</h2>
+    <p className="text-muted-foreground text-sm">
+     {state.dialogs.length
+      ? 'Откройте переписку слева или начните новую.'
+      : 'Начните разговор с другом или участником общей группы.'}
+    </p>
+    <Button onClick={props.onNewDialog}>Новый чат</Button>
+   </div>
+  );
  const key = JSON.stringify([state?.me.id, channel?.id, search]);
  return (
   <>
@@ -111,7 +126,7 @@ export function ChatTranscript(props: Props) {
 }
 
 function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
- const {home, channel, title} = nav;
+ const {channel, title} = nav;
  const {visibleMessages, jumpTarget, jumpEpoch, search, history, voiceLayout} = messages;
  const {hasMore, loading, error, loadOlder} = history;
  const viewport = useRef<HTMLDivElement>(null);
@@ -195,6 +210,11 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
        <span className="rounded-[20px] px-[10px] py-1">{dayLabel(message.time)}</span>
       </div>
      )}
+     {search && (
+      <Button size="xs" variant="link" onClick={() => void handlers.jump(message.id)}>
+       Показать в переписке
+      </Button>
+     )}
      <MessageItem
       previous={group[index - 1]}
       showAvatar={index === group.length - 1}
@@ -213,7 +233,7 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
     </MessageScrollerItem>
    ));
   });
- }, [rowState, visibleMessages, jumpTarget, userName, refresh, setError, references, handlers, outbox]);
+ }, [rowState, visibleMessages, jumpTarget, userName, refresh, setError, references, handlers, outbox, search]);
  return (
   <MessageScroller className={voiceLayout ? 'voice-messages flex-1' : 'chat-message-scroller flex-1'}>
    <MessageScrollerViewport
@@ -250,14 +270,28 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
        <div className="pointer-events-none h-px" aria-hidden="true" />
       </MessageScrollerItem>
      )}
-     {!visibleMessages.length && (
+     {search && (
+      <MessageScrollerItem>
+       <div className="text-muted-foreground text-xs" role="status">
+        {messages.searchHistory.status === 'loading' ? (
+         'Поиск по истории…'
+        ) : messages.searchHistory.status === 'error' ? (
+         <>
+          Не вся история доступна.{' '}
+          <Button variant="link" size="xs" onClick={messages.searchHistory.retry}>
+           Повторить
+          </Button>
+         </>
+        ) : visibleMessages.length ? (
+         `Найдено: ${visibleMessages.length}`
+        ) : null}
+       </div>
+      </MessageScrollerItem>
+     )}
+     {!visibleMessages.length && (!search || messages.searchHistory.status === 'done') && (
       <MessageScrollerItem>
        <p className="text-muted-foreground py-3 text-sm">
-        {search
-         ? 'Сообщения не найдены'
-         : !channel && home && state
-           ? 'Выберите переписку слева или начните новый диалог кнопкой +.'
-           : conversationEmptyText(!!channel)}
+        {search ? 'Сообщения не найдены' : conversationEmptyText(!!channel)}
        </p>
       </MessageScrollerItem>
      )}

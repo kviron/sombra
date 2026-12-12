@@ -62,6 +62,12 @@ export function useNewDialog({state, refresh, onCreated}: Options) {
    setQuery: actions.setQuery,
    setName: actions.setName,
    toggle: actions.toggle,
+   clearSelection: actions.clearSelection,
+   write: (id: string) => {
+    if (locked || actions.isSubmitting()) return;
+    actions.selectOne(id);
+    void actions.submit({state, refresh, onCreated});
+   },
    submit: () => void actions.submit({state, refresh, onCreated})
   }
  };

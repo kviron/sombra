@@ -27,7 +27,7 @@ type Options = {
  catalogSupported?: boolean;
  draftsSupported?: boolean;
  uploadsSupported?: boolean;
- onSave: (doc: ProfileDecorationDoc | null, id?: string) => Promise<void>;
+ onSave: (doc: ProfileDecorationDoc | null, id?: string, asset?: DecorationChoice['asset']) => Promise<void>;
  onClose: () => void;
 };
 

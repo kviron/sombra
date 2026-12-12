@@ -28,6 +28,7 @@ from types import MappingProxyType
 from urllib.parse import urlsplit, urljoin
 import uuid
 
+from .broker_errors import BrokerRejected
 from .game_input import ATTACHMENT_UNAVAILABLE, IMAGE_UNAVAILABLE, SCREENSHOT_MIMES, SCREENSHOT_PROMPT, game_turn_context
 
 SAFE_NAMES = frozenset({'web_search', 'web_extract', 'vision_analyze', 'image_generate', 'text_to_speech', 'video_generate', 'sombra_react'})
@@ -100,6 +101,7 @@ class StickerImageError(PolicyError):
             'safety': 'Сервис генерации отклонил запрос по правилам безопасности.',
             'temporary': 'Сервис генерации временно недоступен. Попробуйте ещё раз позже.',
             'unknown': 'Не удалось сгенерировать изображение для стикера.',
+            'transparency': 'Генератор вернул изображение без видимого рисунка на прозрачном фоне.',
         }[reason])
         self.reason = reason
         self.status = status
@@ -829,6 +831,7 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                                 return json.dumps({'awaiting_confirmation': True})
                             step_name = {'tool_search': 'tool_search', 'read_sticker_pack': 'tool_call · read_sticker_pack',
                                          'list_pack_stickers': 'tool_call · read_sticker_pack',
+                                         'read_sticker_drafts': 'tool_call · read_sticker_pack',
                                          'draft_sticker': 'Генерация изображения'}.get(action)
                             if not step_name:
                                 raise PolicyError('Tool denied or budget exhausted')
@@ -843,7 +846,12 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                                 if action == 'draft_sticker' and stream_drafts:
                                     part, = result['media']
                                     preview = {'path': str(artifact_file(root, part['path'])), **part['metadata']}
-                                    workspace_broker('publish_preview', media=preview)
+                                    try:
+                                        workspace_broker('publish_preview', media=preview)
+                                    except BrokerRejected as error:
+                                        if error.code == 'STICKER_DRAFT_INVALID_TRANSPARENCY':
+                                            raise StickerImageError('transparency') from error
+                                        raise
                                     media.append(preview)
                                     if (continuation or batch_edits) and preview.get('targetId'):
                                         completed_targets.add(preview['targetId'])
@@ -851,7 +859,8 @@ def create_public_callback(*, authorize, artifact_base='/var/lib/sombra-hermes/p
                             except StickerImageError as error:
                                 workspace_broker('step', name=step_name, status='error')
                                 sticker_image_failure = error
-                                if error.reason == 'safety' and approved_draft is None and not media:
+                                if (error.reason == 'safety' and approved_draft is None and not media
+                                        and not args['arguments'].get('previewId')):
                                     rejected_draft = args['arguments']
                                 log_sticker_image_failure(error, frozen.get('sticker_job'))
                                 response = {'error': str(error)}

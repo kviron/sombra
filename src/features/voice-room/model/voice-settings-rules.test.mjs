@@ -5,6 +5,8 @@ import {
  deviceOptions,
  deviceSelectDisabled,
  microphoneGain,
+ microphoneLevel,
+ storedMicVolume,
  noiseOption,
  noiseOptions,
  preferenceStopsPreview,
@@ -12,7 +14,9 @@ import {
  testDisabled
 } from './voice-settings-rules.ts';
 
-test('100% uses the old 200% microphone gain and 50% restores unity gain', () => {
+test('microphone display shows unity as 100% and preserves existing gain', () => {
+ assert.deepEqual([0, 50, 100, 200].map(microphoneLevel), [0, 100, 200, 400]);
+ for (let v = 0; v <= 200; v++) assert.equal(storedMicVolume(microphoneLevel(v)), v);
  assert.deepEqual([0, 50, 100, 200].map(microphoneGain), [0, 1, 2, 4]);
 });
 

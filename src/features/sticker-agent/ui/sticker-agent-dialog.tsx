@@ -39,7 +39,6 @@ import {useStickerAgent} from '../model/use-sticker-agent';
 import {useStickerAgentChats} from '../model/use-sticker-agent-chats';
 import {useStickerAgentSeen} from '../model/use-sticker-agent-notifications';
 import {SentStickerReferences, StickerAgentComposer} from './sticker-agent-composer';
-import {Input} from '@/shared/ui/input';
 
 const textParts = {Text: ({text}: {text: string}) => <p className="wrap-anywhere whitespace-pre-wrap">{text}</p>};
 
@@ -296,7 +295,7 @@ function StickerSession({
           <span className="bg-primary/10 text-primary grid size-10 place-items-center rounded-xl">
            <ImagePlus className="size-5" aria-hidden />
           </span>
-          Опиши новый стикер или приложи референс.
+          Опишите стикер или приложите пример.
          </div>
         </ThreadPrimitive.Empty>
        )}
@@ -375,6 +374,7 @@ function StickerSession({
 const toMessage = (message: ReturnType<typeof stickerThreadMessages>[number]) => message;
 
 export function StickerAgentDialog({
+ packName,
  packId,
  revision,
  owner,
@@ -383,6 +383,7 @@ export function StickerAgentDialog({
  stickerMetadataEnabled = false,
  directEnabled = false
 }: {
+ packName?: string;
  packId?: string;
  revision?: string;
  owner: string;
@@ -391,7 +392,6 @@ export function StickerAgentDialog({
  directEnabled?: boolean;
  stickerMetadataEnabled?: boolean;
 }) {
- const [name, setName] = useState('');
  const [clearOpen, setClearOpen] = useState(false);
  const clearTrigger = useRef<HTMLButtonElement>(null);
  const {loaded, selected, reset, busy, error, clear, refresh} = useStickerAgentChats(
@@ -431,36 +431,27 @@ export function StickerAgentDialog({
    <StickerSession
     key={`${selectedId ?? 'default'}:${reset}`}
     header={
-     !packId ? (
-      <Input
-       aria-label="Название набора"
-       placeholder="Название набора"
-       value={name}
-       maxLength={60}
-       onChange={event => setName(event.target.value)}
-      />
-     ) : (
-      chatsEnabled && (
-       <div className="flex shrink-0 items-center justify-end border-b pb-2">
-        <Button
-         ref={clearTrigger}
-         type="button"
-         variant="ghost"
-         size="sm"
-         disabled={busy || !selected}
-         onClick={() => setClearOpen(true)}
-        >
-         <Trash2 data-icon="inline-start" /> Очистить чат
-        </Button>
-       </div>
-      )
+     packId &&
+     chatsEnabled && (
+      <div className="flex shrink-0 items-center justify-end border-b pb-2">
+       <Button
+        ref={clearTrigger}
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={busy || !selected}
+        onClick={() => setClearOpen(true)}
+       >
+        <Trash2 data-icon="inline-start" /> Очистить чат
+       </Button>
+      </div>
      )
     }
     packId={packId}
     chatId={chatId}
     revision={revision}
     owner={owner}
-    packName={packId ? undefined : name.trim()}
+    packName={packName}
     onPackStarted={onPackStarted}
     transition={busy || (!!packId && chatsEnabled && !loaded)}
     canStop={chatsEnabled}

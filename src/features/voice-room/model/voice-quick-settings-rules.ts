@@ -1,3 +1,4 @@
+import {microphoneLevel} from './voice-settings-rules.ts';
 // Чистые правила быстрых настроек голоса: подписи, список устройств и громкость.
 export type QuickSettingsKind = 'input' | 'output';
 export type QuickDevice = {kind: string; deviceId: string; label: string};
@@ -33,7 +34,7 @@ export function quickPreferenceKey(kind: QuickSettingsKind): 'mic' | 'speaker' {
 }
 
 export function quickVolumeMax(kind: QuickSettingsKind): number {
- return kind === 'input' ? 200 : 100;
+ return kind === 'input' ? microphoneLevel(200) : 100;
 }
 
 /** Громкость микрофона и звука живут в разных местах модели голоса. */
@@ -41,7 +42,7 @@ export function quickVolume(
  kind: QuickSettingsKind,
  voice: {micVolume: number; preferences: {volume: number}}
 ): number {
- return kind === 'input' ? voice.micVolume : voice.preferences.volume;
+ return kind === 'input' ? microphoneLevel(voice.micVolume) : voice.preferences.volume;
 }
 
 /**

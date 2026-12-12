@@ -445,7 +445,7 @@ type LibraryProps = {
  initialAiPackId?: string;
  generatingPackIds?: readonly string[];
  draftPacks?: readonly UserChoice[];
- renderPackAgent?: (packId: string | undefined, onStarted: (id: string) => void) => ReactNode;
+ renderPackAgent?: (packId: string | undefined, onStarted: (id: string) => void, packName?: string) => ReactNode;
  onDiscardDraft?: (packId: string, draft: PackStickerDraft) => Promise<void>;
  onSaveDraft?: (packId: string, draft: PackStickerDraft, edit?: StickerDraftEdit) => Promise<void>;
 };
@@ -520,6 +520,10 @@ export function StickerLibrary({
   if (adding) return;
   setCatalogPreview(undefined);
   setChosen([]);
+  if (workshop) {
+   actions.setName('');
+   setAiSidebarOpen(!compactEditor);
+  }
   actions.beginImport();
  }
 
@@ -739,11 +743,15 @@ export function StickerLibrary({
    : undefined;
  const aiContent =
   (adding || agentPackId) &&
-  renderPackAgent?.(agentPackId, id => {
-   setSelection({key: id});
-   actions.backToPacks();
-   void refresh();
-  });
+  renderPackAgent?.(
+   agentPackId,
+   id => {
+    setSelection({key: id});
+    actions.backToPacks();
+    void refresh();
+   },
+   adding ? name.trim() : undefined
+  );
  const openAiButton = workshop && aiContent && !aiSidebarOpen && (
   <Button
    ref={aiOpenButton}
@@ -864,6 +872,7 @@ export function StickerLibrary({
         onClick={() => {
          actions.backToPacks();
          setCatalogPreview(undefined);
+         if (compactEditor) setAiOpen(false);
          setSelection({key: pack.id});
         }}
        />
@@ -873,10 +882,12 @@ export function StickerLibrary({
      function openPack(event: MouseEvent<HTMLButtonElement>) {
       packTrigger.current = event.currentTarget;
       actions.cancelRemove();
+      setCatalogPreview(undefined);
       if (workshop && adding) {
        actions.backToPacks();
        setChosen([]);
       }
+      if (compactEditor) setAiOpen(false);
       setSelection(!settingsWorkspace && key === selectedPack ? null : {key});
      }
      const card = workshop ? (
@@ -1177,8 +1188,33 @@ export function StickerLibrary({
     </ResizablePanel>
     <ResizableHandle aria-label="Ширина списка стикерпаков" />
     <ResizablePanel id="sticker-editor" minSize="40%" onResize={({inPixels}) => setCompactEditor(inPixels <= 700)}>
-     <div className="sticker-workshop-editor h-full min-h-0 min-w-0">
-      <ResizablePanelGroup orientation="horizontal" className="relative min-h-0 min-w-0">
+     <div className="sticker-workshop-editor flex h-full min-h-0 min-w-0 flex-col">
+      {adding && !catalogPreview && (
+       <header className="bg-background/40 grid shrink-0 gap-2 border-b p-4">
+        <div className="flex flex-wrap items-center gap-2">
+         <h2 className="mr-auto text-sm font-semibold">Новый набор</h2>
+         {openAiButton}
+         <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={closeWorkspace}>
+          Отмена
+         </Button>
+        </div>
+        <label htmlFor={packPanelId} className="text-sm font-medium">
+         Название набора
+        </label>
+        <Input
+         id={packPanelId}
+         value={name}
+         maxLength={60}
+         disabled={busy}
+         onChange={event => actions.setName(event.target.value)}
+         placeholder="Например, «Вечерние коты»"
+        />
+        <p className="text-muted-foreground text-xs">
+         {aiContent ? 'Для чата с ИИ укажите название. ' : ''}При импорте можно оставить поле пустым.
+        </p>
+       </header>
+      )}
+      <ResizablePanelGroup orientation="horizontal" className="relative min-h-0 min-w-0 flex-1">
        <ResizablePanel id="sticker-editor-content" style={{overflow: 'visible'}}>
         <section
          aria-label="Редактор стикерпаков"
@@ -1199,20 +1235,24 @@ export function StickerLibrary({
            refresh={catalogPreview.refresh}
           />
          ) : editorOpen ? (
-          <>
-           {adding && (
-            <div className="mb-2 flex shrink-0 items-center justify-end gap-2">
-             {openAiButton}
-             <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={closeWorkspace}>
-              Отмена
-             </Button>
-            </div>
-           )}
-           {workspaceContent}
-          </>
+          workspaceContent
          ) : (
           !loading && (
-           <p className="text-muted-foreground m-auto text-sm">Выберите стикерпак, чтобы открыть редактор.</p>
+           <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
+            <StickerIcon className="text-primary size-10" aria-hidden="true" />
+            <h2 className="text-lg font-semibold">{tab === 'catalog' ? 'Каталог стикеров' : 'Мастерская стикеров'}</h2>
+            <p className="text-muted-foreground text-sm">
+             {tab === 'catalog'
+              ? 'Здесь можно посмотреть стикеры из общих наборов перед добавлением.'
+              : packs.length || draftPacks.length
+                ? 'Откройте набор из списка слева или создайте новый.'
+                : 'Соберите свой первый набор из изображений или ZIP-архива.'}
+            </p>
+            <Button type="button" onClick={openImport} disabled={busy}>
+             <Plus />
+             Новый набор
+            </Button>
+           </div>
           )
          )}
         </section>
@@ -1221,17 +1261,18 @@ export function StickerLibrary({
         <>
          <ResizableHandle
           aria-label="Ширина чата с ИИ"
-          disabled={!aiSidebarOpen}
-          className={cn('z-[2] after:w-2', !aiSidebarOpen && 'invisible')}
+          disabled={!aiSidebarOpen || compactEditor}
+          className={cn('z-[2] after:w-2', (!aiSidebarOpen || compactEditor) && 'invisible')}
          />
          <ResizablePanel
           id="sticker-workshop-ai-panel"
+          style={{overflow: 'visible'}}
           panelRef={aiResizePanel}
           collapsible
           collapsedSize="0%"
-          defaultSize={aiSidebarOpen ? (compactEditor ? '80%' : '360px') : '0%'}
+          defaultSize={aiSidebarOpen ? '360px' : '0%'}
           minSize="36%"
-          maxSize={compactEditor ? '95%' : '62%'}
+          maxSize="55%"
           groupResizeBehavior="preserve-pixel-size"
           onResize={({asPercentage}, _id, previous) => {
            if (!previous) return;
@@ -1252,7 +1293,7 @@ export function StickerLibrary({
              ref={aiCloseButton}
              type="button"
              variant="ghost"
-             size="icon-sm"
+             size={compactEditor ? 'sm' : 'icon-sm'}
              aria-controls={aiPanelId}
              aria-expanded="true"
              aria-label="Свернуть чат с ИИ"
@@ -1260,6 +1301,7 @@ export function StickerLibrary({
              onClick={() => setAiOpen(false)}
             >
              <PanelRightClose />
+             {compactEditor && <span>{adding ? 'К импорту' : 'К набору'}</span>}
             </Button>
            </header>
            <div className="flex min-h-0 flex-1 flex-col overflow-auto p-3">{aiContent}</div>

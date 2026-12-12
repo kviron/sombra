@@ -24,6 +24,34 @@ REFERENCE = "data:image/png;base64," + base64.b64encode(PNG).decode("ascii")
 
 
 class StickerDraftTests(unittest.TestCase):
+
+    def test_failure_question_finishes_without_opening_a_generation_runtime(self):
+        calls = []
+
+        async def broker(operation, action, **fields):
+            self.assertEqual(operation, "bot_sticker_agent")
+            calls.append((action, fields))
+            if action == "claim":
+                return {"draft": {"id":"draft", "job":"job", "owner":"owner", "lease":"lease",
+                    "prompt":"а почему ошибка возникла?", "references":[], "history":[
+                        {"prompt":"Создай три реакции", "reply":"Готово 2 из 3.",
+                         "generationError":"temporary"}]}}
+            self.assertEqual(action, "finish")
+            return {"ok":True}
+
+        @asynccontextmanager
+        async def runtime_scope():
+            self.fail("An explanation must never enter the generation runtime")
+            yield
+
+        with TemporaryDirectory() as temporary:
+            asyncio.run(delivery.deliver(SimpleNamespace(acall=broker), Path(temporary), "bot", {},
+                                        runtime_scope=runtime_scope, allow_workspace=True))
+        self.assertEqual([action for action, _ in calls], ["claim", "finish"])
+        self.assertEqual(calls[-1][1]["drafts"], [])
+        self.assertIn("временно", calls[-1][1]["text"])
+        self.assertIsNone(delivery.failure_explanation("Попробуй ещё раз", []))
+
     def test_whole_pack_streams_every_sticker_without_paginating_or_running_the_chat_model(self):
         workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
         targets = [f"sticker-{index}" for index in range(24)]
@@ -78,6 +106,42 @@ class StickerDraftTests(unittest.TestCase):
         self.assertEqual(yielded, 7)
         self.assertFalse(any(action in ("page", "list_pack") for action, _ in calls))
         self.assertIn("24 из 24", calls[-1][1]["text"])
+
+
+    def test_revision_reads_only_the_selected_pending_preview(self):
+        workspace = importlib.import_module(package.__name__ + ".sticker_workspace")
+        items = [{"id":"first", "position":1, "name":"Радость", "keywords":["первая"]},
+                 {"id":"second","position":2, "name":"Радость", "keywords":["вторая"]}]
+        calls = []
+
+        def broker(action, **fields):
+            calls.append((action, fields))
+            if action == "list_previews":
+                return {"items":items}
+            if action == "read_preview":
+                self.assertEqual(fields, {"previewId":"second"})
+                return {**items[1], "image":REFERENCE}
+            self.assertEqual(action, "begin_preview")
+            return {"ok":True}
+
+        def image_tools(paths, **kwargs):
+            self.assertEqual([path.read_bytes() for path in paths], [PNG])
+            def render(args, root, guard):
+                self.assertEqual(args["source_image"], 0)
+                self.assertIn("поменяй глаза", args["prompt"])
+                return {"media":[{"path":"revision.png"}]}
+            return {"image_generate":runner.ConfinedTool(lambda args:None, render)}
+
+        with TemporaryDirectory() as temporary, patch.object(workspace, "sdk_public_wrappers", side_effect=image_tools):
+            root = Path(temporary) / "output"
+            (root.parent / "inbound").mkdir()
+            tool = workspace.workspace_wrappers(broker, root, [], {}, stream_drafts=True)["tool_call"].handler
+            self.assertEqual(tool({"name":"read_sticker_drafts", "arguments":{}}, root, None)["items"], items)
+            result = tool({"name":"draft_sticker", "arguments":{"previewId":"second","prompt":"поменяй глаза"}}, root, None)
+            self.assertEqual(result["media"][0]["metadata"], {
+                "previewId":"second", "name":"Радость", "keywords":["вторая"], "targetId":None,
+            })
+        self.assertEqual([action for action, _ in calls], ["list_previews", "read_preview", "begin_preview"])
 
     def test_full_list_returns_metadata_once_and_fetches_only_the_selected_image(self):
         workspace = importlib.import_module(package.__name__ + ".sticker_workspace")

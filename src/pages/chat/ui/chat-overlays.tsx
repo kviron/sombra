@@ -69,6 +69,8 @@ export function ChatOverlays({
    {calls.incoming && state && (
     <IncomingDialogCall
      call={calls.incoming}
+     minimized={calls.incomingMinimized}
+     onMinimizeChange={calls.setIncomingMinimized}
      state={state}
      busy={calls.incomingBusy}
      declining={calls.incomingDeclining}
@@ -110,6 +112,14 @@ export function ChatOverlays({
         <RoomDiagnosticSettings group={rolesGroup} refresh={chat.actions.refresh} />
        )}
       </>
+     }
+     onManageBots={
+      channel && group?.id === rolesGroup.id && panels.permissions(rolesGroup, 'bots.manage')
+       ? () => {
+          panels.actions.closeRoles();
+          panels.actions.openModal('bots');
+         }
+       : undefined
      }
      onManageStickers={id => {
       const target = state.groups.find(item => item.id === id);

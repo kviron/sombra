@@ -24,16 +24,17 @@ function Resource({
  stale: boolean;
 }) {
  return (
-  <div className="grid content-start gap-1">
+  <div className="grid content-start gap-2 rounded-lg border p-3">
    <dt className="font-medium">{title}</dt>
    <dd className="grid gap-1">
     {percent === undefined ? (
      <span className="text-muted-foreground">Нет данных</span>
     ) : (
      <>
-      <span>{description ?? percentFormat.format(percent / 100)}</span>
+      <span className="text-xl font-semibold tabular-nums">{percentFormat.format(percent / 100)}</span>
+      {description && <span className="text-muted-foreground text-xs">{description}</span>}
       <Progress aria-label={title} value={percent} />
-      {stale && <span className="text-muted-foreground text-xs">Данные устарели</span>}
+      {stale && <span className="text-xs text-amber-700 dark:text-amber-300">Данные устарели</span>}
      </>
     )}
    </dd>
@@ -125,7 +126,9 @@ export function ServerMetrics() {
      <dl className="grid gap-4 sm:grid-cols-2">
       <div className="grid content-start gap-1">
        <dt className="font-medium">API</dt>
-       <dd aria-live="polite">{offline ? 'Недоступен' : 'Доступен'}</dd>
+       <dd className={offline ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-400'} aria-live="polite">
+        ● {offline ? 'Недоступен' : 'Доступен'}
+       </dd>
        {apiFailureAt > 0 && (
         <dd className="text-muted-foreground text-xs">
          Последний сбой · <CheckedTime value={apiFailureAt} />
@@ -137,7 +140,17 @@ export function ServerMetrics() {
       </div>
       <div className="grid content-start gap-1">
        <dt className="font-medium">Hermes</dt>
-       <dd aria-live="polite">
+       <dd
+        aria-live="polite"
+        className={
+         offline || snapshot?.hermes.status === 'missing'
+          ? 'text-muted-foreground'
+          : snapshot?.hermes.status === 'available'
+            ? 'text-emerald-700 dark:text-emerald-400'
+            : 'text-destructive'
+        }
+       >
+        ●{' '}
         {snapshot?.hermes.status === 'available'
          ? 'На связи'
          : snapshot?.hermes.status === 'unavailable'

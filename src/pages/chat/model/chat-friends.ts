@@ -32,7 +32,7 @@ export function createChatFriendsModel() {
 
  const actions = {
   setTab(tab: FriendTab) {
-   store.setState({tab});
+   store.setState({tab, query: ''});
   },
   setQuery(query: string) {
    store.setState({query});

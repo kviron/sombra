@@ -29,15 +29,22 @@ export function RegisterPage({onBusyChange}: {onBusyChange?: (busy: boolean) => 
   }
  }
  return (
-  <main className="auth-form-page relative flex min-h-0 flex-1 overflow-y-auto px-6 py-10">
-   <section aria-labelledby="register-title" className="m-auto w-full max-w-[440px]">
+  <main className="auth-form-page relative flex min-h-0 flex-1 overflow-y-auto px-6 py-10 [@media(max-height:650px)]:py-3">
+   <section
+    aria-labelledby="register-title"
+    className="m-auto w-full max-w-[440px] [@media(max-height:650px)]:max-w-[560px]"
+   >
     <div className="border-border mb-6 border-b pb-4">
      <strong className="text-primary">Sombra</strong>
     </div>
     <h1 id="register-title" className="text-[28px] leading-tight font-bold">
      Создать аккаунт
     </h1>
-    <form className="mt-6 grid gap-4" onSubmit={submit} onChange={() => setError('')}>
+    <form
+     className="mt-6 grid gap-4 [@media(max-height:650px)]:grid-cols-2 [@media(max-height:650px)]:[&>button]:col-span-full [@media(max-height:650px)]:[&>p]:col-span-full"
+     onSubmit={submit}
+     onChange={() => setError('')}
+    >
      <div className="grid gap-1.5">
       <Label htmlFor="username">Имя пользователя</Label>
       <Input

@@ -4,6 +4,10 @@ import type {MediaPreferences, NoiseSuppression} from './voice-input';
 
 export const microphoneGain = (percent: number) => percent / 50;
 
+// The stored value 50 is unity gain. Keep device preferences and the audio graph unchanged.
+export const microphoneLevel = (stored: number) => Math.round(microphoneGain(stored) * 100);
+export const storedMicVolume = (level: number) => level / 2;
+
 /** Поля устройств в порядке панели: микрофон и динамики в аудиоблоке, камера — в своём. */
 export const deviceKinds = ['audioinput', 'audiooutput', 'videoinput'] as const;
 export const devicePreferenceKeys = ['mic', 'speaker', 'camera'] as const;

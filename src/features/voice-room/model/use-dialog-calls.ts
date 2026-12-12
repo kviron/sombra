@@ -28,7 +28,9 @@ export function useDialogCalls({state, voice, refresh, onOpenDialog}: Options) {
  const busy = callsBusy(stored.operation, stored.declining);
  const incomingBusy = incomingCallsBusy({operation: stored.operation, declining: stored.declining, id: incoming?.id});
 
- const ringtoneId = !incomingBusy && !voice.deaf ? incoming?.id : undefined;
+ const [minimizedId, setMinimizedId] = useState<string>();
+ const incomingMinimized = !!incoming && incoming.id === minimizedId;
+ const ringtoneId = !incomingMinimized && !incomingBusy && !voice.deaf ? incoming?.id : undefined;
  const {
   speakerOutput,
   preferences: {volume}
@@ -53,12 +55,17 @@ export function useDialogCalls({state, voice, refresh, onOpenDialog}: Options) {
   model.syncAccount(account);
  }, [model, account]);
 
+ useEffect(() => model.syncMissed(), [model, state, incoming?.id, voice.room]);
  // Уход со страницы или смена аккаунта отпускает незавершённое подключение.
  useEffect(() => () => model.release(), [model, account]);
 
  return {
   calls,
+  missed: stored.missed,
+  dismissMissed: model.dismissMissed,
   incoming,
+  incomingMinimized,
+  setIncomingMinimized: (value: boolean) => setMinimizedId(value ? incoming?.id : undefined),
   busy,
   incomingBusy,
   incomingDeclining: !!(stored.declining && stored.declining.id === incoming?.id),

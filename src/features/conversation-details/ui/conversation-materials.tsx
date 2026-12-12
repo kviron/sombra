@@ -30,6 +30,7 @@ export function ConversationMaterials({
  userName,
  onClose,
  onJump,
+ history,
  initialCategory = 'all'
 }: {
  channel: string;
@@ -38,6 +39,7 @@ export function ConversationMaterials({
  userName: (id: string) => string;
  onClose: () => void;
  onJump: (id: string) => void;
+ history?: {status: string; retry: () => void};
  initialCategory?: MaterialCategory | 'all';
 }) {
  const [category, setCategory] = useState<MaterialCategory | 'all'>(initialCategory),
@@ -150,6 +152,20 @@ export function ConversationMaterials({
     )}
    </div>
    <div className="materials-content min-h-0 flex-1 overflow-auto overscroll-contain px-3 pb-5">
+    {history && history.status !== 'done' && (
+     <div role="status" className="text-muted-foreground mb-2 text-sm">
+      {history.status === 'loading' ? (
+       'Проверяем историю…'
+      ) : (
+       <>
+        Не все материалы загружены.{' '}
+        <Button size="xs" variant="link" onClick={history.retry}>
+         Повторить
+        </Button>
+       </>
+      )}
+     </div>
+    )}
     {overview ? (
      <>
       <nav className="materials-categories" aria-label="Категории материалов">
@@ -173,16 +189,24 @@ export function ConversationMaterials({
        <Link2 size={24} />
        <p className="m-0 mb-2 text-[13px] leading-[1.5]">Вложения и ссылки этой переписки — в одном месте.</p>
        <span className="block text-xs leading-[1.5]">
-        {items.length
-         ? 'Выберите категорию или воспользуйтесь поиском.'
-         : 'Пока здесь нет материалов. Они появятся после отправки вложения или ссылки.'}
+        {history && history.status !== 'done'
+         ? null
+         : items.length
+           ? 'Выберите категорию или воспользуйтесь поиском.'
+           : 'Пока здесь нет материалов. Они появятся после отправки вложения или ссылки.'}
        </span>
       </div>
      </>
     ) : (
      <>
       <p className="materials-results text-muted-foreground mx-0 mt-1 mb-3 text-xs leading-[1.5]" role="status">
-       {filtered.length ? `Найдено: ${filtered.length}` : query ? 'Ничего не найдено' : 'В этой категории пока пусто'}
+       {filtered.length
+        ? `Найдено: ${filtered.length}`
+        : history && history.status !== 'done'
+          ? null
+          : query
+            ? 'Ничего не найдено'
+            : 'В этой категории пока пусто'}
       </p>
       {[...grouped].map(([monthLabel, entries]) => (
        <section className="materials-month-group" key={monthLabel}>

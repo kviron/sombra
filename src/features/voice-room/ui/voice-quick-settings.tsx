@@ -1,3 +1,4 @@
+import {storedMicVolume} from '../model/voice-settings-rules';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {ChevronUp, Settings} from 'lucide-react';
 import {AudioDeviceAccess} from './audio-device-access';
@@ -159,9 +160,10 @@ export function VoiceQuickSettings({
       aria-labelledby={`quick-${kind}-volume`}
       min={0}
       max={quickVolumeMax(kind)}
+      step={kind === 'input' ? 2 : 1}
       value={[volume]}
       onValueChange={([value]) =>
-       kind === 'input' ? voice.setMicVolume(value) : voice.savePreferences('volume', value)
+       kind === 'input' ? voice.setMicVolume(storedMicVolume(value)) : voice.savePreferences('volume', value)
       }
      />
     </div>

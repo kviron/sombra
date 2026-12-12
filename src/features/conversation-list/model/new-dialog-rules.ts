@@ -98,7 +98,7 @@ export function submitLabel({busy, created, error, count}: SubmitLabelArgs) {
  if (busy) return 'Создаём…';
  if (created) return 'Повторить обновление';
  if (error) return 'Попробовать снова';
- return count > 1 ? 'Создать группу' : 'Создать чат';
+ return count > 1 ? 'Создать групповой чат' : 'Создать чат';
 }
 
 /** Ошибка обновления списка после успешного создания не скрывает сам успех. */

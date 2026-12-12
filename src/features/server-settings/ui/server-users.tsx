@@ -1,6 +1,6 @@
 import {useEffect, useId, useRef, useState, type FormEvent} from 'react';
 import {ChevronLeft, ChevronRight, X} from 'lucide-react';
-import {Dialog} from 'radix-ui';
+import {AlertDialog, Dialog} from 'radix-ui';
 import {Badge} from '@/shared/ui/badge';
 import {Button} from '@/shared/ui/button';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
@@ -24,11 +24,15 @@ type Confirmation = {kind: 'block'} | {kind: 'session'; id: string} | {kind: 're
 
 function UserCard({
  details,
+ dirty,
+ setDirty,
  busy,
  setBusy,
  onChanged
 }: {
  details: AdminUserDetails;
+ dirty: boolean;
+ setDirty: (dirty: boolean) => void;
  busy: boolean;
  setBusy: (busy: boolean) => void;
  onChanged: () => void;
@@ -38,6 +42,8 @@ function UserCard({
  const [notice, setNotice] = useState('');
  const [confirm, setConfirm] = useState<Confirmation>();
  const fieldId = useId();
+ const action =
+  confirm?.kind === 'block' ? 'Заблокировать' : confirm?.kind === 'session' ? 'Завершить сеанс' : 'Отправить ссылку';
 
  async function run(action: () => Promise<void>) {
   setBusy(true);
@@ -69,6 +75,7 @@ function UserCard({
   void run(async () => {
    const result = await service.update(user.id, patch);
    setDetails(current => ({...current, user: result.user}));
+   setDirty(false);
    onChanged();
    setNotice('Профиль сохранён.');
   });
@@ -112,7 +119,17 @@ function UserCard({
     {user.superadmin && <Badge variant="outline">Суперадмин</Badge>}
     {user.blocked && <Badge variant="destructive">Заблокирован</Badge>}
    </div>
-   <form key={JSON.stringify(fields.map(field => user[field]))} className="grid gap-3" onSubmit={save} noValidate>
+   <form
+    key={JSON.stringify(fields.map(field => user[field]))}
+    className="grid gap-3"
+    onChange={event => {
+     const data = new FormData(event.currentTarget);
+     setDirty(fields.some(key => data.get(key) !== (user[key] ?? '')));
+     setNotice('');
+    }}
+    onSubmit={save}
+    noValidate
+   >
     <SettingsField
      label="Имя"
      htmlFor={fieldId + '-name'}
@@ -164,7 +181,7 @@ function UserCard({
      }
     />
     <div className="flex flex-wrap gap-2">
-     <Button type="submit" size="sm" disabled={busy}>
+     <Button type="submit" size="sm" disabled={busy || !dirty}>
       Сохранить профиль
      </Button>
      <Button
@@ -172,7 +189,10 @@ function UserCard({
       size="sm"
       variant="outline"
       disabled={busy || user.blocked}
-      onClick={() => setConfirm({kind: 'reset'})}
+      onClick={() => {
+       setError('');
+       setConfirm({kind: 'reset'});
+      }}
      >
       Сбросить пароль
      </Button>
@@ -187,7 +207,10 @@ function UserCard({
         size="sm"
         variant="destructive"
         disabled={busy}
-        onClick={() => setConfirm({kind: 'block'})}
+        onClick={() => {
+         setError('');
+         setConfirm({kind: 'block'});
+        }}
        >
         Заблокировать
        </Button>
@@ -208,7 +231,10 @@ function UserCard({
         size="xs"
         variant="outline"
         disabled={busy}
-        onClick={() => setConfirm({kind: 'session', id: session.id})}
+        onClick={() => {
+         setError('');
+         setConfirm({kind: 'session', id: session.id});
+        }}
        >
         Завершить сеанс
        </Button>
@@ -218,32 +244,48 @@ function UserCard({
      <p className="text-muted-foreground text-sm">Активных сеансов нет.</p>
     )}
    </div>
-   {confirm && (
-    <div className="bg-muted grid gap-2 rounded-md p-3" role="group" aria-label="Подтверждение">
-     <p className="text-sm">
-      {confirm.kind === 'block'
-       ? 'Пользователь выйдет со всех устройств и не сможет войти до разблокировки.'
-       : confirm.kind === 'session'
-         ? 'Пользователь выйдет с выбранного устройства.'
-         : `Отправить ссылку для сброса пароля на ${user.email}?`}
-     </p>
-     <div className="flex flex-wrap gap-2">
-      <Button
-       type="button"
-       size="sm"
-       variant={confirm.kind === 'reset' ? 'default' : 'destructive'}
-       disabled={busy}
-       onClick={performConfirmed}
-      >
-       Подтвердить
-      </Button>
-      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setConfirm(undefined)}>
-       Отмена
-      </Button>
-     </div>
-    </div>
-   )}
-   {error && (
+   <AlertDialog.Root
+    open={!!confirm}
+    onOpenChange={open => {
+     if (!open && !busy) setConfirm(undefined);
+    }}
+   >
+    <AlertDialog.Portal>
+     <AlertDialog.Overlay className="fixed inset-0 z-[112] bg-black/60 backdrop-blur-sm" />
+     <AlertDialog.Content className="bg-popover text-popover-foreground fixed top-1/2 left-1/2 z-[113] grid max-h-[90dvh] w-[min(420px,90vw)] -translate-x-1/2 -translate-y-1/2 gap-3 overflow-auto rounded-xl border p-5 shadow-xl">
+      <AlertDialog.Title className="font-semibold wrap-anywhere">
+       {action} · {user.name}
+      </AlertDialog.Title>
+      <AlertDialog.Description className="text-muted-foreground text-sm wrap-anywhere">
+       {confirm?.kind === 'block'
+        ? 'Пользователь выйдет со всех устройств и не сможет войти до разблокировки.'
+        : confirm?.kind === 'session'
+          ? 'Пользователь выйдет с выбранного устройства.'
+          : `Отправить ссылку для сброса пароля на ${user.email}?`}
+      </AlertDialog.Description>
+      {error && (
+       <p role="alert" className="text-destructive text-sm">
+        {error}
+       </p>
+      )}
+      <div className="flex justify-end gap-2">
+       <AlertDialog.Cancel asChild>
+        <Button variant="outline" disabled={busy}>
+         Отмена
+        </Button>
+       </AlertDialog.Cancel>
+       <Button
+        variant={confirm?.kind === 'reset' ? 'default' : 'destructive'}
+        disabled={busy}
+        onClick={performConfirmed}
+       >
+        {action}
+       </Button>
+      </div>
+     </AlertDialog.Content>
+    </AlertDialog.Portal>
+   </AlertDialog.Root>
+   {error && !confirm && (
     <p role="alert" className="text-destructive text-sm">
      {error}
     </p>
@@ -265,6 +307,7 @@ export function ServerUsers() {
  const [listError, setListError] = useState('');
  const [selection, setSelection] = useState<AdminUser>();
  const [busy, setBusy] = useState(false);
+ const [dirty, setDirty] = useState(false);
  const opener = useRef<HTMLButtonElement | null>(null);
  const search = useRef<HTMLInputElement>(null);
  const [details, setDetails] = useState<AdminUserDetails>();
@@ -321,6 +364,7 @@ export function ServerUsers() {
   opener.current = trigger;
   setDetails(undefined);
   setDetailsError('');
+  setDirty(false);
   setSelection(user);
  }
 
@@ -435,7 +479,10 @@ export function ServerUsers() {
    <Dialog.Root
     open={!!selection}
     onOpenChange={open => {
-     if (!open && !busy) setSelection(undefined);
+     if (!open && !busy && (!dirty || window.confirm('Отменить несохранённые изменения профиля?'))) {
+      setSelection(undefined);
+      setDirty(false);
+     }
     }}
    >
     <Dialog.Portal>
@@ -482,6 +529,8 @@ export function ServerUsers() {
         <UserCard
          key={details.user.id}
          details={details}
+         dirty={dirty}
+         setDirty={setDirty}
          busy={busy}
          setBusy={setBusy}
          onChanged={() => setRevision(value => value + 1)}

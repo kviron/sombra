@@ -1,3 +1,5 @@
+import {useShortcuts} from '../model/shortcuts';
+import {NotificationCenter} from './notification-center';
 import {cn} from '@/shared/lib/utils';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {DialogListRow} from '@/features/conversation-list';
@@ -144,21 +146,7 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
         <span>Друзья</span>
         {!!incomingFriendRequests(state) && <small>{incomingFriendRequests(state)}</small>}
        </Button>
-       <div className="category flex items-center gap-1">
-        Личные сообщения
-        <TooltipLabel content="Создать сообщение">
-         <Button
-          variant="ghost"
-          size="icon-xs"
-          className="ml-auto"
-          type="button"
-          aria-label="Создать сообщение"
-          onClick={() => panels.actions.openModal('dialog')}
-         >
-          <Plus size={15} />
-         </Button>
-        </TooltipLabel>
-       </div>
+       <div className="category flex items-center gap-1">Личные сообщения</div>
        <div className="dialog-list flex flex-col gap-0.5" aria-label="Переписки">
         {state &&
          dialogs.map(dialog => {
@@ -323,9 +311,10 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
  );
 }
 
-export function ChatServerRail({state, nav, panels}: Pick<Props, 'state' | 'nav' | 'panels'>) {
+export function ChatServerRail({state, nav, panels, calls}: Pick<Props, 'state' | 'nav' | 'panels' | 'calls'>) {
  const {home, group} = nav;
  const groups = state?.groups || [];
+ const shortcut = useShortcuts(s => s.search);
  return (
   <nav
    className={cn(
@@ -346,6 +335,20 @@ export function ChatServerRail({state, nav, panels}: Pick<Props, 'state' | 'nav'
      <Home size={22} aria-hidden="true" />
     </Button>
    </TooltipLabel>
+   {state && (
+    <TooltipLabel content={'Быстрый поиск · ' + shortcut}>
+     <Button
+      size="icon-lg"
+      variant="ghost"
+      className={serverClass}
+      aria-label="Быстрый поиск"
+      onClick={() => window.dispatchEvent(new Event('sombra:search'))}
+     >
+      <Search />
+     </Button>
+    </TooltipLabel>
+   )}
+   {state && <NotificationCenter key={state.me.id} state={state} nav={nav} calls={calls} panels={panels} />}
    <div className="rail-line border-border w-7 border-t" />
    {state &&
     groups.map(g => {

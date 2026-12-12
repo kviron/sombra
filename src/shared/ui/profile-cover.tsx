@@ -3,12 +3,11 @@ import {type User, type ProfileCoverMetadata, type ProfileCoverFile} from '@/sha
 import {sessionService} from '@/shared/api';
 import {fileService} from '@/shared/api';
 import {AvatarFrame, normalizeDecoration, type DecorationInput} from '@/shared/ui/avatar-fx';
-import {inspectImage} from '@/shared/lib/image-crop';
+import {coverByteLimit, inspectImage, type PreparedProfileImage} from '@/shared/lib/image-crop';
 import {cn} from '@/shared/lib/utils';
 import './profile-cover.css';
 import {ProfileEffectImage} from './profile-effect-image';
 import type {ProfileEffectAsset} from '@/shared/types';
-const LIMIT = 2 * 1024 * 1024;
 function valid(meta: ProfileCoverMetadata): boolean {
  const c = meta?.crop;
  return (
@@ -17,7 +16,7 @@ function valid(meta: ProfileCoverMetadata): boolean {
   ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(meta.mime) &&
   Number.isInteger(meta.bytes) &&
   meta.bytes > 0 &&
-  meta.bytes <= LIMIT &&
+  meta.bytes <= coverByteLimit(meta.mime) &&
   Number.isFinite(meta.width) &&
   Number.isFinite(meta.height) &&
   meta.width > 0 &&
@@ -37,12 +36,14 @@ export function ProfileCover({
  user,
  accountId,
  className = '',
+ draft,
  decoration,
  effectAsset = user.profileEffectAssets?.cover
 }: {
  user: User;
  accountId: string;
  className?: string;
+ draft?: PreparedProfileImage | null;
  decoration?: DecorationInput | null;
  effectAsset?: ProfileEffectAsset | null;
 }) {
@@ -81,13 +82,14 @@ export function ProfileCover({
       file.animated !== meta.animated ||
       JSON.stringify(file.crop) !== JSON.stringify(meta.crop) ||
       typeof file.data !== 'string' ||
-      file.data.length > 4 * Math.ceil(LIMIT / 3) ||
+      file.data.length !== 4 * Math.ceil(meta.bytes / 3) ||
       !/^[A-Za-z0-9+/]*={0,2}$/.test(file.data)
      )
       return;
      const raw = atob(file.data);
      if (raw.length !== meta.bytes) return;
-     const bytes = Uint8Array.from(raw, char => char.charCodeAt(0));
+     const bytes = new Uint8Array(raw.length);
+     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
      const info = inspectImage(bytes, meta.mime, 'cover');
      if (info.width !== meta.width || info.height !== meta.height || info.frames > 1 !== meta.animated) return;
      url = URL.createObjectURL(new Blob([bytes], {type: meta.mime}));
@@ -105,9 +107,10 @@ export function ProfileCover({
    if (url) URL.revokeObjectURL(url);
   };
   // Metadata objects are replaced by polling; only an actual cover version changes the image.
- }, [accountId, user.id, user.cover?.id, scene]);
- const meta = user.cover,
-  crop = meta && valid(meta) ? meta.crop : undefined;
+ }, [accountId, user.id, user.cover?.id, scene, key]);
+ const meta = user.cover;
+ const crop = draft !== undefined ? draft?.crop : meta && valid(meta) ? meta.crop : undefined;
+ const src = draft !== undefined ? draft?.dataUrl : image?.key === key ? image.url : undefined;
  return (
   <div
    className={cn(
@@ -115,8 +118,13 @@ export function ProfileCover({
     'relative aspect-[3/1] w-full shrink-0 overflow-hidden',
     // Декоративный градиент — фон обложки, пока нет картинки.
     'bg-muted',
+    !crop &&
+     !decor &&
+     !effectAsset &&
+     'from-primary/30 via-muted to-primary/10 aspect-auto h-[clamp(92px,17vh,140px)] bg-linear-to-br',
     className
    )}
+   data-empty={(!crop && !decor && !effectAsset) || undefined}
    aria-hidden="true"
   >
    {effectAsset && (
@@ -129,9 +137,9 @@ export function ProfileCover({
     decor && <AvatarFrame decoration={decor} target="cover" />
    ) : (
     <>
-     {image?.key === key && crop ? (
+     {src && crop ? (
       <img
-       src={image.url}
+       src={src}
        alt=""
        draggable={false}
        className="pointer-events-none absolute max-h-none max-w-none object-fill"
@@ -144,7 +152,6 @@ export function ProfileCover({
       />
      ) : (
       <>
-       <span className="profile-cover-glow bg-muted absolute right-[-10%] bottom-[-70%] left-[30%] h-40" />
        <span className="profile-cover-grid absolute inset-0 [background-image:linear-gradient(#ffffff0d_1px,transparent_1px),linear-gradient(90deg,#ffffff0d_1px,transparent_1px)] [mask-image:linear-gradient(180deg,#0009,transparent_92%)] [background-size:28px_28px]" />
       </>
      )}

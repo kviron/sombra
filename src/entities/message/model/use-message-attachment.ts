@@ -229,7 +229,13 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
      isAlive: () => alive.current
     }),
    download: () =>
-    model.actions.download({messageId, attachmentId: attachment.id, available, isAlive: () => alive.current})
+    model.actions.download({
+     name: attachment.name,
+     messageId,
+     attachmentId: attachment.id,
+     available,
+     isAlive: () => alive.current
+    })
   }
  };
 }

@@ -423,6 +423,49 @@ async function checkRecovery() {
   third.actions.leave();
  }
 }
+async function checkListenerJoin() {
+ const capture = navigator.mediaDevices.getUserMedia;
+ navigator.mediaDevices.getUserMedia = async () => {
+  throw new DOMException('', 'OverconstrainedError');
+ };
+ try {
+  if (!(await calls[1].join('loopback'))) throw new Error('Missing input blocked admission');
+ } finally {
+  navigator.mediaDevices.getUserMedia = capture;
+ }
+ const id = calls[1].inspection.callId();
+ await until(() => calls[1].microphoneLost && calls[1].muted && !calls[1].deaf, 'Listener was not muted');
+ if (calls[1].local.getAudioTracks().length || (!globalThis.voiceLiveKitTest && !peers.get(id)?.muted))
+  throw new Error('Listener advertised a microphone');
+ async function expectSignal(client) {
+  const playback = () => document.querySelector('#client' + client + ' audio');
+  await until(() => playback()?.currentTime > 0, 'No remote playback', 300);
+  const source = audio.createMediaStreamSource(playback().srcObject);
+  const analyser = audio.createAnalyser();
+  source.connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+  try {
+   await until(
+    () => {
+     analyser.getFloatTimeDomainData(samples);
+     return samples.some(value => Math.abs(value) > 0.01);
+    },
+    'No audio signal at client ' + client,
+    300
+   );
+  } finally {
+   source.disconnect();
+  }
+ }
+ await expectSignal(1);
+ await calls[1].savePreferences('mic', 'working-input');
+ await until(
+  () => !calls[1].microphoneLost && !calls[1].muted && calls[1].local.getAudioTracks()[0]?.enabled,
+  'Selecting a microphone did not enable audio'
+ );
+ await expectSignal(0);
+ if (calls[1].inspection.callId() !== id) throw new Error('Selecting a microphone restarted the call');
+}
 async function checkLostMicrophone() {
  const call = calls[0];
  const mic = inputTracks[0];
@@ -691,6 +734,7 @@ async function check() {
      await until(() => !elements[0].muted && calls[0].muted, 'Undeafen lost the saved mute');
      calls[0].toggleMic();
      await until(() => calls[0].local.getAudioTracks()[0].enabled, 'LiveKit microphone did not unmute');
+     await checkListenerJoin();
      const tracks = calls.flatMap(call => call.local.getTracks());
      root.unmount();
      if (tracks.some(track => track.readyState !== 'ended')) throw new Error('LiveKit retained the capture on unmount');
@@ -701,6 +745,7 @@ async function check() {
     await checkRecovery();
     await checkLostMicrophone();
     await checkMediaControls();
+    await checkListenerJoin();
     const tracks = calls.flatMap(v => v.store.getState().local.getTracks());
     root.unmount();
     await delay(50);

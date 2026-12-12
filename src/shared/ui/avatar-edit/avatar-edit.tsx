@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState, type ReactNode} from 'react';
-import {Camera, Clipboard, Image, Smile, Trash2} from 'lucide-react';
+import {Camera, Clipboard, Frame, Image, Smile, Trash2} from 'lucide-react';
 import {avatarBackgrounds, clipboardAvatar, emojiAvatar} from '@/shared/lib/avatar-image';
 import type {PreparedProfileImage} from '@/shared/lib/image-crop';
 import {Button} from '@/shared/ui/button';
@@ -14,6 +14,8 @@ export type AvatarEditProps = {
  disabled?: boolean;
  label?: string;
  preview?: ReactNode;
+ compact?: boolean;
+ onEditFrame?: () => void;
  /** Includes clipboard reads, crop/emoji editing and saving; use to guard parent dismissal/save. */
  onBusyChange?: (busy: boolean) => void;
 } & (
@@ -28,6 +30,8 @@ export function AvatarEdit({
  disabled = false,
  label = 'Изменить аватар',
  preview,
+ compact = false,
+ onEditFrame,
  onChange,
  onBusyChange,
  fileOnly
@@ -35,7 +39,7 @@ export function AvatarEdit({
  const trigger = useRef<HTMLButtonElement>(null);
  const root = useRef<HTMLDivElement>(null);
  const picker = useRef<HTMLInputElement>(null);
- const openEmojiAfterMenu = useRef(false);
+ const afterMenu = useRef<(() => void) | null>(null);
  const alive = useRef(true);
  const operation = useRef(false);
  const notify = useRef(onBusyChange);
@@ -162,15 +166,34 @@ export function AvatarEdit({
        variant="ghost"
        disabled={locked}
        aria-label={label}
-       className="group bg-accent relative size-20 shrink-0 rounded-[24px] p-0 text-3xl"
+       onDragOver={event => {
+        if (!locked && event.dataTransfer.types.includes('Files')) event.preventDefault();
+       }}
+       onDrop={event => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const file = event.dataTransfer.files[0];
+        if (file && !editing) openCrop(file);
+       }}
+       className={
+        compact
+         ? 'group relative size-[88px] shrink-0 rounded-full p-0'
+         : 'group bg-accent relative size-20 shrink-0 rounded-[24px] p-0 text-3xl'
+       }
       >
+       {compact && (
+        <span className="bg-primary text-primary-foreground border-card absolute bottom-0 left-0 z-10 grid size-7 place-items-center rounded-full border-2">
+         <Camera aria-hidden="true" />
+        </span>
+       )}
        {preview ||
         (value ? (
          <img src={value} alt="" className="size-full rounded-[24px] object-cover" />
         ) : (
          <span aria-hidden="true">{name.trim().slice(0, 2)}</span>
         ))}
-       <span className="absolute inset-0 grid place-items-center rounded-[24px] bg-black/40 text-white opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
+       <span className="absolute inset-0 z-10 grid place-items-center rounded-[inherit] bg-black/40 text-white opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100">
         <Camera aria-hidden="true" />
        </span>
       </Button>
@@ -179,12 +202,11 @@ export function AvatarEdit({
       align="start"
       className="z-[1450]"
       onCloseAutoFocus={event => {
-       if (!openEmojiAfterMenu.current) return;
-       openEmojiAfterMenu.current = false;
-       if (!alive.current) return;
-       // The exit animation keeps the menu's focus trap alive until this event.
+       const open = afterMenu.current;
+       afterMenu.current = null;
+       if (!open || !alive.current) return;
        event.preventDefault();
-       setChoosingEmoji(true);
+       open();
       }}
      >
       <DropdownMenuItem onSelect={() => picker.current?.click()}>
@@ -199,11 +221,21 @@ export function AvatarEdit({
        <DropdownMenuItem
         onSelect={() => {
          setError('');
-         openEmojiAfterMenu.current = true;
+         afterMenu.current = () => setChoosingEmoji(true);
         }}
        >
         <Smile />
         Эмодзи как аватар
+       </DropdownMenuItem>
+      )}
+      {onEditFrame && (
+       <DropdownMenuItem
+        onSelect={() => {
+         afterMenu.current = onEditFrame;
+        }}
+       >
+        <Frame />
+        Рамка аватара
        </DropdownMenuItem>
       )}
       {!fileOnly && value && (
@@ -214,7 +246,7 @@ export function AvatarEdit({
       )}
      </DropdownMenuContent>
     </DropdownMenu>
-    {!fileOnly && (
+    {!fileOnly && !compact && (
      <div className="grid gap-1">
       <span className="text-sm font-medium">{label}</span>
       <span className="text-muted-foreground text-xs">Фото с диска, из буфера или эмодзи</span>
@@ -250,9 +282,10 @@ export function AvatarEdit({
       <span className="block" />
      </PopoverAnchor>
      <PopoverContent
-      align="start"
+      side={compact ? 'right' : 'bottom'}
+      align={compact ? 'center' : 'start'}
       collisionPadding={16}
-      className="z-[1450] w-[min(340px,calc(100vw-32px))] space-y-3"
+      className="z-[1450] max-h-[var(--radix-popover-content-available-height)] w-[min(340px,calc(100vw-32px))] space-y-3 overflow-y-auto overscroll-contain"
       onCloseAutoFocus={event => {
        event.preventDefault();
        focus();
@@ -310,7 +343,14 @@ export function AvatarEdit({
     </Popover>
    )}
    {error && (
-    <p role="alert" className="text-destructive text-sm">
+    <p
+     role="alert"
+     className={
+      compact
+       ? 'bg-popover text-destructive absolute bottom-full left-0 mb-1 w-64 rounded-md border p-2 text-sm'
+       : 'text-destructive text-sm'
+     }
+    >
      {error}
     </p>
    )}

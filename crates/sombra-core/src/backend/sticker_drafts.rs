@@ -16,6 +16,7 @@ pub(super) fn direct_sticker_prompt(prompt: &str) -> Option<&str> {
 }
 
 const INVALID: &str = "STICKER_DRAFT_INVALID";
+const INVALID_TRANSPARENCY: &str = "STICKER_DRAFT_INVALID_TRANSPARENCY";
 const MISSING: &str = "STICKER_DRAFT_NOT_FOUND";
 const FORBIDDEN: &str = "STICKER_DRAFT_FORBIDDEN";
 const MAX_GENERATED: usize = 4;
@@ -95,8 +96,20 @@ pub(super) fn output_image(data: &str) -> Result<String, String> {
     limits.max_alloc = Some(24 * 1024 * 1024);
     reader.limits(limits);
     let image = reader.decode().map_err(|_| INVALID)?;
+    let mut has_valid_candidate = false;
     for side in [512, 384, 256] {
         let resized = image.thumbnail(side, side).into_rgba8();
+        let has_visible_pixels = resized.pixels().any(|pixel| pixel[3] > 0);
+        let has_transparent_background = resized
+            .pixels()
+            .filter(|pixel| pixel[3] == 0)
+            .take(2)
+            .count()
+            == 2;
+        if !has_visible_pixels || !has_transparent_background {
+            continue;
+        }
+        has_valid_candidate = true;
         let mut output = Vec::new();
         WebPEncoder::new_lossless(&mut output)
             .encode(
@@ -113,7 +126,11 @@ pub(super) fn output_image(data: &str) -> Result<String, String> {
             ));
         }
     }
-    Err(INVALID.into())
+    if has_valid_candidate {
+        Err(INVALID.into())
+    } else {
+        Err(INVALID_TRANSPARENCY.into())
+    }
 }
 
 impl Backend {
@@ -446,5 +463,56 @@ impl Backend {
         draft.lease = None;
         draft.outcome = outcome;
         Ok(json!({"status":draft.status(at)}))
+    }
+}
+
+#[cfg(test)]
+mod output_image_tests {
+    use super::*;
+    use image::{codecs::png::PngEncoder, ImageEncoder, Rgba, RgbaImage};
+
+    fn png(image: &RgbaImage) -> String {
+        let mut bytes = Vec::new();
+        PngEncoder::new(&mut bytes)
+            .write_image(
+                image.as_raw(),
+                image.width(),
+                image.height(),
+                ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        format!("data:image/png;base64,{}", STANDARD.encode(bytes))
+    }
+
+    #[test]
+    fn sticker_output_rejects_opaque_and_empty_images() {
+        for alpha in [0, 255] {
+            let image = RgbaImage::from_pixel(32, 32, Rgba([10, 20, 30, alpha]));
+            assert_eq!(
+                output_image(&png(&image)).unwrap_err(),
+                INVALID_TRANSPARENCY
+            );
+        }
+        let mut image = RgbaImage::from_pixel(32, 32, Rgba([10, 20, 30, 255]));
+        image.put_pixel(0, 0, Rgba([10, 20, 30, 0]));
+        assert_eq!(output_image(&png(&image)).unwrap_err(), INVALID_TRANSPARENCY);
+    }
+
+    #[test]
+    fn sticker_output_preserves_alpha_after_resizing() {
+        let mut image = RgbaImage::from_pixel(640, 640, Rgba([10, 20, 30, 0]));
+        for y in 128..512 {
+            for x in 128..512 {
+                image.put_pixel(x, y, Rgba([10, 20, 30, 255]));
+            }
+        }
+        let result = output_image(&png(&image)).unwrap();
+        let data = result.strip_prefix("data:image/webp;base64,").unwrap();
+        let image = image::load_from_memory(&STANDARD.decode(data).unwrap())
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(image.dimensions(), (512, 512));
+        assert_eq!(image.get_pixel(0, 0)[3], 0);
+        assert_eq!(image.get_pixel(256, 256)[3], 255);
     }
 }

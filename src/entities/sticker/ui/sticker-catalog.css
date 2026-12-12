@@ -133,12 +133,13 @@
 }
 
 @container (max-width: 700px) {
+ .sticker-workshop-ai:not([hidden]),
  .sticker-workshop-editor-content {
   position: absolute;
   inset: 0;
  }
 
- .sticker-workshop-ai {
-  box-shadow: -4px 0 16px color-mix(in oklab, var(--foreground) 12%, transparent);
+ .sticker-workshop-editor:has(.sticker-workshop-ai:not([hidden])) .sticker-workshop-editor-content {
+  display: none;
  }
 }

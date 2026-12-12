@@ -93,7 +93,7 @@ export function StickerAgentComposer({
     </ComposerPrimitive.AddAttachment>
     <ComposerPrimitive.Input
      className="text-foreground placeholder:text-muted-foreground max-h-36 min-h-8 w-full resize-none bg-transparent px-1 py-1.5 text-sm outline-none"
-     placeholder="Что изменить в персонаже или стиле?"
+     placeholder="Опишите стикер или правки"
      aria-label="Сообщение стикер-агенту"
      maxLength={stickerPromptMaxLength}
      submitMode={recording ? 'none' : 'enter'}

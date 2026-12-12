@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useStore} from 'zustand';
-import type {ChatState, ProfileDecorationDoc, ProfileEffectTarget, SessionDto, User} from '@/shared/types';
-import type {PreparedProfileImage} from '@/shared/lib/image-crop';
+import type {ChatState, ProfileEffectTarget, SessionDto, User} from '@/shared/types';
+
 import {sessionService} from '@/shared/api';
 import {createAccountSecurityModel, type OperationGuards, type SessionGuards} from './account-security';
 
@@ -83,33 +83,10 @@ export function useAccountSecurity({state, refresh, section, onMediaSaved}: Opti
   actions.cancelCrop();
  }, [actions]);
 
- const saveIdentity = useCallback(
-  () => void actions.saveIdentity({me: state?.me, refresh, begin: operationGuards}),
-  [actions, operationGuards, refresh, state?.me]
- );
-
- const saveImage = useCallback(
-  (kind: 'avatar' | 'cover', result?: PreparedProfileImage) =>
-   actions.saveImage({
-    kind,
-    result,
-    coverSupported: Boolean(state?.me.coverSupported),
-    onSaved: onMediaSaved,
-    begin: operationGuards
-   }),
-  [actions, onMediaSaved, operationGuards, state?.me.coverSupported]
- );
-
- const saveEffect = useCallback(
-  (target: ProfileEffectTarget, decoration: ProfileDecorationDoc | null, id?: string) =>
-   actions.saveEffect({target, decoration, id, onSaved: onMediaSaved, guard: sessionGuards}),
-  [actions, onMediaSaved, sessionGuards]
- );
-
- const applyDecoration = useCallback(
-  (target: ProfileEffectTarget, decoration: ProfileDecorationDoc | null) =>
-   actions.applyDecoration({target, decoration, onSaved: onMediaSaved, guard: sessionGuards}),
-  [actions, onMediaSaved, sessionGuards]
+ const saveProfile = useCallback(
+  (birthday?: string | null) =>
+   actions.saveProfile({me: state?.me, birthday, refresh, begin: operationGuards, onSaved: onMediaSaved}),
+  [actions, operationGuards, refresh, state?.me, onMediaSaved]
  );
 
  const changePassword = useCallback(
@@ -123,14 +100,8 @@ export function useAccountSecurity({state, refresh, section, onMediaSaved}: Opti
   [actions, operationGuards, refresh]
  );
 
- const saveBirthday = useCallback(
-  (birthday: string | null) => actions.saveBirthday({birthday, refresh, begin: operationGuards}),
-  [actions, operationGuards, refresh]
- );
-
  const revokeSession = useCallback(
-  (session: SessionDto) =>
-   void actions.revokeSession({id: session.id, current: session.current, begin: operationGuards}),
+  (session: SessionDto) => actions.revokeSession({id: session.id, current: session.current, begin: operationGuards}),
   [actions, operationGuards]
  );
 
@@ -144,20 +115,19 @@ export function useAccountSecurity({state, refresh, section, onMediaSaved}: Opti
    setBio: actions.setBio,
    setEmail: actions.setEmail,
    resetFields,
-   saveIdentity,
-   saveBirthday,
-   saveImage,
+   saveProfile,
+   stageImage: actions.stageImage,
    cancelCrop,
    setCrop: actions.setCrop,
    openMedia: actions.openMedia,
    closeMedia: actions.closeMedia,
    openCatalog: actions.openCatalog,
    closeCatalog: actions.closeCatalog,
-   saveEffect,
-   applyDecoration,
+   stageEffect: actions.stageEffect,
    changePassword,
    changeEmail,
    revokeSession,
+   revokeOthers: () => actions.revokeOthers(operationGuards),
    logoutAll
   }
  };

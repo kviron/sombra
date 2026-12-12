@@ -137,34 +137,10 @@
  }
 }
 
-.voice-stage-region:has(> [data-voice-video-focused]) > .voice-controls {
- position: absolute;
- bottom: 0;
- left: 50%;
- width: max-content;
- max-width: calc(100% - 24px);
- margin-inline: 0;
- translate: -50%;
-}
-
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
  .voice-stage-panel:not(:hover) [data-auto-hide]:not(:focus-within, :has([data-music-open])) {
   transform: translateY(100%);
  }
-}
-
-.voice-stage h1 {
- font-size: 32px;
- font-weight: bold;
-}
-
-.voice-stage p {
- margin: 14px 0 26px;
-}
-
-.voice-stage button {
- padding: 12px 17px;
- border-radius: 7px;
 }
 
 /* Подложка модалок: отступ сверху от полосы заголовка и затемнение —
@@ -177,31 +153,6 @@
  align-items: center;
  justify-content: center;
  padding: 40px;
-}
-
-.group-modal h2 {
- font-size: 24px;
- font-weight: 600;
- margin-bottom: 32px;
-}
-
-.group-modal {
- background: var(--background);
- max-width: 440px;
- padding: 28px;
- border-radius: 12px;
-}
-
-.group-modal p {
- line-height: 1.5;
-}
-
-.group-modal input:not([data-slot]) {
- width: 100%;
- padding: 12px;
- border: 1px solid var(--border);
- border-radius: 6px;
- margin: 22px 0;
 }
 
 @media (max-width: 1100px) {
@@ -218,14 +169,44 @@
 }
 
 @media (max-width: 760px) {
- .header-actions > button {
-  display: none;
+ .chat-header {
+  padding-inline: 10px;
+  gap: 6px;
+  position: relative;
+  z-index: 3;
  }
- .chat-search {
-  display: none;
+ .header-actions {
+  gap: 8px;
  }
- .member-list {
-  display: none;
+ .chat-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) input {
+  width: 32px;
+  padding: 0;
+  cursor: pointer;
+  background: transparent;
+  border-color: transparent;
+ }
+ .chat-search:not(:focus-within) input:placeholder-shown::placeholder {
+  color: transparent;
+ }
+ .chat-search:not(:focus-within) input:placeholder-shown + svg {
+  right: 6px;
+  color: var(--foreground);
+ }
+ .chat-search:focus-within,
+ .chat-search:has(input:not(:placeholder-shown)) {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  background: var(--popover);
+  padding: 0 10px;
+  z-index: 5;
+ }
+ .chat-search input {
+  width: 100%;
+ }
+ .chat-search svg {
+  right: 20px;
  }
  .profile {
   gap: 4px;
@@ -257,19 +238,6 @@
  resize: none;
  max-height: 140px;
  line-height: 22px;
-}
-
-.channel-kind {
- display: flex;
- flex-direction: column;
- gap: 10px;
- margin-bottom: 24px;
-}
-
-.channel-kind select {
- padding: 12px;
- border: 1px solid var(--border);
- border-radius: 6px;
 }
 
 .voice-messages h3 {
@@ -361,4 +329,9 @@
 [data-voice-expanded] [data-voice-auxiliary],
 [data-voice-chat-hidden] > [data-voice-chat] {
  display: none !important;
+}
+
+.chat-shell .dialog-row.selected[data-variant='dialog'] {
+ background: color-mix(in oklab, var(--primary) 15%, transparent);
+ box-shadow: inset 3px 0 var(--primary);
 }

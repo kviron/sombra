@@ -1,15 +1,23 @@
 // Состояние настроек безопасности: профиль, картинки, пароль, почта и активные сеансы.
 import {createStore} from 'zustand/vanilla';
-import type {ProfileDecorationDoc, ProfileEffectTarget, SessionDto, User} from '@/shared/types';
+import type {ProfileDecorationDoc, ProfileEffectAsset, ProfileEffectTarget, SessionDto, User} from '@/shared/types';
 import type {PreparedProfileImage} from '@/shared/lib/image-crop';
 import {sessionService} from '@/shared/api';
 import {accountService} from '@/entities/account';
 import {userService} from '@/entities/user';
-import {coverProblem, identityUnchanged, mediaNotice, nameProblem, passwordProblem} from './account-security-rules';
+import {coverProblem, identityUnchanged, nameProblem, passwordProblem} from './account-security-rules';
 
 export type CropDraft = {file: File; kind: 'avatar' | 'cover'};
 
+type EffectDraft = {decoration: ProfileDecorationDoc | null; id?: string; asset?: ProfileEffectAsset};
+type ProfileDraft = {
+ avatar?: PreparedProfileImage | null;
+ cover?: PreparedProfileImage | null;
+ frames: Partial<Record<ProfileEffectTarget, EffectDraft>>;
+};
+
 export type AccountSecurityState = {
+ draft: ProfileDraft;
  sessions: SessionDto[];
  busy: boolean;
  error: string;
@@ -23,6 +31,7 @@ export type AccountSecurityState = {
 };
 
 const initialState: AccountSecurityState = {
+ draft: {frames: {}},
  sessions: [],
  busy: false,
  error: '',
@@ -89,9 +98,15 @@ export function createAccountSecurityModel(initial: {name: string; bio: string; 
   setEmail(email: string) {
    store.setState({email});
   },
-  /** Escape в поле имени возвращает подписи профиля, но не трогает диалоги. */
+  /** Отмена в редакторе возвращает подписи профиля, но не трогает диалоги. */
   resetFields(profile?: {name: string; bio: string}) {
-   store.setState({name: profile?.name ?? '', bio: profile?.bio ?? ''});
+   store.setState({
+    name: profile?.name ?? '',
+    bio: profile?.bio ?? '',
+    draft: initialState.draft,
+    error: '',
+    notice: ''
+   });
   },
   /** Другая учётная запись — чистые поля формы и закрытые диалоги. */
   resetAccount(profile?: {name: string; bio: string; email: string}) {
@@ -119,51 +134,91 @@ export function createAccountSecurityModel(initial: {name: string; bio: string; 
   closeCatalog() {
    store.setState({effects: undefined});
   },
+  stageImage(kind: ProfileEffectTarget, image: PreparedProfileImage | null | undefined) {
+   store.setState(({draft}) => ({draft: {...draft, [kind]: image}, crop: undefined, notice: '', error: ''}));
+  },
+  stageEffect(target: ProfileEffectTarget, choice: EffectDraft | undefined) {
+   store.setState(({draft}) => ({
+    draft: {...draft, frames: {...draft.frames, [target]: choice}},
+    notice: '',
+    error: ''
+   }));
+  },
   loadSessions,
 
-  /** Имя и описание: проверка длины и «ничего не изменилось» — правило продукта. */
-  async saveIdentity({
+  async saveProfile({
    me,
-   refresh,
-   begin
-  }: {
-   me: {name: string; bio: string} | undefined;
-   refresh: () => Promise<unknown>;
-   begin: () => OperationGuards;
-  }) {
-   const {name, bio} = store.getState();
-   const problem = nameProblem(name);
-   if (problem) {
-    store.setState({error: problem});
-    return;
-   }
-   if (identityUnchanged(name, bio, me)) return;
-   await run(begin, async () => {
-    await userService.updateProfile({profile: {name: name.trim(), bio}});
-    await refresh();
-    store.setState({notice: 'Профиль сохранён'});
-   });
-  },
-
-  async saveBirthday({
    birthday,
    refresh,
-   begin
+   begin,
+   onSaved
   }: {
-   birthday: string | null;
+   me?: User;
+   birthday?: string | null;
    refresh: () => Promise<unknown>;
    begin: () => OperationGuards;
+   onSaved: (user: User, field: ProfileEffectTarget | `decoration:${ProfileEffectTarget}`) => void;
   }) {
+   if (!me) return false;
+   const {name, bio, draft} = store.getState();
+   const changeIdentity = !identityUnchanged(name, bio, me);
+   const problem =
+    (changeIdentity && nameProblem(name)) || (draft.cover !== undefined && coverProblem(!!me.coverSupported));
+   if (problem) {
+    store.setState({error: problem});
+    return false;
+   }
    return run(begin, async guards => {
-    await userService.setBirthday(birthday);
-    if (!guards.isCurrentOperation()) return;
-    await refresh();
-    if (guards.isCurrentOperation()) {
-     store.setState({notice: birthday ? 'Дата рождения сохранена' : 'Дата рождения удалена'});
+    // Сервер принимает профиль, дату, обложку и оформление отдельными запросами.
+    // После ошибки повторяем только те изменения, которые ещё не были приняты.
+    const saved: string[] = [];
+    try {
+     if (changeIdentity || draft.avatar !== undefined) {
+      const avatar = draft.avatar === undefined ? undefined : (draft.avatar?.dataUrl ?? '');
+      await userService.updateProfile({profile: {name: name.trim(), bio, avatar}});
+      if (!guards.isCurrentOperation()) return;
+      if (changeIdentity) saved.push('имя и описание');
+      if (avatar !== undefined) {
+       onSaved({...me, avatar}, 'avatar');
+       actions.stageImage('avatar', undefined);
+       saved.push('аватар');
+      }
+     }
+     if (birthday !== undefined) {
+      await userService.setBirthday(birthday);
+      if (!guards.isCurrentOperation()) return;
+      saved.push('дата рождения');
+     }
+     if (draft.cover !== undefined) {
+      const cover = draft.cover;
+      const {user} = await userService.setCover<{user: User}>({
+       cover: cover ? {dataUrl: cover.dataUrl, crop: cover.crop} : null
+      });
+      if (!guards.isCurrentOperation() || !guards.isSameAccount(user.id)) return;
+      onSaved(user, 'cover');
+      actions.stageImage('cover', undefined);
+      saved.push('обложка');
+     }
+     for (const target of ['avatar', 'cover'] as const) {
+      const choice = draft.frames[target];
+      if (!choice) continue;
+      const {user} = await (choice.id
+       ? accountService.applyProfileEffect(choice.id)
+       : userService.setDecoration<{user: User}>({target, decoration: choice.decoration}));
+      if (!guards.isCurrentOperation() || !guards.isSameAccount(user.id)) return;
+      onSaved(user, `decoration:${target}`);
+      actions.stageEffect(target, undefined);
+      saved.push(target === 'avatar' ? 'рамка аватара' : 'эффект обложки');
+     }
+    } catch (reason) {
+     if (!saved.length || !guards.isCurrentOperation()) throw reason;
+     await refresh().catch(() => {});
+     throw new Error(`Уже сохранено: ${saved.join(', ')}. ${message(reason)}`, {cause: reason});
     }
+    await refresh();
+    if (guards.isCurrentOperation()) store.setState({notice: 'Профиль сохранён', name: name.trim()});
    });
   },
-
   async changePassword({
    current,
    password,
@@ -204,101 +259,24 @@ export function createAccountSecurityModel(initial: {name: string; bio: string; 
    });
   },
 
-  /**
-   * Аватар и обложка: сначала читается текущий профиль, чтобы не затереть имя и
-   * описание, затем картинка сохраняется и отдаётся владельцу среза.
-   */
-  async saveImage({
-   kind,
-   result,
-   coverSupported,
-   onSaved,
-   begin
-  }: {
-   kind: 'avatar' | 'cover';
-   result?: PreparedProfileImage;
-   coverSupported: boolean;
-   onSaved: (user: User, field: ProfileEffectTarget) => void;
-   begin: () => OperationGuards;
-  }) {
-   if (store.getState().busy) throw new Error('Дождитесь сохранения');
-   const problem = kind === 'cover' ? coverProblem(coverSupported) : '';
-   if (problem) throw new Error(problem);
-   const guards = begin();
-   store.setState({busy: true, error: '', notice: ''});
-   try {
-    let saved: User;
-    if (kind === 'cover')
-     ({user: saved} = await userService.setCover<{user: User}>({
-      cover: result ? {dataUrl: result.dataUrl, crop: result.crop} : null
-     }));
-    else {
-     const {user} = await userService.me<{user: User}>();
-     if (!guards.isCurrentOperation() || !guards.isSameAccount(user.id)) throw new Error('Учётная запись изменилась');
-     await userService.updateProfile({profile: {name: user.name, bio: user.bio, avatar: result?.dataUrl ?? ''}});
-     saved = {...user, avatar: result?.dataUrl ?? ''};
-    }
-    if (!guards.isCurrentOperation() || !guards.isSameAccount(saved.id)) return;
-    onSaved(saved, kind);
-    store.setState({crop: undefined, notice: mediaNotice(kind, !result)});
-   } catch (reason) {
-    if (guards.isCurrentOperation()) store.setState({error: message(reason)});
-    throw reason;
-   } finally {
-    if (guards.isCurrentOperation()) store.setState({busy: false});
-   }
-  },
-
-  /** Украшение из каталога применяется владельцем среза; ошибка уходит в диалог. */
-  async saveEffect({
-   target,
-   decoration,
-   id,
-   onSaved,
-   guard
-  }: {
-   target: ProfileEffectTarget;
-   decoration: ProfileDecorationDoc | null;
-   id?: string;
-   onSaved: (user: User, field: `decoration:${ProfileEffectTarget}`) => void;
-   guard: () => SessionGuards;
-  }) {
-   const guards = guard();
-   const {user} = await (id
-    ? accountService.applyProfileEffect(id)
-    : userService.setDecoration<{user: User}>({target, decoration}));
-   if (!guards.isAlive() || !guards.isSameAccount(user.id) || !guards.isCurrentSession()) return;
-   onSaved(user, `decoration:${target}`);
-   store.setState({
-    error: '',
-    notice: id || decoration ? 'Украшение сохранено' : 'Украшение убрано'
-   });
-  },
-
-  /** Рамка из диалога медиа: при смене аккаунта диалог должен показать ошибку. */
-  async applyDecoration({
-   target,
-   decoration,
-   onSaved,
-   guard
-  }: {
-   target: ProfileEffectTarget;
-   decoration: ProfileDecorationDoc | null;
-   onSaved: (user: User, field: `decoration:${ProfileEffectTarget}`) => void;
-   guard: () => SessionGuards;
-  }) {
-   const guards = guard();
-   const {user} = await userService.setDecoration<{user: User}>({target, decoration});
-   if (!guards.isAlive() || !guards.isSameAccount(user.id) || !guards.isCurrentSession())
-    throw new Error('Учётная запись изменилась');
-   onSaved(user, `decoration:${target}`);
-  },
-
   async revokeSession({id, current, begin}: {id: string; current: boolean; begin: () => OperationGuards}) {
    await run(begin, async guards => {
     await userService.revokeSession(id);
     if (current) sessionService.clear();
     else await loadSessions(guards.isAlive);
+   });
+  },
+
+  async revokeOthers(begin: () => OperationGuards) {
+   await run(begin, async guards => {
+    try {
+     for (const session of store.getState().sessions) {
+      if (!guards.isCurrentOperation()) return;
+      if (!session.current) await userService.revokeSession(session.id);
+     }
+    } finally {
+     if (guards.isCurrentOperation()) await loadSessions(guards.isCurrentOperation);
+    }
    });
   },
 

@@ -175,3 +175,21 @@ fn reply_preview_resolves_across_page_boundary() {
     assert_eq!(last["replyTo"]["id"], json!("m0000"));
     assert_eq!(last["replyTo"]["text"], json!("сообщение 0"));
 }
+
+#[test]
+fn filtered_pages_keep_visible_cursors_and_do_not_skip_old_matches() {
+    let mut f = Fixture::with_history(120);
+    let first = f.page(json!({"search":"СООБЩЕНИЕ 1","limit":2})).unwrap();
+    assert_eq!(first["messages"][0]["id"], "m0118");
+    let next = f
+        .page(json!({"search":"сообщение 1","before":first["nextBefore"]}))
+        .unwrap();
+    assert_eq!(next["messages"][0]["id"], "m0001");
+    assert_eq!(next["messages"].as_array().unwrap().len(), 29);
+    assert_eq!(next["hasMore"], false);
+    f.b.db["messages"][2]["text"] = json!("https://example.org");
+    let links = f.page(json!({"materials":true})).unwrap();
+    assert_eq!(links["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(links["messages"][0]["id"], "m0002");
+    assert!(f.b.request(json!({"op":"messages_page","token":f.outsider_token,"channel":f.channel,"search":"сообщение"})).is_err());
+}

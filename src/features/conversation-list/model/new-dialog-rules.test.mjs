@@ -106,7 +106,7 @@ test('подписи кнопки и подсказок зависят от со
  assert.equal(submitLabel({busy: true, created: false, error: '', count: 1}), 'Создаём…');
  assert.equal(submitLabel({busy: false, created: true, error: 'сеть', count: 1}), 'Повторить обновление');
  assert.equal(submitLabel({busy: false, created: false, error: 'сеть', count: 1}), 'Попробовать снова');
- assert.equal(submitLabel({busy: false, created: false, error: '', count: 2}), 'Создать группу');
+ assert.equal(submitLabel({busy: false, created: false, error: '', count: 2}), 'Создать групповой чат');
  assert.equal(submitLabel({busy: false, created: false, error: '', count: 1}), 'Создать чат');
  assert.equal(limitNote(9), ' · Достигнут лимит участников');
  assert.equal(limitNote(1), ' · До 10 участников вместе с вами');

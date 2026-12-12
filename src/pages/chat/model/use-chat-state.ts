@@ -7,7 +7,7 @@ import {chatSnapshotActions, chatSnapshotStore} from './chat-state';
  * Один владелец снимка для чата и оверлея: SSE, восстановление и резервный опрос.
  */
 export function useChatState() {
- const {snapshot, error, busy} = useStore(chatSnapshotStore);
+ const {snapshot, error, busy, disconnected} = useStore(chatSnapshotStore);
 
  useEffect(() => {
   let active = true;
@@ -16,11 +16,14 @@ export function useChatState() {
    if (document.visibilityState === 'visible') sync.wake();
   };
   document.addEventListener('visibilitychange', shown);
+  const offline = () => chatSnapshotStore.setState({disconnected: true});
+  window.addEventListener('offline', offline);
   window.addEventListener('online', sync.wake);
   return () => {
    active = false;
    sync.stop();
    document.removeEventListener('visibilitychange', shown);
+   window.removeEventListener('offline', offline);
    window.removeEventListener('online', sync.wake);
    // Страница закрылась: чужой сеанс не должен увидеть снапшот прошлого.
    chatSnapshotActions.reset();
@@ -29,6 +32,7 @@ export function useChatState() {
 
  return {
   state: snapshot,
+  disconnected,
   error,
   busy,
   actions: {

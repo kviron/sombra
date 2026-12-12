@@ -39,7 +39,7 @@ export function useChatFriends({state, refresh, onError, onDialog}: Options) {
   busy,
   count: friendsCountLabel(tab),
   incoming: incomingFriendRequests(friends, me),
-  empty: users.length ? undefined : friendsEmptyText(tab),
+  empty: users.length ? undefined : friendsEmptyText(tab, query),
   rows: users.map(user => {
    const friend = friendOf(friends, me, user.id);
    return {

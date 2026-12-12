@@ -1,6 +1,6 @@
 import {Input} from '@/shared/ui/input';
 import {authService} from '@/entities/user';
-import {useEffect, useState, type FormEvent} from 'react';
+import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {EyeIcon, EyeOffIcon} from 'lucide-react';
 import {Checkbox} from '@/shared/ui/checkbox';
 import {Button} from '@/shared/ui';
@@ -18,6 +18,19 @@ export function LoginPage({
  const [mailEnabled, setMailEnabled] = useState(false);
  const [mode, setMode] = useState<'password' | 'code' | 'reset'>('password');
  const [email, setEmail] = useState(initialEmail);
+ const sentTo = useRef(new Map<string, number>());
+ const [deadline, setDeadline] = useState(0);
+ const [now, setNow] = useState(Date.now);
+ const remaining = Math.max(0, Math.ceil((deadline - now) / 1000));
+ useEffect(() => {
+  if (!deadline) return;
+  const tick = () => {
+   setNow(Date.now());
+   if (Date.now() >= deadline) setDeadline(0);
+  };
+  const timer = setInterval(tick, 1000);
+  return () => clearInterval(timer);
+ }, [deadline]);
  const [codeSent, setCodeSent] = useState(false);
  const [notice, setNotice] = useState('');
  const [visible, setVisible] = useState(false);
@@ -38,13 +51,17 @@ export function LoginPage({
 
  function chooseMode(next: typeof mode) {
   setMode(next);
-  setCodeSent(false);
   setError('');
   setNotice('');
  }
 
  async function sendCode() {
+  if (remaining) return;
   await authService.requestCode(email);
+  const sent = Date.now();
+  setNow(sent);
+  sentTo.current.set(email.trim().toLowerCase(), sent + 60000);
+  setDeadline(sent + 60000);
   setCodeSent(true);
   setNotice('Если эта почта привязана к аккаунту, на неё придёт код. Повторить отправку можно через минуту.');
  }
@@ -77,13 +94,19 @@ export function LoginPage({
   }
  }
  return (
-  <main className="auth-form-page relative flex min-h-0 flex-1 overflow-y-auto px-6 py-10">
+  <main className="auth-form-page relative flex min-h-0 flex-1 overflow-y-auto px-6 py-10 [@media(max-height:650px)]:py-2 [@media(max-height:650px)]:[&_form]:mt-3 [@media(max-height:650px)]:[&_form]:gap-2 [@media(max-height:650px)]:[&_input]:h-9">
    <section aria-labelledby="login-title" className="m-auto w-full max-w-[440px]">
-    <div className="border-border mb-6 border-b pb-4">
+    <div className="border-border mb-6 border-b pb-4 [@media(max-height:650px)]:hidden">
      <strong className="text-primary">Sombra</strong>
     </div>
     <h1 id="login-title" className="text-[28px] leading-tight font-bold">
-     {mode === 'reset' ? 'Восстановление пароля' : accountName ? `Вход в аккаунт «${accountName}»` : 'Вход в аккаунт'}
+     {mode === 'code'
+      ? 'Вход по коду'
+      : mode === 'reset'
+        ? 'Восстановление пароля'
+        : accountName
+          ? `Вход в аккаунт «${accountName}»`
+          : 'Вход в аккаунт'}
     </h1>
     <form className="mt-6 grid gap-4" onSubmit={submit} onChange={() => setError('')}>
      <div className="grid gap-1.5">
@@ -92,11 +115,14 @@ export function LoginPage({
        id="email"
        name="email"
        type="email"
-       readOnly={Boolean(accountName && initialEmail)}
+       readOnly={busy || Boolean(accountName && initialEmail)}
        value={email}
        onChange={event => {
         setEmail(event.target.value);
-        setCodeSent(false);
+        const until = sentTo.current.get(event.target.value.trim().toLowerCase());
+        setNow(Date.now());
+        setDeadline(until ?? 0);
+        setCodeSent(!!until);
         setNotice('');
        }}
        autoComplete="username"
@@ -137,6 +163,7 @@ export function LoginPage({
       <div className="grid gap-1.5">
        <Label htmlFor="login-code">Код из письма</Label>
        <Input
+        autoFocus
         id="login-code"
         name="code"
         inputMode="numeric"
@@ -175,8 +202,8 @@ export function LoginPage({
       {mode === 'reset' ? 'Отправить ссылку' : mode === 'code' && !codeSent ? 'Отправить код' : 'Войти'}
      </Button>
      {mode === 'code' && codeSent && (
-      <Button type="submit" variant="ghost" disabled={busy} formNoValidate value="resend">
-       Отправить код ещё раз
+      <Button type="submit" variant="ghost" disabled={busy || remaining > 0} formNoValidate value="resend">
+       {remaining ? 'Повторная отправка через ' + remaining + ' с' : 'Отправить код ещё раз'}
       </Button>
      )}
     </form>

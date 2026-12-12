@@ -263,14 +263,14 @@ export function createProfileDecorationModel({loading = false} = {}) {
    isCurrent: isCurrentChoice,
    ...checks
   }: ScopeChecks & {
-   onSave: (doc: ProfileDecorationDoc | null, id?: string) => Promise<void>;
+   onSave: (doc: ProfileDecorationDoc | null, id?: string, asset?: DecorationChoice['asset']) => Promise<void>;
    onClose: () => void;
    isCurrent: (item: DecorationChoice) => boolean;
   }) {
    const {choice, busy} = store.getState();
    if (busy || !choice || isCurrentChoice(choice)) return;
    await run(checks, async current => {
-    await onSave(choice.decoration, choice.id);
+    await onSave(choice.decoration, choice.id, choice.asset);
     if (current()) onClose();
    });
   },

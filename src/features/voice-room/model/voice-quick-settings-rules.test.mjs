@@ -28,7 +28,7 @@ test('у микрофона и наушников свои подписи, кл�
  assert.equal(output.aria, 'Быстрые настройки наушников');
  assert.equal(quickPreferenceKey('input'), 'mic');
  assert.equal(quickPreferenceKey('output'), 'speaker');
- assert.equal(quickVolumeMax('input'), 200);
+ assert.equal(quickVolumeMax('input'), 400);
  assert.equal(quickVolumeMax('output'), 100);
 });
 
@@ -56,6 +56,6 @@ test('сохранённый выбор не исчезает из списка,
 
 test('громкость берётся из своего источника', () => {
  const voice = {micVolume: 130, preferences: {volume: 80}};
- assert.equal(quickVolume('input', voice), 130);
+ assert.equal(quickVolume('input', voice), 260);
  assert.equal(quickVolume('output', voice), 80);
 });

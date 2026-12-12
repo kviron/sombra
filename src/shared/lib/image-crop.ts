@@ -3,6 +3,8 @@ export type NormalizedCrop = {x: number; y: number; width: number; height: numbe
 export type PreparedProfileImage = {dataUrl: string; width: number; height: number; mime: string; crop: NormalizedCrop};
 export type ImageSourceInfo = {width: number; height: number; mime: string; frames: number};
 const MiB = 1024 * 1024;
+const gifLimitMiB = 10;
+export const coverByteLimit = (mime: string) => (mime === 'image/gif' ? gifLimitMiB : 2) * MiB;
 const invalid = () => new Error('Повреждённое или неподдерживаемое изображение');
 export function validateCrop(crop: NormalizedCrop, width: number, height: number, aspect: number) {
  const {x, y, width: w, height: h} = crop;
@@ -144,7 +146,7 @@ export function inspectImage(bytes: Uint8Array, mime: string, kind: ImageKind): 
  } else if (mime === 'image/gif') {
   if (kind !== 'cover')
    throw new Error('Для аватара выберите статическое изображение PNG, JPEG или WebP. GIF не поддерживается');
-  if (n > 2 * MiB || !has(0, 13) || !['GIF87a', 'GIF89a'].includes(text(0, 6))) throw invalid();
+  if (n > coverByteLimit(mime) || !has(0, 13) || !['GIF87a', 'GIF89a'].includes(text(0, 6))) throw invalid();
   width = v.getUint16(6, true);
   height = v.getUint16(8, true);
   if (!width || !height || width > 2048 || height > 2048) throw invalid();
@@ -211,7 +213,8 @@ export async function readImageSource(file: File, kind: ImageKind) {
   throw new Error('Выберите PNG, JPEG, WebP или GIF для обложки');
  if (file.type === 'image/gif' && kind === 'avatar')
   throw new Error('Для аватара выберите статическое изображение PNG, JPEG или WebP. GIF не поддерживается');
- if (file.type === 'image/gif' && file.size > 2 * MiB) throw new Error('GIF должен быть не больше 2 МБ');
+ if (file.type === 'image/gif' && file.size > coverByteLimit(file.type))
+  throw new Error(`GIF должен быть не больше ${gifLimitMiB} МБ`);
  const bytes = new Uint8Array(await file.arrayBuffer());
  return {bytes, info: inspectImage(bytes, file.type, kind)};
 }
@@ -260,7 +263,7 @@ export async function prepareCroppedImage(
    width,
    height
   );
-  const cap = kind === 'avatar' ? 256 * 1024 : 2 * MiB;
+  const cap = kind === 'avatar' ? 256 * 1024 : coverByteLimit(info.mime);
   const options: Array<[string, number | undefined]> =
    kind === 'avatar'
     ? [['image/png', undefined]]

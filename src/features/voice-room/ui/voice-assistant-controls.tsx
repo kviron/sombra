@@ -1,5 +1,8 @@
 import {useRef, useState} from 'react';
 import {Button} from '@/shared/ui/button';
+import {Mic, MicOff, Send, X} from 'lucide-react';
+import {SombraMark} from '@/shared/ui/sombra-mark';
+import {TooltipLabel} from '@/shared/ui/tooltip';
 import {Input} from '@/shared/ui/input';
 import type {VoiceAssistant} from '@/shared/types';
 import {ASSISTANT_TALK_KEY, type Voice} from '../model/use-voice';
@@ -47,21 +50,27 @@ export function VoiceAssistantControls({voice, assistant}: {voice: Voice; assist
   }
  }
 
+ const micLabel = assistant.listening ? 'Перестать передавать микрофон Сомбре' : 'Передавать микрофон Сомбре';
+ const hint = microphoneOff
+  ? 'Микрофон выключен'
+  : hearing
+    ? 'Слышит ваш микрофон'
+    : listening
+      ? 'Подключает микрофон…'
+      : 'Удерживайте ' + ASSISTANT_TALK_KEY;
  return (
   <section
-   className="bg-card/70 mx-auto mb-2 flex w-fit max-w-[calc(100%-1rem)] shrink-0 flex-col gap-2 rounded-xl border p-2"
+   className="bg-card/80 mx-auto mb-2 flex w-fit max-w-[calc(100%-1rem)] shrink-0 flex-col gap-1 rounded-xl border p-1.5"
    aria-label="Голосовая Сомбра"
   >
-   <div className="flex flex-wrap items-center justify-center gap-2">
+   <div className="flex flex-wrap items-center justify-center gap-1">
+    <SombraMark className="mx-1 size-6" />
     {status && (
-     <span role="status">
+     <span role="status" className="mr-auto min-w-0 flex-1 pr-2 text-xs font-medium">
       {status}
-      {hearing && ' · Слышит ваш микрофон'}
-      {active &&
-       (assistant.listening || voice.assistantTalkHeld) &&
-       !hearing &&
-       !microphoneOff &&
-       ' · Подключает микрофон…'}
+      {active && (
+       <small className={hearing ? 'text-primary block text-xs' : 'text-muted-foreground block text-xs'}>{hint}</small>
+      )}
      </span>
     )}
     {(assistant.state === 'idle' || assistant.state === 'failed') && (
@@ -74,31 +83,36 @@ export function VoiceAssistantControls({voice, assistant}: {voice: Voice; assist
      </Button>
     )}
     {active && (
-     <Button
-      size="sm"
-      variant="outline"
-      aria-pressed={assistant.listening}
-      disabled={busy || (microphoneOff && !assistant.listening)}
-      onClick={() => void run({type: 'listen', enabled: !assistant.listening})}
-     >
-      Передавать микрофон Сомбре
-     </Button>
+     <TooltipLabel content={micLabel}>
+      <Button
+       size="icon-sm"
+       variant={assistant.listening ? 'default' : 'ghost'}
+       aria-label={micLabel}
+       aria-pressed={assistant.listening}
+       disabled={busy || (microphoneOff && !assistant.listening)}
+       onClick={() => void run({type: 'listen', enabled: !assistant.listening})}
+      >
+       {assistant.listening ? <Mic /> : <MicOff />}
+      </Button>
+     </TooltipLabel>
     )}
     {assistant.canStop && assistant.generation && (
-     <Button size="sm" variant="outline" disabled={busy} onClick={() => void run({type: 'stop'})}>
-      Отключить Сомбру
-     </Button>
+     <TooltipLabel content="Отключить Сомбру">
+      <Button
+       size="icon-sm"
+       variant="ghost"
+       aria-label="Отключить Сомбру"
+       disabled={busy}
+       onClick={() => void run({type: 'stop'})}
+      >
+       <X />
+      </Button>
+     </TooltipLabel>
     )}
    </div>
-   {active && !assistant.listening && !microphoneOff && (
-    <small className="text-muted-foreground">
-     Удерживайте <kbd>{ASSISTANT_TALK_KEY}</kbd> для разговора с Сомброй
-    </small>
-   )}
-   {active && assistant.listening && microphoneOff && <small role="status">Микрофон выключен</small>}
    {active && (
     <form
-     className="flex gap-2"
+     className="flex gap-1"
      onSubmit={event => {
       event.preventDefault();
       if (trimmed && !busy) void run({type: 'input', requestId: requestId(trimmed), text: trimmed});
@@ -113,13 +127,13 @@ export function VoiceAssistantControls({voice, assistant}: {voice: Voice; assist
       placeholder="Спросить Сомбру"
       aria-label="Спросить Сомбру"
      />
-     <Button type="submit" size="sm" disabled={!trimmed || busy}>
-      Отправить
+     <Button type="submit" size="icon-sm" aria-label="Отправить Сомбре" disabled={!trimmed || busy}>
+      <Send />
      </Button>
     </form>
    )}
    {error && (
-    <small className="text-destructive" role="alert">
+    <small className="text-destructive max-w-xs break-words" role="alert">
      {error}
     </small>
    )}

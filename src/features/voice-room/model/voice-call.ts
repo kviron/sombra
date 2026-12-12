@@ -18,7 +18,7 @@ export type Call = {
  setTransportMuted?: (muted: boolean) => void;
  audioOnly?: boolean;
  presentation?: {track: MediaStreamTrack; restoreCamera: boolean};
- microphone: MediaStreamTrack;
+ microphone?: MediaStreamTrack;
  outgoingReady?: boolean;
  micGain?: MicrophoneGain;
  members?: Set<string>;
@@ -93,7 +93,7 @@ export function stopCall(c: Call) {
   .getTracks()
   .filter(track => track !== c.microphone && track !== c.micGain?.track)
   .forEach(stopCapturedTrack);
- stopCapturedTrack(c.microphone);
+ if (c.microphone) stopCapturedTrack(c.microphone);
  if (c.micGain) stopMicrophoneGain(c.micGain);
 }
 

@@ -87,17 +87,22 @@ export async function startLiveKitTransport(
 
  await room.connect(first.liveKit.url, first.liveKit.token);
  if (call.stop) return;
+ let microphone: InstanceType<typeof LocalAudioTrack> | undefined;
+ async function publish(input: MediaStreamTrack) {
+  const local = new LocalAudioTrack(input, undefined, true);
+  if (!input.enabled) await local.mute();
+  if (call.stop) return;
+  await room.localParticipant.publishTrack(local, {source: Track.Source.Microphone, dtx: false});
+  microphone = local;
+  call.trace?.('livekit_audio_published');
+ }
  const input = call.stream.getAudioTracks()[0];
- const microphone = new LocalAudioTrack(input, undefined, true);
- if (!input.enabled) await microphone.mute();
+ if (input) await publish(input);
  if (call.stop) return;
- await room.localParticipant.publishTrack(microphone, {source: Track.Source.Microphone, dtx: false});
- if (call.stop) return;
- call.trace?.('livekit_audio_published');
  call.inspectTransport = async () => {
   const state = {connection: room.state};
   const inputs = [
-   {key: 'publisher', track: microphone},
+   ...(microphone ? [{key: 'publisher', track: microphone}] : []),
    ...[...room.remoteParticipants].slice(0, 7).flatMap(([key, participant]) => {
     const track = participant.getTrackPublication(Track.Source.Microphone)?.track;
     return track ? [{key, track}] : [];
@@ -113,9 +118,11 @@ export async function startLiveKitTransport(
  };
  call.replaceTransportTrack = async (kind, track) => {
   if (kind !== 'audio' || !track) return;
+  if (!microphone) return publish(track);
   if (track !== microphone.mediaStreamTrack) await microphone.replaceTrack(track, {userProvidedTrack: true});
  };
  call.setTransportMuted = muted => {
+  if (!microphone) return;
   void (muted ? microphone.mute() : microphone.unmute()).catch(error => {
    if (!call.stop) onError(error);
   });

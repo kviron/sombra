@@ -13,7 +13,8 @@ export const messageService = {
  readers: <T = {readers: MessageReader[]}>(payload: Record<string, unknown>) => api.message.readers<T>(payload),
  markRead: (payload: Record<string, unknown>) => api.message.markRead(payload),
  /** История канала страницами: `before` — id самого раннего загруженного сообщения. */
- page: (payload: {channel: string; before?: string; limit?: number}) => api.message.page<MessagesPage>(payload),
+ page: (payload: {channel: string; before?: string; limit?: number; search?: string; materials?: boolean}) =>
+  api.message.page<MessagesPage>(payload),
  uploadAttachment: <T = {id: string}>(payload: Record<string, unknown>) => api.message.uploadAttachment<T>(payload),
  attachment: <T = AttachmentFile>(payload: Record<string, unknown>) => api.message.attachment<T>(payload)
 };

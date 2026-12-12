@@ -1,3 +1,5 @@
+import {useEffect, useRef, useState} from 'react';
+import {voiceCues} from '../model/voice-cues';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {Button} from '@/shared/ui/button';
 import {AudioLevelMeter} from '@/shared/ui/audio-level-meter';
@@ -55,6 +57,18 @@ function MicrophonePreview({stream, micVolume, volume, speaker, onStop}: Props &
  return (
   <div className="w-full space-y-1">
    <AudioLevelMeter level={meter.level} />
+   {meter.signal && (
+    <p
+     role="status"
+     className={meter.signal === 'ok' ? 'text-muted-foreground text-xs' : 'text-xs text-amber-600 dark:text-amber-400'}
+    >
+     {meter.signal === 'clipping'
+      ? 'Перегрузка. Уменьшите громкость микрофона.'
+      : meter.signal === 'quiet'
+        ? 'Почти не слышно. Скажите что-нибудь или увеличьте громкость.'
+        : 'Уровень голоса в норме'}
+    </p>
+   )}
    <audio ref={playback.attach} autoPlay onError={playback.onError} />
    <p role="status" className="text-muted-foreground text-xs">
     {playback.blocked
@@ -71,6 +85,45 @@ function MicrophonePreview({stream, micVolume, volume, speaker, onStop}: Props &
      {meter.error || playback.message}
     </p>
    )}
+  </div>
+ );
+}
+
+export function SpeakerTest({speaker, volume}: {speaker: string; volume: number}) {
+ const ref = useRef<HTMLAudioElement>(null);
+ const [error, setError] = useState('');
+ const [playing, setPlaying] = useState(false);
+ useEffect(() => {
+  const audio = ref.current;
+  return () => audio?.pause();
+ }, [speaker]);
+ async function test() {
+  const audio = ref.current;
+  if (!audio) return;
+  setError('');
+  setPlaying(true);
+  try {
+   if (audio.setSinkId) await audio.setSinkId(speaker);
+   else if (speaker && speaker !== 'default') throw new Error();
+   if (ref.current !== audio) return;
+   audio.volume = volume / 100;
+   await audio.play();
+  } catch {
+   if (ref.current === audio) {
+    setError('Не удалось воспроизвести сигнал. Проверьте устройство вывода.');
+    setPlaying(false);
+   }
+  }
+ }
+ return (
+  <div className="flex flex-wrap items-center gap-3">
+   <audio ref={ref} src={voiceCues.joined} preload="none" onEnded={() => setPlaying(false)} />
+   <Button type="button" variant="secondary" disabled={!volume || playing} onClick={() => void test()}>
+    {playing ? 'Звучит сигнал…' : 'Проверить динамики'}
+   </Button>
+   <span role="status" className="text-muted-foreground text-xs">
+    {error || (!volume ? 'Увеличьте громкость собеседников.' : 'Короткий сигнал на выбранном устройстве вывода.')}
+   </span>
   </div>
  );
 }

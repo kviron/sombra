@@ -1,7 +1,9 @@
+import {DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem} from '@/shared/ui/dropdown-menu';
+import {Button} from '@/shared/ui/button';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {Input} from '@/shared/ui/input';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
-import {Check, MessageCircle, UserPlus, X} from 'lucide-react';
+import {Check, MessageCircle, Ellipsis, UserMinus, UserPlus, X, Search} from 'lucide-react';
 import {type ChatState} from '@/shared/types';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import {useChatFriends} from '../model/use-chat-friends';
@@ -39,13 +41,26 @@ export function Friends({
      </TabsTrigger>
     ))}
    </TabsList>
-   <Input
-    className="mt-6"
-    aria-label="Найти человека"
-    placeholder="Поиск по имени"
-    value={query}
-    onChange={event => actions.setQuery(event.target.value)}
-   />
+   <div className="relative mt-5">
+    <Input
+     className="pr-10"
+     aria-label="Найти человека"
+     placeholder="Поиск по имени"
+     value={query}
+     onChange={event => actions.setQuery(event.target.value)}
+    />
+    {query && (
+     <Button
+      variant="ghost"
+      size="icon-sm"
+      className="absolute top-1/2 right-1 -translate-y-1/2"
+      aria-label="Очистить поиск друзей"
+      onClick={() => actions.setQuery('')}
+     >
+      <X />
+     </Button>
+    )}
+   </div>
    <TabsContent value={tab}>
     <p className="friends-count text-muted-foreground mt-6 mb-3 text-[11px]">
      {count} · {rows.length}
@@ -53,7 +68,7 @@ export function Friends({
     {rows.map(row => (
      <div className="friend-row flex items-center gap-[14px] border-b border-b-[#dce6fa12] py-4" key={row.user.id}>
       <UserAvatar user={row.user} size="md" presence={false} decoration={row.user.decorations?.avatar} />
-      <div>
+      <div className="min-w-0 flex-1 wrap-anywhere">
        <strong>{row.user.name}</strong>
        <small>{row.note}</small>
       </div>
@@ -71,11 +86,25 @@ export function Friends({
            <MessageCircle size={19} />
           </button>
          </TooltipLabel>
-         <TooltipLabel content="Удалить из друзей">
-          <button disabled={busy} aria-label="Удалить из друзей" onClick={() => actions.remove(row.friendId)}>
-           <X size={16} />
-          </button>
-         </TooltipLabel>
+         <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+           <button type="button" disabled={busy} aria-label={'Действия с другом ' + row.user.name}>
+            <Ellipsis size={19} />
+           </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+           <DropdownMenuItem
+            className="text-destructive"
+            onSelect={() => {
+             if (window.confirm('Удалить «' + row.user.name + '» из друзей? Переписка сохранится.'))
+              actions.remove(row.friendId);
+            }}
+           >
+            <UserMinus />
+            Удалить из друзей
+           </DropdownMenuItem>
+          </DropdownMenuContent>
+         </DropdownMenu>
         </>
        ) : (
         <>
@@ -101,15 +130,11 @@ export function Friends({
      </div>
     ))}
     {empty && (
-     <div className="friends-empty text-muted-foreground flex min-h-[300px] flex-col items-center justify-center gap-4 text-center">
-      <UserPlus size={36} />
+     <div className="friends-empty text-muted-foreground flex min-h-[210px] flex-col items-center justify-center gap-4 text-center">
+      {query.trim() ? <Search size={36} /> : <UserPlus size={36} />}
       <h2>{empty.title}</h2>
       <p>{empty.note}</p>
-      {empty.add && (
-       <button className="small-button" onClick={() => actions.setTab('add')}>
-        Добавить друга
-       </button>
-      )}
+      {empty.add && <Button onClick={() => actions.setTab('add')}>Добавить друга</Button>}
      </div>
     )}
    </TabsContent>

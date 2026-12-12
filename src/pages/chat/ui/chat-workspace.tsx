@@ -1,9 +1,10 @@
+import {Dialog} from 'radix-ui';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {useSyncExternalStore, type RefObject} from 'react';
 import {ResizableHandle, ResizablePanel, ResizablePanelGroup} from '@/shared/ui/resizable';
 import {Button} from '@/shared/ui/button';
 import {MotionIcon} from '@/shared/ui/motion-icon';
-import {Maximize, MessageCircle, Minimize, Volume2} from 'lucide-react';
+import {X, Maximize, MessageCircle, Minimize, Volume2} from 'lucide-react';
 import {ConversationMaterials} from '@/features/conversation-details';
 import {VoiceStage, type RoomMusicModel, type Voice} from '@/features/voice-room';
 import type {useRoomVoiceDiagnostics} from '@/features/account-diagnostics';
@@ -55,7 +56,6 @@ type Props = {
  forwardCommentRef: RefObject<HTMLTextAreaElement | null>;
  motionRef: ReturnType<typeof useScreenGlitch>;
  onCloseMaterials: () => void;
- onJump: (id: string, fromMaterials?: boolean) => void;
 };
 
 /** Правая колонка под шапкой: транскрипт, поле ввода, участники и материалы переписки. */
@@ -77,13 +77,19 @@ export function ChatWorkspace({
  composerRef,
  forwardCommentRef,
  motionRef,
- onCloseMaterials,
- onJump
+ onCloseMaterials
 }: Props) {
  const {channel} = nav;
  const mode = useSyncExternalStore(subscribeViewport, viewportMode, () => 'wide');
  const voiceVertical = mode === 'small' || (!expandedVoice && mode === 'narrow');
- const showMembers = mode !== 'small' && !panels.materialsOpen && nav.canShowMembers && panels.members;
+ const showMembers = !expandedVoice && !panels.materialsOpen && nav.canShowMembers && panels.members;
+ const memberList =
+  showMembers && state && nav.group ? (
+   <MemberList members={nav.group.members} users={state.users} meId={state.me.id} group={nav.group} />
+  ) : (
+   <p className="member-empty">Загрузка участников…</p>
+  );
+ const floatingMembers = mode !== 'wide' || messages.voiceLayout;
  const expandLabel = expandedVoice ? 'Выйти из полноэкранного режима' : 'Развернуть на весь экран';
  const chatLabel = voiceChatOpen ? 'Скрыть чат комнаты' : 'Открыть чат комнаты';
  const conversation = (
@@ -94,7 +100,14 @@ export function ChatWorkspace({
      : 'chat-main relative flex h-full min-h-0 min-w-0 flex-col'
    }
   >
-   <ChatTranscript chat={chat} state={state} nav={nav} messages={messages} hidden={!voiceChatOpen} />
+   <ChatTranscript
+    onNewDialog={() => panels.actions.openModal('dialog')}
+    chat={chat}
+    state={state}
+    nav={nav}
+    messages={messages}
+    hidden={!voiceChatOpen}
+   />
    <ChatComposer
     chat={chat}
     state={state}
@@ -123,6 +136,23 @@ export function ChatWorkspace({
         style={{overflow: 'clip'}}
        >
         <VoiceStage
+         expanded={expandedVoice}
+         expandButton={
+          <TooltipLabel content={expandLabel}>
+           <Button
+            ref={voiceExpandButton}
+            type="button"
+            variant="secondary"
+            size="icon-lg"
+            className="border-border bg-card/70 hover:bg-card/85 rounded-xl shadow-sm backdrop-blur-md motion-safe:transition-[opacity,transform,background-color] motion-safe:duration-200 motion-safe:ease-out"
+
+            aria-label={expandLabel}
+            onClick={onToggleVoiceExpanded}
+           >
+            <MotionIcon icon={expandedVoice ? Minimize : Maximize} />
+           </Button>
+          </TooltipLabel>
+         }
          music={music}
          voice={call}
          diagnosticsEnabled={Boolean(nav.group?.channels.some(item => item.id === stageRoom && item.diagnosticsRun))}
@@ -137,7 +167,7 @@ export function ChatWorkspace({
          onSettings={() => panels.actions.openSettings('voice')}
         />
         {expandedVoice && (
-         <div className="pointer-events-none absolute inset-x-3 top-3 flex items-center justify-between gap-2">
+         <div className="pointer-events-none absolute inset-x-3 top-2 flex items-center justify-between gap-2">
           <span className="text-muted-foreground flex min-w-0 items-center gap-2 text-sm">
            <Volume2 className="size-4 shrink-0" aria-hidden="true" />
            <span className="truncate">{nav.title}</span>
@@ -158,22 +188,6 @@ export function ChatWorkspace({
           </TooltipLabel>
          </div>
         )}
-        {call.room === stageRoom && (
-         <TooltipLabel content={expandLabel}>
-          <Button
-           ref={voiceExpandButton}
-           type="button"
-           variant="secondary"
-           size="icon-lg"
-           className="border-border bg-card/70 hover:bg-card/85 absolute right-3 bottom-3 rounded-xl shadow-sm backdrop-blur-md motion-safe:transition-[opacity,transform,background-color] motion-safe:duration-200 motion-safe:ease-out @max-[24rem]:bottom-18"
-           data-auto-hide
-           aria-label={expandLabel}
-           onClick={onToggleVoiceExpanded}
-          >
-           <MotionIcon icon={expandedVoice ? Minimize : Maximize} />
-          </Button>
-         </TooltipLabel>
-        )}
        </ResizablePanel>
        <ResizableHandle data-voice-chat="" aria-label={voiceVertical ? 'Высота чата канала' : 'Ширина чата канала'} />
        <ResizablePanel
@@ -193,7 +207,7 @@ export function ChatWorkspace({
       conversation
      )}
     </ResizablePanel>
-    {showMembers && (
+    {showMembers && !floatingMembers && (
      <>
       <ResizableHandle data-voice-auxiliary="" aria-label="Ширина списка участников" />
       <ResizablePanel
@@ -206,26 +220,52 @@ export function ChatWorkspace({
        className="bg-card/75 backdrop-blur-sm"
       >
        <aside className="member-list h-full" aria-label="Участники">
-        {state && nav.group ? (
-         <MemberList members={nav.group.members} users={state.users} meId={state.me.id} group={nav.group} />
-        ) : (
-         <p className="member-empty">Загрузка участников…</p>
-        )}
+        {memberList}
        </aside>
       </ResizablePanel>
      </>
     )}
    </ResizablePanelGroup>
+   {showMembers && floatingMembers && !panels.profileId && (
+    <Dialog.Root
+     open
+     onOpenChange={open => {
+      if (!open) panels.actions.closeMemberList();
+     }}
+    >
+     <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-[90] bg-black/40" />
+      <Dialog.Content
+       aria-describedby={undefined}
+       className="bg-popover text-popover-foreground fixed top-12 right-3 bottom-3 z-[91] flex w-72 flex-col overflow-hidden rounded-xl border shadow-lg"
+      >
+       <header className="flex items-center justify-between border-b p-3">
+        <Dialog.Title className="font-semibold">Участники</Dialog.Title>
+        <Dialog.Close asChild>
+         <Button variant="ghost" size="icon-sm" aria-label="Закрыть список участников">
+          <X />
+         </Button>
+        </Dialog.Close>
+       </header>
+       <div className="member-list min-h-0 flex-1 overflow-y-auto">{memberList}</div>
+      </Dialog.Content>
+     </Dialog.Portal>
+    </Dialog.Root>
+   )}
    {!expandedVoice && panels.materialsOpen && channel && !nav.friends && state && (
     <ConversationMaterials
      key={`${channel.id}:${panels.materialsEpoch}`}
      initialCategory={panels.materialsCategory}
      channel={channel.id}
      title={nav.title}
-     messages={state.messages}
+     messages={messages.materialMessages}
+     history={messages.materialHistory}
      userName={nav.userName}
      onClose={onCloseMaterials}
-     onJump={onJump}
+     onJump={id => {
+      onCloseMaterials();
+      void messages.actions.jumpToQuote(id);
+     }}
     />
    )}
   </div>

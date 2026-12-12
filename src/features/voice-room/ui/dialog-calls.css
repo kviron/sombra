@@ -6,10 +6,6 @@
  padding: 0 18px;
 }
 
-.incoming-call-actions .accept-call {
- color: white;
-}
-
 .dialog-call-header-actions {
  display: flex;
  gap: 12px;

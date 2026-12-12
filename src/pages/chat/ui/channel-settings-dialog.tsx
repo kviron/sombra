@@ -1,5 +1,6 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {useId, useState} from 'react';
-import {Activity, Settings, X} from 'lucide-react';
+import {X} from 'lucide-react';
 import {Dialog} from 'radix-ui';
 import {RoomDiagnosticSettings} from '@/features/account-diagnostics';
 import type {ChatState} from '@/shared/types';
@@ -28,10 +29,11 @@ export function ChannelSettingsDialog({
  const nameId = useId();
  const confirming = panels.modal === 'delete-channel';
  const showDiagnostics = diagnostics && section === 'diagnostics' && !confirming;
- const title = confirming ? 'Удалить канал' : showDiagnostics ? 'Диагностика' : 'Общее';
+ const title = confirming ? 'Удалить канал' : 'Настройки канала';
  if (!group || !channel || (!rename && !remove && !diagnostics)) return null;
 
  function close() {
+  if (rename && name.trim() !== channel?.name && !window.confirm('Отменить изменение названия канала?')) return;
   chat.actions.clearError();
   actions.closeModal();
  }
@@ -47,9 +49,9 @@ export function ChannelSettingsDialog({
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="group-roles-overlay" />
-    <Dialog.Content
-     className="group-roles-dialog group-settings-dialog fixed top-1/2 left-1/2 z-[110] [transform:translate(-50%,-50%)] overflow-hidden rounded-[16px]"
+    <DialogBackdrop className="z-[109]" />
+    <DialogSurface
+     className="fixed top-1/2 left-1/2 z-[110] flex max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border text-sm"
      onEscapeKeyDown={event => {
       if (chat.busy) event.preventDefault();
      }}
@@ -61,50 +63,11 @@ export function ChannelSettingsDialog({
       }
      }}
     >
-     <aside className="gs-sidebar border-border bg-card min-w-0 overflow-auto border-r px-3 py-6">
-      <div className="gs-group-name text-muted-foreground px-3 pb-5 font-semibold [overflow-wrap:anywhere]">
-       {channel.name}
-      </div>
-      <nav className="grid gap-1.5 [&_svg]:shrink-0" aria-label="Настройки канала">
-       {(rename || remove) && (
-        <Button
-         type="button"
-         variant={showDiagnostics ? 'ghost' : 'secondary'}
-         aria-current={showDiagnostics ? undefined : 'page'}
-         className="justify-start"
-         disabled={chat.busy}
-         onClick={() => {
-          if (confirming) actions.backToEditChannel();
-          setSection('general');
-         }}
-        >
-         <Settings size={18} />
-         Общее
-        </Button>
-       )}
-       {diagnostics && (
-        <Button
-         type="button"
-         variant={showDiagnostics ? 'secondary' : 'ghost'}
-         aria-current={showDiagnostics ? 'page' : undefined}
-         className="justify-start"
-         disabled={chat.busy}
-         onClick={() => {
-          if (confirming) actions.backToEditChannel();
-          setSection('diagnostics');
-         }}
-        >
-         <Activity size={18} />
-         Диагностика
-        </Button>
-       )}
-      </nav>
-     </aside>
      <div className="gs-main flex min-h-0 min-w-0 flex-col overflow-hidden">
-      <header className="gs-header flex shrink-0 items-start justify-between gap-4 p-6">
-       <div>
-        <Dialog.Title>{title}</Dialog.Title>
-        <Dialog.Description>Настройки канала · {channel.name}</Dialog.Description>
+      <header className="flex shrink-0 items-start justify-between gap-4 px-6 pt-6 pb-4">
+       <div className="min-w-0">
+        <Dialog.Title className="text-xl font-[650]">{title}</Dialog.Title>
+        <Dialog.Description className="text-muted-foreground truncate">{channel.name}</Dialog.Description>
        </div>
        <Dialog.Close asChild>
         <Button type="button" variant="ghost" size="icon" disabled={chat.busy} aria-label="Закрыть настройки канала">
@@ -112,7 +75,27 @@ export function ChannelSettingsDialog({
         </Button>
        </Dialog.Close>
       </header>
-      <div className="gs-content min-h-0 overflow-auto overscroll-contain px-6 pb-6">
+      {diagnostics && (rename || remove) && !confirming && (
+       <nav aria-label="Разделы настроек канала" className="mx-6 mb-4 flex gap-1">
+        <Button
+         variant={showDiagnostics ? 'ghost' : 'secondary'}
+         aria-pressed={!showDiagnostics}
+         disabled={chat.busy}
+         onClick={() => setSection('general')}
+        >
+         Общее
+        </Button>
+        <Button
+         variant={showDiagnostics ? 'secondary' : 'ghost'}
+         aria-pressed={showDiagnostics}
+         disabled={chat.busy}
+         onClick={() => setSection('diagnostics')}
+        >
+         Диагностика
+        </Button>
+       </nav>
+      )}
+      <div className="min-h-0 overflow-auto overscroll-contain px-6 pb-6">
        {showDiagnostics ? (
         <RoomDiagnosticSettings group={group} roomId={channel.id} refresh={chat.actions.refresh} />
        ) : (
@@ -144,7 +127,7 @@ export function ChannelSettingsDialog({
            {chat.error}
           </p>
          )}
-         <div className="flex flex-wrap justify-end gap-2">
+         <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
           {confirming ? (
            <>
             <Button type="button" variant="outline" disabled={chat.busy} onClick={actions.backToEditChannel}>
@@ -157,10 +140,21 @@ export function ChannelSettingsDialog({
           ) : (
            <>
             {remove && (
-             <Button type="button" variant="destructive" disabled={chat.busy} onClick={actions.startDeleteChannel}>
+             <Button
+              type="button"
+              variant="ghost"
+              className="text-destructive mr-auto"
+              disabled={chat.busy}
+              onClick={actions.startDeleteChannel}
+             >
               Удалить канал
              </Button>
             )}
+            <Dialog.Close asChild>
+             <Button type="button" variant="outline" disabled={chat.busy}>
+              Отмена
+             </Button>
+            </Dialog.Close>
             {rename && (
              <Button
               type="submit"
@@ -185,7 +179,7 @@ export function ChannelSettingsDialog({
        )}
       </div>
      </div>
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

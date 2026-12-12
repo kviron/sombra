@@ -27,7 +27,7 @@ export function useNotificationSettings({preferences, ready, onSaved}: Options) 
  }, []);
 
  const change = useCallback(
-  (key: NotificationKey, enabled: boolean) =>
+  (key: NotificationKey | {dialog: string}, enabled: boolean) =>
    void model.actions.change({key, enabled, ready, onSaved, isAlive: () => alive.current}),
   [model, onSaved, ready]
  );

@@ -128,7 +128,13 @@ export function useAttachmentAudio({messageId, attachment, root, enabled = true,
     if (alive.current) model.actions.playbackFailed();
    },
    retry: model.actions.retryLoad,
-   download: () => model.actions.download({messageId, attachmentId: attachment.id, isAlive: () => alive.current})
+   download: () =>
+    model.actions.download({
+     name: attachment.name,
+     messageId,
+     attachmentId: attachment.id,
+     isAlive: () => alive.current
+    })
   }
  };
 }

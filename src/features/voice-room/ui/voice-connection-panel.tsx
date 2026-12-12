@@ -1,5 +1,5 @@
 import {TooltipLabel} from '@/shared/ui/tooltip';
-import {Headphones, HeadphoneOff, Mic, MicOff, PhoneOff, Radio, Video, VideoOff} from 'lucide-react';
+import {PhoneOff, Radio, Video, VideoOff} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
 import {MotionIcon} from '@/shared/ui/motion-icon';
 import type {Voice} from '../model/use-voice';
@@ -16,8 +16,6 @@ export function VoiceConnectionPanel({
  roomName: string;
  music?: RoomMusicModel;
 }) {
- const micOff = voice.muted || voice.deaf;
-
  return (
   <section aria-label="Голосовая связь" className="bg-card/75 grid shrink-0 gap-2 border-t px-2.5 py-2">
    <div className="flex min-w-0 items-center gap-2">
@@ -42,35 +40,8 @@ export function VoiceConnectionPanel({
      </Button>
     </TooltipLabel>
    </div>
-   <div className="grid grid-cols-4 gap-1.5 [&>button]:min-w-0 [&>button]:px-0">
-    <TooltipLabel content={micOff ? 'Включить микрофон' : 'Выключить микрофон'}>
-     <Button
-      type="button"
-      variant="secondary"
-      size="sm"
-      aria-label="Микрофон"
-      aria-pressed={micOff}
-      onClick={voice.toggleMic}
-     >
-      <MotionIcon icon={micOff ? MicOff : Mic} size={16} />
-     </Button>
-    </TooltipLabel>
-    {music ? (
-     <RoomMusicControl key={voice.room} music={music} joined compact />
-    ) : (
-     <TooltipLabel content={voice.deaf ? 'Включить звук' : 'Отключить звук'}>
-      <Button
-       type="button"
-       variant="secondary"
-       size="sm"
-       aria-label="Наушники"
-       aria-pressed={voice.deaf}
-       onClick={voice.toggleDeaf}
-      >
-       <MotionIcon icon={voice.deaf ? HeadphoneOff : Headphones} size={16} />
-      </Button>
-     </TooltipLabel>
-    )}
+   <div className="flex gap-1.5 [&>button]:min-w-0 [&>button]:flex-1 [&>button]:px-0">
+    {music && <RoomMusicControl key={voice.room} music={music} joined compact />}
     <TooltipLabel
      content={
       voice.audioOnly ? 'В этой комнате доступен только звук' : voice.camera ? 'Выключить камеру' : 'Включить камеру'

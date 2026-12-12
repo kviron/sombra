@@ -161,7 +161,7 @@ export function createVoiceMedia(
    saveMediaPreferences(next);
   }
   const c = runtime.call;
-  if (!c) {
+  if (!c?.microphone) {
    stateActions.setMicVolume(value);
    return;
   }
@@ -182,7 +182,8 @@ export function createVoiceMedia(
     });
   });
  }
- async function applyMicVolume(c: Call, value: number) {
+ async function applyMicVolume(c: Call, value: number, input = c.microphone) {
+  if (!input) return;
   const context = new AudioContext();
   let graph: Call['micGain'];
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -190,9 +191,10 @@ export function createVoiceMedia(
    const gain = context.createGain(),
     output = context.createMediaStreamDestination();
    gain.gain.value = microphoneGain(value);
-   const source = microphoneSource(context, gain, c.microphone);
+   const source = microphoneSource(context, gain, input);
    gain.connect(output);
    graph = {context, source, gain, track: output.stream.getAudioTracks()[0]};
+   graph.track.enabled = input.enabled;
    c.micGain = graph;
    stateActions.setMicVolume(value);
    // A suspended context must never hold up admission to the voice room.
@@ -249,15 +251,26 @@ export function createVoiceMedia(
    const track = await captureTrack(trackKind, preferences, undefined, undefined, input => {
     if (!c.stop && !signal?.aborted) microphoneOpened(input, preferences, c);
    });
-   if (signal?.aborted) {
+   if (signal?.aborted || c.stop) {
     stopCapturedTrack(track);
     return;
    }
-   if (trackKind === 'audio' && c.micGain) {
+   if (trackKind === 'audio' && !c.microphone) {
+    const {muted, deaf} = store.getState().availability;
+    setCapturedTrackEnabled(track, !muted && !deaf);
+    try {
+     await applyMicVolume(c, runtime.preferredMicVolume, track);
+    } catch (error) {
+     stopCapturedTrack(track);
+     throw error;
+    }
     if (c.stop) {
      stopCapturedTrack(track);
      return;
     }
+    watchInput(c, track);
+    save();
+   } else if (trackKind === 'audio' && c.micGain && c.microphone) {
     const graph = c.micGain;
     try {
      setCapturedTrackEnabled(track, graph.track.enabled);

@@ -30,6 +30,7 @@ const initialState: MessageAttachmentState = {
 };
 
 export type AttachmentDownloadArgs = {
+ name: string;
  messageId: string;
  attachmentId: string;
  available: boolean;
@@ -78,9 +79,10 @@ export function createMessageAttachmentModel() {
    store.setState(state => ({error: '', copyError: '', retry: state.retry + 1}));
   },
   /** Скачивание не запускается повторно, пока идёт предыдущее, и для недоступного файла. */
-  download({messageId, attachmentId, available, isAlive}: AttachmentDownloadArgs) {
+  download({name, messageId, attachmentId, available, isAlive}: AttachmentDownloadArgs) {
    if (store.getState().busy || !available) return;
    void downloadAttachment({
+    name,
     messageId,
     attachmentId,
     isAlive,

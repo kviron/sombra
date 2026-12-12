@@ -219,7 +219,7 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
   const tile = (
    <div
     key={key}
-    className={`voice-tile border-border relative flex items-center justify-center overflow-hidden rounded-xl border bg-black/55 backdrop-blur-md ${focused ? 'h-20 w-32 shrink-0' : 'min-h-[160px]'}`}
+    className={`voice-tile border-border relative flex items-center justify-center overflow-hidden rounded-xl border bg-black/55 backdrop-blur-md ${focused ? 'h-20 w-32 shrink-0' : 'min-h-[clamp(84px,40cqh,280px)]'}`}
    >
     <VoicePeerVisual
      stream={stream}
@@ -265,7 +265,7 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
       contain
       onFirstFrame={selectedParticipant.key === assistantClient ? confirmAssistantFrame : undefined}
      />
-     <div className="absolute inset-x-2 top-12 flex items-center justify-between gap-2">
+     <div className="absolute inset-x-2 top-2 flex items-center justify-between gap-2">
       <span className="truncate rounded-md bg-black/70 px-2 py-1 text-xs text-white">{name}</span>
       <div className="flex shrink-0 gap-1">
        <TooltipLabel content={participantsLabel}>
@@ -298,11 +298,7 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
      </div>
     </div>
     {!hideParticipants && (
-     <div
-      className="absolute inset-x-2 bottom-20 flex justify-center-safe gap-2 overflow-x-auto"
-      role="group"
-      aria-label="Участники"
-     >
+     <div className="flex shrink-0 justify-center-safe gap-2 overflow-x-auto" role="group" aria-label="Участники">
       {tiles}
      </div>
     )}
@@ -313,10 +309,10 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
 
  return (
   <div className="min-h-0 flex-1 overflow-auto">
-   <div className="voice-stage min-h-full">
+   <div className="voice-stage min-h-full gap-2 p-2 text-center">
     {intro}
     {tiles.length > 0 && (
-     <div className="voice-grid mx-0 my-2 mb-6 grid max-h-[60%] w-full max-w-[800px] grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3.5 overflow-auto">
+     <div className="voice-grid grid w-full max-w-[800px] grid-cols-[repeat(auto-fit,minmax(min(150px,100%),1fr))] gap-3.5 overflow-auto">
       {tiles}
      </div>
     )}

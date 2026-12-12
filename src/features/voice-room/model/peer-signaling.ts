@@ -236,7 +236,7 @@ export function createPeerLink(client: string, id: string, options: Options) {
     options.trace?.(id, 'ice_restart_requested', {});
    } else {
     connection = open(crypto.randomUUID());
-    connection.addTransceiver(options.stream.getAudioTracks()[0], {direction: 'sendrecv'});
+    connection.addTransceiver(options.stream.getAudioTracks()[0] ?? 'audio', {direction: 'sendrecv'});
     connection.addTransceiver(options.stream.getVideoTracks()[0] ?? 'video', {direction: 'sendrecv'});
    }
    await sendDescription(connection, restartOf);

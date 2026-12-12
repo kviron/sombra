@@ -1,3 +1,4 @@
+import {clearTransfers} from '@/entities/message';
 // Снапшот состояния страницы: одно хранилище на страницу, потому что чат в окне один.
 // Здесь же ревизии: более свежие группа, название переписки и предпочтения не перетираются опросом.
 import {dequal} from 'dequal/lite';
@@ -11,9 +12,10 @@ export type ChatSnapshotState = {
  snapshot: ChatState | null;
  error: string;
  busy: boolean;
+ disconnected: boolean;
 };
 
-const initialState: ChatSnapshotState = {snapshot: null, error: '', busy: false};
+const initialState: ChatSnapshotState = {snapshot: null, disconnected: false, error: '', busy: false};
 
 export const chatSnapshotStore = createStore<ChatSnapshotState>(() => initialState);
 
@@ -83,6 +85,7 @@ const mergeDialogs = (previous: Dialog[], next: Dialog[]) => {
 
 export const chatSnapshotActions = {
  reset() {
+  clearTransfers(true);
   clearStickerImages();
   chatSnapshotStore.setState(initialState, true);
   mediaGeneration = 0;
@@ -110,6 +113,8 @@ export const chatSnapshotActions = {
   };
   const serialized = JSON.stringify(next);
   acceptStickerImageSnapshot(next);
+  if (chatSnapshotStore.getState().disconnected)
+   chatSnapshotStore.setState(current => ({disconnected: false, ...(!current.snapshot ? {error: ''} : {})}));
   if (serialized === lastApplied) return;
   lastApplied = serialized;
   chatSnapshotStore.setState(current => {
@@ -147,7 +152,10 @@ export const chatSnapshotActions = {
    if (isAlive() && generation === mediaGeneration && page === pageGeneration) chatSnapshotActions.applyState(next);
   } catch (reason) {
    if (isAlive() && page === pageGeneration && !(reason instanceof StaleChatState))
-    chatSnapshotActions.setError((reason as Error).message);
+    chatSnapshotStore.setState({
+     disconnected: true,
+     ...(!chatSnapshotStore.getState().snapshot ? {error: (reason as Error).message} : {})
+    });
    throw reason;
   } finally {
    if (page === pageGeneration) polling = false;

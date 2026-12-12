@@ -7,3 +7,9 @@ export function microphoneLevel(samples: Float32Array, gain = 1) {
  if (!Number.isFinite(rms) || rms <= 0.001) return 0;
  return Math.min(1, Math.max(0, (20 * Math.log10(rms) + 60) / 60));
 }
+
+/** Track peak overload separately from RMS so short, clipped syllables remain visible. */
+export function microphoneSignal(samples: Float32Array, gain: number) {
+ if (samples.some(sample => Math.abs(sample * gain) >= 1)) return 'clipping';
+ return microphoneLevel(samples, gain) < 0.4 ? 'quiet' : 'ok';
+}

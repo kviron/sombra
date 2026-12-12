@@ -123,7 +123,7 @@ export function ExpressionPicker({
       side="top"
       align="end"
       sideOffset={12}
-      collisionPadding={12}
+      collisionPadding={{top: 44, right: 12, bottom: 12, left: 12}}
       className="expression-panel sombra-menu-surface sombra-picker-material z-[150] p-3 shadow-lg"
       data-slot="expression-menu-content"
       aria-label={label}

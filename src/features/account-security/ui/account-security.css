@@ -56,16 +56,6 @@
  right: 12px;
 }
 
-[data-target='avatar'] .profile-media-chips {
- left: calc(100% + 12px);
- top: 50%;
- transform: translateY(-50%);
-}
-
-[data-target='avatar'] .profile-media-chips {
- left: 110px;
-}
-
 :is(.account-modal #account-panel, [data-profile-editor-dialog]) .profile-media-chips [data-slot='button'] {
  --surface-alpha: 0.72;
  --surface-blur: 10px;
@@ -76,55 +66,16 @@
  --surface-alpha: 0.82;
 }
 
-/* Описание под именем: цвет перебивает `.account-modal p`. */
-.approved-profile-identity :is(p, small) {
- color: var(--muted-foreground);
+[data-profile-editor-dialog][role='dialog'] {
+ background-color: var(--background);
 }
-
-.approved-profile-identity small {
- display: block;
- margin-top: 12px;
- color: var(--muted-foreground);
+.approved-profile-grid .profile-media:has(.profile-cover[data-empty]) .settings-cover-preview {
+ height: 100px;
 }
-
-/* Поле-строка личности: рамка проявляется на hover, фон — на фокусе. */
-.profile-identity-input {
- field-sizing: content;
- min-width: 8ch;
- max-width: 100%;
- padding: 2px 4px;
- border: 1px solid transparent;
- border-radius: var(--radius-sm);
- background: transparent;
- color: var(--foreground);
- outline: none;
+.approved-profile-grid .profile-media:has(.profile-cover[data-empty]) .profile-media-item[data-target='avatar'] {
+ top: 56px;
+ bottom: auto;
 }
-
-.profile-identity-input:hover {
- border-color: var(--border);
-}
-
-.profile-identity-input:focus {
- border-color: var(--ring);
-}
-
-/* Имя и описание: цвет задаёт ID-правило — его перебивает только .profile-identity-input
-   цветом foreground, поэтому цвет описания остаётся в CSS. */
-#account-bio {
- color: var(--muted-foreground);
-}
-
-#account-bio::placeholder {
- color: var(--muted-foreground);
-}
-
-/* На сенсорном экране «карандаш» виден всегда. */
-@media (hover: none) {
- .profile-identity-edit {
-  opacity: 1;
- }
-}
-
 @media (max-width: 640px) {
  .approved-profile-grid .profile-media-item[data-target='avatar'] {
   top: auto;

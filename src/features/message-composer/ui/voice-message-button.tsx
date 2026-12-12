@@ -1,5 +1,9 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {Mic} from 'lucide-react';
+import {Mic, Lock, Square, Trash2, ArrowUp} from 'lucide-react';
+import {AudioPlayer} from '@/shared/ui/elements-media';
+import {Button} from '@/shared/ui/button';
+import {RecordingWaveform} from './recording-waveform';
+import {recordingGesture} from '../model/recording-gesture';
 import {toast} from 'sonner';
 import {ComposerSendButton} from '@/shared/ui/elements-composer';
 import {TooltipLabel} from '@/shared/ui/tooltip';
@@ -8,13 +12,14 @@ import {encodeVoiceWave, VOICE_LIMIT_MS, VOICE_SAMPLE_RATE, voiceMessageName} fr
 type MicrophoneCapture = {stream: MediaStream; close: () => void};
 
 type Recording = {
- trigger: {pointer: number} | {key: string};
+ trigger: {pointer: number; startY: number} | {key: string};
  gain: number;
  input?: MicrophoneCapture;
  recorder?: MediaRecorder;
  startedAt?: number;
  limit?: number;
- capped?: boolean;
+ locked?: boolean;
+ preview?: {url: string; file: File};
  submitting?: boolean;
  data?: Blob;
  finishing: boolean;
@@ -22,6 +27,7 @@ type Recording = {
 
 function release(recording: Recording) {
  window.clearTimeout(recording.limit);
+ if (recording.preview) URL.revokeObjectURL(recording.preview.url);
  const input = recording.input;
  recording.input = undefined;
  input?.close();
@@ -41,7 +47,8 @@ export function VoiceMessageButton({
  const active = useRef<Recording | null>(null);
  const send = useRef(onSend);
  send.current = onSend;
- const [phase, setPhase] = useState<'idle' | 'requesting' | 'recording' | 'limit' | 'finishing'>('idle');
+ const [phase, setPhase] = useState<'idle' | 'requesting' | 'recording' | 'preview' | 'finishing' | 'sending'>('idle');
+ const [gesture, setGesture] = useState<'hold' | 'lock' | 'cancel' | 'locked'>('hold');
  const [seconds, setSeconds] = useState(0);
  const supported =
   typeof navigator.mediaDevices?.getUserMedia === 'function' &&
@@ -53,25 +60,29 @@ export function VoiceMessageButton({
   if (!recording) return;
   active.current = null;
   release(recording);
+  setGesture('hold');
   setPhase('idle');
  }, []);
 
  useEffect(() => {
   function escape(event: KeyboardEvent) {
-   if (event.key === 'Escape' && active.current) {
+   if (event.key === 'Escape' && active.current && !active.current.submitting) {
     event.preventDefault();
     cancel();
    }
   }
+  function blur() {
+   if (!active.current?.finishing) cancel();
+  }
   function hidden() {
-   if (document.hidden) cancel();
+   if (document.hidden) blur();
   }
   window.addEventListener('keydown', escape);
-  window.addEventListener('blur', cancel);
+  window.addEventListener('blur', blur);
   document.addEventListener('visibilitychange', hidden);
   return () => {
    window.removeEventListener('keydown', escape);
-   window.removeEventListener('blur', cancel);
+   window.removeEventListener('blur', blur);
    document.removeEventListener('visibilitychange', hidden);
    const recording = active.current;
    active.current = null;
@@ -94,19 +105,17 @@ export function VoiceMessageButton({
    cancel();
    return;
   }
-  if (!recording.capped && recording.recorder?.state !== 'recording') {
+  if (recording.recorder?.state !== 'recording') {
    cancel();
    return;
   }
   recording.finishing = true;
   setPhase('finishing');
-  if (recording.data) void submit(recording, recording.data);
-  else if (!recording.capped) recording.recorder?.stop();
+  recording.recorder.stop();
  }
 
- async function submit(recording: Recording, blob: Blob) {
-  if (active.current !== recording || recording.submitting) return;
-  recording.submitting = true;
+ async function prepare(recording: Recording, blob: Blob) {
+  if (active.current !== recording) return;
   try {
    const decoder = new OfflineAudioContext(1, 1, VOICE_SAMPLE_RATE);
    const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
@@ -114,15 +123,31 @@ export function VoiceMessageButton({
    if (!audio.length) throw new Error('Запись получилась пустой.');
    const channels = Array.from({length: audio.numberOfChannels}, (_, index) => audio.getChannelData(index));
    const wave = encodeVoiceWave(channels, {requireSignal: true, gain: recording.gain});
-   await send.current(new File([wave], voiceMessageName(), {type: wave.type}));
+   recording.preview = {url: URL.createObjectURL(wave), file: new File([wave], voiceMessageName(), {type: wave.type})};
+   setPhase('preview');
   } catch (error) {
    if (active.current === recording)
-    toast.error(error instanceof Error && error.message ? error.message : 'Не удалось отправить голосовое сообщение.');
-  } finally {
+    toast.error(error instanceof Error && error.message ? error.message : 'Не удалось обработать запись.');
    if (active.current === recording) cancel();
   }
  }
 
+ async function submit() {
+  const recording = active.current;
+  if (!recording?.preview || recording.submitting || disabled) return;
+  recording.submitting = true;
+  setPhase('sending');
+  try {
+   await send.current(recording.preview.file);
+   if (active.current === recording) cancel();
+  } catch {
+   if (active.current === recording) {
+    recording.submitting = false;
+    setPhase('preview');
+    toast.error('Не удалось отправить запись. Попробуйте ещё раз.');
+   }
+  }
+ }
  async function start(trigger: Recording['trigger']) {
   if (active.current || disabled || !supported) return;
   if (gain === 0) {
@@ -131,6 +156,7 @@ export function VoiceMessageButton({
   }
   const recording: Recording = {trigger, gain, finishing: false};
   active.current = recording;
+  setGesture('hold');
   setSeconds(0);
   setPhase('requesting');
   try {
@@ -153,20 +179,18 @@ export function VoiceMessageButton({
    recorder.onstop = () => {
     release(recording);
     if (active.current !== recording) return;
-    if (!recording.data || (!recording.finishing && !recording.capped)) {
+    if (!recording.data || !recording.finishing) {
      cancel();
      toast.error('Запись прервалась. Попробуйте ещё раз.');
-    } else if (recording.finishing) {
-     void submit(recording, recording.data);
+    } else {
+     void prepare(recording, recording.data);
     }
    };
    recorder.start();
    recording.startedAt = performance.now();
    recording.limit = window.setTimeout(() => {
     if (active.current !== recording || recorder.state !== 'recording') return;
-    recording.capped = true;
-    recorder.stop();
-    setPhase('limit');
+    finish(recording);
    }, VOICE_LIMIT_MS);
    setPhase('recording');
   } catch (error) {
@@ -184,82 +208,159 @@ export function VoiceMessageButton({
   }
  }
 
- const stateLabel =
+ const current = active.current;
+ const locked = gesture === 'locked';
+ const preview = phase === 'preview' ? current?.preview : undefined;
+ const canceling = gesture === 'cancel';
+ const lockTarget = gesture === 'lock';
+ const label =
   phase === 'requesting'
    ? 'Подключаем микрофон…'
    : phase === 'finishing'
-     ? 'Отправляем запись…'
-     : phase === 'limit'
-       ? '2:00 · отпустите, чтобы отправить'
-       : 'Запись';
+     ? 'Обрабатываем запись…'
+     : phase === 'sending'
+       ? 'Отправляем запись…'
+       : '';
+ function lock(recording: Recording) {
+  recording.locked = true;
+  setGesture('locked');
+ }
  return (
   <>
    {phase !== 'idle' && (
-    <div className="bg-background pointer-events-none absolute inset-x-2 right-12 bottom-2 z-10 flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm">
-     <span role="status" className="truncate">
-      {stateLabel}
-     </span>
-     {phase === 'recording' && (
+    <div
+     className={
+      'absolute inset-x-1 bottom-1 z-10 flex min-h-12 items-center gap-2 rounded-xl px-2 text-sm ' +
+      (canceling ? 'bg-red-700 text-white' : 'bg-card text-foreground') +
+      (locked || preview ? '' : ' pointer-events-none right-12')
+     }
+    >
+     {preview ? (
       <>
-       <span aria-hidden="true" className="bg-destructive order-first size-2 shrink-0 rounded-full" />
-       <span aria-hidden="true" className="text-muted-foreground tabular-nums">
+       <Button type="button" size="icon-sm" variant="ghost" aria-label="Удалить запись" onClick={cancel}>
+        <Trash2 />
+       </Button>
+       <AudioPlayer className="min-w-0 flex-1" src={preview.url} voiceMessage title="Прослушать запись" />
+       <Button
+        type="button"
+        size="icon"
+        className="rounded-full"
+        disabled={disabled}
+        aria-label="Отправить голосовое сообщение"
+        onClick={() => void submit()}
+       >
+        <ArrowUp />
+       </Button>
+      </>
+     ) : phase === 'recording' ? (
+      <>
+       <span className="size-2 shrink-0 rounded-full bg-red-500" aria-hidden />
+       <span className="text-xs tabular-nums">
         {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
        </span>
-       <span className="text-muted-foreground ml-auto hidden truncate text-xs sm:inline">Escape — отменить</span>
+       {current?.input && <RecordingWaveform stream={current.input.stream} gain={gain} />}
+       {locked ? (
+        <>
+         <Lock size={14} aria-label="Запись закреплена" />
+         <Button type="button" size="icon-sm" aria-label="Отменить запись" variant="ghost" onClick={cancel}>
+          <Trash2 />
+         </Button>
+         <Button
+          type="button"
+          aria-label="Остановить и прослушать"
+          size="icon"
+          onClick={() => current && finish(current)}
+         >
+          <Square size={16} fill="currentColor" />
+         </Button>
+        </>
+       ) : (
+        <span role="status" className="max-w-[65%] text-right text-xs">
+         {canceling ? 'Отпустите для отмены' : lockTarget ? 'Отпустите для закрепления' : '↑ Закрепить · Esc отменить'}
+        </span>
+       )}
       </>
+     ) : (
+      <span role="status">{label}</span>
      )}
     </div>
    )}
-   <TooltipLabel content={supported ? 'Удерживайте, чтобы записать голосовое сообщение' : 'Запись аудио недоступна'}>
+   <TooltipLabel
+    content={
+     phase === 'idle'
+      ? supported
+        ? 'Удерживайте для записи. Потяните вверх, чтобы закрепить.'
+        : 'Запись аудио недоступна'
+      : undefined
+    }
+   >
     <ComposerSendButton
      type="button"
      aria-label="Записать голосовое сообщение"
      aria-pressed={phase === 'recording'}
      disabled={!supported || (disabled && phase === 'idle')}
-     className={phase === 'recording' ? 'bg-destructive touch-none text-white select-none' : 'touch-none select-none'}
+     className={
+      'touch-none select-none ' +
+      (locked || preview ? 'invisible' : phase === 'recording' ? 'bg-destructive text-white' : '')
+     }
      onContextMenu={event => event.preventDefault()}
      onPointerDown={event => {
       if (!event.isPrimary || event.button !== 0 || active.current) return;
       event.preventDefault();
+      event.currentTarget.focus();
       event.currentTarget.setPointerCapture(event.pointerId);
-      void start({pointer: event.pointerId});
+      void start({pointer: event.pointerId, startY: event.clientY});
+     }}
+     onPointerMove={event => {
+      const r = active.current;
+      if (!r || r.finishing || r.locked || !('pointer' in r.trigger) || r.trigger.pointer !== event.pointerId) return;
+      setGesture(
+       recordingGesture(
+        event,
+        r.trigger.startY,
+        (event.currentTarget.form ?? event.currentTarget).getBoundingClientRect()
+       )
+      );
      }}
      onPointerUp={event => {
-      const recording = active.current;
-      if (!recording || !('pointer' in recording.trigger) || recording.trigger.pointer !== event.pointerId) return;
-      const bounds =
-       event.currentTarget.closest('form')?.getBoundingClientRect() ?? event.currentTarget.getBoundingClientRect();
-      if (
-       event.clientX < bounds.left ||
-       event.clientX > bounds.right ||
-       event.clientY < bounds.top ||
-       event.clientY > bounds.bottom
-      )
-       cancel();
-      else finish(recording);
+      const r = active.current;
+      if (!r || r.finishing || r.locked || !('pointer' in r.trigger) || r.trigger.pointer !== event.pointerId) return;
+      const action = recordingGesture(
+       event,
+       r.trigger.startY,
+       (event.currentTarget.form ?? event.currentTarget).getBoundingClientRect()
+      );
+      if (action === 'lock') lock(r);
+      else if (action === 'cancel') cancel();
+      else finish(r);
      }}
      onLostPointerCapture={() => {
-      const recording = active.current;
-      if (recording && !recording.finishing && 'pointer' in recording.trigger) cancel();
+      const r = active.current;
+      if (r && !r.finishing && !r.locked && 'pointer' in r.trigger) cancel();
      }}
      onPointerCancel={cancel}
      onKeyDown={event => {
+      if (event.key === 'ArrowUp' && current && 'key' in current.trigger) {
+       event.preventDefault();
+       lock(current);
+       return;
+      }
       if (event.key !== ' ' && event.key !== 'Enter') return;
       event.preventDefault();
       if (!event.repeat) void start({key: event.key});
      }}
      onKeyUp={event => {
-      const recording = active.current;
-      if (!recording || !('key' in recording.trigger) || recording.trigger.key !== event.key) return;
+      const r = active.current;
+      if (!r || r.locked || !('key' in r.trigger) || r.trigger.key !== event.key) return;
       event.preventDefault();
-      finish(recording);
+      finish(r);
      }}
      onBlur={() => {
-      const recording = active.current;
-      if (recording && !recording.finishing && 'key' in recording.trigger) cancel();
+      const r = active.current;
+      if (r && !r.finishing && !r.locked && 'key' in r.trigger) cancel();
      }}
     >
-     <Mic size={16} aria-hidden="true" />
+     {lockTarget ? <Lock size={16} /> : canceling ? <Trash2 size={16} /> : <Mic size={16} />}
     </ComposerSendButton>
    </TooltipLabel>
   </>

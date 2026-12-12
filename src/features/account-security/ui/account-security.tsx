@@ -3,30 +3,34 @@ import {TooltipLabel} from '@/shared/ui/tooltip';
 // Стили раздела одной таблицей: карточка профиля и секции безопасности. Раньше
 // переопределения карточки подключались из profile-media-dialogs.css — порядок сохранён.
 import './account-security.css';
-import {useEffect, useRef, useState, type ComponentType, type FormEvent, type KeyboardEvent} from 'react';
-import {Dialog} from 'radix-ui';
-import type {ChatState, ProfileDecorationDoc, ProfileEffectTarget, User} from '@/shared/types';
+import {useEffect, useRef, useState, type ComponentType, type FormEvent} from 'react';
+import {AlertDialog, Dialog} from 'radix-ui';
+import type {ChatState, ProfileEffectAsset, ProfileDecorationDoc, ProfileEffectTarget, User} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
+import {Textarea} from '@/shared/ui/textarea';
 import {Input} from '@/shared/ui/input';
 import {ImageCropDialog, type PreparedProfileImage} from '@/shared/ui/image-crop-dialog';
 import {ProfileCover} from '@/shared/ui/profile-cover';
+import {AvatarEdit} from '@/shared/ui/avatar-edit';
 import {UserAvatar} from '@/shared/ui/user-avatar';
-import {Monitor, Pencil, Trash2, X} from 'lucide-react';
+import {Monitor, Camera, Sparkles, Trash2, X} from 'lucide-react';
 import {Label} from '@/shared/ui/label';
 import {useAccountSecurity} from '../model/use-account-security';
-import {deviceLabel, emailUnchanged, lastSeenLabel, sessionTitle} from '../model/account-security-rules';
+import {
+ identityUnchanged,
+ deviceLabel,
+ emailUnchanged,
+ lastSeenLabel,
+ sessionTitle
+} from '../model/account-security-rules';
 
 /** Что компоненту нужно от диалога медиа; форма описана здесь, чтобы фича не импортировала соседнюю. */
 type MediaDialogProps = {
  user: User;
  target: ProfileEffectTarget;
  busy: boolean;
- disabled: boolean;
- pickHint: string;
- onPickImage: (trigger: HTMLButtonElement) => void;
- onSaveImage: (result?: PreparedProfileImage) => Promise<void>;
- onRemove: () => Promise<void>;
- onApply: (doc: ProfileDecorationDoc | null) => Promise<void>;
+ coverDraft?: PreparedProfileImage | null;
+ onApply: (doc: ProfileDecorationDoc | null) => void;
  onCatalog: () => void;
  onClose: () => void;
 };
@@ -37,67 +41,10 @@ type DecorationPickerProps = {
  catalogSupported?: boolean;
  draftsSupported?: boolean;
  uploadsSupported?: boolean;
- onSave: (doc: ProfileDecorationDoc | null, id?: string) => Promise<void>;
+ onSave: (doc: ProfileDecorationDoc | null, id?: string, asset?: ProfileEffectAsset) => Promise<void>;
  onClose: () => void;
  onRestoreFocus: () => void;
 };
-
-function BirthdayField({
- birthday,
- busy,
- onSave
-}: {
- birthday: string | null | undefined;
- busy: boolean;
- onSave: (birthday: string | null) => Promise<boolean>;
-}) {
- const [draft, setDraft] = useState<string | null>(null);
- const value = draft ?? birthday ?? '';
- const disabled = busy || birthday === undefined;
-
- return (
-  <form
-   className="grid gap-2 border-t pt-4"
-   onSubmit={async event => {
-    event.preventDefault();
-    if (disabled || value === (birthday ?? '')) return;
-    if (await onSave(value || null)) setDraft(null);
-   }}
-  >
-   <SettingsField
-    label="Дата рождения"
-    htmlFor="account-birthday"
-    description={
-     birthday === undefined ? 'Доступно после обновления сервера.' : 'Видна только вам. Указывать её необязательно.'
-    }
-    control={
-     <Input
-      id="account-birthday"
-      type="date"
-      autoComplete="bday"
-      min="0001-01-01"
-      max={new Date().toISOString().slice(0, 10)}
-      disabled={disabled}
-      value={value}
-      onChange={event => setDraft(event.target.value)}
-     />
-    }
-    footer={
-     <div className="settings-actions">
-      <Button type="submit" size="sm" disabled={disabled || value === (birthday ?? '')}>
-       Сохранить дату
-      </Button>
-      {value && (
-       <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => setDraft('')}>
-        Очистить
-       </Button>
-      )}
-     </div>
-    }
-   />
-  </form>
- );
-}
 
 /**
  * Компонент только показывает: сеансы, профиль, картинки, пароль и почта приходят
@@ -123,7 +70,7 @@ export function AccountSecurity({
  mediaDialog: ComponentType<MediaDialogProps>;
  decorationPicker: ComponentType<DecorationPickerProps>;
 }) {
- const {sessions, error, notice, busy, email, name, bio, crop, media, effects, coverSupported, actions} =
+ const {draft, sessions, error, notice, busy, email, name, bio, crop, media, effects, coverSupported, actions} =
   useAccountSecurity({state, refresh, section: profileOpen ? 'profile-editor' : section, onMediaSaved});
  const profileOrigin = useRef<HTMLElement | null>(null);
  const profileTitle = useRef<HTMLHeadingElement>(null);
@@ -142,15 +89,56 @@ export function AccountSecurity({
   return () => cancelAnimationFrame(frame);
  }, [crop]);
 
- function identityKey(event: KeyboardEvent<HTMLInputElement>) {
-  if (event.key === 'Enter') {
-   event.preventDefault();
-   actions.saveIdentity();
-  } else if (event.key === 'Escape') {
-   event.preventDefault();
-   actions.resetFields();
-   event.currentTarget.blur();
+ const [avatarEditing, setAvatarEditing] = useState(false);
+ const [removeAvatar, setRemoveAvatar] = useState(false);
+ const locked = busy || avatarEditing || !!crop || !!media || !!effects || removeAvatar;
+ const [birthdayDraft, setBirthdayDraft] = useState<string>();
+ const [discard, setDiscard] = useState(false);
+ const birthday = birthdayDraft ?? state?.birthday ?? '';
+ const birthdayChanged = state?.birthday !== undefined && birthday !== (state.birthday ?? '');
+ const dirty =
+  !!state &&
+  (!identityUnchanged(name, bio, state.me) ||
+   birthdayChanged ||
+   draft.avatar !== undefined ||
+   draft.cover !== undefined ||
+   !!draft.frames.avatar ||
+   !!draft.frames.cover);
+ const preview = state && {
+  ...state.me,
+  name,
+  bio,
+  avatar: draft.avatar === undefined ? state.me.avatar : draft.avatar?.dataUrl,
+  decorations: {...state.me.decorations},
+  decorationRefs: {...state.me.decorationRefs},
+  profileEffectAssets: {...state.me.profileEffectAssets}
+ };
+ if (preview)
+  for (const target of ['avatar', 'cover'] as const) {
+   const choice = draft.frames[target];
+   if (!choice) continue;
+   preview.decorations[target] = choice.decoration ?? undefined;
+   preview.decorationRefs[target] = choice.id;
+   preview.profileEffectAssets[target] = choice.asset;
   }
+ function chooseEffect(
+  target: ProfileEffectTarget,
+  decoration: ProfileDecorationDoc | null,
+  id?: string,
+  asset?: ProfileEffectAsset
+ ) {
+  const same = id
+   ? state?.me.decorationRefs?.[target] === id
+   : !state?.me.decorationRefs?.[target] &&
+     JSON.stringify(state?.me.decorations?.[target] ?? null) === JSON.stringify(decoration);
+  actions.stageEffect(target, same ? undefined : {decoration, id, asset});
+  actions.closeMedia();
+ }
+ function closeEditor() {
+  actions.resetFields();
+  setBirthdayDraft(undefined);
+  setDiscard(false);
+  onProfileOpenChange(false);
  }
  function pickImage(trigger: HTMLButtonElement) {
   cropOrigin.current = trigger;
@@ -159,7 +147,7 @@ export function AccountSecurity({
  function openCatalog(target: ProfileEffectTarget) {
   actions.closeMedia();
   effectOrigin.current = document.querySelector<HTMLButtonElement>(
-   `.profile-media [data-target="${target}"] [aria-haspopup="dialog"]`
+   `.profile-media [data-target="${target}"] [aria-haspopup]`
   );
   actions.openCatalog(target);
  }
@@ -170,12 +158,20 @@ export function AccountSecurity({
  }
  return (
   <>
-   <Dialog.Root open={profileOpen} onOpenChange={onProfileOpenChange}>
+   <Dialog.Root
+    open={profileOpen}
+    onOpenChange={open => {
+     if (!open && !locked) {
+      if (dirty) setDiscard(true);
+      else closeEditor();
+     }
+    }}
+   >
     <Dialog.Portal>
-     <Dialog.Overlay className="fixed inset-0 z-[1050] bg-black/55" />
+     <Dialog.Overlay className="fixed inset-0 z-[1050] bg-black/60 backdrop-blur-md" />
      <Dialog.Content
       data-profile-editor-dialog
-      className="border-border bg-background text-foreground fixed top-1/2 left-1/2 z-[1051] grid max-h-[calc(100dvh-32px)] w-[min(640px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-xl border p-5 shadow-lg outline-none"
+      className="border-border bg-background text-foreground fixed top-1/2 left-1/2 z-[1051] flex max-h-[calc(100dvh-32px)] w-[min(640px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border shadow-lg outline-none"
       aria-describedby={undefined}
       onOpenAutoFocus={event => {
        event.preventDefault();
@@ -189,7 +185,7 @@ export function AccountSecurity({
        else document.querySelector<HTMLElement>('.account-modal .settings-identity')?.focus();
       }}
      >
-      <header className="flex items-center justify-between gap-3">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b px-5 py-3">
        <Dialog.Title ref={profileTitle} tabIndex={-1} className="text-sm font-semibold outline-none">
         Редактировать профиль
        </Dialog.Title>
@@ -199,165 +195,192 @@ export function AccountSecurity({
         </Button>
        </Dialog.Close>
       </header>
-      {state && (
-       <div className="approved-profile-grid grid grid-cols-[minmax(0,1fr)] gap-0">
-        <div className="profile-media">
-         <div className="profile-media-item" data-target="cover">
-          <ProfileCover user={state.me} accountId={state.me.id} className="settings-cover-preview" />
-          <div className="profile-media-chips">
-           <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="bg-card"
-            aria-haspopup="dialog"
-            disabled={busy || state.me.bot || !coverSupported}
-            onClick={() => actions.openMedia('cover')}
-           >
-            <Pencil aria-hidden="true" />
-            Изменить обложку
-           </Button>
-           {state.me.cover && (
-            <TooltipLabel content="Удалить обложку">
+      <form
+       id="profile-form"
+       className="grid gap-4 overflow-y-auto p-4"
+       onSubmit={async e => {
+        e.preventDefault();
+        if (!dirty || locked) return;
+        if (await actions.saveProfile(birthdayChanged ? birthday || null : undefined)) {
+         setBirthdayDraft(undefined);
+         onProfileOpenChange(false);
+        }
+       }}
+      >
+       {state && preview && (
+        <div className="approved-profile-grid grid grid-cols-[minmax(0,1fr)] gap-0">
+         <div className="profile-media">
+          <div
+           className="profile-media-item"
+           data-target="cover"
+           onDragOver={event => {
+            if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+           }}
+           onDrop={event => {
+            if (!event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const file = event.dataTransfer.files[0];
+            if (file && !locked && !state.me.bot && coverSupported) actions.setCrop({file, kind: 'cover'});
+           }}
+          >
+           <ProfileCover
+            draft={draft.cover}
+            user={preview}
+            accountId={state.me.id}
+            className="settings-cover-preview"
+           />
+           <div className="profile-media-chips">
+            <Button
+             type="button"
+             variant="secondary"
+             size="sm"
+             className="bg-card"
+             aria-haspopup="dialog"
+             disabled={busy || state.me.bot || !coverSupported}
+             onClick={event => pickImage(event.currentTarget)}
+            >
+             <Camera aria-hidden="true" />
+             Изменить обложку
+            </Button>
+            {(state.me.decorationSupported ?? state.decorationSupported) && (
              <Button
               type="button"
-              variant="secondary"
-              size="icon-lg"
               className="bg-card"
-              aria-label="Удалить обложку"
-              disabled={busy}
-              onClick={() => void actions.saveImage('cover').catch(() => {})}
+              variant="secondary"
+              size="sm"
+              aria-haspopup="dialog"
+              disabled={busy || state.me.bot}
+              onClick={() => actions.openMedia('cover')}
              >
-              <Trash2 aria-hidden="true" />
+              <Sparkles />
+              Эффекты
              </Button>
-            </TooltipLabel>
-           )}
+            )}
+            {(draft.cover === undefined ? state.me.cover : draft.cover) && (
+             <TooltipLabel content="Удалить обложку">
+              <Button
+               type="button"
+               variant="secondary"
+               size="icon-lg"
+               className="bg-card"
+               aria-label="Удалить обложку"
+               disabled={busy}
+               onClick={() => actions.stageImage('cover', state.me.cover ? null : undefined)}
+              >
+               <Trash2 aria-hidden="true" />
+              </Button>
+             </TooltipLabel>
+            )}
+           </div>
           </div>
-         </div>
-         <div className="profile-media-item" data-target="avatar">
-          <UserAvatar user={state.me} size="xl" presence={false} decorative decoration={state.me.decorations?.avatar} />
-          <div className="profile-media-chips">
-           <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="bg-card"
-            aria-haspopup="dialog"
+          <div className="profile-media-item" data-target="avatar">
+           <AvatarEdit
+            compact
+            value={preview.avatar}
+            name={preview.name}
             disabled={busy || state.me.bot}
-            onClick={() => actions.openMedia('avatar')}
-           >
-            <Pencil aria-hidden="true" />
-            Изменить аватар
-           </Button>
-           {state.me.avatar && (
-            <TooltipLabel content="Удалить аватар">
-             <Button
-              type="button"
-              variant="secondary"
-              size="icon-lg"
-              className="bg-card"
-              aria-label="Удалить аватар"
-              disabled={busy}
-              onClick={() => void actions.saveImage('avatar').catch(() => {})}
-             >
-              <Trash2 aria-hidden="true" />
-             </Button>
-            </TooltipLabel>
-           )}
+            onBusyChange={setAvatarEditing}
+            onEditFrame={
+             (state.me.decorationSupported ?? state.decorationSupported) ? () => actions.openMedia('avatar') : undefined
+            }
+            preview={
+             <UserAvatar user={preview} size="xl" presence={false} decorative decoration={preview.decorations.avatar} />
+            }
+            onChange={(_, result) => {
+             if (result) actions.stageImage('avatar', result);
+             else setRemoveAvatar(true);
+            }}
+           />
           </div>
-         </div>
-         <div className="approved-profile-identity grid gap-1 px-6 pt-14 pb-4 [overflow-wrap:anywhere]">
-          <div className="profile-identity-field group flex min-w-0 items-center gap-2">
+          <div className="grid gap-2 px-4 pb-4">
+           <p className="text-muted-foreground flex min-h-14 items-center pl-28 text-xs">
+            Перетащите фото на аватар или обложку
+           </p>
+           <Label htmlFor="account-name">Имя пользователя</Label>
            <Input
             id="account-name"
-            className="profile-identity-input text-xl leading-[1.3] font-semibold"
             autoComplete="nickname"
-            aria-label="Имя пользователя"
             value={name}
             onChange={event => actions.setName(event.target.value)}
-            onKeyDown={identityKey}
+            required
             minLength={2}
             maxLength={32}
+            disabled={busy}
            />
-           <TooltipLabel content="Изменить имя">
-            <Button
-             type="button"
-             variant="ghost"
-             size="icon-xs"
-             className="profile-identity-edit opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
-             aria-label="Изменить имя пользователя"
-             onClick={() => document.querySelector<HTMLInputElement>('#account-name')?.focus()}
-            >
-             <Pencil aria-hidden="true" />
-            </Button>
-           </TooltipLabel>
-          </div>
-          <div className="profile-identity-field group flex min-w-0 items-center gap-2">
-           <Input
+           <div className="flex items-center justify-between">
+            <Label htmlFor="account-bio">О себе</Label>
+            <span id="account-bio-count" className="text-muted-foreground text-xs">
+             {bio.length} / 190
+            </span>
+           </div>
+           <Textarea
+            rows={3}
+            className="min-h-20 resize-y"
+            aria-describedby="account-bio-count"
             id="account-bio"
-            className="profile-identity-input text-[14px]"
-            aria-label="О себе"
-            placeholder="Описание пока не добавлено."
             value={bio}
+            placeholder="Расскажите о себе"
             onChange={event => actions.setBio(event.target.value)}
-            onKeyDown={identityKey}
             maxLength={190}
+            disabled={busy}
            />
-           <TooltipLabel content="Изменить описание">
-            <Button
-             type="button"
-             variant="ghost"
-             size="icon-xs"
-             className="profile-identity-edit opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
-             aria-label="Изменить описание"
-             onClick={() => document.querySelector<HTMLInputElement>('#account-bio')?.focus()}
-            >
-             <Pencil aria-hidden="true" />
-            </Button>
-           </TooltipLabel>
           </div>
-          <small>Так профиль выглядит для собеседников — имя и описание сохраняются по Enter</small>
+          <input
+           hidden
+           id="account-cover"
+           aria-label="Изменить обложку"
+           type="file"
+           ref={coverPicker}
+           accept="image/png,image/jpeg,image/webp,image/gif"
+           disabled={busy || state.me.bot || !coverSupported}
+           onChange={event => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) {
+             actions.setCrop({file, kind: 'cover'});
+            }
+           }}
+          />
          </div>
-         <input
-          hidden
-          id="account-cover"
-          aria-label="Изменить обложку"
-          type="file"
-          ref={coverPicker}
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          disabled={busy || state.me.bot || !coverSupported}
-          onChange={event => {
-           const file = event.target.files?.[0];
-           event.target.value = '';
-           if (file) {
-            actions.setCrop({file, kind: 'cover'});
-           }
-          }}
-         />
         </div>
-       </div>
-      )}
-      {state && <BirthdayField key={state.me.id} birthday={state.birthday} busy={busy} onSave={actions.saveBirthday} />}
+       )}
+       {state && (
+        <SettingsField
+         label="Дата рождения"
+         htmlFor="account-birthday"
+         description={
+          state.birthday === undefined
+           ? 'Доступно после обновления сервера.'
+           : 'Видна только вам. Поле можно оставить пустым.'
+         }
+         control={
+          <Input
+           id="account-birthday"
+           type="date"
+           autoComplete="bday"
+           min="0001-01-01"
+           max={new Date().toISOString().slice(0, 10)}
+           disabled={busy || state.birthday === undefined}
+           value={birthday}
+           onChange={event => setBirthdayDraft(event.target.value)}
+          />
+         }
+        />
+       )}
+      </form>
       {state && !coverSupported && <p className="settings-hint">Обложки появятся после обновления сервера.</p>}
       {state && !(state.me.decorationSupported ?? state.decorationSupported) && (
        <p className="settings-hint">Украшения появятся после обновления сервера.</p>
       )}
-      {state && media && (
+      {state && preview && media && (
        <MediaDialog
         key={`${state.me.id}:${media}`}
-        user={state.me}
+        user={preview}
         target={media}
         busy={busy}
-        disabled={busy || state.me.bot || (media === 'cover' && !coverSupported)}
-        pickHint={
-         media === 'avatar'
-          ? 'PNG, JPEG или WebP · квадрат, 256 × 256 достаточно'
-          : 'PNG, JPEG, WebP или GIF · 1200 × 400 покажет лучше всего'
-        }
-        onPickImage={pickImage}
-        onSaveImage={result => actions.saveImage(media, result)}
-        onRemove={() => actions.saveImage(media)}
-        onApply={doc => actions.applyDecoration(media, doc)}
+        coverDraft={draft.cover}
+        onApply={doc => chooseEffect(media, doc)}
         onCatalog={() => openCatalog(media)}
         onClose={actions.closeMedia}
        />
@@ -366,25 +389,91 @@ export function AccountSecurity({
        <ImageCropDialog
         file={crop.file}
         kind={crop.kind}
-        onConfirm={result => actions.saveImage(crop.kind, result)}
+        onConfirm={async result => actions.stageImage(crop.kind, result)}
         onClose={actions.cancelCrop}
        />
       )}
-      {state && effects && (
+      {state && preview && effects && (
        <DecorationPicker
         key={state.me.id + effects}
-        user={state.me}
+        user={preview}
         target={effects}
         catalogSupported={!!state.effectCatalogSupported}
         draftsSupported={!!state.profileEffectDraftsSupported}
         uploadsSupported={!!state.profileEffectUploadsSupported}
-        onSave={(doc, id) => actions.saveEffect(effects, doc, id)}
+        onSave={async (doc, id, asset) => chooseEffect(effects, doc, id, asset)}
         onClose={actions.closeCatalog}
         onRestoreFocus={() => requestAnimationFrame(() => effectOrigin.current?.focus())}
        />
       )}
-      {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
+      <footer className="flex items-center justify-end gap-3 border-t px-4 py-3">
+       {error ? (
+        <p role="alert" className="text-destructive mr-auto text-sm">
+         {error}
+        </p>
+       ) : (
+        notice &&
+        !dirty && (
+         <p role="status" className="mr-auto text-sm">
+          {notice}
+         </p>
+        )
+       )}
+       <Button
+        type="button"
+        disabled={locked}
+        onClick={() => (dirty ? setDiscard(true) : closeEditor())}
+        variant="outline"
+       >
+        {dirty ? 'Отмена' : 'Закрыть'}
+       </Button>
+       {dirty && (
+        <Button form="profile-form" type="submit" disabled={locked}>
+         Сохранить профиль
+        </Button>
+       )}
+      </footer>
+      <AlertDialog.Root
+       open={discard || removeAvatar}
+       onOpenChange={open => {
+        if (!open) {
+         setDiscard(false);
+         setRemoveAvatar(false);
+        }
+       }}
+      >
+       <AlertDialog.Portal>
+        <AlertDialog.Overlay className="fixed inset-0 z-[1052] bg-black/60" />
+        <AlertDialog.Content className="bg-popover text-popover-foreground fixed top-1/2 left-1/2 z-[1053] grid w-96 -translate-x-1/2 -translate-y-1/2 gap-3 rounded-xl border p-5">
+         <AlertDialog.Title className="font-semibold">
+          {removeAvatar ? 'Удалить аватар?' : 'Закрыть профиль?'}
+         </AlertDialog.Title>
+         <AlertDialog.Description className="text-muted-foreground text-sm">
+          {removeAvatar
+           ? 'Аватар будет удалён после сохранения профиля.'
+           : 'Несохранённые изменения профиля будут потеряны.'}
+         </AlertDialog.Description>
+         <div className="flex justify-end gap-2">
+          <AlertDialog.Cancel asChild>
+           <Button variant="outline">{removeAvatar ? 'Отмена' : 'Продолжить редактирование'}</Button>
+          </AlertDialog.Cancel>
+          <AlertDialog.Action asChild>
+           <Button
+            variant="destructive"
+            onClick={() => {
+             if (removeAvatar) {
+              actions.stageImage('avatar', state?.me.avatar ? null : undefined);
+              setRemoveAvatar(false);
+             } else closeEditor();
+            }}
+           >
+            {removeAvatar ? 'Удалить' : 'Не сохранять'}
+           </Button>
+          </AlertDialog.Action>
+         </div>
+        </AlertDialog.Content>
+       </AlertDialog.Portal>
+      </AlertDialog.Root>
      </Dialog.Content>
     </Dialog.Portal>
    </Dialog.Root>
@@ -521,14 +610,49 @@ export function AccountSecurity({
         </TooltipLabel>
         <small className="text-muted-foreground">Последняя активность: {lastSeenLabel(session.last_seen)}</small>
        </div>
-       <Button variant="outline" size="sm" disabled={busy} onClick={() => actions.revokeSession(session)}>
+       <Button
+        variant="outline"
+        size="sm"
+        disabled={busy}
+        onClick={() => {
+         if (
+          window.confirm(
+           session.current
+            ? 'Завершить текущий сеанс и выйти из Sombra?'
+            : 'Завершить сеанс на устройстве «' + deviceLabel(session.device) + '»?'
+          )
+         )
+          actions.revokeSession(session);
+        }}
+       >
         Завершить
        </Button>
       </li>
      ))}
     </ul>
-    <div className="mt-4 border-t pt-4">
-     <Button variant="outline" size="sm" disabled={busy} onClick={actions.logoutAll}>
+    <div className="mt-4 flex flex-wrap gap-2 border-t pt-4">
+     {sessions.some(item => !item.current) && (
+      <Button
+       variant="outline"
+       size="sm"
+       disabled={busy}
+       onClick={async () => {
+        if (!window.confirm('Выйти на остальных устройствах? Текущий сеанс останется активным.')) return;
+        await actions.revokeOthers();
+       }}
+      >
+       Завершить другие сеансы
+      </Button>
+     )}
+     <Button
+      variant="outline"
+      size="sm"
+      disabled={busy}
+      onClick={() => {
+       if (window.confirm('Выйти на всех устройствах, включая это? Для входа снова потребуется авторизация.'))
+        actions.logoutAll();
+      }}
+     >
       Выйти на всех устройствах
      </Button>
     </div>

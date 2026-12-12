@@ -1,6 +1,7 @@
 import base64
 from uuid import uuid4
 
+from .broker_errors import BrokerRejected
 from .public_runner import (
     ConfinedTool, PolicyError, StickerImageError, StickerInputError, artifact_file,
     log_sticker_image_failure, sdk_public_wrappers,
@@ -73,6 +74,8 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
     pack_read = False
     reference_images = {}
     listed_stickers = {}
+    listed_previews = {}
+    revised_previews = set()
 
     def search(args, root, guard):
         if args:
@@ -81,12 +84,16 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
             **({"list_pack_stickers": "Весь список карточек набора за один вызов: ID, названия и ключевые слова без изображений."}
                if full_list else {}),
             "read_sticker_pack": "Без аргументов — первые три стикера. С listCursor (начни с 0) — страница названий, ID и ключевых слов без изображений. При наличии nextCursor её можно продолжить. С query — до трёх совпадений по названию, ID или ключевым словам во всём наборе, с изображениями.",
+            **({"read_sticker_drafts": "Текущие несохранённые варианты. position начинается с 1."}
+               if stream_drafts else {}),
             "draft_sticker": {"prompt": "описание, от 1 до 1600 символов", "name": "название, от 1 до 40 символов", "keywords": ["слово"],
                               "reference": "Дополнительный визуальный образец из пака (image). При замене по вложению опусти reference, если пользователь не просит сохранить конкретную деталь с исходного стикера. В prompt укажи назначение каждого образца.",
                               **({"attachmentIndex": f"индекс вложения от 0 до {len(inbound_paths) - 1}"}
                                  if inbound_paths else {}),
                               **({"attachmentIndices": "Индексы до восьми нужных вложений. Используй вместо attachmentIndex для нескольких изображений."}
                                  if len(inbound_paths) > 1 else {}),
+                              **({"previewId": "ID выбранного черновика из read_sticker_drafts. Не совмещай с targetId."}
+                                 if stream_drafts else {}),
                               "targetId": "ID заменяемого стикера при правке. Сам по себе не задаёт внешность при наличии вложения."},
         }
 
@@ -95,6 +102,11 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
         name, fields = args.get("name"), args.get("arguments")
         if not isinstance(fields, dict):
             raise StickerInputError("invalid_arguments", "Invalid tool arguments")
+        if name == "read_sticker_drafts" and stream_drafts and not fields:
+            result = broker("list_previews")
+            listed_previews.clear()
+            listed_previews.update((item["id"], item) for item in result["items"])
+            return result
         if name == "list_pack_stickers" and full_list and not fields:
             pack_read = True
             page = broker("list_pack")
@@ -150,11 +162,20 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
                                {"type": "image_url", "image_url": {"url": image, "detail": "low"}}])
             page.pop("nextCursor", None)
             return {**page, "stickers": stickers, "inspect": images}
-        if name != "draft_sticker" or set(fields) - {"prompt", "name", "keywords", "reference", "targetId", "attachmentIndex", "attachmentIndices"}:
+        if name != "draft_sticker" or set(fields) - {"prompt", "name", "keywords", "reference", "targetId", "previewId", "attachmentIndex", "attachmentIndices"}:
             raise StickerInputError("unknown_tool", "Unknown sticker tool")
-        if not pack_read:
+        preview_id = fields.get("previewId")
+        if preview_id is not None and (not stream_drafts or not isinstance(preview_id, str)
+                or preview_id not in listed_previews or preview_id in revised_previews
+                or fields.get("targetId") is not None):
+            raise StickerInputError("invalid_preview", "Выберите один вариант из текущих черновиков.")
+        if preview_id is None and not pack_read:
             raise StickerInputError("pack_not_read", "Read the sticker pack before drafting")
         prompt, title, words = fields.get("prompt"), fields.get("name"), fields.get("keywords")
+        if preview_id is not None:
+            preview = listed_previews[preview_id]
+            title = preview["name"] if title is None else title
+            words = preview["keywords"] if words is None else words
         if not isinstance(prompt, str) or not 1 <= len(prompt) <= 1600 or not prompt.strip():
             raise StickerInputError("invalid_prompt", "Укажите описание стикера от 1 до 1600 символов.")
         if not isinstance(title, str) or not 1 <= len(title.strip()) <= 40:
@@ -165,7 +186,7 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
         reference = fields.get("reference")
         if target is not None and (not isinstance(target, str) or not target):
             raise StickerInputError("invalid_target", "Invalid sticker target")
-        if require_target and target is None:
+        if require_target and target is None and preview_id is None:
             raise StickerInputError("missing_batch_target", "Выберите карточку набора и укажите её ID в targetId.")
         if target in completed_targets:
             raise StickerInputError("already_drafted", "Для этого стикера уже есть результат. Выберите другой стикер.")
@@ -195,7 +216,7 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
                 raise StickerInputError("target_not_read", "Read the target sticker before editing")
             if reference is None and not paths:
                 reference = target_ref
-        if reference is None and not paths:
+        if reference is None and not paths and preview_id is None:
             reference = next(iter(reference_images), None)
         if reference is not None:
             if isinstance(reference, str) and reference.startswith("sombra:sticker:") and reference not in reference_images:
@@ -210,6 +231,18 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
             path = root.parent / "inbound" / (uuid4().hex + suffix)
             path.write_bytes(base64.b64decode(data, validate=True))
             paths.insert(0, path)
+        if preview_id is not None:
+            try:
+                image = broker("read_preview", previewId=preview_id)["image"]
+            except BrokerRejected as error:
+                if error.code == "STICKER_PREVIEW_STALE":
+                    raise StickerInputError("invalid_preview", "Этот черновик изменился. Откройте список заново.") from error
+                raise
+            prefix, data = image.split(",", 1)
+            suffix = {"data:image/png;base64": ".png", "data:image/webp;base64": ".webp"}[prefix]
+            path = root.parent / "inbound" / (uuid4().hex + suffix)
+            path.write_bytes(base64.b64decode(data, validate=True))
+            paths.insert(0, path)
         combine_references = len(paths) > 1
         wrapper = sdk_public_wrappers(
             tuple(paths), provider_snapshot=provider_snapshot, combine_image_references=combine_references,
@@ -218,7 +251,11 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
         if wrapper is None:
             raise PolicyError("Configured Codex image provider unavailable")
         instructions = "Стикер на прозрачном фоне, квадрат. "
-        if combine_references:
+        if preview_id is not None:
+            instructions += "Первое изображение — черновик, который нужно править. Измени только запрошенное. "
+            if combine_references:
+                instructions += "Остальные изображения — дополнительные референсы. "
+        elif combine_references:
             if reference is not None:
                 instructions += "Первое изображение — стикер из набора. "
             if len(paths) == 2 and reference is not None:
@@ -233,8 +270,12 @@ def workspace_wrappers(broker, root, inbound_paths, provider_snapshot, *, inheri
         if stream_drafts:
             broker("begin_preview", name=title.strip())
         output = wrapper.handler(image_args, root, guard)
+        metadata = {"name": title.strip(), "keywords": words, "targetId": target}
+        if preview_id is not None:
+            revised_previews.add(preview_id)
+            metadata["previewId"] = preview_id
         for part in output["media"]:
-            part["metadata"] = {"name": title.strip(), "keywords": words, "targetId": target}
+            part["metadata"] = metadata
         return output
 
     noop = lambda args: None
