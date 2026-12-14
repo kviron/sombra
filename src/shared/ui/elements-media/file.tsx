@@ -10,6 +10,7 @@ import {
  FileIcon,
  FileTextIcon,
  ImageIcon,
+ LoaderCircle,
  MusicIcon,
  VideoIcon,
  type LucideIcon
@@ -111,12 +112,13 @@ export type FileDownloadProps = Omit<ComponentProps<'button'>, 'onClick'> & {
 /** Upstream FileDownload surface, wired to Sombra's authorised save path. */
 export function FileDownload({filename, busy = false, onDownload, className, children, ...props}: FileDownloadProps) {
  return (
-  <TooltipLabel content="Скачать файл">
+  <TooltipLabel content={busy ? 'Скачивание…' : 'Скачать файл'}>
    <button
     type="button"
     data-slot="file-download"
     disabled={busy}
-    aria-label={`Скачать ${filename || 'файл'}`}
+    aria-busy={busy}
+    aria-label={`${busy ? 'Скачивается' : 'Скачать'} ${filename || 'файл'}`}
     className={cn(
      'text-muted-foreground hover:bg-accent hover:text-accent-foreground inline-grid shrink-0 place-items-center rounded-md p-1 transition-colors disabled:opacity-50',
      className
@@ -127,7 +129,11 @@ export function FileDownload({filename, busy = false, onDownload, className, chi
     }}
     {...props}
    >
-    {children || <DownloadIcon className="size-4" />}
+    {busy ? (
+     <LoaderCircle className="text-foreground size-4 animate-spin motion-reduce:animate-none" />
+    ) : (
+     children || <DownloadIcon className="size-4" />
+    )}
    </button>
   </TooltipLabel>
  );

@@ -75,7 +75,7 @@ type Options = {
  onStream: (id: string, stream: MediaStream | null) => void;
  onSignalError: (error: unknown) => void;
  retryableSignalError: (error: unknown) => boolean;
- watch: (id: string, pc: RTCPeerConnection, stream: MediaStream) => void;
+ watch: (id: string, pc: RTCPeerConnection, stream: MediaStream, onLostReceiver: () => void) => void;
  forget: (id: string) => void;
  trace?: (id: string, event: string, data: Record<string, unknown>) => void;
 };
@@ -135,7 +135,7 @@ export function createPeerLink(client: string, id: string, options: Options) {
   if (closed || iceRestart === 'requested' || retries >= MAX_RETRIES) return;
   retries++;
   if (!offerer && pc && connectionId) {
-   send(pc, {restart: connectionId, ...(iceRestart === 'in-progress' && {replace: true})});
+   send(pc, {restart: connectionId, ...((!allowRestart || iceRestart === 'in-progress') && {replace: true})});
    clearTimeout(timer);
    timer = setTimeout(recover, 4000);
   } else if (
@@ -186,7 +186,10 @@ export function createPeerLink(client: string, id: string, options: Options) {
    }
    if (state === 'failed' || state === 'disconnected') timer = setTimeout(recover, state === 'failed' ? 1500 : 8000);
   };
-  options.watch(id, connection, remote);
+  options.watch(id, connection, remote, () => {
+   if (pc === connection && connection.signalingState === 'stable' && connection.connectionState === 'connected')
+    recover(false);
+  });
   return connection;
  }
 

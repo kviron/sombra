@@ -1,15 +1,29 @@
 .voice-stage-region[data-expanded] {
  padding-top: 52px;
 }
-@container (height < 350px) {
+
+.voice-controls [data-size='icon-lg'][data-variant='ghost'] {
+ border-color: var(--border);
+ background: color-mix(in srgb, var(--card) 70%, transparent);
+ border-radius: 0.75rem;
+ backdrop-filter: blur(12px);
+}
+.voice-controls [data-size='icon-lg'][data-variant='ghost']:is(:hover, [aria-expanded='true']) {
+ background: var(--accent);
+}
+.voice-controls [data-size='icon-lg'] {
+ width: var(--control-size, 40px);
+ height: var(--control-size, 40px);
+}
+@container (height < 350px) or (width < 452px) {
  .voice-stage-region .voice-controls {
-  margin: 0 4px 6px;
+  --control-size: 32px;
+  padding-inline: 36px;
+  margin: 0 6px 6px;
   gap: 4px;
  }
- .voice-controls button {
-  width: 32px;
-  height: 32px;
- }
+}
+@container (height < 350px) {
  .voice-grid .voice-tile-avatar {
   scale: 0.6;
   translate: 0 -10px;
@@ -21,12 +35,10 @@
  }
 }
 @container (width < 340px) {
- .voice-controls {
-  margin-inline: 2px;
+ .voice-stage-region .voice-controls {
+  --control-size: 28px;
+  margin-inline: 4px;
+  padding-inline: 32px;
   gap: 2px;
- }
- .voice-controls button {
-  width: 28px;
-  height: 30px;
  }
 }

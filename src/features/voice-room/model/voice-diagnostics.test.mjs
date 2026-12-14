@@ -17,6 +17,39 @@ function report({packetsSent, audioLevel, totalAudioEnergy, withLevel = true, ca
 
 const sendOnly = {send: true, receive: false};
 
+test('only a frozen incoming stream immediately after an interruption requests replacement', () => {
+ let replacements = 0;
+ const monitor = createVoiceTransportMonitor(
+  () => {},
+  () => replacements++
+ );
+ let time = 0;
+ function sample(packetsReceived, receive = true) {
+  const stats = new Map([['in', {id: 'in', type: 'inbound-rtp', kind: 'audio', packetsReceived}]]);
+  monitor.sample(stats, {send: false, receive}, (time += 5000));
+ }
+ function reconnect() {
+  monitor.ice('disconnected');
+  monitor.ice('checking');
+  monitor.ice('connected');
+ }
+ monitor.ice('connected');
+ for (let i = 0; i < 5; i++) sample(100);
+ reconnect();
+ sample(100);
+ sample(101);
+ for (let i = 0; i < 5; i++) sample(101);
+ reconnect();
+ sample(101, false);
+ for (let i = 0; i < 5; i++) sample(101);
+ reconnect();
+ for (let i = 0; i < 3; i++) sample(101);
+ assert.equal(replacements, 0);
+ sample(101);
+ sample(101);
+ assert.equal(replacements, 1);
+});
+
 test('iceIsConnected covers connected and completed', () => {
  assert.equal(iceIsConnected('connected'), true);
  assert.equal(iceIsConnected('completed'), true);

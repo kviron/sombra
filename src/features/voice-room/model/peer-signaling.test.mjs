@@ -61,7 +61,9 @@ function fixture(t, ownClient = 'z', deliver = () => {}) {
   },
   onConnection() {},
   onStream() {},
-  watch() {},
+  watch(_, pc, stream, onLostReceiver) {
+   pc.lostReceiver = onLostReceiver;
+  },
   forget() {},
   onSignalError: error => errors.push(error)
  });
@@ -72,6 +74,19 @@ function fixture(t, ownClient = 'z', deliver = () => {}) {
 const offer = connectionId => ({description: {type: 'offer'}, connectionId});
 const fresh = {candidate: 'new'};
 const old = {usernameFragment: 'old'};
+
+test('a frozen receiver requests a fresh peer connection and ignores retired callbacks', async t => {
+ const {link, connections, signals} = fixture(t);
+ await link.receive(offer('one'));
+ connections[0].change('connected');
+ connections[0].lostReceiver();
+ await link.receive(offer('two'));
+ connections[0].lostReceiver();
+ assert.deepEqual(
+  signals.filter(s => s.restart),
+  [{restart: 'one', replace: true}]
+ );
+});
 
 test('STUN and TURN configuration preserves credentials and honours the relay preference', () => {
  const servers = [{urls: ['stun:example.org', 'turns:example.org'], username: 'u', credential: 'c'}];

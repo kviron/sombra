@@ -23,12 +23,14 @@ export function iceIsConnected(state: RTCIceConnectionState) {
  return state === 'connected' || state === 'completed';
 }
 
-export function createVoiceTransportMonitor(emit: Emit) {
+export function createVoiceTransportMonitor(emit: Emit, onLostReceiver?: () => void) {
+ let checkReceiver = false;
  let ice: VoiceTransportCategory | undefined;
  let path: 'path_direct' | 'path_relay' | undefined;
  const readings: Partial<Record<Direction, Reading>> = {};
 
  function reset(direction?: Direction) {
+  if (direction !== 'send') checkReceiver = false;
   if (direction) delete readings[direction];
   else {
    delete readings.receive;
@@ -48,13 +50,16 @@ export function createVoiceTransportMonitor(emit: Emit) {
    before.packets.size !== packets.size ||
    [...packets].some(([id, count]) => !before.packets.has(id) || count < before.packets.get(id)!)
   ) {
-   readings[direction] = {packets, time, moving: false, flat: 0, stalled: false};
+   // A previously active receiver can stay frozen from the first sample after reconnect.
+   const moving = direction === 'receive' && checkReceiver && [...packets.values()].some(count => count > 0);
+   readings[direction] = {packets, time, moving, flat: 0, stalled: false};
    return;
   }
   const advancing = [...packets].some(([id, count]) => count > before.packets.get(id)!);
   before.packets = packets;
   before.time = time;
   if (advancing) {
+   if (direction === 'receive') checkReceiver = false;
    before.moving = true;
    before.flat = 0;
    if (before.stalled) {
@@ -65,6 +70,10 @@ export function createVoiceTransportMonitor(emit: Emit) {
    // A heuristic about RTP delivery, not a measurement of speech or audibility.
    before.stalled = true;
    emit(direction === 'receive' ? 'audio_receive_stalled' : 'audio_send_stalled');
+   if (direction === 'receive' && checkReceiver) {
+    checkReceiver = false;
+    onLostReceiver?.();
+   }
   }
  }
 
@@ -72,7 +81,9 @@ export function createVoiceTransportMonitor(emit: Emit) {
   reset,
   ice(state: RTCIceConnectionState) {
    if (!iceIsConnected(state)) {
+    const interrupted = checkReceiver || state === 'disconnected' || state === 'failed';
     reset();
+    checkReceiver = interrupted;
     path = undefined;
    }
    const category = iceCategories[state];

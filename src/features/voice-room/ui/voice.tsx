@@ -196,102 +196,78 @@ export function VoiceStage({
    )}
    {joined && (
     <div
-     className="voice-controls relative mx-3 mb-3 flex shrink-0 flex-wrap items-center justify-center gap-2 self-center motion-safe:transition-[opacity,transform] motion-safe:duration-200 motion-safe:ease-out"
+     className="voice-controls relative mx-3 mb-3 flex shrink-0 flex-wrap items-center justify-center gap-2 self-stretch px-12 motion-safe:transition-[opacity,transform] motion-safe:duration-200 motion-safe:ease-out"
      data-auto-hide={expanded || undefined}
      role="group"
      aria-label="Управление звонком"
     >
-     <div
-      className="border-border bg-card/70 flex flex-wrap items-center justify-center gap-1 rounded-xl border p-1.5 shadow-sm backdrop-blur-md"
-      role="group"
-      aria-label="Устройства и настройки"
-     >
-      {diagnostics && (
-       <TooltipLabel content={diagnosticStatus}>
-        <Button
-         type="button"
-         variant="ghost"
-         size="icon-lg"
-         aria-label={diagnostics.status === 'stopped' ? 'Возобновить отправку данных' : 'Остановить отправку данных'}
-         aria-pressed={diagnostics.status !== 'stopped'}
-         className={diagnostics.status === 'stopped' ? 'text-muted-foreground' : 'text-primary'}
-         onClick={diagnostics.toggle}
-        >
-         <Activity aria-hidden="true" />
-        </Button>
-       </TooltipLabel>
-      )}
-      <span className="sr-only" role="status">
-       {diagnosticStatus}
-      </span>
-      {expanded && (
-       <>
-        <TooltipLabel content={microphoneOff ? 'Включить микрофон' : 'Выключить микрофон'}>
-         <Button
-          variant="ghost"
-          size="icon-lg"
-          aria-label="Микрофон"
-          aria-pressed={microphoneOff}
-          onClick={v.toggleMic}
-         >
-          {microphoneOff ? <MotionIcon icon={MicOff} kind="device" /> : <MotionIcon icon={Mic} kind="device" />}
-         </Button>
-        </TooltipLabel>
-        <TooltipLabel content={v.deaf ? 'Включить звук' : 'Отключить звук'}>
-         <Button variant="ghost" size="icon-lg" aria-label="Наушники" aria-pressed={v.deaf} onClick={v.toggleDeaf}>
-          {v.deaf ? <MotionIcon icon={HeadphoneOff} kind="device" /> : <MotionIcon icon={Headphones} kind="device" />}
-         </Button>
-        </TooltipLabel>
-       </>
-      )}
-      <TooltipLabel
-       content={
-        v.audioOnly
-         ? 'В пилотной комнате LiveKit камера участников выключена'
-         : v.camera
-           ? 'Выключить камеру'
-           : 'Включить камеру'
-       }
-      >
+     {diagnostics && (
+      <TooltipLabel content={diagnosticStatus}>
        <Button
+        type="button"
         variant="ghost"
         size="icon-lg"
-        disabled={v.busy || v.audioOnly || v.presenting}
-        aria-label={v.camera ? 'Выключить камеру' : 'Включить камеру'}
-        onClick={() => void v.toggleCamera()}
+        aria-label={diagnostics.status === 'stopped' ? 'Возобновить отправку данных' : 'Остановить отправку данных'}
+        aria-pressed={diagnostics.status !== 'stopped'}
+        className={diagnostics.status === 'stopped' ? 'text-muted-foreground' : 'text-primary'}
+        onClick={diagnostics.toggle}
        >
-        <MotionIcon icon={v.camera ? Video : VideoOff} />
+        <Activity aria-hidden="true" />
        </Button>
       </TooltipLabel>
-      <TooltipLabel content="Настройки голоса и видео">
-       <Button variant="ghost" size="icon-lg" aria-label="Настройки голоса и видео" onClick={onSettings}>
-        <MotionIcon icon={Settings} kind="settings" />
-       </Button>
-      </TooltipLabel>
-     </div>
-     <div
-      role="group"
-      aria-label="Музыка и демонстрация экрана"
-      className="before:border-border before:bg-card/70 grid before:pointer-events-none before:col-start-1 before:row-start-1 before:rounded-xl before:border before:shadow-sm before:backdrop-blur-md"
+     )}
+     <span className="sr-only" role="status">
+      {diagnosticStatus}
+     </span>
+     <TooltipLabel content={microphoneOff ? 'Включить микрофон' : 'Выключить микрофон'}>
+      <Button variant="ghost" size="icon-lg" aria-label="Микрофон" aria-pressed={microphoneOff} onClick={v.toggleMic}>
+       {microphoneOff ? <MotionIcon icon={MicOff} kind="device" /> : <MotionIcon icon={Mic} kind="device" />}
+      </Button>
+     </TooltipLabel>
+     <TooltipLabel content={v.deaf ? 'Включить звук' : 'Отключить звук'}>
+      <Button variant="ghost" size="icon-lg" aria-label="Наушники" aria-pressed={v.deaf} onClick={v.toggleDeaf}>
+       {v.deaf ? <MotionIcon icon={HeadphoneOff} kind="device" /> : <MotionIcon icon={Headphones} kind="device" />}
+      </Button>
+     </TooltipLabel>
+     <TooltipLabel
+      content={
+       v.audioOnly
+        ? 'В пилотной комнате LiveKit камера участников выключена'
+        : v.camera
+          ? 'Выключить камеру'
+          : 'Включить камеру'
+      }
      >
-      <div className="z-0 col-start-1 row-start-1 flex items-center gap-1 p-[7px]">
-       {music && <RoomMusicControl key={`music:${id}`} music={music} joined />}
-       <PresentationControl key={`presentation:${id}`} voice={v} />
-      </div>
-     </div>
-     {expandButton}
+      <Button
+       variant="ghost"
+       size="icon-lg"
+       disabled={v.busy || v.audioOnly || v.presenting}
+       aria-label={v.camera ? 'Выключить камеру' : 'Включить камеру'}
+       onClick={() => void v.toggleCamera()}
+      >
+       <MotionIcon icon={v.camera ? Video : VideoOff} />
+      </Button>
+     </TooltipLabel>
+     <TooltipLabel content="Настройки голоса и видео">
+      <Button variant="ghost" size="icon-lg" aria-label="Настройки голоса и видео" onClick={onSettings}>
+       <MotionIcon icon={Settings} kind="settings" />
+      </Button>
+     </TooltipLabel>
+     {music && <RoomMusicControl key={`music:${id}`} music={music} joined />}
+     <PresentationControl key={`presentation:${id}`} voice={v} />
      <TooltipLabel content="Отключиться">
       <Button
        type="button"
        variant="destructive"
        size="icon-lg"
-       className="border-destructive/30 bg-destructive/65 hover:bg-destructive/80 dark:bg-destructive/65 dark:hover:bg-destructive/80 h-[50px] w-12 rounded-xl text-white shadow-sm backdrop-blur-md"
+       className="border-destructive/30 bg-destructive/65 hover:bg-destructive/80 dark:bg-destructive/65 dark:hover:bg-destructive/80 size-10 rounded-xl text-white shadow-sm backdrop-blur-md"
        aria-label="Отключиться"
        onClick={v.leave}
       >
        <MotionIcon icon={PhoneOff} />
       </Button>
      </TooltipLabel>
+     {expandButton}
     </div>
    )}
   </div>

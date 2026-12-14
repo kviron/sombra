@@ -15,7 +15,7 @@ export function createVoiceSampling(
  let diagnosticPeers = new Map<string, Peer>();
 
  return {
-  watch(id: string, pc: RTCPeerConnection, remote: MediaStream) {
+  watch(id: string, pc: RTCPeerConnection, remote: MediaStream, onLostReceiver: () => void) {
    connections.set(id, pc);
    const trace = (event: string, data: Record<string, unknown>) => {
     if (connections.get(id) === pc) c.tracePeer?.(id, event, data);
@@ -26,7 +26,10 @@ export function createVoiceSampling(
    pc.addEventListener('icegatheringstatechange', () => trace('ice_gathering_state', {state: pc.iceGatheringState}));
    pc.addEventListener('negotiationneeded', () => trace('negotiation_needed', {}));
    if (!diagnostics) return;
-   const monitor = createVoiceTransportMonitor(category => recordDesktopDiagnostic('voice_transport', category));
+   const monitor = createVoiceTransportMonitor(
+    category => recordDesktopDiagnostic('voice_transport', category),
+    onLostReceiver
+   );
    const active = () => !c.stop && pc.signalingState !== 'closed';
    let revision = 0,
     inFlight = false,

@@ -1,7 +1,7 @@
 /* global AudioContext, document */
 // Browser-only fixture. The runner substitutes only the backend; WebRTC is real.
 import {ApiConnectionError} from '@/shared/api';
-import {createElement as h, useEffect} from 'react';
+import {createElement as h, useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {useVoice} from '../../src/features/voice-room/model/use-voice';
 import {createVoiceSession} from '../../src/features/voice-room/model/voice-session';
@@ -103,7 +103,14 @@ function Output({stream, speaker, muted, onPlayback}) {
   onPause: event => onPlayback('stopped', event.currentTarget)
  });
 }
+function VideoTile({stream}) {
+ const {attach} = useMediaPlayback({stream, volume: 0, audioOnly: false});
+ return h('video', {ref: attach, muted: true, autoPlay: true});
+}
+let openMessages;
 function Client({id}) {
+ const [inMessages, setInMessages] = useState(false);
+ if (id === 1) openMessages = () => setInMessages(true);
  const voice = useVoice();
  calls[id] = voice;
  useEffect(() => {
@@ -122,7 +129,8 @@ function Client({id}) {
       muted: voice.deaf,
       onPlayback: (phase, element) => voice.inspection.playback(peer, phase, element)
      })
-   : null
+   : null,
+  id === 1 && !inMessages && stream?.getVideoTracks().length ? h(VideoTile, {stream}) : null
  );
 }
 const root = createRoot(document.body.appendChild(document.createElement('div')));
@@ -158,7 +166,21 @@ async function checkInitialVoiceProbe() {
   200
  );
  const beforeCamera = calls[0].store.getState().local.getAudioTracks()[0];
+ const output = document.querySelector('#client1 audio');
+ const input = output.srcObject;
  await calls[0].toggleCamera();
+ await until(() => document.querySelector('#client1 video')?.srcObject, 'Remote camera tile missing');
+ const video = document.querySelector('#client1 video');
+ if (video.srcObject.getAudioTracks().length || !video.srcObject.getVideoTracks().length)
+  throw new Error('Camera tile must receive video only');
+ openMessages();
+ await until(() => !video.isConnected, 'Camera tile stayed mounted in messages');
+ if (output.paused || output.srcObject !== input) throw new Error('Leaving the stage interrupted remote audio');
+ // Simulate a player pause without a new receiver unmute event.
+ output.pause();
+ const pausedAt = output.currentTime;
+ await until(() => !output.paused && output.currentTime > pausedAt, 'Remote audio stayed paused in messages');
+ if (video.srcObject) throw new Error('Unmounted tile retained its stream');
  await calls[0].toggleCamera();
  calls[0].toggleMic();
  calls[0].setVoiceAvailability({muted: false, deaf: true});

@@ -28,7 +28,8 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
   [gainError, setGainError] = useState('');
  // Receiver streams can gain/replace audio without changing their MediaStream identity.
  const [, refreshAudio] = useState(0);
- const audioTrack = stream.getAudioTracks().find(track => track.readyState === 'live');
+ const tracks = audioOnly ? stream.getAudioTracks() : stream.getVideoTracks();
+ const track = tracks.find(track => track.readyState === 'live');
  useEffect(() => {
   const sync = () => refreshAudio(value => value + 1);
   stream.addEventListener('addtrack', sync);
@@ -38,9 +39,8 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
    stream.removeEventListener('removetrack', sync);
   };
  }, [stream]);
- // Video-only updates must not detach an otherwise unchanged audio receiver.
- const audioInput = useMemo(() => new MediaStream(audioTrack ? [audioTrack] : []), [audioTrack]);
- const input = audioOnly ? audioInput : stream;
+ // Removing a stage tile must never detach the call's audio track.
+ const input = useMemo(() => new MediaStream(track ? [track] : []), [track]);
  function playbackFailed(failure: unknown) {
   if (failure instanceof DOMException && failure.name === 'AbortError') return;
   if (speaker !== undefined)
@@ -66,13 +66,15 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
   };
   const receiver = audioOnly ? input.getAudioTracks()[0] : undefined;
   const retryWhenReceiving = () => {
-   if (active && element.paused) play();
+   if (active && element.paused && !element.error && receiver?.readyState === 'live' && !receiver.muted) play();
   };
   receiver?.addEventListener('unmute', retryWhenReceiving);
+  if (receiver) element.addEventListener('pause', retryWhenReceiving);
   play();
   return () => {
    active = false;
    receiver?.removeEventListener('unmute', retryWhenReceiving);
+   element.removeEventListener('pause', retryWhenReceiving);
    element.srcObject = null;
    const graph = processing.current;
    if (graph) {

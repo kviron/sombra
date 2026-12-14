@@ -144,8 +144,7 @@ export function ChatWorkspace({
             type="button"
             variant="secondary"
             size="icon-lg"
-            className="border-border bg-card/70 hover:bg-card/85 rounded-xl shadow-sm backdrop-blur-md motion-safe:transition-[opacity,transform,background-color] motion-safe:duration-200 motion-safe:ease-out"
-
+            className="border-border bg-card/70 hover:bg-card/85 absolute right-0 bottom-0 size-10 rounded-xl shadow-sm backdrop-blur-md motion-safe:transition-[opacity,transform,background-color] motion-safe:duration-200 motion-safe:ease-out"
             aria-label={expandLabel}
             onClick={onToggleVoiceExpanded}
            >
