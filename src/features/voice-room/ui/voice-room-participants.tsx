@@ -1,3 +1,4 @@
+import {useRemoteControl} from './remote-control';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {useEffect, useEffectEvent, useRef, useState, type ReactNode} from 'react';
 import {Maximize2, Minimize2, Users} from 'lucide-react';
@@ -182,6 +183,12 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
   : selectedParticipant && voice.streams[selectedParticipant.key];
  const hasSelectedVideo = useVisibleVideo(selectedStream);
  const focused = hasSelectedVideo && !!selectedStream && !!selectedParticipant;
+ const remote = useRemoteControl(
+  voice,
+  room,
+  focused ? selected : undefined,
+  voice.remote ? userName(voice.remote.user) : ''
+ );
  const assistant = voice.assistant;
  const assistantClient = voice.peers.find(peer => peer.kind === 'assistant')?.client;
  const confirmAssistantFrame = assistant?.awaitingVideo
@@ -265,6 +272,7 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
       contain
       onFirstFrame={selectedParticipant.key === assistantClient ? confirmAssistantFrame : undefined}
      />
+     {remote.pad}
      <div className="absolute inset-x-2 top-2 flex items-center justify-between gap-2">
       <span className="truncate rounded-md bg-black/70 px-2 py-1 text-xs text-white">{name}</span>
       <div className="flex shrink-0 gap-1">
@@ -297,6 +305,7 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
       </div>
      </div>
     </div>
+    {remote.bar}
     {!hideParticipants && (
      <div className="flex shrink-0 justify-center-safe gap-2 overflow-x-auto" role="group" aria-label="Участники">
       {tiles}
@@ -311,6 +320,7 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
   <div className="min-h-0 flex-1 overflow-auto">
    <div className="voice-stage min-h-full gap-2 p-2 text-center">
     {intro}
+    {remote.bar}
     {tiles.length > 0 && (
      <div className="voice-grid grid w-full max-w-[800px] grid-cols-[repeat(auto-fit,minmax(min(150px,100%),1fr))] gap-3.5 overflow-auto">
       {tiles}

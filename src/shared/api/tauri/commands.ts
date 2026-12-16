@@ -1,5 +1,5 @@
 import {invoke, Channel} from '@tauri-apps/api/core';
-import type {DesktopPresentationSource, PresentationCaptureQuality} from '@/shared/types/presentation';
+import type {RemoteInput, DesktopPresentationSource, PresentationCaptureQuality} from '@/shared/types/presentation';
 
 import type {StateStreamEvent} from '@/shared/types/state-events';
 import type {DesktopAccounts} from '@/shared/types/desktop-accounts';
@@ -57,6 +57,12 @@ export const commands = {
   setEnabled: (enabled: boolean) => invoke<McpConnection | null>('mcp_set_enabled', {enabled}),
   claim: ({id, instance}: McpRequest) => invoke<boolean>('mcp_claim', {id, instance}),
   reply: ({id, instance}: McpRequest, reply: McpReply) => invoke<void>('mcp_reply', {id, instance, reply})
+ },
+ sombraRemote: {
+  allow: (source: string) => invoke<string>('remote_allow', {source}),
+  stop: (token: string) => invoke<void>('remote_stop', {token}),
+  waitStop: (token: string) => invoke<void>('remote_wait_stop', {token}),
+  input: (token: string, action: RemoteInput) => invoke<void>('remote_input', {token, action})
  },
  presentation: {
   sources: () => invoke<DesktopPresentationSource[]>('presentation_sources'),

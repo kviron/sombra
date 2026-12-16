@@ -69,6 +69,7 @@ export function peerConfiguration(iceServers: RTCIceServer[] | undefined, relay:
 
 type Options = {
  hardwareVideo?: Promise<boolean>;
+ onRemote?: (id: string, channel: RTCDataChannel | null) => void;
  stream: MediaStream;
  iceServers: RTCIceServer[];
  preferRelay: () => boolean;
@@ -121,6 +122,7 @@ export function createPeerLink(client: string, id: string, options: Options) {
   outgoing = undefined;
   iceRestart = 'idle';
   if (!previous) return;
+  options.onRemote?.(id, null);
   previous.close();
   options.forget(id);
   options.onStream(id, null);
@@ -164,6 +166,25 @@ export function createPeerLink(client: string, id: string, options: Options) {
   const connection = new RTCPeerConnection(configuration());
   pc = connection;
   beginExchange(generation);
+  if (options.onRemote) {
+   const label = 'sombra-remote-v1';
+   let bound = false;
+   const bind = (channel: RTCDataChannel) => {
+    if (pc !== connection || bound || channel.label !== label) {
+     channel.close();
+     return;
+    }
+    bound = true;
+    channel.onopen = () => {
+     if (pc === connection) options.onRemote?.(id, channel);
+    };
+    channel.onclose = () => {
+     if (pc === connection) options.onRemote?.(id, null);
+    };
+   };
+   if (offerer) bind(connection.createDataChannel(label));
+   else connection.ondatachannel = event => bind(event.channel);
+  }
   const remote = new MediaStream();
   connection.ontrack = ({track}) => {
    if (pc !== connection) return;

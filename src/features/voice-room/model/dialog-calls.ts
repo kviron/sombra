@@ -81,6 +81,13 @@ export function createDialogCallsModel(context: () => DialogCallsContext) {
   });
  };
 
+ function remoteUser(dialogId: string) {
+  const state = context().state;
+  const dialog = state?.dialogs.find(item => item.id === dialogId);
+  return state && dialog?.members.length === 2 && dialog.members.includes(state.me.id)
+   ? dialog.members.find(id => id !== state.me.id)
+   : undefined;
+ }
  async function join(requested: DialogCall, video: boolean = requested.video) {
   const call = context().state?.dialogCalls?.find(item => item.id === requested.id);
   if (!call || !liveCall(call)) return;
@@ -94,7 +101,7 @@ export function createDialogCallsModel(context: () => DialogCallsContext) {
     });
     return;
    }
-   const joined = await voice.join(call.id, video);
+   const joined = await voice.join(call.id, video, remoteUser(call.dialog));
    if (!current(op)) return;
    if (!joined) {
     store.setState({error: 'Не удалось подключиться. Проверьте разрешения микрофона и камеры и повторите ответ.'});
@@ -128,7 +135,7 @@ export function createDialogCallsModel(context: () => DialogCallsContext) {
   try {
    created = await callService.start<DialogCall>({dialog, video});
    if (!current(op)) return;
-   const joined = await voice.join(created.id, video);
+   const joined = await voice.join(created.id, video, remoteUser(dialog));
    if (!current(op)) return;
    if (!joined) {
     await callService.cancel({call: created.id}).catch(() => {});

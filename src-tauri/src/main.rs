@@ -20,6 +20,8 @@ mod game_overlay;
 #[cfg(windows)]
 mod presentation_capture;
 #[cfg(windows)]
+mod sombra_remote;
+#[cfg(windows)]
 mod tray;
 fn data_path() -> std::path::PathBuf {
     std::env::var("MINES_DATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::current_dir().expect("working directory").join("data")).join("mines-db.json")
@@ -65,6 +67,10 @@ fn main() {
             mcp::mcp_claim, mcp::mcp_reply,
             state_events::start_state_events, state_events::stop_state_events,
             remote::read_network_journal, remote::clear_network_journal,
+            #[cfg(windows)] sombra_remote::remote_allow,
+            #[cfg(windows)] sombra_remote::remote_stop,
+            #[cfg(windows)] sombra_remote::remote_wait_stop,
+            #[cfg(windows)] sombra_remote::remote_input,
             #[cfg(windows)] presentation_capture::presentation_sources,
             #[cfg(windows)] presentation_capture::presentation_preview,
             #[cfg(windows)] presentation_capture::start_presentation_capture,
@@ -108,6 +114,7 @@ fn main() {
             #[cfg(windows)]
             {
                 app.manage(presentation_capture::CaptureState::default());
+                app.manage(sombra_remote::Access::default());
                 app.manage(game_overlay::Overlay::default());
             }
             app.manage(remote::Remote::new(app.path().app_data_dir()?.join("session.dpapi"))?);

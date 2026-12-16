@@ -46,6 +46,7 @@ export function startVoiceTransport(
  const options = {
   stream: c.stream,
   hardwareVideo: c.hardwareVideo,
+  onRemote: c.onRemote,
   iceServers: first.iceServers,
   preferRelay: () => preferences().relay,
   signal,

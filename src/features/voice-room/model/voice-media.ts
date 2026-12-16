@@ -105,6 +105,14 @@ export function createVoiceMedia(
     {once: true}
    );
    stateActions.setCamera(false);
+   store.setState({
+    monitor:
+     source.type === 'monitor'
+      ? 'system'
+      : source.type === 'desktop' && source.sourceId.startsWith('monitor:')
+        ? source.sourceId
+        : undefined
+   });
    stateActions.setPresenting(true);
    started = true;
   });
@@ -118,6 +126,7 @@ export function createVoiceMedia(
    // Stop sharing immediately, even when the camera needs time to reopen.
    stopCapturedTrack(presentation.track);
    c.presentation = undefined;
+   store.setState({monitor: undefined});
    stateActions.setPresenting(false);
    if (!(await replaceLocalTrack(c, 'video', null, setLocal)) || !presentation.restoreCamera) return;
    const camera = await captureTrack('video', store.getState().preferences);

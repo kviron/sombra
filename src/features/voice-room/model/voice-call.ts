@@ -9,6 +9,7 @@ type MicrophoneGain = {
 export type Call = {
  room: string;
  hardwareVideo?: Promise<boolean>;
+ onRemote?: (id: string, channel: RTCDataChannel | null) => void;
  client: string;
  stream: MediaStream;
  stop: boolean;

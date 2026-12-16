@@ -33,6 +33,8 @@ type VoiceActions = {
 };
 
 export type VoiceState = {
+ remote?: {id: string; user: string; channel: RTCDataChannel};
+ monitor?: string;
  room: string;
  assistant?: VoiceAssistant;
  busy: boolean;
@@ -81,6 +83,8 @@ export function createVoiceStore(preferences: MediaPreferences) {
     set({
      room: '',
      assistant: undefined,
+     remote: undefined,
+     monitor: undefined,
      presenceDelayed: false,
      busy: false,
      local: null,

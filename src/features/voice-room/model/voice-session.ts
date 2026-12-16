@@ -64,7 +64,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
  function leave() {
   void finishCall();
  }
- async function join(destination: string, withVideo = false) {
+ async function join(destination: string, withVideo = false, remoteUser?: string) {
   if (runtime.pending || runtime.call?.changingMedia) return false;
   leave();
   const hardwareVideo = hardwareH264();
@@ -102,6 +102,14 @@ export function createVoiceSession(preferences: MediaPreferences) {
    const c: Call = {
     room: destination,
     hardwareVideo,
+    onRemote: remoteUser
+     ? (id, channel) => {
+        if (c.stop || runtime.call !== c) return;
+        const previous = store.getState().remote;
+        if (channel) store.setState({remote: {id, channel, user: remoteUser}});
+        else if (previous?.id === id) store.setState({remote: undefined});
+       }
+     : undefined,
     client: crypto.randomUUID(),
     stream: acquired,
     stop: false,

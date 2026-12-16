@@ -43,6 +43,8 @@ export function selectVoiceChannelMembers(
 }
 
 export const selectVoiceView = (state: VoiceState) => ({
+ remote: state.remote,
+ monitor: state.monitor,
  room: state.room,
  busy: state.busy,
  error: state.error || (state.presenceDelayed ? 'Восстанавливаем связь с сервером голосовой комнаты…' : ''),
