@@ -138,6 +138,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          prerelease: ${{ contains(env.TAG, '-beta.') }}
           releaseId: ${{ needs.create-release.outputs.release_id }}
           tagName: ${{ env.TAG }}
           args: --config src-tauri/tauri.release.json
@@ -233,6 +234,7 @@ jobs:
           script: |
             await github.rest.repos.updateRelease({
               ...context.repo, release_id: Number(process.env.RELEASE_ID), draft: false,
+              prerelease: process.env.TAG.includes('-'), make_latest: process.env.TAG.includes('-') ? 'false' : 'true',
             });
       # Тот же клиентский путь: манифест из releases/latest, установщик и подпись по ключу из конфига.
       - name: Verify the published update

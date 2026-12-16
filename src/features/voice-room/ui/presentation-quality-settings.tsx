@@ -9,15 +9,17 @@ import {
 } from '../model/presentation-quality';
 
 export function PresentationQualitySettings({
+ direct,
  quality,
  disabled,
  onChange
 }: {
+ direct: boolean;
  quality: PresentationQuality;
  disabled: boolean;
  onChange: (quality: PresentationQuality) => void;
 }) {
- const {height, frameRate} = presentationCaptureQuality(quality);
+ const current = presentationCaptureQuality(quality, direct);
  return (
   <section className="mt-4 shrink-0 border-t border-white/15 pt-3" aria-label="Качество демонстрации">
    <div className="flex flex-wrap items-center justify-between gap-2">
@@ -26,7 +28,7 @@ export function PresentationQualitySettings({
      <div>
       <h3 className="text-sm font-medium">Качество видео</h3>
       <p className="text-xs text-white/70">
-       {height}p · до {frameRate} к/с
+       {current.height}p · до {current.frameRate} к/с
       </p>
      </div>
     </div>
@@ -51,35 +53,39 @@ export function PresentationQualitySettings({
      <fieldset disabled={disabled} className="min-w-0">
       <legend className="mb-1 text-xs text-white/70">Разрешение</legend>
       <div className="flex flex-wrap gap-1">
-       {presentationResolutions.map(height => (
-        <Button
-         key={height}
-         type="button"
-         variant={quality.height === height ? 'secondary' : 'ghost'}
-         size="sm"
-         aria-pressed={quality.height === height}
-         onClick={() => onChange({...quality, height})}
-        >
-         {height}p
-        </Button>
-       ))}
+       {presentationResolutions
+        .filter(value => direct || value <= 1080)
+        .map(height => (
+         <Button
+          key={height}
+          type="button"
+          variant={current.height === height ? 'secondary' : 'ghost'}
+          size="sm"
+          aria-pressed={current.height === height}
+          onClick={() => onChange({...quality, height})}
+         >
+          {height}p
+         </Button>
+        ))}
       </div>
      </fieldset>
      <fieldset disabled={disabled} className="min-w-0">
       <legend className="mb-1 text-xs text-white/70">Кадров в секунду</legend>
       <div className="flex flex-wrap gap-1">
-       {presentationFrameRates.map(frameRate => (
-        <Button
-         key={frameRate}
-         type="button"
-         variant={quality.frameRate === frameRate ? 'secondary' : 'ghost'}
-         size="sm"
-         aria-pressed={quality.frameRate === frameRate}
-         onClick={() => onChange({...quality, frameRate})}
-        >
-         {frameRate}
-        </Button>
-       ))}
+       {presentationFrameRates
+        .filter(value => direct || value <= 30)
+        .map(frameRate => (
+         <Button
+          key={frameRate}
+          type="button"
+          variant={current.frameRate === frameRate ? 'secondary' : 'ghost'}
+          size="sm"
+          aria-pressed={current.frameRate === frameRate}
+          onClick={() => onChange({...quality, frameRate})}
+         >
+          {frameRate}
+         </Button>
+        ))}
       </div>
      </fieldset>
     </div>

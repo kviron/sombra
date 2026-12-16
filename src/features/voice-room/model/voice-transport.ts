@@ -45,6 +45,7 @@ export function startVoiceTransport(
  let renewIceAt = renewAt(first.iceTtlSeconds);
  const options = {
   stream: c.stream,
+  hardwareVideo: c.hardwareVideo,
   iceServers: first.iceServers,
   preferRelay: () => preferences().relay,
   signal,

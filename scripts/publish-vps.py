@@ -10,6 +10,7 @@
 import hashlib
 import json
 import os
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -49,6 +50,9 @@ def main():
     if len(sys.argv) < 2:
         raise SystemExit('usage: python scripts/publish-vps.py <версия>')
     version = sys.argv[1]
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[1-9][0-9]*)?', version):
+        raise SystemExit('invalid version')
+    channel = 'preview.json' if '-beta.' in version else 'latest.json'
     artifact = f'Sombra_{version}_x64-setup.exe'
     folder = ROOT / 'release' / version
     installer = folder / artifact
@@ -107,25 +111,25 @@ def main():
         backup, _ = run(
             client,
             'umask 077; b=/root/sombra-backups/release-manifest-$(date -u +%Y%m%dT%H%M%SZ); '
-            f'mkdir -p "$b"; if test -f {REMOTE_ROOT}/latest.json; then cp -p {REMOTE_ROOT}/latest.json "$b/latest.json"; fi; echo "$b"',
+            f'mkdir -p "$b"; if test -f {REMOTE_ROOT}/{channel}; then cp -p {REMOTE_ROOT}/{channel} "$b/{channel}"; fi; echo "$b"',
         )
         sftp = client.open_sftp()
         try:
-            sftp.put(str(manifest), f'{REMOTE_ROOT}/latest.json.tmp')
+            sftp.put(str(manifest), f'{REMOTE_ROOT}/{channel}.tmp')
         finally:
             sftp.close()
         run(
             client,
             "python3 -c \"import os; os.replace('"
-            f'{REMOTE_ROOT}/latest.json.tmp'
+            f'{REMOTE_ROOT}/{channel}.tmp'
             "','"
-            f'{REMOTE_ROOT}/latest.json'
+            f'{REMOTE_ROOT}/{channel}'
             "')\"",
         )
 
         verify = (
             'import json,urllib.request\n'
-            f'with urllib.request.urlopen("{PUBLIC_ROOT}/latest.json",timeout=30) as r: remote=json.load(r)\n'
+            f'with urllib.request.urlopen("{PUBLIC_ROOT}/{channel}",timeout=30) as r: remote=json.load(r)\n'
             f'assert remote["version"]=="{version}", remote["version"]\n'
             f'assert remote["platforms"]["windows-x86_64"]["url"]=="{url}", remote["platforms"]["windows-x86_64"]["url"]\n'
             'print("PASS публичный манифест", remote["version"])\n'

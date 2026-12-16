@@ -11,6 +11,7 @@ import {startLiveKitTransport} from './livekit-transport';
 import {createVoiceMedia} from './voice-media';
 import {selectVoiceAvailability} from './voice-selectors';
 import {createVoiceStore} from './voice-store';
+import {hardwareH264, outgoingVideo} from './presentation-codec';
 import {createVoiceProbe} from './voice-probe';
 
 export function createVoiceSession(preferences: MediaPreferences) {
@@ -31,6 +32,13 @@ export function createVoiceSession(preferences: MediaPreferences) {
   inspection.microphoneOpened(track, preferences, call);
   roomInspection.microphoneOpened(track, preferences, call);
  });
+
+ async function presentationStats() {
+  const c = runtime.call;
+  if (!c?.presentation || c.stop || !c.inspectTransport || c.members?.size !== 1) return;
+  const [peer] = await c.inspectTransport();
+  if (c === runtime.call && c.presentation && peer?.stats) return outgoingVideo(peer.stats);
+ }
 
  function finishCall(notify = true) {
   let server = Promise.resolve();
@@ -59,6 +67,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
  async function join(destination: string, withVideo = false) {
   if (runtime.pending || runtime.call?.changingMedia) return false;
   leave();
+  const hardwareVideo = hardwareH264();
   const operation = Symbol('voice-join');
   runtime.pending = operation;
   const epoch = runtime.generation;
@@ -92,6 +101,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
    }
    const c: Call = {
     room: destination,
+    hardwareVideo,
     client: crypto.randomUUID(),
     stream: acquired,
     stop: false,
@@ -273,6 +283,16 @@ export function createVoiceSession(preferences: MediaPreferences) {
   store,
   inspection,
   roomInspection,
-  actions: {join, leave, finishCall, toggleMic, toggleDeaf, setVoiceAvailability, controlAssistant, ...media.actions}
+  actions: {
+   presentationStats,
+   join,
+   leave,
+   finishCall,
+   toggleMic,
+   toggleDeaf,
+   setVoiceAvailability,
+   controlAssistant,
+   ...media.actions
+  }
  };
 }

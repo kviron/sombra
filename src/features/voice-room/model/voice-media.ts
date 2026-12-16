@@ -19,6 +19,7 @@ import {
 import type {VoiceStore} from './voice-store';
 import {microphoneGain} from './voice-settings-rules';
 import {desktopPresentation} from './services/desktop-presentation';
+import {captureDisplay} from './services/display-capture';
 import {presentationCaptureQuality} from './presentation-quality';
 
 export type PresentationSource =
@@ -74,7 +75,10 @@ export function createVoiceMedia(
   let started = false;
   await changeMedia(c, async () => {
    const preferences = store.getState().preferences;
-   const quality = presentationCaptureQuality(preferences.presentationQuality);
+   const quality = presentationCaptureQuality(
+    preferences.presentationQuality,
+    source.type === 'monitor' || source.type === 'window'
+   );
    const videoQuality = {
     width: {ideal: quality.width, max: quality.width},
     height: {ideal: quality.height, max: quality.height},
@@ -86,22 +90,8 @@ export function createVoiceMedia(
    } else if (source.type === 'desktop') {
     track = await desktopPresentation.capture(source.sourceId, quality, () => runtime.call === c && !c.stop);
    } else {
-    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('Захват экрана недоступен в этой сборке Sombra.');
-    try {
-     const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: {displaySurface: source.type, ...videoQuality},
-      audio: false
-     });
-     [track] = stream.getVideoTracks();
-     const surface = track?.getSettings().displaySurface;
-     if (!track || (surface && surface !== source.type)) {
-      stream.getTracks().forEach(stopCapturedTrack);
-      throw new Error(source.type === 'window' ? 'Выберите окно приложения.' : 'Выберите целый экран.');
-     }
-    } catch (error) {
-     if (error instanceof DOMException && error.name === 'NotAllowedError') return;
-     throw error;
-    }
+    track = await captureDisplay(source.type, videoQuality);
+    if (!track) return;
    }
    track.contentHint = preferences.presentationQuality.profile === 'motion' ? 'motion' : 'detail';
    const restoreCamera = store.getState().camera;

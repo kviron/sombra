@@ -4,7 +4,7 @@ import {readFileSync, writeFileSync} from 'node:fs';
 const next = (process.argv[2] || '').trim();
 const packageText = readFileSync('package.json', 'utf8');
 const current = JSON.parse(packageText).version;
-if (!/^\d+\.\d+\.\d+$/.test(next)) throw new Error('Usage: node bump-version.mjs <version>');
+if (!/^\d+\.\d+\.\d+(?:-beta\.[1-9]\d*)?$/.test(next)) throw new Error('Usage: node bump-version.mjs <version>');
 if (next === current) throw new Error('Version already ' + next);
 
 const cargo = readFileSync('Cargo.toml', 'utf8');

@@ -38,6 +38,12 @@ function PresentationPicker({
  const [cameras, setCameras] = useState<MediaDeviceInfo[]>();
  const [deviceError, setDeviceError] = useState(false);
  const native = desktop.available();
+ // The overlay forwards selection to another WebView without user activation.
+ const canCaptureDisplay =
+  desktop === desktopPresentation && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+ const [compatibility, setCompatibility] = useState(false);
+ const useDesktop = native && (!canCaptureDisplay || compatibility);
+ const [tab, setTab] = useState('window');
  const [desktopSources, setDesktopSources] = useState<DesktopPresentationSource[] | null>();
  const sources = useMemo(
   () => ({
@@ -47,7 +53,7 @@ function PresentationPicker({
   [desktopSources]
  );
  useEffect(() => {
-  if (!native) return;
+  if (!useDesktop || desktopSources !== undefined) return;
   let active = true;
   void desktop.sources().then(
    entries => {
@@ -60,8 +66,7 @@ function PresentationPicker({
   return () => {
    active = false;
   };
- }, [native, desktop]);
- const canCaptureDisplay = typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+ }, [useDesktop, desktop, desktopSources]);
  useEffect(() => {
   let active = true;
   const devices = navigator.mediaDevices;
@@ -96,7 +101,7 @@ function PresentationPicker({
    <Dialog.Description className="mt-1 text-sm text-white/70">
     Выберите, что показать участникам голосовой комнаты.
    </Dialog.Description>
-   <Tabs.Root defaultValue="window" className="mt-5 flex min-h-0 flex-1 flex-col">
+   <Tabs.Root value={tab} onValueChange={setTab} className="mt-5 flex min-h-0 flex-1 flex-col">
     <Tabs.List
      aria-label="Источники демонстрации"
      className="grid shrink-0 grid-cols-3 gap-1 rounded-xl bg-white/5 p-1"
@@ -116,11 +121,26 @@ function PresentationPicker({
      const isWindow = id === 'window';
      return (
       <Tabs.Content key={id} value={id} className="mt-4 min-h-0 overflow-y-auto">
-       {native && desktopSources === undefined ? (
+       {native && canCaptureDisplay && (
+        <Button
+         type="button"
+         className="mb-3"
+         size="sm"
+         variant="outline"
+         aria-pressed={compatibility}
+         disabled={voice.busy}
+         onClick={() => setCompatibility(!compatibility)}
+        >
+         {compatibility ? 'Вернуться к системному выбору' : 'Режим совместимости'}
+        </Button>
+       )}
+       {useDesktop && desktopSources === undefined ? (
         <p role="status" className="text-sm text-white/70">
          Поиск источников…
         </p>
-       ) : desktopSources ? (
+       ) : useDesktop && !desktopSources ? (
+        <p role="alert">Не удалось загрузить список окон и экранов.</p>
+       ) : useDesktop && desktopSources ? (
         <PresentationSources
          sources={sources[isWindow ? 'window' : 'monitor']}
          previewSource={desktop.preview}
@@ -135,7 +155,7 @@ function PresentationPicker({
           {canCaptureDisplay
            ? isWindow
              ? 'Выберите конкретное окно в системном диалоге.'
-             : 'Если подключено несколько мониторов, выберите нужный в системном диалоге.'
+             : 'Выберите монитор в системном диалоге.'
            : 'Захват окон и мониторов недоступен в этой сборке Sombra.'}
          </p>
          <Button
@@ -171,6 +191,7 @@ function PresentationPicker({
     </Tabs.Content>
    </Tabs.Root>
    <PresentationQualitySettings
+    direct={tab !== 'camera' && !useDesktop}
     quality={voice.preferences.presentationQuality}
     disabled={voice.busy}
     onChange={quality => voice.savePreferences('presentationQuality', quality)}

@@ -1,6 +1,7 @@
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import {tauri, Channel} from '@/shared/api';
 import {Button} from '@/shared/ui/button';
+import {Switch} from '@/shared/ui/switch';
 import {Badge} from '@/shared/ui/badge';
 import {Check, RefreshCw, X} from 'lucide-react';
 import {createUpdater} from '../model/update-controller';
@@ -8,9 +9,19 @@ import {UpdateReleaseHistory} from './release-history';
 
 import './updates.css';
 
+const previewKey = 'sombra.updates.preview';
+function previewEnabled() {
+ try {
+  return localStorage.getItem(previewKey) === 'true';
+ } catch {
+  return false;
+ }
+}
 const updater = createUpdater({
- async check() {
-  const info = await tauri.commands.updates.check();
+ preview: previewEnabled(),
+ savePreview: value => localStorage.setItem(previewKey, String(value)),
+ async check(preview) {
+  const info = await tauri.commands.updates.check(preview);
   return info
    ? {
       ...info,
@@ -46,7 +57,7 @@ export async function checkForUpdates() {
 }
 export function UpdateNotice() {
  const state = useUpdate();
- const [dismissed, setDismissed] = useState(false);
+ const [dismissed, setDismissed] = useState<string>();
  useEffect(() => {
   let active = true;
   const poll = () => {
@@ -64,7 +75,7 @@ export function UpdateNotice() {
    window.removeEventListener('online', poll);
   };
  }, []);
- if (dismissed || state.phase !== 'available') return null;
+ if (dismissed === state.version || state.phase !== 'available') return null;
  return (
   <aside
    className="update-notice bg-card/80 text-card-foreground shadow-lg backdrop-blur-md"
@@ -85,7 +96,7 @@ export function UpdateNotice() {
     variant="ghost"
     size="icon-sm"
     aria-label="Скрыть уведомление об обновлении"
-    onClick={() => setDismissed(true)}
+    onClick={() => setDismissed(state.version)}
    >
     <X />
    </Button>
@@ -171,6 +182,22 @@ export function UpdateSettings({inCall}: {inCall: boolean}) {
    </div>
    {enabled && (
     <div className="update-settings-body">
+     <label className="flex items-center justify-between gap-4">
+      <span className="grid gap-1">
+       <span className="text-sm font-medium">Получать предварительные версии</span>
+       <span id="preview-hint" className="settings-hint">
+        Новые функции до официального выпуска. Возможны ошибки. После отключения вы получите следующую стабильную версию
+        без отката.
+       </span>
+      </span>
+      <Switch
+       aria-label="Получать предварительные версии"
+       aria-describedby="preview-hint"
+       checked={updater.preview()}
+       disabled={busy || state.phase === 'restart'}
+       onCheckedChange={value => void updater.setPreview(value)}
+      />
+     </label>
      {state.message && state.phase !== 'error' && <p role="alert">{state.message}</p>}
      {state.phase === 'downloading' && <progress aria-label="Загрузка обновления" max={100} value={state.percent} />}
      <p className="settings-hint">

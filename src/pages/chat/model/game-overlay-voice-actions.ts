@@ -31,8 +31,8 @@ export async function overlayVoiceAction(
   const quality = action.quality;
   if (
    !['motion', 'detail', 'custom'].includes(quality.profile) ||
-   ![480, 720, 1080].includes(quality.height) ||
-   ![5, 12, 24, 30].includes(quality.frameRate)
+   ![480, 720, 1080, 1440].includes(quality.height) ||
+   ![5, 12, 24, 30, 60].includes(quality.frameRate)
   )
    throw new Error('Недопустимое качество демонстрации.');
   voice.savePreferences('presentationQuality', quality);

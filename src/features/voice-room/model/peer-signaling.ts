@@ -1,4 +1,5 @@
-﻿import type {VoiceSignalPayload} from '@/shared/types';
+﻿import {preferH264} from './presentation-codec.ts';
+import type {VoiceSignalPayload} from '@/shared/types';
 import type {TrackKind} from './voice-call';
 
 const MAX_RETRIES = 3;
@@ -67,6 +68,7 @@ export function peerConfiguration(iceServers: RTCIceServer[] | undefined, relay:
 }
 
 type Options = {
+ hardwareVideo?: Promise<boolean>;
  stream: MediaStream;
  iceServers: RTCIceServer[];
  preferRelay: () => boolean;
@@ -195,6 +197,11 @@ export function createPeerLink(client: string, id: string, options: Options) {
 
  async function sendDescription(connection: RTCPeerConnection, restartOf?: string) {
   const sender = outgoing;
+  if (!connection.localDescription && options.hardwareVideo && (await options.hardwareVideo)) {
+   if (pc !== connection) return;
+   for (const tr of connection.getTransceivers()) if (tr.receiver.track.kind === 'video') preferH264(tr);
+  }
+  if (pc !== connection) return;
   await connection.setLocalDescription();
   if (pc !== connection || !connection.localDescription) return;
   options.trace?.(id, 'local_description_applied', {type: connection.localDescription.type, iceRestart: !!restartOf});

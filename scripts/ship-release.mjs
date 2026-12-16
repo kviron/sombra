@@ -13,12 +13,13 @@ if (version === '--help' || version === '-h') {
  process.exit(0);
 }
 if (
- !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version ?? '') ||
+ !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.[1-9]\d*)?$/.test(version ?? '') ||
  flags.some(flag => flag !== '--include-working-tree')
 ) {
  throw new Error(usage);
 }
 
+const preview = version.includes('-beta.');
 const repo = 'kviron/sombra';
 const tag = `v${version}`;
 const branch = `release/${version}`;
@@ -72,16 +73,21 @@ function ghEnvironment() {
 
 async function fetchAsset(url, type) {
  const response = await fetch(url, {signal: AbortSignal.timeout(90_000)});
+ if (type === 'optional' && response.status === 404) return null;
  if (!response.ok) throw new Error(`HTTP ${response.status} при загрузке ${url}`);
- if (type === 'json') return response.json();
+ if (type === 'json' || type === 'optional') return response.json();
  if (type === 'text') return response.text();
  return Buffer.from(await response.arrayBuffer());
 }
 
 function compareVersion(a, b) {
- const left = a.split('.').map(Number),
-  right = b.split('.').map(Number);
- return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+ const parts = v => {
+  const [base, beta] = v.split('-beta.');
+  return [...base.split('.').map(Number), beta ? Number(beta) : Number.MAX_SAFE_INTEGER];
+ };
+ const left = parts(a),
+  right = parts(b);
+ return left[0] - right[0] || left[1] - right[1] || left[2] - right[2] || left[3] - right[3];
 }
 
 function checkRelease() {
@@ -197,9 +203,10 @@ async function waitForRelease(commit, env) {
 }
 
 async function publishMirror() {
- const [primaryUrl, mirrorUrl] = updater().endpoints;
+ const [primaryUrl, stableMirror] = updater().endpoints;
+ const mirrorUrl = preview ? new URL('preview.json', stableMirror) : stableMirror;
  const assetRoot = `https://github.com/${repo}/releases/download/${tag}/`;
- const manifest = await fetchAsset(primaryUrl, 'json');
+ const manifest = await fetchAsset(preview ? assetRoot + 'latest.json' : primaryUrl, 'json');
  assert.equal(manifest.version, version);
  assert.deepEqual(manifest, await fetchAsset(assetRoot + 'latest.json', 'json'));
  const [installer, signatureText] = await Promise.all([
@@ -220,8 +227,11 @@ async function publishMirror() {
  writeFileSync(`${folder}/${artifact}`, installer);
  writeFileSync(`${folder}/${artifact}.sig`, signatureText);
  writeFileSync(`${folder}/latest-vps.json`, JSON.stringify(manifest, null, 2) + '\n');
- const currentMirror = await fetchAsset(mirrorUrl, 'json');
- assert.ok(compareVersion(currentMirror.version, version) <= 0, 'На зеркале уже опубликована более новая версия.');
+ const currentMirror = await fetchAsset(mirrorUrl, preview ? 'optional' : 'json');
+ assert.ok(
+  !currentMirror || compareVersion(currentMirror.version, version) <= 0,
+  'На зеркале уже опубликована более новая версия.'
+ );
  if (JSON.stringify(currentMirror) !== JSON.stringify(manifest)) {
   run(process.env.SOMBRA_RELEASE_PYTHON || 'python', ['scripts/publish-vps.py', version], {
    ...gitEnv,

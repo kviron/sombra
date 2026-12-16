@@ -98,3 +98,49 @@ test('a failed signature/download never enables installation and can be retried'
  await f.controller.download();
  assert.equal(f.controller.snapshot().phase, 'ready');
 });
+
+test('preview is opt-in and switching channels discards a previously verified installer', async () => {
+ const checks = [],
+  saved = [];
+ let closed = 0,
+  installed = 0;
+ const controller = createUpdater({
+  check: async preview => {
+   checks.push(preview);
+   return preview
+    ? {
+       version: '0.1.64-beta.1',
+       download: async () => {},
+       install: async () => {
+        installed++;
+       },
+       close: async () => {
+        closed++;
+       }
+      }
+    : null;
+  },
+  savePreview: value => saved.push(value),
+  relaunch: async () => {}
+ });
+ await controller.check();
+ await controller.setPreview(true);
+ assert.equal(controller.snapshot().version, '0.1.64-beta.1');
+ await controller.download();
+ await controller.setPreview(false);
+ await controller.install();
+ assert.deepEqual(checks, [false, true, false]);
+ assert.deepEqual(saved, [true, false]);
+ assert.equal(installed, 0);
+ assert.equal(closed, 1);
+ assert.equal(controller.snapshot().phase, 'current');
+});
+test('pending check cannot change channel mid-flight', async () => {
+ const pending = Promise.withResolvers();
+ const controller = createUpdater({preview: true, check: () => pending.promise, relaunch: async () => {}});
+ const check = controller.check();
+ await controller.setPreview(false);
+ assert.equal(controller.preview(), true);
+ pending.resolve(null);
+ await check;
+});

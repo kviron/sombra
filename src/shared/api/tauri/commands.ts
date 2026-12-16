@@ -86,7 +86,7 @@ export const commands = {
  },
 
  updates: {
-  check: () => invoke<UpdateInfo | null>('check_update'),
+  check: (preview: boolean) => invoke<UpdateInfo | null>('check_update', {preview}),
   download: (progress: Channel<DownloadProgress>) => invoke<void>('download_update', {progress}),
   install: () => invoke<void>('install_update'),
   restart: () => invoke<void>('restart_app'),

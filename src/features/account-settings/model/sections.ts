@@ -40,7 +40,12 @@ export type AccountMenuItem<T extends string = string> = {id: T; label: string; 
 
 /** Разделы окна настроек: список собирает срез, меню только показывает его. */
 export const accountSections: readonly AccountMenuItem<AccountSection>[] = [
- {id: 'updates', keywords: 'версия проверить', label: 'Обновления', icon: RefreshCw},
+ {
+  id: 'updates',
+  keywords: 'версия проверить бета предварительные версии prerelease',
+  label: 'Обновления',
+  icon: RefreshCw
+ },
  {
   id: 'voice',
   keywords: 'микрофон камера шумоподавление эхо наушники звук громкость динамики чувствительность устройство тест',

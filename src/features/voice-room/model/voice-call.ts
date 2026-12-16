@@ -8,6 +8,7 @@ type MicrophoneGain = {
 };
 export type Call = {
  room: string;
+ hardwareVideo?: Promise<boolean>;
  client: string;
  stream: MediaStream;
  stop: boolean;

@@ -35,7 +35,7 @@ export type OverlayVoice = {
  presenting: boolean;
  busy: boolean;
  audioOnly: boolean;
- quality: {profile: 'motion' | 'detail' | 'custom'; height: 480 | 720 | 1080; frameRate: 5 | 12 | 24 | 30};
+ quality: {profile: 'motion' | 'detail' | 'custom'; height: 480 | 720 | 1080 | 1440; frameRate: 5 | 12 | 24 | 30 | 60};
  error: string;
  participantVolumes: Record<string, number>;
 };

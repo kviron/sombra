@@ -1,7 +1,7 @@
 import {microphoneLevel, storedMicVolume} from '../model/voice-settings-rules';
 import {SettingsField} from '@/shared/ui/settings-field';
 import './voice-stage.css';
-import {useEffect, type ReactNode} from 'react';
+import {useEffect, useState, type ReactNode} from 'react';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {VoiceRoomParticipants} from './voice-room-participants';
 import type {RoomMusicModel} from '../model/use-room-music';
@@ -106,6 +106,27 @@ export function VoicePlayback({voice, volumeForUser}: {voice: Voice; volumeForUs
   </div>
  );
 }
+function PresentationStats({read}: {read: Voice['presentationStats']}) {
+ const [stats, setStats] = useState<string>();
+ useEffect(() => {
+  let active = true;
+  const refresh = async () => {
+   const value = await read().catch(() => undefined);
+   if (active) setStats(value);
+  };
+  void refresh();
+  const timer = setInterval(() => void refresh(), 2500);
+  return () => {
+   active = false;
+   clearInterval(timer);
+  };
+ }, [read]);
+ return stats ? (
+  <span className="text-muted-foreground text-xs" title="Фактические параметры отправки">
+   {stats}
+  </span>
+ ) : null;
+}
 export function VoiceStage({
  expanded,
  expandButton,
@@ -191,6 +212,7 @@ export function VoiceStage({
      </p>
     )}
    </VoiceRoomParticipants>
+   {joined && v.presenting && v.peers.length === 1 && <PresentationStats read={v.presentationStats} />}
    {joined && v.assistant && (
     <VoiceAssistantControls key={v.assistant.generation ?? id} voice={v} assistant={v.assistant} />
    )}

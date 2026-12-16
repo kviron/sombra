@@ -16,7 +16,13 @@ export type UpdateState = {
  percent?: number;
  message?: string;
 };
-export function createUpdater(adapter: {check: () => Promise<Update | null>; relaunch: () => Promise<void>}) {
+export function createUpdater(adapter: {
+ check: (preview: boolean) => Promise<Update | null>;
+ relaunch: () => Promise<void>;
+ preview?: boolean;
+ savePreview?: (value: boolean) => void;
+}) {
+ let preview = adapter.preview ?? false;
  let state: UpdateState = {phase: 'idle'},
   pending: Update | null = null;
  const listeners = new Set<() => void>();
@@ -26,6 +32,19 @@ export function createUpdater(adapter: {check: () => Promise<Update | null>; rel
  };
  return {
   snapshot: () => state,
+  preview: () => preview,
+  async setPreview(value: boolean) {
+   if (value === preview || ['checking', 'downloading', 'installing', 'restart'].includes(state.phase)) return;
+   try {
+    adapter.savePreview?.(value);
+   } catch {
+    set({...state, message: 'Не удалось сохранить выбор канала обновлений.'});
+    return;
+   }
+   preview = value;
+   set({phase: 'idle'});
+   await this.check();
+  },
   subscribe: (fn: () => void) => {
    listeners.add(fn);
    return () => {
@@ -40,7 +59,7 @@ export function createUpdater(adapter: {check: () => Promise<Update | null>; rel
      await pending.close();
      pending = null;
     }
-    pending = await adapter.check();
+    pending = await adapter.check(preview);
     set(pending ? {phase: 'available', version: pending.version, notes: pending.body} : {phase: 'current'});
    } catch {
     set({phase: 'error', message: 'Не удалось проверить обновления. Проверьте подключение и повторите попытку.'});
