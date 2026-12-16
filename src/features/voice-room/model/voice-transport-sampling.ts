@@ -1,6 +1,6 @@
 import {desktopDiagnosticsAvailable, recordDesktopDiagnostic} from '@/shared/api/diagnostics';
 import type {VoiceAvailability, VoicePeer as Peer} from '@/shared/types';
-import {createVoiceTransportMonitor, iceIsConnected} from './voice-diagnostics';
+import {createVoiceTransportMonitor, iceIsConnected, playbackStalled} from './voice-diagnostics';
 import type {Call} from './voice-call';
 export function createVoiceSampling(
  c: Call,
@@ -28,7 +28,10 @@ export function createVoiceSampling(
    if (!diagnostics) return;
    const monitor = createVoiceTransportMonitor(
     category => recordDesktopDiagnostic('voice_transport', category),
-    onLostReceiver
+    onLostReceiver,
+    () => {
+     if (connections.get(id) === pc) remote.dispatchEvent(new Event(playbackStalled));
+    }
    );
    const active = () => !c.stop && pc.signalingState !== 'closed';
    let revision = 0,

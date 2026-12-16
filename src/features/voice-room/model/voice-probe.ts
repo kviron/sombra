@@ -93,7 +93,7 @@ export function createVoiceProbe(current: () => Call | null, store: VoiceStore) 
     decoded: decodedRms,
     output: ['paused', 'muted', 'error'].includes(state) ? 0 : output,
     state,
-    sink: element?.setSinkId ? (element.sinkId ? 'selected' : 'default') : 'unavailable'
+    sink: element?.setSinkId ? (element.sinkId && element.sinkId !== 'default' ? 'selected' : 'default') : 'unavailable'
    });
   }
   for (const slot of run.playbackSlots) {

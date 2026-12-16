@@ -17,6 +17,40 @@ function report({packetsSent, audioLevel, totalAudioEnergy, withLevel = true, ca
 
 const sendOnly = {send: true, receive: false};
 
+test('advancing RTP without playout triggers one retry until samples resume', () => {
+ let retries = 0;
+ const monitor = createVoiceTransportMonitor(
+  () => {},
+  undefined,
+  () => retries++
+ );
+ let time = 0;
+ function sample(samples, receive = true, count = time + 1) {
+  const stat = {
+   id: 'in',
+   type: 'inbound-rtp',
+   kind: 'audio',
+   packetsReceived: count,
+   jitterBufferEmittedCount: samples,
+   totalAudioEnergy: 0
+  };
+  monitor.sample(new Map([['in', stat]]), {send: false, receive}, (time += 5000));
+ }
+ for (let i = 0; i < 6; i++) sample(i);
+ for (let i = 0; i < 6; i++) sample(undefined);
+ for (let i = 0; i < 6; i++) sample(0, false);
+ for (let i = 0; i < 6; i++) sample(0, true, 10);
+ monitor.reset();
+ for (let i = 0; i < 3; i++) sample(0);
+ assert.equal(retries, 0);
+ sample(0);
+ assert.equal(retries, 1);
+ for (let i = 0; i < 10; i++) sample(0);
+ assert.equal(retries, 1);
+ for (let i = 0; i < 4; i++) sample(48000);
+ assert.equal(retries, 2);
+});
+
 test('only a frozen incoming stream immediately after an interruption requests replacement', () => {
  let replacements = 0;
  const monitor = createVoiceTransportMonitor(

@@ -23,13 +23,17 @@ export function iceIsConnected(state: RTCIceConnectionState) {
  return state === 'connected' || state === 'completed';
 }
 
-export function createVoiceTransportMonitor(emit: Emit, onLostReceiver?: () => void) {
+export const playbackStalled = 'sombra-playback-stalled';
+
+export function createVoiceTransportMonitor(emit: Emit, onLostReceiver?: () => void, onStalledPlayback?: () => void) {
+ let playout: {id: string; packets: number; samples: number; flat: number; time: number} | undefined;
  let checkReceiver = false;
  let ice: VoiceTransportCategory | undefined;
  let path: 'path_direct' | 'path_relay' | undefined;
  const readings: Partial<Record<Direction, Reading>> = {};
 
  function reset(direction?: Direction) {
+  if (direction !== 'send') playout = undefined;
   if (direction !== 'send') checkReceiver = false;
   if (direction) delete readings[direction];
   else {
@@ -91,6 +95,7 @@ export function createVoiceTransportMonitor(emit: Emit, onLostReceiver?: () => v
    ice = category;
   },
   sample(stats: RTCStatsReport, expected: Expected, time: number) {
+   let inbound: RTCInboundRtpStreamStats | undefined;
    const packets = {receive: new Map<string, number>(), send: new Map<string, number>()};
    const audioTransports = new Set<string>(),
     anyTransports = new Set<string>();
@@ -100,9 +105,26 @@ export function createVoiceTransportMonitor(emit: Emit, onLostReceiver?: () => v
      return;
     if (typeof stat.transportId === 'string') audioTransports.add(stat.transportId);
     const direction = stat.type === 'inbound-rtp' ? 'receive' : 'send';
+    if (direction === 'receive') inbound = stat;
     const count = direction === 'receive' ? stat.packetsReceived : stat.packetsSent;
     if (Number.isSafeInteger(count) && count >= 0) packets[direction].set(stat.id, count);
    });
+   // Silence still emits samples. Only retry once per freeze, with one unambiguous inbound track.
+   const previous = playout;
+   playout = undefined;
+   if (expected.receive && inbound && packets.receive.size === 1) {
+    const {id, packetsReceived: count, jitterBufferEmittedCount: samples} = inbound;
+    if (count !== undefined && packets.receive.has(id) && samples !== undefined && Number.isSafeInteger(samples)) {
+     const frozen =
+      previous &&
+      previous.id === id &&
+      time - previous.time <= 60_000 &&
+      count > previous.packets &&
+      samples === previous.samples;
+     playout = {id, packets: count, samples, time, flat: frozen ? previous.flat + 1 : 0};
+     if (playout.flat === 3) onStalledPlayback?.();
+    }
+   }
    // Use only the selected pair for the audio transport (or a single bundled transport).
    const transports = audioTransports.size ? audioTransports : anyTransports;
    if (transports.size === 1) {

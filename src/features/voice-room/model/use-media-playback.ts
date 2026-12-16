@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {recordDesktopDiagnostic} from '@/shared/api/diagnostics';
+import {playbackStalled} from './voice-diagnostics';
 
 type PlaybackGain = {
  context: AudioContext;
@@ -40,7 +41,19 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
   };
  }, [stream]);
  // Removing a stage tile must never detach the call's audio track.
+ const [restart, setRestart] = useState(0);
  const input = useMemo(() => new MediaStream(track ? [track] : []), [track]);
+ useEffect(() => {
+  if (!audioOnly || !track) return;
+  const retry = () => {
+   const element = ref.current;
+   if (!element || element.muted || !element.volume || track.readyState !== 'live') return;
+   recordDesktopDiagnostic('voice_output', 'playback_failed');
+   setRestart(value => value + 1);
+  };
+  stream.addEventListener(playbackStalled, retry);
+  return () => stream.removeEventListener(playbackStalled, retry);
+ }, [audioOnly, stream, track]);
  function playbackFailed(failure: unknown) {
   if (failure instanceof DOMException && failure.name === 'AbortError') return;
   if (speaker !== undefined)
@@ -85,7 +98,7 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
     void graph.context.close();
    }
   };
- }, [input]);
+ }, [input, restart]);
  useEffect(() => {
   const element = ref.current!;
   setGainError('');
@@ -118,14 +131,15 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
   const graph = processing.current;
   if (graph) graph.gain.gain.value = volume / 100;
   element.volume = graph ? 1 : Math.min(1, volume / 100);
- }, [input, volume]);
+ }, [input, volume, restart]);
  useEffect(() => {
   const element = ref.current!;
   let active = true;
   setError('');
   if (speaker !== undefined) {
-   if (element.setSinkId)
-    void element.setSinkId(speaker).catch(failure => {
+   const sink = speaker === 'default' ? '' : speaker;
+   if (element.setSinkId) {
+    void element.setSinkId(sink).catch(failure => {
      if (active) {
       recordDesktopDiagnostic(
        'voice_speaker',
@@ -134,7 +148,7 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
       setError('Не удалось выбрать динамики. Проверьте настройки.');
      }
     });
-   else if (speaker) {
+   } else if (sink) {
     recordDesktopDiagnostic('voice_output', 'output_device_failed');
     setError('Выбор динамиков недоступен в этом режиме.');
    }
