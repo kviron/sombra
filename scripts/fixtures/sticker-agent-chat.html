@@ -2,7 +2,7 @@
 <html lang="ru" class="dark">
  <meta charset="utf-8" />
  <title>Проверка стикерного агента</title>
- <div id="app" style="height: 94vh; display: flex"></div>
+ <div id="app" style="height: 94vh; display: flex; min-width: 1440px"></div>
  <output id="result">Проверка…</output>
  <script type="module">
   import '@/app/styles/index.css';
@@ -99,7 +99,7 @@
    set.call(element, text);
    element.dispatchEvent(new Event('input', {bubbles: true}));
   }
-  const field = () => document.querySelector('textarea[placeholder="Что изменить в персонаже или стиле?"]');
+  const field = () => label('Сообщение стикер-агенту');
   const activity = () => document.querySelector('[data-slot="run-activity"]');
   const cards = () => [...document.querySelectorAll('[data-slot="sticker-draft-card"]')];
 
@@ -131,7 +131,7 @@
   } else try {
    render();
    await click('Создать стикерпак');
-   const name = await until(() => label('Название набора'), 'name field');
+   const name = await until(() => [...document.querySelectorAll('label')].find(node => node.textContent.trim() === 'Название набора')?.control, 'name field');
    fill(name, 'Коты');
    const textarea = await until(field, 'composer');
    const canvas = document.createElement('canvas');
