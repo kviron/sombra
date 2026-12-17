@@ -1,4 +1,5 @@
-﻿import {preferH264} from './presentation-codec.ts';
+import {PeerConnection} from '../../../shared/lib/peer-connection/index.ts';
+import {preferH264} from './presentation-codec.ts';
 import type {VoiceSignalPayload} from '@/shared/types';
 import type {TrackKind} from './voice-call';
 
@@ -86,14 +87,14 @@ type Options = {
 // One link lives from the participant's arrival until departure, across connection replacements.
 export function createPeerLink(client: string, id: string, options: Options) {
  const offerer = client < id;
- let pc: RTCPeerConnection | undefined;
+ let peer: PeerConnection | undefined;
  let connectionId: string | undefined;
  let closed = false;
  let retries = 0;
  let timer: ReturnType<typeof setTimeout> | undefined;
  let answerTimer: ReturnType<typeof setTimeout> | undefined;
  let incoming: {candidate: RTCIceCandidateInit; connectionId?: string}[] = [];
- const appliedCandidates = new Set<string>();
+ const retired = new Set<string>();
  let outgoing: ReturnType<typeof candidateSender> | undefined;
  let remoteIceVersion = 1;
  let iceRestart: 'idle' | 'requested' | 'in-progress' = 'idle';
@@ -101,8 +102,8 @@ export function createPeerLink(client: string, id: string, options: Options) {
 
  function beginExchange(generation?: string) {
   outgoing?.close();
+  if (connectionId !== generation) rememberGeneration();
   connectionId = generation;
-  appliedCandidates.clear();
   outgoing = candidateSender(
    payload => options.signal(id, {...payload, connectionId: generation}),
    () => remoteIceVersion >= ICE_VERSION,
@@ -111,13 +112,21 @@ export function createPeerLink(client: string, id: string, options: Options) {
   );
  }
 
- function retire() {
+ // A delayed offer must not replace a newer working link.
+ function rememberGeneration() {
+  if (!connectionId) return;
+  retired.add(connectionId);
+  if (retired.size > 32) retired.delete(retired.values().next().value!);
+ }
+
+ function retire(nextGeneration?: string) {
   clearTimeout(timer);
   clearTimeout(answerTimer);
-  const previous = pc;
-  pc = undefined;
+  const previous = peer;
+  peer = undefined;
+  rememberGeneration();
   connectionId = undefined;
-  incoming = [];
+  incoming = nextGeneration ? incoming.filter(item => item.connectionId === nextGeneration) : [];
   outgoing?.close();
   outgoing = undefined;
   iceRestart = 'idle';
@@ -131,22 +140,22 @@ export function createPeerLink(client: string, id: string, options: Options) {
 
  function send(connection: RTCPeerConnection, payload: VoiceSignalPayload) {
   void options.signal(id, payload).catch(error => {
-   if (pc === connection) options.onSignalError(error);
+   if (peer?.pc === connection) options.onSignalError(error);
   });
  }
 
  function recover(allowRestart = true) {
   if (closed || iceRestart === 'requested' || retries >= MAX_RETRIES) return;
   retries++;
-  if (!offerer && pc && connectionId) {
-   send(pc, {restart: connectionId, ...((!allowRestart || iceRestart === 'in-progress') && {replace: true})});
+  if (!offerer && peer && connectionId) {
+   send(peer.pc, {restart: connectionId, ...((!allowRestart || iceRestart === 'in-progress') && {replace: true})});
    clearTimeout(timer);
-   timer = setTimeout(recover, 4000);
+   if (!closed) timer = setTimeout(recover, 4000);
   } else if (
    allowRestart &&
    offerer &&
-   pc?.remoteDescription &&
-   pc.signalingState === 'stable' &&
+   peer?.pc.remoteDescription &&
+   peer.pc.signalingState === 'stable' &&
    remoteIceVersion >= ICE_VERSION &&
    iceRestart === 'idle'
   ) {
@@ -155,7 +164,7 @@ export function createPeerLink(client: string, id: string, options: Options) {
  }
 
  function failed(connection: RTCPeerConnection | undefined, error: unknown) {
-  if (closed || pc !== connection) return;
+  if (closed || peer?.pc !== connection) return;
   options.onConnection(id, 'failed');
   options.onSignalError(error);
   if (connection) recover(false);
@@ -163,45 +172,40 @@ export function createPeerLink(client: string, id: string, options: Options) {
  }
 
  function open(generation?: string) {
-  const connection = new RTCPeerConnection(configuration());
-  pc = connection;
+  const link = new PeerConnection(configuration(), stream => {
+   if (peer === link) options.onStream(id, stream);
+  });
+  peer = link;
+  const connection = link.pc;
   beginExchange(generation);
   if (options.onRemote) {
    const label = 'sombra-remote-v1';
    let bound = false;
    const bind = (channel: RTCDataChannel) => {
-    if (pc !== connection || bound || channel.label !== label) {
+    if (peer?.pc !== connection || bound || channel.label !== label) {
      channel.close();
      return;
     }
     bound = true;
     channel.onopen = () => {
-     if (pc === connection) options.onRemote?.(id, channel);
+     if (peer?.pc === connection) options.onRemote?.(id, channel);
     };
     channel.onclose = () => {
-     if (pc === connection) options.onRemote?.(id, null);
+     if (peer?.pc === connection) options.onRemote?.(id, null);
     };
    };
    if (offerer) bind(connection.createDataChannel(label));
    else connection.ondatachannel = event => bind(event.channel);
   }
-  const remote = new MediaStream();
-  connection.ontrack = ({track}) => {
-   if (pc !== connection) return;
-   for (const previous of remote.getTracks()) {
-    if (previous.kind === track.kind && previous !== track) remote.removeTrack(previous);
-   }
-   remote.addTrack(track);
-   options.onStream(id, remote);
-  };
   connection.onicecandidate = ({candidate}) => {
-   if (!candidate || pc !== connection) return;
+   if (!candidate || peer?.pc !== connection) return;
    outgoing?.push(candidate.toJSON());
   };
   connection.onconnectionstatechange = () => {
-   if (pc !== connection) return;
+   if (peer?.pc !== connection) return;
    const state = connection.connectionState;
    options.onConnection(id, state);
+   if (peer?.pc !== connection) return;
    clearTimeout(timer);
    if (state === 'connected') {
     retries = 0;
@@ -209,22 +213,22 @@ export function createPeerLink(client: string, id: string, options: Options) {
    }
    if (state === 'failed' || state === 'disconnected') timer = setTimeout(recover, state === 'failed' ? 1500 : 8000);
   };
-  options.watch(id, connection, remote, () => {
-   if (pc === connection && connection.signalingState === 'stable' && connection.connectionState === 'connected')
+  options.watch(id, connection, link.remote, () => {
+   if (peer?.pc === connection && connection.signalingState === 'stable' && connection.connectionState === 'connected')
     recover(false);
   });
-  return connection;
+  return link;
  }
 
  async function sendDescription(connection: RTCPeerConnection, restartOf?: string) {
   const sender = outgoing;
   if (!connection.localDescription && options.hardwareVideo && (await options.hardwareVideo)) {
-   if (pc !== connection) return;
+   if (peer?.pc !== connection) return;
    for (const tr of connection.getTransceivers()) if (tr.receiver.track.kind === 'video') preferH264(tr);
   }
-  if (pc !== connection) return;
+  if (peer?.pc !== connection) return;
   await connection.setLocalDescription();
-  if (pc !== connection || !connection.localDescription) return;
+  if (peer?.pc !== connection || !connection.localDescription) return;
   options.trace?.(id, 'local_description_applied', {type: connection.localDescription.type, iceRestart: !!restartOf});
   await options.signal(id, {
    description: connection.localDescription,
@@ -232,30 +236,12 @@ export function createPeerLink(client: string, id: string, options: Options) {
    iceVersion: ICE_VERSION,
    ...(restartOf && {restartOf})
   });
-  if (pc === connection && outgoing === sender) sender?.announce();
- }
-
- async function addCandidate(connection: RTCPeerConnection, candidate: RTCIceCandidateInit) {
-  try {
-   const key = JSON.stringify([
-    candidate.candidate,
-    candidate.sdpMid,
-    candidate.sdpMLineIndex,
-    candidate.usernameFragment
-   ]);
-   if (appliedCandidates.has(key)) return;
-   const generation = connectionId;
-   await connection.addIceCandidate(candidate);
-   if (pc === connection && connectionId === generation) appliedCandidates.add(key);
-  } catch (error) {
-   // Older clients send untagged candidates. A stale ICE generation rejects just that candidate.
-   if (pc === connection && !(error instanceof DOMException && error.name === 'OperationError')) throw error;
-  }
+  if (peer?.pc === connection && outgoing === sender) sender?.announce();
  }
 
  async function offer() {
-  if (closed || !offerer || (pc && iceRestart !== 'requested') || retries > MAX_RETRIES) return;
-  let connection = pc;
+  if (closed || !offerer || (peer && iceRestart !== 'requested') || retries > MAX_RETRIES) return;
+  let connection = peer?.pc;
   try {
    let restartOf: string | undefined;
    if (connection) {
@@ -266,12 +252,12 @@ export function createPeerLink(client: string, id: string, options: Options) {
     connection.restartIce();
     options.trace?.(id, 'ice_restart_requested', {});
    } else {
-    connection = open(crypto.randomUUID());
-    connection.addTransceiver(options.stream.getAudioTracks()[0] ?? 'audio', {direction: 'sendrecv'});
-    connection.addTransceiver(options.stream.getVideoTracks()[0] ?? 'video', {direction: 'sendrecv'});
+    const link = open(crypto.randomUUID());
+    connection = link.pc;
+    link.prepareOffer(options.stream);
    }
    await sendDescription(connection, restartOf);
-   if (connection.signalingState !== 'have-local-offer') return;
+   if (peer?.pc !== connection || connection.signalingState !== 'have-local-offer') return;
    // Without an answer ICE may stay "new" forever and never fire the recovery handler.
    answerTimer = setTimeout(() => {
     if (retries < MAX_RETRIES) return recover(false);
@@ -285,26 +271,30 @@ export function createPeerLink(client: string, id: string, options: Options) {
   }
  }
 
+ async function applyCandidate(link: PeerConnection, candidate: RTCIceCandidateInit) {
+  try {
+   await link.addCandidate(candidate);
+  } catch (error) {
+   if (peer === link) options.onSignalError(error);
+  }
+ }
+
  async function applyDescription(connection: RTCPeerConnection, description: RTCSessionDescriptionInit) {
-  await connection.setRemoteDescription(description);
-  if (pc !== connection) return;
+  if (peer?.pc !== connection) return;
+  await peer.setRemoteDescription(description);
+  if (peer?.pc !== connection) return;
   options.trace?.(id, 'remote_description_applied', {type: description.type});
   if (description.type === 'answer') clearTimeout(answerTimer);
   const queued = incoming;
   incoming = [];
   for (const item of queued) {
-   if (pc !== connection) return;
+   if (peer?.pc !== connection) return;
    if (item.connectionId === connectionId || (!item.connectionId && remoteIceVersion < ICE_VERSION))
-    await addCandidate(connection, item.candidate);
+    await applyCandidate(peer, item.candidate);
   }
-  if (description.type !== 'offer') return;
-  for (const transceiver of connection.getTransceivers()) {
-   if (pc !== connection) return;
-   transceiver.direction = 'sendrecv';
-   const kind = transceiver.receiver.track.kind;
-   await transceiver.sender.replaceTrack(options.stream.getTracks().find(track => track.kind === kind) ?? null);
-  }
-  if (pc === connection) await sendDescription(connection);
+  if (description.type !== 'offer' || peer?.pc !== connection) return;
+  await peer.prepareAnswer(options.stream);
+  if (peer?.pc === connection) await sendDescription(connection);
  }
 
  async function receive({
@@ -317,8 +307,8 @@ export function createPeerLink(client: string, id: string, options: Options) {
   iceVersion,
   connectionId: generation
  }: VoiceSignalPayload) {
-  if (closed) return;
-  let connection = pc;
+  if (closed || (generation && retired.has(generation))) return;
+  let connection = peer?.pc;
   try {
    if (restart) {
     if (offerer && connectionId === restart) recover(!replace);
@@ -341,10 +331,10 @@ export function createPeerLink(client: string, id: string, options: Options) {
       beginExchange(generation);
       connection.setConfiguration(configuration());
      } else if (generation && generation !== connectionId && connection) {
-      retire();
+      retire(generation);
       connection = undefined;
      }
-     connection ??= open(generation);
+     connection ??= open(generation).pc;
      if (!restartOf && connection.remoteDescription) beginExchange(generation);
     } else if (
      description.type !== 'answer' ||
@@ -354,19 +344,22 @@ export function createPeerLink(client: string, id: string, options: Options) {
      return;
     remoteIceVersion = iceVersion ?? 1;
     await applyDescription(connection, description);
-    if (pc === connection && iceRestart === 'in-progress') {
+    if (peer?.pc === connection && iceRestart === 'in-progress') {
      clearTimeout(timer);
      if (connection.connectionState === 'connected') iceRestart = 'idle';
      else timer = setTimeout(() => recover(false), 8000);
     }
    }
-   if (pc !== connection || closed) return;
-   if (connection && generation !== connectionId && (generation || remoteIceVersion >= ICE_VERSION)) return;
+   if (peer?.pc !== connection || closed) return;
+   // Only the answerer can get ICE for a future offer before its SDP.
+   const future = !!generation && generation !== connectionId;
+   if (future && offerer) return;
+   if (connection && !generation && connectionId && remoteIceVersion >= ICE_VERSION) return;
    const batch = Array.isArray(candidates) ? candidates.slice(0, BATCH_SIZE) : [];
    for (const item of candidate ? [candidate] : batch) {
-    if (closed || pc !== connection) return;
-    if (connection?.remoteDescription && connection.signalingState !== 'have-local-offer')
-     await addCandidate(connection, item);
+    if (closed || peer?.pc !== connection) return;
+    if (!future && peer && connection?.remoteDescription && connection.signalingState !== 'have-local-offer')
+     await applyCandidate(peer, item);
     else if (incoming.length < 256) incoming.push({candidate: item, connectionId: generation});
    }
   } catch (error) {
@@ -375,13 +368,7 @@ export function createPeerLink(client: string, id: string, options: Options) {
  }
 
  async function replaceTrack(kind: TrackKind, track: MediaStreamTrack | null) {
-  const connection = pc;
-  const sender = connection?.getTransceivers().find(t => t.receiver.track.kind === kind)?.sender;
-  try {
-   await sender?.replaceTrack(track);
-  } catch (error) {
-   if (pc === connection) throw error;
-  }
+  await peer?.replaceTrack(kind, track);
  }
 
  return {

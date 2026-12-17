@@ -102,8 +102,7 @@ export function stopCall(c: Call) {
 // Non-reactive resources and operation ownership; UI values live in VoiceStore.
 export type VoiceRuntime = {
  call: Call | null;
- pending: symbol | null;
- generation: number;
+ pending: AbortController | null;
  availabilityRevision: number;
  preferredMicVolume: number;
 };

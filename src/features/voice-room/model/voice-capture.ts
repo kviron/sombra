@@ -1,3 +1,4 @@
+import {requestTrack} from './track-request.ts';
 import {recordDesktopDiagnostic} from '@/shared/api/diagnostics';
 import {refreshCapturedDevice} from '@/shared/lib/media-devices';
 import {captureVoiceStream, stopCapturedTrack, type MediaPreferences} from './voice-input';
@@ -15,7 +16,7 @@ export function mediaError(e: unknown) {
 function videoConstraints(p: MediaPreferences) {
  return {deviceId: p.camera ? {exact: p.camera} : undefined, width: {ideal: 1280}, height: {ideal: 720}};
 }
-export async function captureTrack(
+async function captureDevice(
  kind: TrackKind,
  preferences: MediaPreferences,
  shouldReport = () => true,
@@ -28,8 +29,8 @@ export async function captureTrack(
     ? await captureVoiceStream(preferences, false, onMicrophoneOpened)
     : await navigator.mediaDevices.getUserMedia({video: {...videoConstraints(preferences), ...videoQuality}});
   const track = stream.getTracks().find(t => t.kind === kind);
-  if (track) {
-   refreshCapturedDevice(track);
+  if (track && track.readyState === 'live') {
+   if (shouldReport()) refreshCapturedDevice(track);
    return track;
   }
   stream.getTracks().forEach(stopCapturedTrack);
@@ -44,41 +45,33 @@ export async function captureTrack(
  }
 }
 
-// Dispose of tracks returned after the permission timeout or call cancellation.
-export function captureTrackForJoin(
+export async function captureTrack(
  kind: TrackKind,
  preferences: MediaPreferences,
  isCurrent: () => boolean,
- onMicrophoneOpened?: (track: MediaStreamTrack) => void
+ {
+  onMicrophoneOpened,
+  signal,
+  videoQuality
+ }: {
+  onMicrophoneOpened?: (track: MediaStreamTrack) => void;
+  signal?: AbortSignal;
+  videoQuality?: MediaTrackConstraints;
+ } = {}
 ) {
- return new Promise<MediaStreamTrack>((resolve, reject) => {
-  let settled = false;
-  const timer = setTimeout(() => {
-   settled = true;
-   if (kind === 'audio' && isCurrent()) recordDesktopDiagnostic('voice_output', 'input_device_failed');
-   reject(new Error('Истекло время ожидания доступа к устройству. Повторите подключение.'));
-  }, 30000);
-  const active = () => !settled && isCurrent();
-  void captureTrack(kind, preferences, active, undefined, track => {
-   if (active()) onMicrophoneOpened?.(track);
-  }).then(
-   track => {
-    clearTimeout(timer);
-    if (settled || !isCurrent()) {
-     stopCapturedTrack(track);
-     if (!settled) reject(new Error('Подключение отменено.'));
-     return;
-    }
-    settled = true;
-    resolve(track);
-   },
-   error => {
-    clearTimeout(timer);
-    if (!settled) {
-     settled = true;
-     reject(error);
-    }
-   }
+ try {
+  return await requestTrack(
+   active =>
+    captureDevice(kind, preferences, active, videoQuality, track => {
+     if (active()) onMicrophoneOpened?.(track);
+    }),
+   stopCapturedTrack,
+   isCurrent,
+   signal
   );
- });
+ } catch (error) {
+  if (kind === 'audio' && (error as DOMException)?.name === 'TimeoutError' && isCurrent())
+   recordDesktopDiagnostic('voice_output', 'input_device_failed');
+  throw error;
+ }
 }

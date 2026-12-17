@@ -1,5 +1,6 @@
 import {ApiConnectionError} from '@/shared/api';
 import type {VoiceAvailability} from '@/shared/types';
+import {signalingService} from './services/signaling-service';
 import {voiceService} from './services/voice-service';
 import type {Call} from './voice-call';
 
@@ -13,7 +14,7 @@ export function createVoicePresence(
  async function request(after: number, refreshIce: boolean) {
   if (!admission) {
    try {
-    const data = await voiceService.poll({
+    const data = await signalingService.poll({
      room: call.room,
      client: call.client,
      after,

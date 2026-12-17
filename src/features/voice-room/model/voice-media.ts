@@ -1,9 +1,9 @@
+import {retryMicrophone, watchMissingMicrophone} from './microphone-recovery.ts';
 import {captureTrack, mediaError} from './voice-capture';
 import {
  physicalMicrophoneTrack,
  normalizeMicVolume,
  saveMediaPreferences,
- watchMicrophoneEnd,
  setCapturedTrackEnabled,
  stopCapturedTrack,
  type MediaPreferences
@@ -31,26 +31,38 @@ export function createVoiceMedia(
  microphoneOpened: (track: MediaStreamTrack, preferences: MediaPreferences, call: Call) => void
 ) {
  const stateActions = store.getState().actions;
+ function watchMissingInput(c: Call, error?: unknown) {
+  c.stopInputWatch?.();
+  c.stopInputWatch = undefined;
+  if (error && !retryMicrophone(error, false)) return;
+  c.stopInputWatch = watchMissingMicrophone(store, () => {
+   if (runtime.call !== c || c.stop) return;
+   const preferences = store.getState().preferences;
+   void changeMedia(c, () => changeInput(c, preferences, undefined, true));
+  });
+ }
+
  function watchInput(c: Call, track: MediaStreamTrack) {
   c.stopInputWatch?.();
   c.microphone = track;
   stateActions.setMicrophoneLost(false);
-  const stopEnd = watchMicrophoneEnd(track, () => {
+  const ended = () => {
    if (runtime.call === c && c.microphone === track) {
     stateActions.setMicrophoneLost(true);
     c.trace?.('microphone_ended');
+    watchMissingInput(c);
    }
-  });
+  };
   const raw = physicalMicrophoneTrack(track);
   const muted = () => c.trace?.('microphone_track_muted');
   const unmuted = () => c.trace?.('microphone_track_unmuted');
-  raw.addEventListener('mute', muted);
-  raw.addEventListener('unmute', unmuted);
-  c.stopInputWatch = () => {
-   stopEnd();
-   raw.removeEventListener('mute', muted);
-   raw.removeEventListener('unmute', unmuted);
-  };
+  const controller = new AbortController();
+  const {signal} = controller;
+  raw.addEventListener('mute', muted, {signal});
+  raw.addEventListener('unmute', unmuted, {signal});
+  raw.addEventListener('ended', ended, {signal});
+  c.stopInputWatch = () => controller.abort();
+  if (raw.readyState === 'ended') ended();
  }
  const setLocal = stateActions.setLocal;
  async function changeMedia(c: Call, action: () => Promise<void>) {
@@ -60,7 +72,7 @@ export function createVoiceMedia(
   try {
    await action();
   } catch (e) {
-   if (!c.stop) stateActions.setError(mediaError(e));
+   if (!c.stop && (e as DOMException)?.name !== 'AbortError') stateActions.setError(mediaError(e));
   } finally {
    c.changingMedia = false;
    if (runtime.call === c && !c.stop) {
@@ -86,7 +98,7 @@ export function createVoiceMedia(
    };
    let track: MediaStreamTrack | undefined;
    if (source.type === 'camera') {
-    track = await captureTrack('video', {...preferences, camera: source.deviceId}, undefined, videoQuality);
+    track = await captureTrack('video', {...preferences, camera: source.deviceId}, () => !c.stop, {videoQuality});
    } else if (source.type === 'desktop') {
     track = await desktopPresentation.capture(source.sourceId, quality, () => runtime.call === c && !c.stop);
    } else {
@@ -129,7 +141,7 @@ export function createVoiceMedia(
    store.setState({monitor: undefined});
    stateActions.setPresenting(false);
    if (!(await replaceLocalTrack(c, 'video', null, setLocal)) || !presentation.restoreCamera) return;
-   const camera = await captureTrack('video', store.getState().preferences);
+   const camera = await captureTrack('video', store.getState().preferences, () => !c.stop);
    if (await replaceLocalTrack(c, 'video', camera, setLocal)) stateActions.setCamera(true);
   });
  }
@@ -139,7 +151,7 @@ export function createVoiceMedia(
   await changeMedia(c, async () => {
    const enabled = !c.stream.getVideoTracks().length;
    c.trace?.('camera_toggle_requested', {enabled});
-   const track = enabled ? await captureTrack('video', store.getState().preferences) : null;
+   const track = enabled ? await captureTrack('video', store.getState().preferences, () => !c.stop, {signal}) : null;
    if (signal?.aborted || !canApply()) {
     if (track) stopCapturedTrack(track);
     return;
@@ -216,6 +228,61 @@ export function createVoiceMedia(
    clearTimeout(timeout);
   }
  }
+ function syncInput(c: Call, track: MediaStreamTrack) {
+  const {muted, deaf} = store.getState().availability;
+  const enabled = !muted && !deaf;
+  setCapturedTrackEnabled(track, enabled);
+  if (c.micGain) c.micGain.track.enabled = enabled;
+  c.setTransportMuted?.(!enabled);
+ }
+
+ async function attachInput(c: Call, track: MediaStreamTrack) {
+  const {muted, deaf} = store.getState().availability;
+  setCapturedTrackEnabled(track, !muted && !deaf);
+  if (!c.microphone) {
+   await applyMicVolume(c, runtime.preferredMicVolume, track);
+  } else if (c.micGain) {
+   const graph = c.micGain;
+   const source = microphoneSource(graph.context, graph.gain, track);
+   graph.source.disconnect();
+   graph.source = source;
+   stopCapturedTrack(c.microphone);
+   c.trace?.('audio_capture_replaced', {outputTrackChanged: false});
+  } else {
+   if (!(await replaceLocalTrack(c, 'audio', track, setLocal))) return;
+   c.trace?.('audio_capture_replaced', {outputTrackChanged: true});
+  }
+  if (c.stop) return;
+  syncInput(c, track);
+  watchInput(c, track);
+ }
+
+ async function changeInput(c: Call, preferences: MediaPreferences, signal?: AbortSignal, recovery = false) {
+  let track: MediaStreamTrack | undefined;
+  try {
+   track = await captureTrack('audio', preferences, () => !c.stop, {
+    onMicrophoneOpened: input => microphoneOpened(input, preferences, c),
+    signal
+   });
+   if (c.stop || signal?.aborted) {
+    stopCapturedTrack(track);
+    return;
+   }
+   await attachInput(c, track);
+   if (c.stop) stopCapturedTrack(track);
+  } catch (error) {
+   if (track && c.microphone !== track) stopCapturedTrack(track);
+   if (!c.stop && !signal?.aborted && store.getState().microphoneLost) {
+    // A failed manual switch must not re-open a previously selected microphone.
+    if (preferences.mic !== store.getState().preferences.mic || !retryMicrophone(error, recovery)) {
+     c.stopInputWatch?.();
+     c.stopInputWatch = undefined;
+    } else if (!c.stopInputWatch) watchMissingInput(c);
+    // Otherwise preserve a devicechange queued while this capture was in progress.
+   }
+   throw error;
+  }
+ }
  function savePreferences<K extends keyof MediaPreferences>(key: K, value: MediaPreferences[K], signal?: AbortSignal) {
   if (signal?.aborted) return;
   if (store.getState().preferences[key] === value && !(key === 'mic' && store.getState().microphoneLost)) return;
@@ -247,55 +314,23 @@ export function createVoiceMedia(
   const trackKind = kind;
   return changeMedia(c, async () => {
    const preferences = {...store.getState().preferences, [key]: value};
-   const track = await captureTrack(trackKind, preferences, undefined, undefined, input => {
-    if (!c.stop && !signal?.aborted) microphoneOpened(input, preferences, c);
-   });
-   if (signal?.aborted || c.stop) {
+   if (trackKind === 'audio') {
+    await changeInput(c, preferences, signal);
+    if (!c.stop && !signal?.aborted) save();
+    return;
+   }
+   const track = await captureTrack('video', preferences, () => !c.stop, {signal});
+   if (signal?.aborted) {
     stopCapturedTrack(track);
     return;
    }
-   if (trackKind === 'audio' && !c.microphone) {
-    const {muted, deaf} = store.getState().availability;
-    setCapturedTrackEnabled(track, !muted && !deaf);
-    try {
-     await applyMicVolume(c, runtime.preferredMicVolume, track);
-    } catch (error) {
-     stopCapturedTrack(track);
-     throw error;
-    }
-    if (c.stop) {
-     stopCapturedTrack(track);
-     return;
-    }
-    watchInput(c, track);
-    save();
-   } else if (trackKind === 'audio' && c.micGain && c.microphone) {
-    const graph = c.micGain;
-    try {
-     setCapturedTrackEnabled(track, graph.track.enabled);
-     const source = microphoneSource(graph.context, graph.gain, track);
-     graph.source.disconnect();
-     graph.source = source;
-    } catch (error) {
-     stopCapturedTrack(track);
-     throw error;
-    }
-    stopCapturedTrack(c.microphone);
-    watchInput(c, track);
-    c.trace?.('audio_capture_replaced', {outputTrackChanged: false});
-    save();
-   } else if (await replaceLocalTrack(c, trackKind, track, setLocal)) {
-    if (trackKind === 'audio') {
-     watchInput(c, track);
-     c.trace?.('audio_capture_replaced', {outputTrackChanged: true});
-    }
-    save();
-   }
+   if (await replaceLocalTrack(c, 'video', track, setLocal)) save();
   });
  }
 
  return {
   watchInput,
+  watchMissingInput,
   applyMicVolume,
   actions: {setMicVolume, savePreferences, toggleCamera, startPresentation, stopPresentation}
  };

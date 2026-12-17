@@ -25,6 +25,8 @@ export type VoiceSignalPayload = {
  candidate?: RTCIceCandidateInit;
  candidates?: RTCIceCandidateInit[];
 };
+export type VoicePollRequest = VoiceClient & VoiceAvailability & {after: number; refreshIce?: boolean};
+export type VoiceSignalRequest = VoiceClient & {target: string; payload: VoiceSignalPayload};
 export type VoicePoll = {
  assistant?: VoiceAssistant;
  peers: VoicePeer[];

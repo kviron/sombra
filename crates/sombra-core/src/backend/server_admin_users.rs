@@ -236,11 +236,11 @@ impl Backend {
         if action == "admin_block_user" {
             self.presence.remove(target_id);
             self.human_typing.remove(target_id);
-            self.voice.retain(|peer| peer["user"] != target_id);
+            self.disconnect_voice_where(|peer| peer["user"] == target_id);
             self.cleanup_calls(now());
         }
         if let Some(session) = revoked_session {
-            self.voice.retain(|peer| peer["session"] != session);
+            self.disconnect_voice_where(|peer| peer["session"] == session);
             self.cleanup_calls(now());
         }
         Ok(json!({"ok":true,"user":self.admin_public_user(&self.db["users"][index])}))

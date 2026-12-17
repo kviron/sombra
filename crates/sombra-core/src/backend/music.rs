@@ -1090,23 +1090,7 @@ impl Backend {
     }
 
     fn authorize_music_room(&self, room: &str, uid: &str, session: &str) -> Result<bool, String> {
-        let group_room = self.db["groups"].as_array().unwrap().iter().any(|g| {
-            g["members"]
-                .as_array()
-                .is_some_and(|members| members.iter().any(|u| u == uid))
-                && g["channels"].as_array().is_some_and(|channels| {
-                    channels
-                        .iter()
-                        .any(|c| c["id"] == room && c["kind"] == "voice")
-                })
-        });
-        let call_room = self
-            .dialog_calls
-            .iter()
-            .any(|call| call["id"] == room && self.dialog_member(uid, s(call, "dialog")));
-        if !group_room && !call_room {
-            return Err("MUSIC_ROOM_FORBIDDEN".into());
-        }
+        let room_kind = self.voice_room(uid, room).ok_or("MUSIC_ROOM_FORBIDDEN")?;
         // Callers prune expired leases before dispatch. Music reads do not
         // extend the voice lease or let another session borrow it.
         if !self
@@ -1116,7 +1100,7 @@ impl Backend {
         {
             return Err("MUSIC_VOICE_REQUIRED".into());
         }
-        Ok(group_room)
+        Ok(matches!(room_kind, super::voice::VoiceRoom::Group))
     }
 
     pub(super) fn music_helper(&self) -> Option<StreamHelper> {
