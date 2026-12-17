@@ -1,6 +1,7 @@
 import {ApiConnectionError} from '@/shared/api';
 import type {VoiceAvailability, VoicePeer as Peer, VoicePoll, VoiceSignalPayload} from '@/shared/types';
-import {voiceService} from './services/voice-service';
+import {signalingService} from './services/signaling-service';
+import {createPeerStore} from './peer-store';
 import {createVoicePresence} from './voice-presence';
 import {createVoiceSampling} from './voice-transport-sampling';
 import {createPeerLink} from './peer-signaling';
@@ -35,12 +36,11 @@ export function startVoiceTransport(
   onPresenceDelay
  }: Options
 ) {
- let cursor = 0;
+ let cursor = first.cursor;
  const presence = createVoicePresence(c, availability, onPresenceDelay);
  const signal = (target: string, payload: VoiceSignalPayload) =>
-  voiceService.signal({room: c.room, client: c.client, target, payload});
+  signalingService.send({room: c.room, client: c.client, target, payload});
  const sampling = createVoiceSampling(c, availability, availabilityRevision);
- const links = new Map<string, ReturnType<typeof createPeerLink>>();
  const renewAt = (ttl?: number) => (ttl && ttl > 0 ? Date.now() + ttl * 1000 * 0.8 : Infinity);
  let renewIceAt = renewAt(first.iceTtlSeconds);
  const options = {
@@ -58,12 +58,12 @@ export function startVoiceTransport(
   trace: c.tracePeer,
   forget: sampling.forget
  };
+ const peers = createPeerStore(id => createPeerLink(c.client, id, options), onSignalError);
  c.inspectTransport = sampling.inspect;
  c.iceServers = () => options.iceServers;
  let timer: ReturnType<typeof setTimeout>;
  function clearLinks() {
-  for (const link of links.values()) link.close();
-  links.clear();
+  peers.clear();
   sampling.clear();
  }
  c.stopTransport = () => {
@@ -71,12 +71,7 @@ export function startVoiceTransport(
   clearTimeout(timer);
   clearLinks();
  };
- c.replaceTransportTrack = async (kind, track) => {
-  // Let every sender settle before voice-call rolls the stream back.
-  const results = await Promise.allSettled([...links.values()].map(link => link.replaceTrack(kind, track)));
-  const failure = results.find(result => result.status === 'rejected');
-  if (failure) throw failure.reason;
- };
+ c.replaceTransportTrack = peers.replaceTrack;
 
  function updatePresence(peers: Peer[]) {
   onPeers(peers);
@@ -102,34 +97,17 @@ export function startVoiceTransport(
    }
    const lastPoll = performance.now();
    updatePresence(data.peers);
-   const nextClients = new Set(data.peers.map(peer => peer.client));
-   for (const [id, link] of links) {
-    if (nextClients.has(id)) continue;
-    link.close();
-    links.delete(id);
-   }
-   for (const id of nextClients) {
-    if (c.stop) return;
-    if (id === c.client) continue;
-    let link = links.get(id);
-    if (!link) {
-     link = createPeerLink(c.client, id, options);
-     links.set(id, link);
-    }
-    await link.offer();
-   }
-   for (const {from, payload} of data.signals) {
-    if (c.stop) return;
-    await links.get(from)?.receive(payload);
-   }
+   if (c.stop) return;
+   peers.dispatch(c.client, data);
    sampling.sample(data.peers, lastPoll);
    cursor = data.cursor;
   } catch (error) {
    if (!c.stop) onError(error);
   } finally {
    // An empty room only polls for arrivals.
-   if (!c.stop) timer = setTimeout(poll, presence.interval(links.size ? 700 : 1000));
+   if (!c.stop) timer = setTimeout(poll, presence.interval(peers.size ? 700 : 1000));
   }
  }
+ peers.dispatch(c.client, first);
  void poll();
 }

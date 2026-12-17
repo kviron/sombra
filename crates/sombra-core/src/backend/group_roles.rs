@@ -173,15 +173,9 @@ impl Backend {
                 map.remove(target);
             }
             let rooms = arr(&g["channels"]);
-            let clients: Vec<_> = self
-                .voice
-                .iter()
-                .filter(|p| p["user"] == target && rooms.iter().any(|r| r["id"] == p["room"]))
-                .map(|p| p["client"].clone())
-                .collect();
-            self.voice.retain(|p| !clients.contains(&p["client"]));
-            self.signals
-                .retain(|p| !clients.contains(&p["from"]) && !clients.contains(&p["target"]));
+            self.disconnect_voice_where(|p| {
+                p["user"] == target && rooms.iter().any(|r| r["id"] == p["room"])
+            });
             self.bump_group(i);
         } else {
             if g["owner"] != uid {

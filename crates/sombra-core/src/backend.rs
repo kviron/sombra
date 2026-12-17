@@ -237,34 +237,6 @@ struct ProfileDto {
 fn token_hash(token: &str) -> String {
     B64.encode(digest::digest(&digest::SHA256, token.as_bytes()).as_ref())
 }
-const TURN_TTL_SECONDS: u64 = 12 * 60 * 60;
-fn voice_ice_servers(
-    static_servers: Value,
-    turn_urls: Option<&str>,
-    secret: Option<&str>,
-    subject: &str,
-    timestamp: u64,
-) -> (Value, Option<u64>) {
-    let mut servers = static_servers.as_array().cloned().unwrap_or_default();
-    let urls = turn_urls.and_then(|urls| serde_json::from_str::<Vec<String>>(urls).ok());
-    if let (Some(urls), Some(secret)) = (urls, secret.filter(|secret| !secret.is_empty())) {
-        if !urls.is_empty()
-            && urls
-                .iter()
-                .all(|url| url.starts_with("turn:") || url.starts_with("turns:"))
-        {
-            // coturn REST credentials use an expiry in the username and HMAC-SHA1.
-            let username = format!("{}:{subject}", timestamp + TURN_TTL_SECONDS);
-            let key =
-                ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, secret.as_bytes());
-            let mac = ring::hmac::sign(&key, username.as_bytes());
-            let credential = base64::engine::general_purpose::STANDARD.encode(mac.as_ref());
-            servers.push(json!({"urls":urls,"username":username,"credential":credential}));
-            return (json!(servers), Some(TURN_TTL_SECONDS));
-        }
-    }
-    (json!(servers), None)
-}
 const YEAR_SECONDS: u64 = 365 * 24 * 60 * 60;
 fn session_lifetime(remember_me: bool) -> u64 {
     if remember_me {
@@ -283,7 +255,9 @@ fn session_active(session: &Value, timestamp: u64) -> bool {
                 > timestamp)
 }
 mod livekit;
+mod voice;
 mod voice_assistant;
+mod voice_ice;
 
 pub struct Backend {
     db: Value,
@@ -683,198 +657,6 @@ impl Backend {
         }
     }
 
-    fn voice_action(&mut self, v: &Value, uid: &str, session: &str) -> Result<Value, String> {
-        self.cleanup_calls(now());
-        self.signals
-            .retain(|p| p["time"].as_u64().unwrap_or(0) + 30 > now());
-        let op = s(v, "op");
-        let client = s(v, "client");
-        let room = s(v, "room");
-        if client.len() < 16 || client.len() > 64 || client.starts_with(voice_assistant::PREFIX) {
-            return Err("Некорректное подключение".into());
-        }
-        let call_index = self.dialog_calls.iter().position(|c| c["id"] == room);
-        let authorized = if let Some(index) = call_index {
-            self.dialog_member(uid, s(&self.dialog_calls[index], "dialog"))
-        } else {
-            self.allowed(uid, room)
-                && arr(&self.db["groups"]).iter().any(|g| {
-                    arr(&g["channels"])
-                        .iter()
-                        .any(|c| c["id"] == room && c["kind"] == "voice")
-                })
-        };
-        if !authorized {
-            return Err("Нет доступа к голосовой комнате".into());
-        }
-        let pilot = self.livekit.as_ref().filter(|pilot| call_index.is_none() && pilot.room == room);
-        let is_pilot = pilot.is_some();
-        let ticket = match (op, pilot) {
-            ("voice_join", Some(pilot)) if v["supportsLiveKit"] == true => Some(pilot.ticket(client)),
-            ("voice_join" | "voice_signal", Some(_)) => {
-                return Err("Для пилотной комнаты LiveKit обновите клиент Sombra".into());
-            }
-            _ => None,
-        };
-        let owns = self
-            .voice
-            .iter()
-            .any(|p| p["client"] == client && p["session"] == session && p["room"] == room);
-        if op == "voice_join" {
-            if self.voice.iter().any(|p| p["client"] == client && !owns) {
-                return Err("Подключение уже используется".into());
-            }
-            let limit = if call_index.is_some() { 10 } else { 8 }
-                - usize::from(self.assistant_reserved(room));
-            if self.voice.iter().filter(|p| p["room"] == room).count() >= limit && !owns {
-                return Err(format!("Комната заполнена ({limit} участников)"));
-            }
-            self.clear_assistant_consent(client);
-            self.voice.retain(|p| p["client"] != client);
-            self.voice.push(json!({"client":client,"user":uid,"session":session,"room":room,"seen":now(),"muted":false,"deaf":false,"assistantCapability":v["supportsVoiceAssistant"] == true}));
-            if let Some(index) = call_index {
-                self.dialog_calls[index]["declined"]
-                    .as_array_mut()
-                    .unwrap()
-                    .retain(|u| u != uid);
-                self.dialog_calls[index]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("empty_since");
-            }
-        } else if op == "voice_leave" {
-            self.voice.retain(|p| {
-                !(p["client"] == client && p["session"] == session && p["room"] == room)
-            });
-            self.cleanup_calls(now());
-            self.sync_assistant();
-            return Ok(json!({}));
-        } else if !owns {
-            return Err("Соединение завершено. Войдите в комнату снова.".into());
-        }
-        if op.starts_with("voice_assistant_") {
-            return self.assistant_control(v, uid, client, room);
-        }
-        if op == "voice_signal" {
-            let target = s(v, "target");
-            let payload = &v["payload"];
-            if payload.to_string().len() > 65536
-                || !self
-                    .voice
-                    .iter()
-                    .any(|p| p["client"] == target && p["room"] == room)
-            {
-                return Err("Участник отключился".into());
-            }
-            if self.signals.iter().filter(|p| p["from"] == client).count() > 256 {
-                return Err("Слишком много сигналов".into());
-            }
-            self.voice_seq += 1;
-            self.signals.push(json!({"id":self.voice_seq,"from":client,"target":target,"payload":payload,"time":now()}));
-            return Ok(json!({}));
-        }
-        if let Some(peer) = self
-            .voice
-            .iter_mut()
-            .find(|p| p["client"] == client && p["session"] == session && p["room"] == room)
-        {
-            peer["seen"] = json!(now());
-            if op == "voice_join" || op == "voice_poll" {
-                for key in ["muted", "deaf"] {
-                    if let Some(value) = v[key].as_bool() {
-                        peer[key] = json!(value);
-                    }
-                }
-            }
-        }
-        let after = v["after"].as_u64().unwrap_or(0);
-        let mut peers:Vec<_>=self.voice.iter().filter(|p|p["room"]==room).map(|p|json!({"client":p["client"],"user":p["user"],"muted":p["muted"].as_bool().unwrap_or(false),"deaf":p["deaf"].as_bool().unwrap_or(false)})).collect();
-        self.sync_assistant();
-        if let Some(peer) = self.assistant_peer(room) {
-            peers.push(peer);
-        }
-        let signals: Vec<_> = self
-            .signals
-            .iter()
-            .filter(|p| p["target"] == client && p["id"].as_u64().unwrap_or(0) > after)
-            .cloned()
-            .collect();
-        let ice: Value = std::env::var("MINES_ICE_SERVERS")
-            .ok()
-            .and_then(|v| serde_json::from_str(&v).ok())
-            .unwrap_or(json!([]));
-        let refresh_ice = op == "voice_poll" && v["refreshIce"] == true;
-        let (ice, ttl) = if !is_pilot && (op == "voice_join" || refresh_ice) {
-            voice_ice_servers(
-                ice,
-                std::env::var("MINES_TURN_URLS").ok().as_deref(),
-                std::env::var("MINES_TURN_SECRET").ok().as_deref(),
-                &token_hash(uid),
-                now(),
-            )
-        } else {
-            (ice, None)
-        };
-        let mut response = json!({"peers":peers,"signals":signals,"cursor":self.voice_seq,"iceServers":ice});
-        if let Some(assistant) = self.assistant_snapshot(room, uid, client) {
-            response["assistant"] = assistant;
-        }
-        if let Some(seconds) = ttl {
-            response["iceTtlSeconds"] = json!(seconds);
-        }
-        if let Some(ticket) = ticket {
-            response["liveKit"] = ticket;
-        }
-        Ok(response)
-    }
-    fn voice_presence(&self, groups: &[Value]) -> Value {
-        let cutoff = now().saturating_sub(20);
-        let rooms: std::collections::HashSet<_> = groups
-            .iter()
-            .filter_map(|g| g["channels"].as_array())
-            .flatten()
-            .filter(|c| c["kind"] == "voice")
-            .map(|c| s(c, "id"))
-            .collect();
-        let mut presence =
-            std::collections::BTreeMap::<_, std::collections::BTreeMap<_, (bool, bool)>>::new();
-        for peer in &self.voice {
-            let room = s(peer, "room");
-            if !rooms.contains(room) || peer["seen"].as_u64().unwrap_or_default() <= cutoff {
-                continue;
-            }
-            let muted = peer["muted"].as_bool().unwrap_or_default();
-            let deaf = peer["deaf"].as_bool().unwrap_or_default();
-            let status = presence
-                .entry(room)
-                .or_default()
-                .entry(s(peer, "user"))
-                .or_insert((true, true));
-            status.0 &= muted || deaf;
-            status.1 &= deaf;
-        }
-        let mut roster = presence
-            .into_iter()
-            .map(|(room, people)| {
-                let peers = people
-                    .into_iter()
-                    .map(|(user, (muted, deaf))| json!({"user":user,"muted":muted,"deaf":deaf}))
-                    .collect::<Vec<_>>();
-                (room, peers)
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
-        if let Some(pilot) = &self.livekit {
-            let room = pilot.room.as_str();
-            if rooms.contains(room) {
-                if let Some(peer) = self.assistant_peer(room) {
-                    roster.entry(room).or_default().push(json!({
-                        "user":peer["user"],"muted":peer["muted"],"deaf":peer["deaf"],"kind":"assistant"
-                    }));
-                }
-            }
-        }
-        json!(roster)
-    }
     #[cfg(test)]
     fn state(&self, u: &Value, separate_assets: bool) -> Value {
         self.state_with(u, separate_assets, false)
@@ -1371,18 +1153,18 @@ impl Backend {
             session["last_seen"] = json!(now());
             self.save()?;
         }
-        self.cleanup_calls(now());
         if op.starts_with("dialog_call_") {
             return self.dialog_call_action(&v, uid);
         }
+        if op.starts_with("voice_") && !room_diagnostics::OPS.contains(&op) {
+            return self.voice_action(&v, uid, &current);
+        }
+        self.cleanup_calls(now());
         if matches!(op, "music_state" | "music_command" | "music_file") {
             return self.music_action(&v, uid, &current);
         }
         if room_diagnostics::OPS.contains(&op) {
             return self.room_diagnostics_action(&v, uid, &current);
-        }
-        if op.starts_with("voice_") {
-            return self.voice_action(&v, uid, &current);
         }
         if ["mark_messages_read", "message_readers"].contains(&op) {
             return self.message_reads_action(&v, uid);
@@ -1490,9 +1272,7 @@ impl Backend {
     self.db["messages"].as_array_mut().unwrap().retain(|row|&row["channel"]!=channel);
     self.db["bots"].as_array_mut().unwrap().retain(|row|&row["channel"]!=channel);
     self.save()?;
-    let clients:Vec<Value>=self.voice.iter().filter(|row|&row["room"]==channel).map(|row|row["client"].clone()).collect();
-    self.voice.retain(|row|&row["room"]!=channel);
-    self.signals.retain(|signal|!clients.contains(&signal["from"])&&!clients.contains(&signal["target"]));
+    self.disconnect_voice_where(|row| &row["room"] == channel);
     return Ok(json!({"ok":true}))
    },
    "create_channel"=>{let name=s(&v,"name").trim();if name.is_empty()||name.chars().count()>40{return Err("Название канала: 1–40 символов".into())}let permission=match s(&v,"kind"){"text"=>"channels.create_text","voice"=>"channels.create_voice",_=>return Err("INVALID_KIND".into())};let index=self.require_group_permission(s(&v,"group"),uid,permission)?;let g=&mut self.db["groups"][index];let channel=json!({"id":id(),"name":name,"kind":if v["kind"]=="voice"{"voice"}else{"text"}});g["channels"].as_array_mut().unwrap().push(channel.clone());self.save()?;return Ok(channel)},
@@ -1561,6 +1341,10 @@ impl Backend {
    _=>return Err("Неизвестная команда".into())
   }
         self.save()?;
+        // Disconnect only after the session changes have been persisted.
+        if matches!(op, "logout" | "logout_all" | "change_password" | "revoke_session") {
+            self.disconnect_revoked_voice(uid);
+        }
         if matches!(op, "logout" | "logout_all" | "change_password") {
             self.human_typing.remove(uid);
         }
@@ -1620,42 +1404,6 @@ mod tests {
         );
         assert!(reopened.request(request(Value::Null)).unwrap()["birthday"].is_null());
         assert!(reopened.request(json!({"op":"me","token":token})).unwrap()["birthday"].is_null());
-    }
-
-    #[test]
-    fn authenticated_turn_uses_expiring_credentials_and_keeps_static_ice() {
-        let configured = json!([{"urls":"stun:example.test:3478"}]);
-        let relay =
-            r#"["turn:example.test:3478?transport=udp","turn:example.test:3478?transport=tcp"]"#;
-        let (merged, ttl) = voice_ice_servers(
-            configured.clone(),
-            Some(relay),
-            Some("test-secret"),
-            "fixture",
-            1_700_000_000,
-        );
-        assert_eq!(merged[0], configured[0]);
-        assert_eq!(ttl, Some(43_200));
-        assert_eq!(merged[1]["username"], "1700043200:fixture");
-        assert_eq!(merged[1]["credential"], "AzZu1XjeI2CBkBqGhUWUMdtthMI=");
-        assert_eq!(
-            merged[1]["urls"],
-            serde_json::from_str::<Value>(relay).unwrap()
-        );
-        assert_eq!(
-            voice_ice_servers(configured.clone(), Some(relay), None, "fixture", 0),
-            (configured.clone(), None)
-        );
-        assert_eq!(
-            voice_ice_servers(
-                configured.clone(),
-                Some(r#"["https://example.test"]"#),
-                Some("test-secret"),
-                "fixture",
-                0
-            ),
-            (configured, None)
-        );
     }
 
     #[test]
@@ -2937,103 +2685,6 @@ mod diagnostics_tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }
-#[cfg(test)]
-mod voice_tests {
-    use super::*;
-    #[test]
-    fn livekit_admission_is_scoped_to_the_configured_voice_room() {
-        let path = std::env::temp_dir().join(id()).join("db.json");
-        let mut b = Backend::open(path.clone()).unwrap();
-        let owner = b.db["users"][0].clone();
-        let token = b.token(&owner, "test", false).unwrap();
-        assert!(b.provision_livekit_room_offline("missing").is_err());
-        let group = s(&b.db["groups"][0], "id").to_string();
-        let room_id = b.provision_livekit_room_offline(&group).unwrap();
-        assert_eq!(b.provision_livekit_room_offline(&group).unwrap(), room_id);
-        let room = room_id.as_str();
-        b.livekit = Some(livekit::Pilot::fixture(room.into()));
-        let outsider = b.request(json!({"op":"register","name":"Other","email":"pilot@test.local","password":"strong-password"})).unwrap();
-        let client = id();
-        assert!(b.request(json!({"op":"voice_join","token":outsider["token"],"room":room,"client":client,"supportsLiveKit":true})).is_err());
-        assert!(b.request(json!({"op":"voice_join","token":token,"room":room,"client":client})).is_err());
-        let joined = b.request(json!({"op":"voice_join","token":token,"room":room,"client":client,"supportsLiveKit":true})).unwrap();
-        let jwt = s(&joined["liveKit"], "token");
-        let (signed, signature) = jwt.rsplit_once('.').unwrap();
-        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"secret");
-        ring::hmac::verify(&key, signed.as_bytes(), &B64.decode(signature).unwrap()).unwrap();
-        let claims: Value = serde_json::from_slice(&B64.decode(signed.split_once('.').unwrap().1).unwrap()).unwrap();
-        assert_eq!(claims["sub"], client);
-        assert_eq!(claims["video"]["room"], room);
-        assert_eq!(claims["video"]["canPublishSources"], json!(["microphone"]));
-        assert_eq!(claims["video"]["canPublishData"], false);
-        assert_eq!(claims["exp"].as_u64().unwrap() - claims["nbf"].as_u64().unwrap(), 120);
-        let heartbeat = b.request(json!({"op":"voice_poll","token":token,"room":room,"client":client,"muted":true,"refreshIce":true})).unwrap();
-        assert!(heartbeat["liveKit"].is_null());
-        assert!(heartbeat["iceTtlSeconds"].is_null());
-        assert_eq!(heartbeat["peers"][0]["muted"], true);
-        assert!(b.request(json!({"op":"voice_signal","token":token,"room":room,"client":client})).is_err());
-        let normal = b.db["groups"][0]["channels"][4]["id"].clone();
-        let p2p = b.request(json!({"op":"voice_join","token":token,"room":normal,"client":id(),"supportsLiveKit":true})).unwrap();
-        assert!(p2p["liveKit"].is_null());
-        drop(b);
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-    #[test]
-    fn room_membership_signals_and_cleanup() {
-        let path = std::env::temp_dir().join(id()).join("db.json");
-        let mut b = Backend::open(path.clone()).unwrap();
-        let owner = b.db["users"][0].clone();
-        let token = b.token(&owner, "test", false).unwrap();
-        let room = b.db["groups"][0]["channels"][4]["id"].clone();
-        let outsider=b.request(json!({"op":"register","name":"Other","email":"voice@test.local","password":"strong-password"})).unwrap();
-        let a = id();
-        let c = id();
-        assert!(b
-            .request(json!({"op":"voice_join","token":outsider["token"],"room":room,"client":a}))
-            .is_err());
-        let admission = b.request(json!({"op":"voice_join","token":token,"room":room,"client":a}))
-            .unwrap();
-        let renewal = b.request(json!({"op":"voice_poll","token":token,"room":room,"client":a,"refreshIce":true})).unwrap();
-        assert_eq!(renewal["iceTtlSeconds"], admission["iceTtlSeconds"]);
-        assert_eq!(arr(&renewal["iceServers"]).len(), arr(&admission["iceServers"]).len());
-        assert!(b.request(json!({"op":"voice_poll","token":outsider["token"],"room":room,"client":a,"refreshIce":true})).is_err());
-        b.request(json!({"op":"voice_join","token":token,"room":room,"client":c}))
-            .unwrap();
-        let roster = b.request(json!({"op":"state","token":token})).unwrap();
-        assert_eq!(
-            roster["voicePresence"][room.as_str().unwrap()],
-            json!([{"user":owner["id"],"muted":false,"deaf":false}])
-        );
-        assert_eq!(
-            b.request(json!({"op":"state","token":outsider["token"]}))
-                .unwrap()["voicePresence"],
-            json!({})
-        );
-        b.request(json!({"op":"voice_signal","token":token,"room":room,"client":a,"target":c,"payload":{"description":{"type":"offer","sdp":"test"}}})).unwrap();
-        let poll = b
-            .request(json!({"op":"voice_poll","token":token,"room":room,"client":c}))
-            .unwrap();
-        assert_eq!(arr(&poll["peers"]).len(), 2);
-        assert_eq!(arr(&poll["signals"]).len(), 1);
-        assert!(poll["iceTtlSeconds"].is_null());
-        assert!(!poll["peers"].to_string().contains("session"));
-        assert!(arr(&b.request(json!({"op":"voice_poll","token":token,"room":room,"client":c,"after":poll["cursor"]})).unwrap()["signals"]).is_empty());
-        b.request(json!({"op":"voice_leave","token":token,"room":room,"client":a}))
-            .unwrap();
-        assert!(b.request(json!({"op":"voice_signal","token":token,"room":room,"client":a,"target":c,"payload":{}})).is_err());
-        b.voice[0]["seen"] = json!(now() - 21);
-        assert!(b
-            .request(json!({"op":"voice_poll","token":token,"room":room,"client":c}))
-            .is_err());
-        assert_eq!(
-            b.request(json!({"op":"state","token":token})).unwrap()["voicePresence"],
-            json!({})
-        );
-        drop(b);
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-}
-
 #[cfg(test)]
 mod social_tests {
     use super::*;

@@ -1,7 +1,7 @@
 import type {VoiceAvailability} from '@/shared/types';
 import {recordDesktopDiagnostic} from '@/shared/api/diagnostics';
 import {voiceService} from './services/voice-service';
-import {captureTrackForJoin, mediaError} from './voice-capture';
+import {captureTrack, mediaError} from './voice-capture';
 import {setCapturedTrackEnabled, stopCapturedTrack, type MediaPreferences} from './voice-input';
 import {stopCall, type Call, type VoiceRuntime} from './voice-call';
 import {otherMembers} from './voice-peers';
@@ -19,7 +19,6 @@ export function createVoiceSession(preferences: MediaPreferences) {
  const runtime: VoiceRuntime = {
   call: null,
   pending: null,
-  generation: 0,
   availabilityRevision: 0,
   preferredMicVolume: preferences.micVolume
  };
@@ -43,7 +42,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
  function finishCall(notify = true) {
   let server = Promise.resolve();
   const pending = runtime.pending;
-  runtime.generation++;
+  pending?.abort();
   runtime.pending = null;
   const c = runtime.call;
   runtime.call = null;
@@ -68,9 +67,9 @@ export function createVoiceSession(preferences: MediaPreferences) {
   if (runtime.pending || runtime.call?.changingMedia) return false;
   leave();
   const hardwareVideo = hardwareH264();
-  const operation = Symbol('voice-join');
+  const operation = new AbortController();
   runtime.pending = operation;
-  const epoch = runtime.generation;
+  const {signal} = operation;
   stateActions.beginOperation();
   inspection.joinStarted();
   let acquired: MediaStream | null = null;
@@ -81,21 +80,23 @@ export function createVoiceSession(preferences: MediaPreferences) {
    }
    const capture = (kind: 'audio' | 'video') => {
     const preferences = preferred();
-    return captureTrackForJoin(
-     kind,
-     preferences,
-     () => epoch === runtime.generation,
-     track => inspection.microphoneOpened(track, preferences)
-    );
+    return captureTrack(kind, preferences, () => !signal.aborted, {
+     signal,
+     onMicrophoneOpened: track => inspection.microphoneOpened(track, preferences)
+    });
    };
-   const microphone = await capture('audio').catch(() => undefined);
+   let inputError: unknown;
+   const microphone = await capture('audio').catch(error => {
+    inputError = error;
+    return undefined;
+   });
    acquired = new MediaStream(microphone ? [microphone] : []);
-   if (epoch === runtime.generation) {
+   if (!signal.aborted) {
     if (microphone) inspection.trace('microphone_captured');
     else stateActions.setMicrophoneLost(true);
    }
-   if (withVideo && epoch === runtime.generation) acquired.addTrack(await capture('video'));
-   if (epoch !== runtime.generation) {
+   if (withVideo && !signal.aborted) acquired.addTrack(await capture('video'));
+   if (signal.aborted) {
     acquired.getTracks().forEach(stopCapturedTrack);
     return false;
    }
@@ -137,7 +138,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
    if (microphone) {
     setCapturedTrackEnabled(microphone, !availability().muted && !availability().deaf);
     media.watchInput(c, microphone);
-   }
+   } else media.watchMissingInput(c, inputError);
    const first = await voiceService.join({room: c.room, client: c.client, ...availability()});
    if (c.stop) {
     // Server admission may finish after cancellation; retire only the abandoned client.
@@ -189,7 +190,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
    return true;
   } catch (error) {
    acquired?.getTracks().forEach(stopCapturedTrack);
-   if (epoch === runtime.generation) {
+   if (!signal.aborted) {
     inspection.joinFailed();
     leave();
     stateActions.setError(mediaError(error));

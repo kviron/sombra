@@ -36,6 +36,7 @@ function fixture(t, ownClient = 'z', deliver = () => {}) {
    this.restarted = true;
   }
   async addIceCandidate(candidate) {
+   if (candidate.candidate === 'invalid') throw new TypeError('Invalid candidate');
    if (candidate.usernameFragment === 'old') throw new DOMException('Obsolete ICE generation', 'OperationError');
    this.received.push(candidate);
   }
@@ -167,7 +168,20 @@ test('unanswered offers exhaust the retry budget and report the failure once', a
  assert.equal(errors.length, 1);
 });
 
-test('unexpected ICE errors surface and recovery requests share one timer per connection', async t => {
+test('a rejected early candidate does not discard its batch or prevent the answer', async t => {
+ const {link, connections, signals, errors} = fixture(t);
+ await link.receive({connectionId: 'one', candidates: [{candidate: 'invalid'}, fresh]});
+ await link.receive(offer('one'));
+ assert.deepEqual(connections[0].received, [fresh]);
+ assert.equal(errors.length, 1);
+ assert.equal(signals[0].description.type, 'answer');
+ assert.equal(
+  signals.some(s => s.restart),
+  false
+ );
+});
+
+test('unexpected ICE errors surface but only connection failure triggers recovery', async t => {
  t.mock.timers.enable({apis: ['setTimeout']});
  const {link, connections, signals, errors} = fixture(t);
  await link.receive(offer('one'));
@@ -178,12 +192,16 @@ test('unexpected ICE errors surface and recovery requests share one timer per co
  };
  await link.receive({candidate: fresh});
  assert.deepEqual(errors, [error]);
+ assert.equal(
+  signals.some(s => s.restart),
+  false
+ );
  pc.change('disconnected');
  pc.change('failed');
  t.mock.timers.tick(1500);
  pc.change('connected');
  t.mock.timers.tick(10000);
- assert.equal(signals.filter(s => s.restart).length, 2);
+ assert.equal(signals.filter(s => s.restart).length, 1);
 });
 
 test('disconnected then failed does not leave an older recovery timer running', async t => {
@@ -313,4 +331,62 @@ test('retiring a peer cancels an ICE retry; permanent failures are surfaced imme
  t.mock.timers.tick(10000);
  await new Promise(resolve => setImmediate(resolve));
  assert.equal(signals.length, before);
+});
+
+test('ICE for an upcoming SDP survives replacement, late offers cannot roll back the connection', async t => {
+ const {link, connections, errors} = fixture(t);
+ await link.receive({...offer('one'), iceVersion: 2});
+ await link.receive({connectionId: 'two', candidates: [fresh]});
+ assert.deepEqual(connections[0].received, []);
+ await link.receive({...offer('two'), iceVersion: 2});
+ await link.receive(offer('one'));
+ assert.equal(connections.length, 2);
+ assert.deepEqual(connections[1].received, [fresh]);
+ assert.equal(connections[1].signalingState, 'stable');
+ assert.deepEqual(errors, []);
+});
+
+test('ICE restart accepts early candidates and discards a mismatched username fragment in the same batch', async t => {
+ const {link, connections, errors} = fixture(t);
+ await link.receive({...offer('one'), iceVersion: 2});
+ await link.receive({
+  connectionId: 'two',
+  candidates: [
+   null,
+   {candidate: 42},
+   {candidate: 'bad', sdpMid: {}},
+   {candidate: 'bad', usernameFragment: 'stale'},
+   {candidate: 'bad ufrag previous'},
+   fresh
+  ]
+ });
+ await link.receive({
+  connectionId: 'two',
+  restartOf: 'one',
+  iceVersion: 2,
+  description: {type: 'offer', sdp: 'v=0\r\na=ice-ufrag:new\r\n'}
+ });
+ assert.equal(connections.length, 1);
+ assert.deepEqual(connections[0].received, [fresh]);
+ assert.deepEqual(errors, []);
+});
+
+test('closing during local SDP delivery drops buffered candidates and the answer timer', async t => {
+ t.mock.timers.enable({apis: ['setTimeout']});
+ const sending = Promise.withResolvers(),
+  pending = Promise.withResolvers();
+ const {link, signals, errors} = fixture(t, 'a', async payload => {
+  if (payload.description) {
+   sending.resolve();
+   await pending.promise;
+  }
+ });
+ const offering = link.offer();
+ await sending.promise;
+ link.close();
+ pending.resolve();
+ await offering;
+ t.mock.timers.tick(30000);
+ assert.equal(signals.length, 1);
+ assert.deepEqual(errors, []);
 });

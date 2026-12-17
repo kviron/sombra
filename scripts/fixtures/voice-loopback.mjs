@@ -499,6 +499,27 @@ async function checkLostMicrophone() {
  if (!calls[0].room || calls[0].muted || calls[0].local.getAudioTracks()[0].readyState !== 'live')
   throw new Error('Microphone recovery lost the call or mute state');
 }
+async function checkDeviceReturn() {
+ const session = createVoiceSession(defaultMedia);
+ const capture = navigator.mediaDevices.getUserMedia;
+ try {
+  navigator.mediaDevices.getUserMedia = async () => {
+   throw new DOMException('Missing input', 'NotFoundError');
+  };
+  if (!(await session.actions.join('device-return'))) throw new Error('Missing microphone blocked join');
+  const client = session.inspection.callId();
+  session.actions.setVoiceAvailability({muted: true});
+  navigator.mediaDevices.getUserMedia = capture;
+  navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
+  await until(() => !session.store.getState().microphoneLost, 'Device return did not restore input');
+  const track = session.store.getState().local.getAudioTracks()[0];
+  if (!track || track.enabled || session.inspection.callId() !== client)
+   throw new Error('Microphone recovery changed mute or room membership');
+ } finally {
+  navigator.mediaDevices.getUserMedia = capture;
+  session.actions.leave();
+ }
+}
 async function checkPresenceRecovery() {
  const backend = globalThis.voiceTestBackend;
  const session = createVoiceSession(defaultMedia);
@@ -629,12 +650,40 @@ async function checkLateCapture() {
  try {
   const joined = session.actions.join('late-capture');
   session.actions.leave();
+  if (await joined) throw new Error('Cancelled capture joined a room');
   release(stream);
-  if ((await joined) || stream.getTracks().some(track => track.readyState !== 'ended') || session.store.getState().room)
-   throw new Error('Cancelled capture retained a device or joined the room');
+  await until(() => stream.getTracks().every(track => track.readyState === 'ended'), 'Late capture retained a device');
+  if (session.store.getState().room) throw new Error('Cancelled capture retained a device or joined the room');
  } finally {
   session.actions.leave();
   navigator.mediaDevices.getUserMedia = capture;
+ }
+}
+async function checkCancelledCameraPrompt() {
+ const capture = navigator.mediaDevices.getUserMedia;
+ const session = createVoiceSession(defaultMedia);
+ const mic = audio.createMediaStreamDestination().stream;
+ const camera = await capture({video: true});
+ let release;
+ try {
+  navigator.mediaDevices.getUserMedia = constraints =>
+   constraints.video
+    ? new Promise(resolve => {
+       release = resolve;
+      })
+    : Promise.resolve(mic);
+  const joined = session.actions.join('cancel-camera', true);
+  await until(() => !!release, 'Camera prompt was not reached');
+  session.actions.leave();
+  await until(() => mic.getAudioTracks()[0].readyState === 'ended', 'Pending camera retained microphone');
+  if (await joined) throw new Error('Cancelled video call was admitted');
+  release(camera);
+  await until(() => camera.getVideoTracks()[0].readyState === 'ended', 'Late camera retained');
+ } finally {
+  session.actions.leave();
+  navigator.mediaDevices.getUserMedia = capture;
+  release?.(camera);
+  for (const track of [...mic.getTracks(), ...camera.getTracks()]) track.stop();
  }
 }
 async function checkCancelledNegotiation() {
@@ -775,6 +824,8 @@ async function check() {
      return {ok: false, error: 'Unmount left microphone tracks or room membership active', members: peers.size};
     await checkCancelledNegotiation();
     await checkLateCapture();
+    await checkCancelledCameraPrompt();
+    await checkDeviceReturn();
     await checkPresenceRecovery();
     await checkRejoinControls();
     await checkSuspendedGainFallback();
@@ -785,6 +836,7 @@ async function check() {
      deviceMenus: true,
      peerRecovery: true,
      lostMicrophoneRecovered: true,
+     deviceReturnMuted: true,
      unmountReleased: true,
      cancelledNegotiation: true,
      mediaControls: true,
@@ -793,6 +845,7 @@ async function check() {
      initialGainApplied: true,
      suspendedGainFallback: true,
      lateDeviceReleased: true,
+     cancelledCameraReleased: true,
      lateCaptureReleased: true
     };
    }

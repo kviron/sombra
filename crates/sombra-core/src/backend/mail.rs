@@ -467,7 +467,7 @@ impl Backend {
         self.save()?;
         self.mail.challenges.retain(|_, entry| entry.user != uid);
         self.human_typing.remove(&uid);
-        self.voice.retain(|peer| peer["user"] != uid);
+        self.disconnect_voice_where(|peer| peer["user"] == uid);
         self.cleanup_calls(now());
         self.state_events.notify();
         Ok(json!({"ok":true}))
