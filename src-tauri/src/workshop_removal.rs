@@ -81,7 +81,8 @@ fn remove(cache: &Path, id: &str, unlink: impl FnMut(&Path) -> io::Result<()>) -
 /// Retry previously committed removals on a later catalog read. Only a
 /// bounded number of receipts in the app-owned directory are inspected.
 pub(crate) fn retry_pending(cache: &Path) {
-    let Ok(_operation) = workshop_video::MANAGED_MEDIA.try_lock() else { return };
+    if !ownership::regular(&cache.join("workshop-downloads"), true) { return; }
+    let Ok(_operation) = workshop_video::MANAGED_MEDIA.lock() else { return };
     let Ok(base) = wallpaper_catalog::managed_workshop(cache) else { return };
     let Ok(_base) = hold_directory(&base) else { return };
     let Ok(entries) = fs::read_dir(&base) else { return };
