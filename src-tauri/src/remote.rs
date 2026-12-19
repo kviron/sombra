@@ -1,3 +1,6 @@
+mod preview_transfer;
+pub(crate) use preview_transfer::Event as AttachmentPreviewEvent;
+
 use sombra_core::backend::diagnostics::{
     desktop_runtime_category, operation, Event, MAX_EVENTS, REPORT_BATCH,
 };
@@ -40,6 +43,7 @@ pub struct Remote {
     pub(crate) cache: Mutex<crate::attachment_cache::Cache>,
     pub(crate) cache_directory_change: tokio::sync::Mutex<()>,
     requests: tokio::sync::Mutex<()>,
+    image_transfers: preview_transfer::Registry,
     generation: std::sync::atomic::AtomicU64,
 }
 
@@ -66,6 +70,7 @@ impl Remote {
             )),
             cache_directory_change: tokio::sync::Mutex::new(()),
             requests: tokio::sync::Mutex::new(()),
+            image_transfers: preview_transfer::Registry::default(),
             generation: std::sync::atomic::AtomicU64::new(0),
             diagnostic_file: Sink::start(path.parent().unwrap_or(Path::new(".")).to_path_buf()),
             path,
@@ -407,9 +412,16 @@ impl Remote {
     }
 
     async fn http_at(&self, request: Value, generation: u64) -> Result<Value, String> {
+        self.http_at_with_progress(request, generation, None).await
+    }
+
+    async fn http_at_with_progress(
+        &self, request: Value, generation: u64,
+        progress: Option<&tauri::ipc::Channel<AttachmentPreviewEvent>>,
+    ) -> Result<Value, String> {
         let op = operation(request["op"].as_str().unwrap_or_default());
         let mut trace = self.network.start(op);
-        let result = self.send_http(request, op, generation, &mut trace).await;
+        let result = self.send_http(request, op, generation, &mut trace, progress).await;
         trace.finish(result.is_ok());
         result
     }
@@ -420,6 +432,7 @@ impl Remote {
         op: &str,
         generation: u64,
         trace: &mut RequestTrace<'_>,
+        progress: Option<&tauri::ipc::Channel<AttachmentPreviewEvent>>,
     ) -> Result<Value, String> {
         if let Some(object) = request.as_object_mut() {
             object.remove("token");
@@ -510,15 +523,17 @@ impl Remote {
                 "REMOTE_UNAVAILABLE:Сервер временно недоступен ({status})"
             ));
         }
-        let body: Value = response.json().await.map_err(|error| {
-            record_failure(if error.is_timeout() {
-                "timeout"
-            } else {
-                "invalid_response"
-            });
-            if error.is_timeout() {
+        let body: Value = match progress.filter(|_| status.is_success()) {
+            Some(progress) => preview_transfer::read_json(response, progress).await,
+            None => response.json().await.map_err(preview_transfer::ReadError::from),
+        }
+        .map_err(|error| match error {
+            preview_transfer::ReadError::Timeout => {
+                record_failure("timeout");
                 "REMOTE_UNAVAILABLE:Сервер Sombra слишком долго отвечает."
-            } else {
+            }
+            preview_transfer::ReadError::Invalid => {
+                record_failure("invalid_response");
                 "Некорректный ответ сервера Sombra"
             }
         })?;
@@ -603,7 +618,13 @@ impl Remote {
         }
         Ok(())
     }
-    async fn request(&self, mut request: Value) -> Result<Value, String> {
+    async fn request(&self, request: Value) -> Result<Value, String> {
+        self.request_with_progress(request, None).await
+    }
+
+    async fn request_with_progress(
+        &self, mut request: Value, progress: Option<&tauri::ipc::Channel<AttachmentPreviewEvent>>,
+    ) -> Result<Value, String> {
         let op = request["op"].as_str().unwrap_or_default().to_owned();
         if matches!(op.as_str(), "login" | "register" | "mail_code_login") {
             return self.sign_in(request).await;
@@ -703,7 +724,7 @@ impl Remote {
         if op == "attachment_file" {
             drop(order.take());
         }
-        let mut result = self.http_at(request, generation).await;
+        let mut result = self.http_at_with_progress(request, generation, progress).await;
         if op == "attachment_file" {
             // Older originals are online-only. Keep both HTTP requests outside the lock used by state and logout.
             if result.is_ok() && expected_attachment.is_none() && history_metadata.is_none()
@@ -810,7 +831,55 @@ impl Remote {
 pub async fn remote_api(
     app: tauri::AppHandle,
     state: tauri::State<'_, Remote>,
+    request: Value,
+) -> Result<Value, String> {
+    execute_remote_request(&app, &state, request, None).await
+}
+
+#[tauri::command]
+pub(crate) async fn start_attachment_preview(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Remote>,
+    id: uuid::Uuid,
+    message: String,
+    attachment_id: String,
+    thumbnail: bool,
+    progress: tauri::ipc::Channel<AttachmentPreviewEvent>,
+) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("Image preview is unavailable in this window".into());
+    }
+    use tauri::Manager;
+    let job = state.image_transfers.start(window.label(), id)?;
+    progress.send(preview_transfer::Event::Started).map_err(|_| "Image transfer unavailable")?;
+    let request = json!({
+        "op": "attachment_file",
+        "message": message,
+        "attachment_id": attachment_id,
+        "thumbnail": thumbnail,
+    });
+    let app = window.app_handle();
+    tokio::select! {
+        biased;
+        _ = job.cancelled() => Err("ATTACHMENT_CANCELLED".into()),
+        result = execute_remote_request(app, &state, request, Some(&progress)) => result,
+    }
+}
+
+#[tauri::command]
+pub(crate) fn cancel_attachment_preview(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Remote>,
+    id: uuid::Uuid,
+) {
+    state.image_transfers.cancel(window.label(), id);
+}
+
+async fn execute_remote_request(
+    app: &tauri::AppHandle,
+    state: &Remote,
     mut request: Value,
+    progress: Option<&tauri::ipc::Channel<AttachmentPreviewEvent>>,
 ) -> Result<Value, String> {
     use tauri::Manager;
     if let Some(object) = request.as_object_mut() {
@@ -820,7 +889,11 @@ pub async fn remote_api(
     let mcp = app.state::<crate::mcp::McpState>();
     let trace = mcp.current();
     let started = Instant::now();
-    let result = state.request(request).await;
+    let result = if progress.is_some() {
+        state.request_with_progress(request, progress).await
+    } else {
+        state.request(request).await
+    };
     if (result.is_ok() && matches!(name, "login" | "register" | "mail_code_login" | "logout" | "logout_all" | "change_password"))
         || result.as_ref().is_err_and(|error| error == "AUTH_REQUIRED") && state.cookie.lock().is_ok_and(|cookie| cookie.is_empty())
     {

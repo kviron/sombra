@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru" class="dark">
+ <meta charset="utf-8" />
+ <title>Загрузка изображения в чате</title>
+ <main id="chat" class="chat-shell flex w-[960px] flex-wrap gap-2"></main>
+ <output id="result">Проверка…</output>
+ <script type="module">
+  import '@/app/styles/index.css';
+  import {createElement as h} from 'react';
+  import {createRoot} from 'react-dom/client';
+  import {MessageAttachment} from '@/entities/message';
+  import {TooltipProvider} from '@/shared/ui/tooltip';
+
+  const report = document.getElementById('result');
+  const app = createRoot(document.getElementById('chat'));
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const until = async predicate => {
+   const deadline = performance.now() + 5000;
+   let value;
+   while (!(value = predicate())) {
+    if (performance.now() > deadline) throw Error('Timed out: ' + String(predicate));
+    await delay(20);
+   }
+   return value;
+  };
+  const makeImage = (width, height) => {
+   const canvas = Object.assign(document.createElement('canvas'), {width, height});
+   const ctx = canvas.getContext('2d');
+   ctx.fillStyle = '#2266b0';
+   ctx.fillRect(0, 0, width, height);
+   return canvas.toDataURL('image/webp').split(',')[1];
+  };
+  const data = makeImage(320, 220);
+  const placeholder = makeImage(12, 8);
+  const photos = Object.fromEntries(
+   ['known', 'unknown'].map(id => [
+    id,
+    {
+     id,
+     name: id + '.webp',
+     size: atob(data).length,
+     mime: 'image/webp',
+     width: 320,
+     height: 220,
+     previewPlaceholder: placeholder
+    }
+   ])
+  );
+  const transfers = [];
+  const savedFetch = window.fetch;
+  window.fetch = async (target, options) => {
+   if (target !== '/api') return savedFetch(target, options);
+   const request = JSON.parse(options.body);
+   if (request.op === 'state')
+    return Response.json({
+     data: {
+      me: {id: 'photo-test'},
+      messages: Object.keys(photos).map(id => ({id, attachment: photos[id]}))
+     }
+    });
+   if (request.op !== 'attachment_file') throw new Error('Unexpected request: ' + request.op);
+   const {id, name, mime} = photos[request.attachment_id];
+   if (request.metadata_only) return Response.json({data: photos[id]});
+   const bytes = new TextEncoder().encode(JSON.stringify({data: {id, name, mime, data, thumbnail: !!request.thumbnail}}));
+   const firstLength = Math.floor(bytes.length / 2);
+   let push;
+   const stream = new ReadableStream({
+    start(controller) {
+     push = controller;
+     controller.enqueue(bytes.slice(0, firstLength));
+     options.signal.addEventListener('abort', () => controller.error(options.signal.reason), {once: true});
+    }
+   });
+   transfers.push({
+    id,
+    thumbnail: request.thumbnail,
+    signal: options.signal,
+    finish() {
+     push.enqueue(bytes.slice(firstLength));
+     push.close();
+    }
+   });
+   return new Response(stream, id === 'known' ? {headers: {'content-length': String(bytes.length)}} : {});
+  };
+  const photo = (view, id) =>
+   h('section', {id: view, key: view}, h(MessageAttachment, {messageId: id, attachment: photos[id]}));
+  const control = id => document.querySelector('#' + id + ' [data-slot="attachment-image-transfer"]');
+  const cancel = id => control(id)?.querySelector('button');
+  const progress = id => control(id)?.querySelector('[role="progressbar"]');
+
+  try {
+   app.render(h(TooltipProvider, null, photo('a', 'known'), photo('b', 'known'), photo('c', 'unknown')));
+   await until(() => transfers.length >= 2 && progress('a')?.getAttribute('aria-valuenow') && progress('c'));
+   const known = +progress('a').getAttribute('aria-valuenow');
+   if (known < 49 || known > 50 || progress('c').hasAttribute('aria-valuenow')) throw Error('Invalid byte progress');
+   if (!document.querySelector('#a [data-slot="blurred-photo"]')) throw Error('Existing blur was removed');
+   if (!cancel('a')?.getAttribute('aria-label') || cancel('a').closest('.attachment-image-trigger')) {
+    throw Error('Cancel is unnamed or nested in the photo button');
+   }
+   if (transfers.length !== 2) throw Error('Concurrent views no longer share their image request: ' + transfers.map(x => x.id));
+   cancel('a').click();
+   await until(() => !control('a') && control('b'));
+   if (transfers.find(x => x.id === 'known').signal.aborted) throw Error('Cancel killed the second view');
+   transfers.find(x => x.id === 'known').finish();
+   await until(() => document.querySelector('#b img[src^="blob:"]') && !control('b'));
+   if (document.querySelector('#a img[src^="blob:"]')) throw Error('Canceled card still loaded');
+   cancel('c').click();
+   await until(() => transfers.find(x => x.id === 'unknown').signal.aborted && !control('c'));
+   document.querySelector('#c .attachment-image-trigger').click();
+   await until(() => transfers.filter(x => x.id === 'unknown').length === 2);
+   transfers.filter(x => x.id === 'unknown').at(-1).finish();
+   await until(() => document.querySelector('#c img[src^="blob:"]') && !control('c'));
+   document.querySelector('#b .attachment-image-trigger').click();
+   const viewer = await until(() => transfers.find(x => !x.thumbnail) && document.querySelector('[role="dialog"] [data-slot="attachment-image-transfer"]'));
+   viewer.querySelector('button').click();
+   await until(() => !document.querySelector('[role="dialog"]') && transfers.find(x => !x.thumbnail)?.signal.aborted);
+   if (!document.querySelector('#b img[src^="blob:"]')) throw Error('Canceling the full viewer removed the thumbnail');
+   report.textContent = 'OK';
+  } catch (reason) {
+   report.textContent = String(reason);
+  } finally {
+   window.fetch = savedFetch;
+   app.unmount();
+  }
+ </script>
+</html>

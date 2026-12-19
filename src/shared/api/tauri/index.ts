@@ -13,6 +13,7 @@ export type {
  AudioDeviceContext,
  DiagnosticEntryRecord,
  DownloadProgress,
+ ImageTransferEvent,
  McpConnection,
  McpReply,
  McpRequest,

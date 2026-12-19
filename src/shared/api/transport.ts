@@ -1,4 +1,5 @@
-import {tauri} from './tauri';
+import {Channel, tauri, type ImageTransferEvent} from './tauri';
+import {readAttachmentResponse, type AttachmentTransfer} from '@/shared/lib/attachment-transfer';
 import {createAvatarCache} from './avatars';
 import {
  notifyAttachmentCacheChange,
@@ -105,7 +106,12 @@ export class StaleChatState extends Error {
   super(kind === 'session' ? 'Сессия изменилась.' : 'История уже обновлена.');
  }
 }
-export async function request<T = any>(op: string, data: Record<string, unknown> = {}): Promise<T> {
+export async function request<T = any>(
+ op: string,
+ data: Record<string, unknown> = {},
+ transfer?: AttachmentTransfer
+): Promise<T> {
+ if (op === 'attachment_file' && transfer) return perform<T>(op, data, transfer);
  // Ask polling snapshots for avatar hashes instead of inline pictures.
  const payload = op === 'state' ? {avatar_assets: true, ...data} : data;
  if (!readOperations.has(op)) return perform<T>(op, payload);
@@ -149,14 +155,50 @@ function requireCurrentState(sequence: number, scope: number) {
  acceptedStateRequest = sequence;
 }
 
-async function perform<T>(op: string, payload: Record<string, unknown>): Promise<T> {
+async function nativeImageAttachment<T>(payload: Record<string, unknown>, transfer: AttachmentTransfer): Promise<T> {
+ const {signal, onProgress} = transfer;
+ signal.throwIfAborted();
+ const id = crypto.randomUUID();
+ const progress = new Channel<ImageTransferEvent>();
+ let started = false;
+ const cancel = () => {
+  if (started) void tauri.commands.imageAttachment.cancel(id).catch(() => undefined);
+ };
+ signal.addEventListener('abort', cancel, {once: true});
+ progress.onmessage = event => {
+  if (event.kind === 'started') {
+   started = true;
+   if (signal.aborted) cancel();
+  } else if (!signal.aborted) onProgress({received: event.received, total: event.total});
+ };
+ try {
+  const result = await tauri.commands.imageAttachment.start<T>(
+   {
+    message: String(payload.message),
+    attachmentId: String(payload.attachment_id),
+    thumbnail: payload.thumbnail === true
+   },
+   id,
+   progress
+  );
+  signal.throwIfAborted();
+  return result;
+ } finally {
+  signal.removeEventListener('abort', cancel);
+ }
+}
+
+async function perform<T>(op: string, payload: Record<string, unknown>, transfer?: AttachmentTransfer): Promise<T> {
  const sessionScope = sessionGeneration;
  const stateSequence = op === 'state' ? ++stateRequest : 0;
  if (tauri.isTauri()) {
   let result: T;
   try {
-   result = await tauri.commands.remote<T>({op, token: session(), ...payload});
+   result = transfer
+    ? await nativeImageAttachment<T>(payload, transfer)
+    : await tauri.commands.remote<T>({op, token: session(), ...payload});
   } catch (error) {
+   transfer?.signal.throwIfAborted();
    if (sessionScope !== sessionGeneration) throw new StaleChatState('session');
    const message = String(error);
    const signingIn = op === 'login' || op === 'register' || op === 'mail_code_login';
@@ -182,22 +224,24 @@ async function perform<T>(op: string, payload: Record<string, unknown>): Promise
   if (payload.metadata_only === true) return browserRaw<T>(op, payload);
   const writeEpoch = attachmentCacheWriteEpoch();
   const key = JSON.stringify([scope, writeEpoch, payload]);
-  const existing = attachmentRequests.get(key);
+  const existing = transfer ? undefined : attachmentRequests.get(key);
   if (existing) return existing as Promise<T>;
   const request = (async () => {
+   transfer?.signal.throwIfAborted();
    if (attachmentCacheNeedsState())
     await browserRaw<ChatState>('state').then(state => acceptAttachmentCacheState(state, scope));
+   transfer?.signal.throwIfAborted();
    if (scope !== attachmentCacheGeneration()) throw new Error('Сессия изменилась. Повторите загрузку.');
    const attachmentId = typeof payload.attachment_id === 'string' ? payload.attachment_id : undefined;
    const message = String(payload.message);
    const preview = payload.thumbnail === true;
    const authorized =
     preview && !visibleAttachment(message, attachmentId)
-     ? await browserRaw<NonNullable<ReturnType<typeof visibleAttachment>>>(op, {
-        message,
-        attachment_id: attachmentId,
-        metadata_only: true
-       })
+     ? await browserRaw<NonNullable<ReturnType<typeof visibleAttachment>>>(
+        op,
+        {message, attachment_id: attachmentId, metadata_only: true},
+        transfer
+       )
      : undefined;
    if (authorized && (typeof authorized.id !== 'string' || (attachmentId && attachmentId !== authorized.id)))
     throw new Error('Сервер вернул другое вложение.');
@@ -207,11 +251,14 @@ async function perform<T>(op: string, payload: Record<string, unknown>): Promise
       (await readAttachmentCache(message, attachmentId, {authorized})))
     : await readAttachmentCache(message, attachmentId);
    if (scope !== attachmentCacheGeneration()) throw new Error('Сессия изменилась.');
+   transfer?.signal.throwIfAborted();
    if (cached) return cached as T;
    const file = await browserRaw<AttachmentFile & {id?: string}>(
     op,
-    attachmentId ? {...payload, with_attachment_id: true} : payload
+    attachmentId ? {...payload, with_attachment_id: true} : payload,
+    transfer
    );
+   transfer?.signal.throwIfAborted();
    if (attachmentId && file.id !== undefined && file.id !== attachmentId)
     throw new Error('Сервер вернул другое вложение.');
    file.cached = false;
@@ -220,7 +267,8 @@ async function perform<T>(op: string, payload: Record<string, unknown>): Promise
    if (scope !== attachmentCacheGeneration()) throw new Error('Сессия изменилась.');
    return file as T;
   })();
-  attachmentRequests.set(key, request);
+  // Image preview leases already coalesce reads; a signal must not cancel an unrelated generic caller.
+  if (!transfer) attachmentRequests.set(key, request);
   try {
    return await request;
   } finally {
@@ -237,57 +285,69 @@ async function perform<T>(op: string, payload: Record<string, unknown>): Promise
  }
  return result;
 }
-async function browserRaw<T>(op: string, data: Record<string, unknown> = {}): Promise<T> {
+async function browserRaw<T>(
+ op: string,
+ data: Record<string, unknown> = {},
+ transfer?: AttachmentTransfer
+): Promise<T> {
  const scope = attachmentCacheGeneration(),
   sequence = op === 'state' ? ++rawStateRequest : 0;
+ const timeout = AbortSignal.timeout(
+  op === 'voice_poll'
+   ? 5000
+   : op === 'attachment_file' || op === 'upload_message_attachment' || (op === 'message' && data.attachment)
+     ? 90000
+     : op === 'state'
+       ? 30000
+       : 15000
+ );
  let response: Response;
  try {
   response = await fetch('/api', {
    method: 'POST',
    headers: {'Content-Type': 'application/json'},
    body: JSON.stringify({op, token: session(), ...data}),
-   signal: AbortSignal.timeout(
-    op === 'voice_poll'
-     ? 5000
-     : op === 'attachment_file' || op === 'upload_message_attachment' || (op === 'message' && data.attachment)
-       ? 90000
-       : op === 'state'
-         ? 30000
-         : 15000
-   )
+   signal: transfer ? AbortSignal.any([timeout, transfer.signal]) : timeout
   });
  } catch {
+  transfer?.signal.throwIfAborted();
   throw new ApiConnectionError('Не удалось связаться с сервером. Проверьте соединение и попробуйте снова.');
  }
  if (['voice_poll', 'voice_signal', 'voice_join'].includes(op) && response.status >= 500)
   throw new ApiConnectionError('Сервер временно недоступен');
  let result;
  try {
-  result = await response.json();
+  result =
+   transfer && response.ok && data.metadata_only !== true
+    ? await readAttachmentResponse(response, transfer)
+    : await response.json();
  } catch {
+  transfer?.signal.throwIfAborted();
   throw new Error('Сервер входа недоступен. Попробуйте снова через несколько секунд.');
  }
+ transfer?.signal.throwIfAborted();
  if (!result || typeof result !== 'object') throw new Error('Некорректный ответ сервера. Попробуйте снова.');
+ const envelope = result as {error?: unknown; data?: T};
  if (response.status === 401) {
   if (scope === attachmentCacheGeneration()) clearSession();
   throw new Error('Сессия завершена. Войдите снова.');
  }
- if (result.error && String(result.error).includes('AUTH_REQUIRED') && scope === attachmentCacheGeneration())
+ if (envelope.error && String(envelope.error).includes('AUTH_REQUIRED') && scope === attachmentCacheGeneration())
   clearSession();
  else if (
   (response.status === 403 ||
-   (op === 'attachment_file' && String(result.error || '').includes('Сообщение не найдено'))) &&
+   (op === 'attachment_file' && String(envelope.error || '').includes('Сообщение не найдено'))) &&
   scope === attachmentCacheGeneration()
  )
   resetAttachmentCacheAccess();
- if (!response.ok) throw new Error(result.error || 'Сервер недоступен');
- if (result.error) throw new Error(String(result.error));
+ if (!response.ok) throw new Error(String(envelope.error || 'Сервер недоступен'));
+ if (envelope.error) throw new Error(String(envelope.error));
  if (!('data' in result)) throw new Error('Некорректный ответ сервера. Попробуйте снова.');
  if (op === 'state') {
   if (sequence < acceptedRawStateRequest) throw new StaleChatState('order');
   acceptedRawStateRequest = sequence;
  }
- return result.data as T;
+ return envelope.data as T;
 }
 export async function authenticate(op: 'login' | 'register' | 'mail_code_login', data: Record<string, unknown>) {
  const result = await request<{token?: string; user: User}>(op, {

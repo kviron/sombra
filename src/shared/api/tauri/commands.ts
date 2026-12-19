@@ -39,6 +39,7 @@ export type AudioDeviceContext = {
  defaultOutput: boolean;
 };
 export type DownloadProgress = {received: number; total?: number};
+export type ImageTransferEvent = {kind: 'started'} | ({kind: 'progress'} & DownloadProgress);
 export type McpConnection = {url: string; token: string};
 export type McpRequest = {id: number; instance: string; name: string; arguments: Record<string, unknown>};
 export type McpReply = {kind: 'success'; data: unknown} | {kind: 'failure'; code: string};
@@ -105,6 +106,14 @@ export const commands = {
  },
  /** Единственный канал к серверу: остальное — вспомогательные команды оболочки. */
  remote: <T>(request: {op: string; token: string} & Record<string, unknown>) => invoke<T>('remote_api', {request}),
+ imageAttachment: {
+  start: <T>(
+   request: {message: string; attachmentId: string; thumbnail: boolean},
+   id: string,
+   progress: Channel<ImageTransferEvent>
+  ) => invoke<T>('start_attachment_preview', {...request, id, progress}),
+  cancel: (id: string) => invoke<void>('cancel_attachment_preview', {id})
+ },
 
  diagnostics: {
   record: (operation: string, category: string) => invoke<void>('record_desktop_diagnostic', {operation, category}),

@@ -1,4 +1,5 @@
 // Conversation-local decoded previews; never retains RPC/base64 payloads.
+import type {AttachmentProgress, AttachmentTransfer} from '@/shared/lib/attachment-transfer';
 export type ImageSize = {width: number; height: number};
 export function hasImageSize(size: Partial<ImageSize>): size is ImageSize {
  const {width = 0, height = 0} = size;
@@ -8,11 +9,14 @@ export type PreviewOwner = {
  active: boolean;
  priority: number;
  notify: (url: string | undefined, error?: unknown) => void;
+ notifyProgress?: (progress: AttachmentProgress | undefined) => void;
 };
 type Entry = {
  key: string;
  owners: Set<PreviewOwner>;
- load: () => Promise<unknown>;
+ load: (transfer: AttachmentTransfer) => Promise<unknown>;
+ controller?: AbortController;
+ progress?: AttachmentProgress;
  decode: (file: unknown) => Blob;
  valid: () => boolean;
  url?: string;
@@ -60,8 +64,12 @@ export class AttachmentPreviewCache {
  private remove(e: Entry) {
   if (this.entries.get(e.key) !== e) return;
   this.entries.delete(e.key);
+  e.controller?.abort();
   if (e.url) (this.options.revoke ?? URL.revokeObjectURL)(e.url);
-  for (const owner of e.owners) owner.notify(undefined);
+  for (const owner of e.owners) {
+   owner.notify(undefined);
+   owner.notifyProgress?.(undefined);
+  }
  }
  clear() {
   this.imageSizes.clear();
@@ -96,7 +104,7 @@ export class AttachmentPreviewCache {
  acquire(
   key: string,
   owner: PreviewOwner,
-  load: () => Promise<unknown>,
+  load: (transfer: AttachmentTransfer) => Promise<unknown>,
   decode: (file: unknown) => Blob,
   valid: () => boolean
  ) {
@@ -119,6 +127,7 @@ export class AttachmentPreviewCache {
   entry.owners.add(owner);
   entry.used = this.now();
   if (entry.url) owner.notify(entry.url);
+  if (entry.progress) owner.notifyProgress?.(entry.progress);
   const update = (active: boolean, priority = 0) => {
    owner.active = active;
    owner.priority = priority;
@@ -128,6 +137,7 @@ export class AttachmentPreviewCache {
     entry = existing;
     entry.owners.add(owner);
     if (entry.url) owner.notify(entry.url);
+    owner.notifyProgress?.(entry.progress);
    }
    if (active && !this.entries.has(key)) {
     entry.url = undefined;
@@ -138,23 +148,30 @@ export class AttachmentPreviewCache {
    entry.used = this.now();
    if (!this.interested(entry)) entry.idle = this.now();
    if (!this.entries.has(key)) return;
-   if (active && !entry.url && !entry.running) entry.queued = true;
+   if (active && !entry.url && (!entry.running || entry.controller?.signal.aborted)) entry.queued = true;
    this.sweep();
    this.pump();
   };
   update(owner.active, owner.priority);
-  return {
-   update,
-   release: () => {
-    entry.owners.delete(owner);
-    if (!this.interested(entry)) entry.idle = this.now();
-    if (!entry.owners.size && !entry.running) {
-     /* Removed messages must not retain decoded bytes. */ this.remove(entry);
+  const release = (cancel = false) => {
+   if (!entry.owners.delete(owner)) return;
+   if (!this.interested(entry)) {
+    entry.idle = this.now();
+    // Unmounting preserves short-lived coalescing; intentional cancellation relinquishes the HTTP reader.
+    if (cancel) {
+     entry.queued = false;
+     entry.progress = undefined;
+     entry.controller?.abort();
+     for (const other of entry.owners) other.notifyProgress?.(undefined);
     }
-    this.sweep();
-    this.pump();
    }
+   if (!entry.owners.size && !entry.running) {
+    /* Removed messages must not retain decoded bytes. */ this.remove(entry);
+   }
+   this.sweep();
+   this.pump();
   };
+  return {update, release: () => release(), cancel: () => release(true)};
  }
  private pump() {
   while (this.active < (this.options.concurrency ?? 3)) {
@@ -168,11 +185,22 @@ export class AttachmentPreviewCache {
    if (!e) return;
    e.queued = false;
    e.running = true;
+   const controller = (e.controller = new AbortController());
    this.active++;
-   const current = () => this.entries.get(e.key) === e && e.valid() && e.owners.size > 0;
+   const current = () => this.entries.get(e.key) === e && !controller.signal.aborted && e.valid() && e.owners.size > 0;
+   const report = (progress: AttachmentProgress | undefined) => {
+    e.progress = progress;
+    for (const owner of e.owners) owner.notifyProgress?.(progress);
+   };
+   report({received: 0});
    void (async () => {
     try {
-     const file = await e.load();
+     const file = await e.load({
+      signal: controller.signal,
+      onProgress: progress => {
+       if (current()) report(progress);
+      }
+     });
      if (!current()) return;
      const blob = e.decode(file);
      if (!current()) return;
@@ -184,6 +212,8 @@ export class AttachmentPreviewCache {
      if (current()) for (const o of e.owners) if (o.active) o.notify(undefined, error);
     } finally {
      e.running = false;
+     e.controller = undefined;
+     report(undefined);
      this.active--;
      if (!e.owners.size) this.remove(e);
      this.sweep();

@@ -1,4 +1,5 @@
 import {api} from '@/shared/api';
+import type {AttachmentTransfer} from '@/shared/lib/attachment-transfer';
 import type {AttachmentFile, ChatMessage, MessagesPage} from '@/shared/types';
 
 type MessageReader = {user: string; seenAt: number};
@@ -16,5 +17,6 @@ export const messageService = {
  page: (payload: {channel: string; before?: string; limit?: number; search?: string; materials?: boolean}) =>
   api.message.page<MessagesPage>(payload),
  uploadAttachment: <T = {id: string}>(payload: Record<string, unknown>) => api.message.uploadAttachment<T>(payload),
- attachment: <T = AttachmentFile>(payload: Record<string, unknown>) => api.message.attachment<T>(payload)
+ attachment: <T = AttachmentFile>(payload: Record<string, unknown>, transfer?: AttachmentTransfer) =>
+  api.message.attachment<T>(payload, transfer)
 };

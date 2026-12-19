@@ -80,6 +80,7 @@ fn main() {
             mcp::mcp_claim, mcp::mcp_reply,
             state_events::start_state_events, state_events::stop_state_events,
             remote::read_network_journal, remote::clear_network_journal,
+            remote::start_attachment_preview, remote::cancel_attachment_preview,
             #[cfg(windows)] sombra_remote::remote_allow,
             #[cfg(windows)] sombra_remote::remote_stop,
             #[cfg(windows)] sombra_remote::remote_wait_stop,

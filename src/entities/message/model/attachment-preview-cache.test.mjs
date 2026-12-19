@@ -312,3 +312,79 @@ test('decoded image dimensions survive URL release until the account or cache is
  cache.rememberImageSize('photo', 'blob:1', size);
  assert.equal(cache.imageSize('photo'), undefined);
 });
+
+test('cancel aborts only the final interested image owner, preserves other transfers and permits retry', async () => {
+ const f = fixture();
+ const requests = [];
+ const calls = new Map();
+ const load =
+  key =>
+  ({signal, onProgress}) => {
+   calls.set(key, (calls.get(key) ?? 0) + 1);
+   return new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), {once: true});
+    requests.push({key, signal, onProgress, resolve});
+   });
+  };
+ const a = owner(),
+  b = owner(),
+  c = owner();
+ const events = [];
+ b.notifyProgress = progress => events.push(progress);
+ const first = f.cache.acquire('a', a, load('a'), blob, () => true);
+ const shared = f.cache.acquire('a', b, load('a'), blob, () => true);
+ const other = f.cache.acquire('b', c, load('b'), blob, () => true);
+ assert.equal(calls.get('a'), 1);
+ assert.deepEqual(events, [{received: 0}]);
+ requests[0].onProgress({received: 5, total: 10});
+ assert.deepEqual(events.at(-1), {received: 5, total: 10});
+ first.cancel();
+ assert.equal(requests[0].signal.aborted, false, 'shared image remains for its second owner');
+ shared.cancel();
+ assert.equal(requests[0].signal.aborted, true);
+ assert.equal(requests[1].signal.aborted, false, 'unrelated image stays active');
+ await tick();
+ assert.deepEqual(a.values, []);
+ assert.deepEqual(b.values, []);
+ requests[1].resolve('');
+ await tick();
+ assert.equal(c.values.at(-1)[0], 'blob:1');
+ const retryOwner = owner();
+ const retry = f.cache.acquire('a', retryOwner, load('a'), blob, () => true);
+ assert.equal(calls.get('a'), 2);
+ requests[2].resolve('');
+ await tick();
+ assert.equal(retryOwner.values.at(-1)[0], 'blob:2');
+ retry.release();
+ other.release();
+ f.cache.clear();
+});
+
+test('clearing preview scope aborts current transfers and ignores late progress and bytes', async () => {
+ const f = fixture();
+ const o = owner();
+ const events = [];
+ o.notifyProgress = progress => events.push(progress);
+ let report, resolve, signal;
+ const lease = f.cache.acquire(
+  'before-account-change',
+  o,
+  transfer => {
+   signal = transfer.signal;
+   report = transfer.onProgress;
+   return new Promise(done => {
+    resolve = done;
+   });
+  },
+  blob,
+  () => true
+ );
+ f.cache.clear();
+ assert.equal(signal.aborted, true);
+ report({received: 9, total: 10});
+ resolve('');
+ await tick();
+ assert.equal(f.created(), 0);
+ assert.deepEqual(events.filter(Boolean), [{received: 0}]);
+ lease.release();
+});
