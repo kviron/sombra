@@ -10,6 +10,7 @@
   "start": "node tauri-dev.mjs",
   "tauri": "node node_modules/@tauri-apps/cli/tauri.js",
   "tauri:dev": "node tauri-dev.mjs",
+  "tauri:dev:workshop": "node tauri-dev.mjs --workshop",
   "release:windows": "node release-build.mjs",
   "release:ship": "node scripts/ship-release.mjs",
   "check:release": "node scripts/check-release-config.mjs",
