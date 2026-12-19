@@ -111,10 +111,17 @@
   async function pointer(name, buttonType = 'left', container = document) {
    const node = await until(() => button(name, container), name);
    if (!browserDriven) return click(name, container);
+   return pointerNode(node, buttonType);
+  }
+  async function pointerNode(node, buttonType = 'left') {
+   if (!browserDriven) {
+    node.dispatchEvent(new MouseEvent(buttonType === 'right' ? 'contextmenu' : 'click', {bubbles: true, cancelable: true, button: buttonType === 'right' ? 2 : 0}));
+    return;
+   }
    node.scrollIntoView({block: 'nearest'});
    const r = node.getBoundingClientRect();
    window.workshopFixtureInput = {kind: 'pointer', x: r.left + r.width / 2, y: r.top + r.height / 2, button: buttonType};
-   await until(() => !window.workshopFixtureInput, 'browser pointer ' + name);
+   await until(() => !window.workshopFixtureInput, 'browser pointer');
   }
   async function keyboard(node, key, modifiers = 0) {
    node.focus();
@@ -177,11 +184,16 @@
    assert(document.querySelectorAll('[role="dialog"]').length === 2, 'Native window buttons must not dismiss catalog or nested QR');
    await click('Скрыть QR');
    await until(() => document.querySelectorAll('[role="dialog"]').length === 1, 'QR can be deferred');
-   assert(button('Показать QR', card('Волны')), 'QR stays on the correct card for manual reopening');
+   assert(button('Показать QR', card(complete.title)), 'QR stays on the correct card for manual reopening');
    assert(!button('Войти через Steam'), 'Direct flow must not show redundant Steam sign-in');
-   assert(card('Большое видео')?.textContent.includes('198,72 МиБ'), 'Actual oversized video reason');
-   assert(button('Установить статичное превью', card('Большое видео')), 'Poster requires a visible, explicit action');
-   assert(!button('Установить: Большое видео', card('Большое видео')), 'Poster must not use the normal video Apply hit area');
+   assert(card(oversized.title)?.textContent.includes('198,72 МиБ'), 'Actual oversized video reason');
+   assert(button('Установить статичное превью', card(oversized.title)), 'Poster requires a visible, explicit action');
+   assert(!button('Установить: Большое видео', card(oversized.title)), 'Poster must not use the normal video Apply hit area');
+   await pointerNode(card(oversized.title).querySelector('.workshop-card'), 'right');
+   const remotePosterMenu = await until(() => document.querySelector('[role="menu"]'), 'remote poster context');
+   assert(remotePosterMenu.textContent.includes('Установить статичное превью'), 'Remote poster has explicitly labeled context action');
+   await keyboard(remotePosterMenu, 'Escape');
+   await until(() => !document.querySelector('[role="menu"]'), 'dismiss remote poster menu');
    await click('Закрыть каталог');
    await click('Чат: 0');
    assert(getComputedStyle(document.querySelector('[data-native-title-bar]'), '::before').content === 'none', 'Temporary titlebar blur ends after the dialog closes');
@@ -190,13 +202,13 @@
    initialCatalog = false;
    await click('Выбрать фон');
    await click('Steam Workshop');
-   await until(() => card('Волны')?.textContent.includes('45%') && !document.querySelector('canvas'), 'same card pinned with progress after returning');
+   await until(() => card(complete.title)?.textContent.includes('45%') && !document.querySelector('canvas'), 'same card pinned with progress after returning');
    await click('Закрыть каталог');
    await click('Чат: 1');
    active.pass();
    await click('Выбрать фон');
    await click('Steam Workshop');
-   await until(() => card('Волны')?.textContent.includes('Скачано.'), 'transfer finished while catalog was closed');
+   await until(() => card(complete.title)?.textContent.includes('Скачано.'), 'transfer finished while catalog was closed');
    assert(localStorage.getItem('sombra.wallpaper.v1.test-workshop') === previous, 'Download must not change wallpaper');
    assert(!calls.includes('open_steam_workshop_item'), 'Native flow must not hand off to Steam');
    await click('Скачать: Рассвет');
@@ -218,24 +230,31 @@
    assert(!calls.includes('import_wallpaper_catalog'), 'Download, cancel and retry must not import');
    initialCatalog = true;
    await click('Установленные');
-   const local = await until(() => button('Установить: Волны', card('Волны')), 'local wallpaper tile');
-   if (browserDriven) await pointer(local.getAttribute('aria-label'), 'right', card('Аврора'));
+   await until(() => card(oversized.title), 'installed poster tile');
+   await pointerNode(card(oversized.title).querySelector('.workshop-card'), 'right');
+   const installedPosterMenu = await until(() => document.querySelector('[role="menu"]'), 'installed poster context');
+   assert(installedPosterMenu.textContent.includes('Установить статичное превью'), 'Installed poster has same context action');
+   await keyboard(installedPosterMenu, 'Escape');
+   await until(() => !document.querySelector('[role="menu"]'), 'dismiss installed poster menu');
+   const local = await until(() => button('Установить: Волны', card(complete.title)), 'local wallpaper tile');
+   if (browserDriven) await pointer(local.getAttribute('aria-label'), 'right', card(complete.title));
    else local.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, button: 2, clientX: 100, clientY: 100}));
    await until(() => document.querySelector('[role="menu"]')?.textContent.includes('Добавить в избранное'), 'shared installed context menu');
    const favorite = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.includes('Добавить в избранное'));
-   favorite.click();
+   if (browserDriven) await keyboard(favorite, 'Enter');
+   else favorite.click();
    assert(!calls.includes('import_wallpaper_catalog'), 'Choosing favorite must not apply');
-   await click('Установить: Волны', card('Волны'));
+   await click('Установить: Волны', card(complete.title));
    await until(() => calls.filter(name => name === 'import_wallpaper_catalog').length === 1 && !document.querySelector('[role="dialog"]'), 'installed tile single click and close');
    await click('Выбрать фон');
    await click('Steam Workshop');
-   const remote = await until(() => button('Установить: Волны', card('Волны')), 'same downloaded tile in Workshop');
+   const remote = await until(() => button('Установить: Волны', card(complete.title)), 'same downloaded tile in Workshop');
    await keyboard(remote, 'F10', 8);
    await until(() => document.querySelector('[role="menu"]')?.textContent.includes('Убрать из избранного'), 'shared Workshop context menu and favorite state');
    const context = document.querySelector('[role="menu"]');
    await keyboard(context, 'Escape');
    await until(() => !document.querySelector('[role="menu"]'), 'close context menu');
-   await click('Установить: Волны', card('Волны'));
+   await click('Установить: Волны', card(complete.title));
    await until(() => calls.filter(name => name === 'import_wallpaper_catalog').length === 2, 'Workshop tile single click');
    assert(calls.filter(name => name === 'download_workshop_item').length === 3, 'StrictMode and catalog reopening must not spawn extra jobs');
    document.querySelector('#result').textContent = 'OK';

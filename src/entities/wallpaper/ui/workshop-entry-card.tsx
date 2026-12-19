@@ -39,7 +39,7 @@ export function WorkshopEntryCard({
  const steam = action === 'steam' && remote ? {href: workshopItem(remote.item.id), onClick: remote.openInSteam} : undefined;
  const menu = !!(apply || direct || steam || favorite) && (
   <WorkshopCardMenu action={action} busy={busy || (action === 'download' && !!remote?.disabled)}
-   onApply={action === 'apply' ? apply : undefined} onDownload={direct} steam={steam} favorite={favorite} />
+   onApply={apply} onDownload={direct} steam={steam} favorite={favorite} />
  );
  const applyLabel = applyToSelf ? 'Установить для себя' : 'Установить фон';
 

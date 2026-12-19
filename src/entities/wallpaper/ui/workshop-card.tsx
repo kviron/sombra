@@ -97,17 +97,7 @@ export function WorkshopCard({
  children: ReactNode;
 }) {
  const previewSurface = (
-   <div
-    className="workshop-card relative aspect-video"
-    onKeyDown={menu ? event => {
-     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-     event.preventDefault();
-     const bounds = event.currentTarget.getBoundingClientRect();
-     event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
-      bubbles: true, cancelable: true, clientX: bounds.left + 8, clientY: bounds.bottom - 8
-     }));
-    } : undefined}
-   >
+   <div className="workshop-card relative aspect-video">
     <div className="workshop-card-preview absolute inset-0">{preview}</div>
     {onApply && (
      <Button
@@ -136,15 +126,26 @@ export function WorkshopCard({
     </div>
    </div>
  );
- return (
-  <li className="border-glass-line bg-glass-content min-w-0 self-start overflow-hidden rounded-lg border">
-   {menu ? (
-    <ContextMenu modal={false}>
-     <ContextMenuTrigger asChild>{previewSurface}</ContextMenuTrigger>
-     {menu}
-    </ContextMenu>
-   ) : previewSurface}
+ const card = (
+  <li
+   className="border-glass-line bg-glass-content min-w-0 self-start overflow-hidden rounded-lg border"
+    onKeyDown={menu ? event => {
+     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+     event.preventDefault();
+     const bounds = event.currentTarget.getBoundingClientRect();
+     event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: bounds.left + 8, clientY: bounds.bottom - 8
+     }));
+    } : undefined}
+  >
+   {previewSurface}
    {details}
   </li>
  );
+ return menu ? (
+  <ContextMenu modal={false}>
+   <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
+   {menu}
+  </ContextMenu>
+ ) : card;
 }
