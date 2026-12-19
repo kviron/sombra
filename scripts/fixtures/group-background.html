@@ -8,7 +8,7 @@
   import '@/app/styles/index.css';
   import {createElement as h} from 'react';
   import {createRoot} from 'react-dom/client';
-  import {ThemeProvider, AppBackground} from '@/app/providers/ThemeProvider';
+  import {ThemeProvider, AppBackground, LegacyBackgroundProvider} from '@/app/providers/ThemeProvider';
   import {LiveChat} from '@/pages/chat/ui/live-chat';
   import {chatNavigationActions as navigation} from '@/pages/chat/model/chat-navigation';
   import {chatPanelsActions as panels} from '@/pages/chat/model/chat-panels';
@@ -35,6 +35,7 @@
   };
   const calls = [];
   const originalFetch = window.fetch;
+  const originalConfirm = window.confirm;
   function paint(color) {
    const canvas = document.createElement('canvas');
    canvas.width = canvas.height = 64;
@@ -98,9 +99,9 @@
   }
 
   try {
-   root.render(h(ThemeProvider, null, h(TooltipProvider, null,
+   root.render(h(ThemeProvider, null, h(LegacyBackgroundProvider, {enabled: false}, h(TooltipProvider, null,
     h('div', {className: 'app-surface relative isolate flex h-full w-full'},
-     h(AppBackground), h(LiveChat, {appearanceSettings: null})) )));
+     h(AppBackground), h(LiveChat, {appearanceSettings: null})) ))));
    await until(() => calls.some(call => call.op === 'state'), 'initial chat state');
    navigation.openGroup(group.id, channel.id);
    await until(() => layer()?.getAttribute('data-wallpaper-group') === group.id, 'first group shows its shared background');
@@ -118,7 +119,11 @@
 
    panels.editGroup(group);
    await click('Фон');
-   await until(() => document.querySelector('img[alt="Предпросмотр фона группы"]'), 'settings preview');
+   const card = await until(() => [...document.querySelectorAll('[data-slot="card"]')]
+    .find(el => el.textContent.includes('Текущий фон группы')), 'single settings widget');
+   const thumbnail = () => card.querySelector('img')?.src;
+   await until(() => thumbnail() === image, 'pre-existing shared image is the current preview');
+   assert(!button('Открыть каталог') && button('Выбрать фон'), 'Only the unified catalog trigger is present');
    const input = await until(() => document.querySelector('input[aria-label="Файл общего фона"]'), 'background upload input');
    const blob = await new Promise(resolve => paint('#e85564').toBlob(resolve, 'image/png'));
    const transfer = new DataTransfer();
@@ -128,14 +133,14 @@
    await until(() => sequence === 1 && source() && source() !== originalImage, 'replacement updates the active group');
    assert(image.startsWith('data:image/webp;base64,'), 'Upload must be normalized to WebP');
 
-   await click('Удалить фон группы');
-   const removeConfirmation = document.querySelector('[role="alertdialog"]');
-   if (removeConfirmation) {
-    const remove = [...removeConfirmation.querySelectorAll('button')]
-     .find(node => node.textContent.trim().startsWith('Удалить'));
-    remove?.click();
-   }
+   await until(() => thumbnail() === image, 'settings preview updates with shared image');
+   window.confirm = () => false;
+   await click('Удалить общий фон группы');
+   assert(group.backgroundHash, 'Cancelling does not clear the shared image');
+   window.confirm = () => true;
+   await click('Удалить общий фон группы');
    await until(() => !group.backgroundHash && !layer(), 'removing background restores the standard surface');
+   await until(() => card.textContent.includes('Фон приложения') && !thumbnail(), 'empty group falls back to default');
    assert(calls.some(call => call.op === 'set_group_background' && call.group === group.id && call.image === ''), 'Remove is scoped to the current group');
    assert(!calls.some(call => call.op === 'group_background' && call.group === groupB.id), 'Group without a background must not fetch another group’s artwork');
    document.getElementById('result').textContent = 'OK';
@@ -144,6 +149,7 @@
   } finally {
    root.unmount();
    window.fetch = originalFetch;
+   window.confirm = originalConfirm;
   }
  </script>
 </html>

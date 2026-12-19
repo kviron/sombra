@@ -53,6 +53,7 @@ export function WorkshopCatalog({
  onClose,
  onShare,
  onApplied,
+ applyToSelf = false,
  signInScope
 }: {
  scope: string;
@@ -61,6 +62,7 @@ export function WorkshopCatalog({
  embedded?: boolean;
  onClose?: () => void;
  onApplied?: () => void;
+ applyToSelf?: boolean;
  onShare?: (file: File, signal: AbortSignal) => Promise<void>;
  signInScope?: string;
 }) {
@@ -236,7 +238,15 @@ export function WorkshopCatalog({
   >
    {item.importKind && (
     <WorkshopCardAction
-     label={item.importKind === 'preview' ? 'Поставить превью' : 'Установить фон'}
+     label={
+      item.importKind === 'preview'
+       ? applyToSelf
+         ? 'Поставить превью для себя'
+         : 'Поставить превью'
+       : applyToSelf
+         ? 'Установить для себя'
+         : 'Установить фон'
+     }
      disabled={busy}
      onClick={() => apply(item)}
     >
@@ -381,6 +391,7 @@ export function WorkshopCatalog({
        installed={catalog?.items}
        columns={columns}
        onApply={apply}
+       applyToSelf={applyToSelf}
        busyApplying={busy}
        onRefresh={native ? refresh : undefined}
        scanPendingDownload={native && open && tab === 'online' && catalog?.folder ? scanPendingDownload : undefined}

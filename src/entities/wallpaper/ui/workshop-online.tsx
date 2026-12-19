@@ -29,6 +29,7 @@ export function WorkshopOnline({
  installed,
  columns,
  onApply,
+ applyToSelf = false,
  busyApplying,
  onRefresh,
  scanPendingDownload
@@ -36,6 +37,7 @@ export function WorkshopOnline({
  installed?: CatalogItem[];
  columns: WorkshopColumns;
  onApply: (item: CatalogItem) => void;
+ applyToSelf?: boolean;
  busyApplying: boolean;
  onRefresh?: () => void;
  scanPendingDownload?: (id: string, signal: AbortSignal) => Promise<boolean>;
@@ -279,7 +281,15 @@ export function WorkshopOnline({
        >
         {match ? (
          <WorkshopCardAction
-          label={match.importKind === 'preview' ? 'Поставить превью' : 'Установить фон'}
+          label={
+           match.importKind === 'preview'
+            ? applyToSelf
+              ? 'Поставить превью для себя'
+              : 'Поставить превью'
+            : applyToSelf
+              ? 'Установить для себя'
+              : 'Установить фон'
+          }
           disabled={busyApplying}
           onClick={() => onApply(match)}
          >

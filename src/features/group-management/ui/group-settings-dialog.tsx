@@ -1,6 +1,5 @@
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
-import {useGroupWallpaperScope, WallpaperSettings, WorkshopCatalog} from '@/entities/wallpaper';
-import {publishGroupBackground} from '../model/publish-group-background';
+import {useGroupWallpaperScope} from '@/entities/wallpaper';
 import {canDiscardRole} from '../model/group-roles';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {Button} from '@/shared/ui/button';
@@ -73,6 +72,7 @@ export function GroupSettingsDialog({
 
  const [avatarEditing, setAvatarEditing] = useState(false);
  const [backgroundBusy, setBackgroundBusy] = useState(false);
+ const [catalogOpen, setCatalogOpen] = useState(false);
  const locked = busy || avatarEditing || backgroundBusy;
  const backgroundSupported = state.features?.groupBackground === true;
  const personalScope = useGroupWallpaperScope(state.me.id, current.id);
@@ -80,7 +80,7 @@ export function GroupSettingsDialog({
  const canShareBackground = backgroundSupported && canGroup(current, state.me.id, 'group.background');
  const activeSection = section === 'background' && !backgroundAvailable ? 'general' : section;
  function leave(action: () => void) {
-  if (isCloseBlocked() || avatarEditing || backgroundBusy) return;
+  if (isCloseBlocked() || avatarEditing || backgroundBusy || catalogOpen) return;
   if ((nameChanged || avatarChanged) && !window.confirm('Отменить несохранённые изменения группы?')) return;
   if (activeSection !== 'roles' || canDiscardRole()) action();
  }
@@ -108,7 +108,10 @@ export function GroupSettingsDialog({
      <DialogSurface
       className="account-modal group-preferences bg-background text-foreground rounded-xl border text-sm"
       onEscapeKeyDown={event => {
-       if (isCloseBlocked() || avatarEditing || backgroundBusy) event.preventDefault();
+       if (catalogOpen) {
+        event.preventDefault();
+        if (!backgroundBusy) setCatalogOpen(false);
+       } else if (isCloseBlocked() || avatarEditing || backgroundBusy) event.preventDefault();
       }}
      >
       <Sidebar className="settings-sidebar border-r p-3">
@@ -190,35 +193,17 @@ export function GroupSettingsDialog({
          <div className="account-panel-content">
           <section className="settings-form" aria-label="Фон группы">
            {member ? (
-            <>
-             {personalScope && (
-              <div key={personalScope} className="grid gap-3">
-               <WallpaperSettings scope={personalScope} group onBusyChange={setBackgroundBusy} />
-               <WorkshopCatalog
-                scope={personalScope}
-                onBusyChange={setBackgroundBusy}
-                onShare={
-                 canShareBackground
-                  ? async (file, signal) => {
-                     await publishGroupBackground(current.id, file, () => !signal.aborted);
-                     if (!signal.aborted) await refresh();
-                    }
-                  : undefined
-                }
-               />
-              </div>
-             )}
-             {backgroundSupported && (
-              <GroupBackgroundSettings
-               key={state.me.id + ':' + current.id}
-               group={current}
-               account={state.me.id}
-               editable={canShareBackground}
-               onBusyChange={setBackgroundBusy}
-               refresh={refresh}
-              />
-             )}
-            </>
+            <GroupBackgroundSettings
+             key={state.me.id + ':' + current.id}
+             group={current}
+             account={state.me.id}
+             scope={personalScope}
+             supported={backgroundSupported}
+             editable={canShareBackground}
+             catalogState={{open: catalogOpen, onOpenChange: setCatalogOpen}}
+             onBusyChange={setBackgroundBusy}
+             refresh={refresh}
+            />
            ) : (
             <p className="text-muted-foreground text-sm" role="status">
              Группа недоступна.

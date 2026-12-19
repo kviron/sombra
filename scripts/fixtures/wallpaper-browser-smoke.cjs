@@ -146,13 +146,34 @@ async function openAppearance(page) {
  await page.getByRole('tab', {name: 'Фон', exact: true}).click();
  await page.getByText('Текущий фон', {exact: true}).waitFor();
 }
+async function openCatalog(page, region, group = false) {
+ const trigger = region.getByRole('button', exact('Выбрать фон'));
+ await trigger.click();
+ const catalog = page.getByRole('dialog', exact('Каталог обоев'));
+ await catalog.getByRole('tab', exact('Steam Workshop')).waitFor();
+ assert.equal(await catalog.getByRole('button', exact('Открыть каталог')).count(), 0);
+ if (group && group.owner === me.id) {
+  await catalog.getByText('Для всей группы можно поставить изображение или статичное превью.', {exact: true}).waitFor();
+ }
+ await page.keyboard.press('Escape');
+ await catalog.waitFor({state: 'hidden'});
+ await page.waitForFunction(element => element === document.activeElement, await trigger.elementHandle());
+}
 async function openGroupBackground(page, group) {
  await button(page, group.name).click();
  await button(page, `Меню группы «${group.name}»`).click();
  await page.getByRole('menuitem', exact('Настройки группы')).click();
- await page.getByRole('dialog').getByRole('button', exact('Фон')).click();
- await page.getByText('Личный фон группы', {exact: true}).waitFor();
- if (group.owner !== me.id) assert.equal(await button(page, 'Загрузить фон группы').count(), 0);
+ const settings = page.getByRole('dialog');
+ await settings.getByRole('button', exact('Фон')).click();
+ const card = settings.getByRole('region', exact('Текущий фон группы'));
+ await card.waitFor();
+ assert.equal(await card.count(), 1);
+ assert.equal(await settings.getByRole('button', exact('Открыть каталог')).count(), 0);
+ assert.equal(
+  await settings.getByRole('button', exact('Загрузить общий фон группы')).count(),
+  group.owner === me.id ? 1 : 0
+ );
+ return card;
 }
 async function closeDialog(page) {
  const close = page.getByRole('button', {name: /^Закрыть настройки(?: группы)?$/});
@@ -311,6 +332,7 @@ async function main() {
   const red = await artwork(page, 'Студия', '#ff0000', ['#233450', '#615271', '#a690b4']);
   const green = await artwork(page, 'Мастерская', '#00ff00', ['#0c463e', '#428471', '#f1b591']);
   await openAppearance(page);
+  await openCatalog(page, page.getByRole('region', exact('Текущий фон')));
   await pick(page, 'Выбрать файл', 'nightfall.png', 'image/png', blue);
   await button(page, 'Заменить обои').waitFor();
   await page.getByText('Текущий фон', {exact: true}).scrollIntoViewIfNeeded();
@@ -318,17 +340,17 @@ async function main() {
   await closeDialog(page);
   await rendered(page, '0,0,255');
 
-  await openGroupBackground(page, groupA);
-  await pick(page, 'Выбрать файл', 'violet-sunset.png', 'image/png', red);
-  await button(page, 'Заменить обои').waitFor();
+  await openCatalog(page, await openGroupBackground(page, groupA), groupA);
+  await pick(page, 'Выбрать личный фон группы', 'violet-sunset.png', 'image/png', red);
+  await button(page, 'Заменить личный фон группы').waitFor();
   await closeDialog(page);
   await rendered(page, '255,0,0');
   await page.screenshot({path: path.join(output, 'sombra-wallpaper-group-a.png')});
 
-  await openGroupBackground(page, groupB);
-  await pick(page, 'Выбрать файл', 'green-hills.png', 'image/png', green);
-  await button(page, 'Заменить обои').waitFor();
-  await pick(page, 'Заменить обои', 'not-image.png', 'image/png', Buffer.from('ordinary invalid input'));
+  await openCatalog(page, await openGroupBackground(page, groupB), groupB);
+  await pick(page, 'Выбрать личный фон группы', 'green-hills.png', 'image/png', green);
+  await button(page, 'Заменить личный фон группы').waitFor();
+  await pick(page, 'Заменить личный фон группы', 'not-image.png', 'image/png', Buffer.from('ordinary invalid input'));
   await page
    .getByRole('alert')
    .filter({hasText: /PNG|Поддерж|файл|формат/})
@@ -352,8 +374,8 @@ async function main() {
   await navigate(page, groupA);
   await rendered(page, '255,0,0');
   await openGroupBackground(page, groupA);
-  await button(page, 'Фон приложения').click();
-  await button(page, 'Выбрать файл').waitFor();
+  await button(page, 'Использовать фон приложения').click();
+  await button(page, 'Выбрать личный фон группы').waitFor();
   await closeDialog(page);
   await rendered(page, '0,0,255');
   await navigate(page, groupB);
@@ -362,7 +384,13 @@ async function main() {
 
   if (process.env.WALLPAPER_VIDEO_FILE) {
    await openGroupBackground(page, groupB);
-   await pick(page, 'Заменить обои', 'local.webm', 'video/webm', await fs.readFile(process.env.WALLPAPER_VIDEO_FILE));
+   await pick(
+    page,
+    'Заменить личный фон группы',
+    'local.webm',
+    'video/webm',
+    await fs.readFile(process.env.WALLPAPER_VIDEO_FILE)
+   );
    await page.waitForFunction(() => {
     return Object.keys(localStorage).some(key => {
      if (!key.startsWith('sombra.wallpaper.v1.')) return false;

@@ -154,7 +154,9 @@ try {
      return;
     }
     if (cmd === 'import_wallpaper') {
-     await new Promise(resolve => setTimeout(resolve, 350));
+     await new Promise(resolve => {
+      globalThis.completeWallpaperImport = resolve;
+     });
      return {id: 'b'.repeat(32), mime: 'video/webm', source: 'desktop'};
     }
     if (cmd === 'import_workshop_wallpaper') {
@@ -314,16 +316,12 @@ try {
  await chooseFile.click();
  await device.getByRole('status', {name: ''}).filter({hasText: 'Обработка обоев…'}).waitFor();
  assert(await project.isDisabled(), 'other actions are held during import');
+ await page.evaluate(() => globalThis.completeWallpaperImport());
  await device.getByText('Видео', {exact: true}).waitFor();
  await replaceFile.waitFor();
  const thumb = device.locator('img');
  await thumb.waitFor();
- await page.waitForFunction(() => {
-  const section = [...document.querySelectorAll('section')].find(
-   el => el.querySelector('h3')?.textContent === 'Текущий фон'
-  );
-  return section?.querySelector('img')?.naturalWidth === 160;
- });
+ await page.waitForFunction(image => image.naturalWidth === 160, await thumb.elementHandle());
  assert.equal(await device.locator('video').count(), 0, 'only a still frame is shown');
  assert.equal(await page.evaluate(() => sessionStorage.getItem('test-media-play')), null);
  assert.equal(await reset.innerText(), '');
