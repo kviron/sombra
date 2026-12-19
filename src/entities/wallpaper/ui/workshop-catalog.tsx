@@ -56,7 +56,6 @@ export function WorkshopCatalog({
  embedded = false,
  onClose,
  onShare,
- onApplied,
  applyToSelf = false,
  signInScope
 }: {
@@ -65,7 +64,6 @@ export function WorkshopCatalog({
  initiallyOpen?: boolean;
  embedded?: boolean;
  onClose?: () => void;
- onApplied?: () => void;
  applyToSelf?: boolean;
  onShare?: (file: File, signal: AbortSignal) => Promise<void>;
  signInScope?: string;
@@ -201,7 +199,6 @@ export function WorkshopCatalog({
    const asset = await tauri.commands.wallpapers.importCatalog(item.id);
    await setWallpaper(scope, {mode: 'custom', asset}, signInScope);
    setStatus('Установлены обои: ' + item.title + '.');
-   onApplied?.();
   });
  }
  function share(item: CatalogItem) {

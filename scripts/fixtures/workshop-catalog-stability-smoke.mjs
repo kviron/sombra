@@ -55,6 +55,9 @@ try {
       return Promise.resolve();
      }
      if (command === 'read_wallpaper_catalog') return pending({local: true});
+     if (command === 'import_wallpaper_catalog') {
+      return Promise.resolve({id: ('a' + args.id).padEnd(32, '0'), mime: 'video/mp4', source: 'desktop'});
+     }
      if (command === 'workshop_downloader_status') return Promise.resolve(fallback ? 'missing' : 'ready');
      if (command === 'open_steam_workshop_item' && fallback) {
       window.dispatchEvent(new Event('blur'));
@@ -203,7 +206,12 @@ try {
    await failure.waitFor({state: 'hidden'});
    assert(await installedSteam.isVisible());
    assert.equal(await workshop.getAttribute('aria-selected'), 'false');
-   console.log('PASS external Steam watcher survives leaving Workshop');
+   await installedSteam.click();
+   await page.waitForFunction(() => localStorage.getItem('sombra.wallpaper.v1.app')?.includes('a1100'));
+   assert(await catalog.isVisible(), 'applying from Installed must keep catalog open');
+   await catalog.getByRole('button', {name: 'Закрыть каталог'}).click();
+   await catalog.waitFor({state: 'hidden'});
+   console.log('PASS external Steam watcher survives leaving Workshop; Installed Apply followed by explicit close');
    if (!attachedPage) await page.close();
    continue;
   }
@@ -351,7 +359,10 @@ try {
   await call(9, {configured: true, catalogFilters: true, items: []});
   await waitCall(10);
   await call(10, {configured: true, items: [remote('1300', 'Проверка QR')]});
-  await catalog.getByRole('button', {name: 'Установить: Проверка QR'}).waitFor();
+  const applyWorkshop = catalog.getByRole('button', {name: 'Установить: Проверка QR'});
+  await applyWorkshop.click();
+  await page.waitForFunction(() => localStorage.getItem('sombra.wallpaper.v1.app')?.includes('a1300'));
+  assert(await catalog.isVisible(), 'applying from Workshop must keep catalog open');
   assert.equal(await catalog.getByText('Скачано. Фон не изменён.').count(), 0);
   const sort = catalog.getByRole('button', {name: 'Сортировка Steam'});
   await sort.click();
