@@ -94,7 +94,7 @@ pub(crate) fn save(root: &Path, selected: &Path) -> Result<Asset, String> {
     save_bytes(root, &bytes)
 }
 
-fn save_bytes(root: &Path, bytes: &[u8]) -> Result<Asset, String> {
+pub(crate) fn save_bytes(root: &Path, bytes: &[u8]) -> Result<Asset, String> {
     let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
     if bytes.is_empty() || bytes.len() as u64 > FILE_LIMIT {
         return Err("Выберите файл не больше 32 МиБ.".into());

@@ -16,9 +16,33 @@ import {
  type AppearanceId
 } from '../lib/appearance';
 import {useAppBackground} from '../lib/use-app-background';
-import {GLASS_TINT_KEY, parseGlassTint} from '../lib/glass';
+import {
+ GLASS_BLUR_KEY,
+ GLASS_COLOR_KEY,
+ GLASS_TINT_KEY,
+ parseGlassBlur,
+ parseGlassColor,
+ parseGlassTint
+} from '../lib/glass';
 
 type Props = {children: ReactNode};
+
+function readLocal(key: string) {
+ try {
+  return localStorage.getItem(key);
+ } catch {
+  return null;
+ }
+}
+
+function writeLocal(key: string, value: string | null) {
+ try {
+  if (value === null) localStorage.removeItem(key);
+  else localStorage.setItem(key, value);
+ } catch {
+  // The live setting still works when storage is disabled.
+ }
+}
 
 /**
  * Провайдер темы по документации shadcn: класс `.dark` на `<html>` переключает
@@ -38,6 +62,8 @@ export function ThemeProvider({children}: Props) {
    return parseGlassTint(null);
   }
  });
+ const [glassColor, setGlassColorState] = useState(() => parseGlassColor(readLocal(GLASS_COLOR_KEY)));
+ const [glassBlur, setGlassBlurState] = useState(() => parseGlassBlur(readLocal(GLASS_BLUR_KEY)));
  const accentTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
  const theme = themeMode === 'system' ? systemTheme : themeMode;
  const accentColor = getAccentColor(accent, theme);
@@ -45,6 +71,18 @@ export function ThemeProvider({children}: Props) {
  useLayoutEffect(() => {
   document.documentElement.style.setProperty('--glass-tint-strength', String(glassTint / 100));
  }, [glassTint]);
+
+ useLayoutEffect(() => {
+  const {style} = document.documentElement;
+  style.setProperty('--glass-blur', glassBlur + 'px');
+  if (glassColor) {
+   style.setProperty('--glass-color-custom', glassColor);
+   style.setProperty('--glass-color-mix', '18%');
+  } else {
+   style.removeProperty('--glass-color-custom');
+   style.removeProperty('--glass-color-mix');
+  }
+ }, [glassBlur, glassColor]);
 
  useEffect(() => {
   applyTheme(theme);
@@ -92,6 +130,18 @@ export function ThemeProvider({children}: Props) {
   }
  }
 
+ function setGlassColor(next: string | null) {
+  const value = parseGlassColor(next);
+  setGlassColorState(value);
+  writeLocal(GLASS_COLOR_KEY, value);
+ }
+
+ function setGlassBlur(next: number) {
+  const value = parseGlassBlur(String(next));
+  setGlassBlurState(value);
+  writeLocal(GLASS_BLUR_KEY, String(value));
+ }
+
  function setAccent(next: Accent) {
   clearTimeout(accentTimer.current);
   if (next === accent) return;
@@ -114,6 +164,10 @@ export function ThemeProvider({children}: Props) {
     appearances: APPEARANCES,
     setAppearance,
     glassTint,
+    glassColor,
+    setGlassColor,
+    glassBlur,
+    setGlassBlur,
     setGlassTint,
     accent,
     setAccent,

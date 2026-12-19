@@ -7,11 +7,13 @@ use tauri::{ipc::Response, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::wallpapers::{
-    direct_file, media_type, read_bounded, root, save, Asset, FILE_LIMIT, MANIFEST_LIMIT,
+    direct_file, media_type, read_bounded, root, save, save_bytes, Asset, FILE_LIMIT, MANIFEST_LIMIT,
 };
 
 const LINK: &str = ".catalog-directory.json";
-const PREVIEW_LIMIT: u64 = 512 * 1024;
+const LIBRARY_LINK: &str = ".library-directory.json";
+const PREVIEW_LIMIT: u64 = 1024 * 1024;
+static GIF_DECODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const MAX_ENTRIES: usize = 1200;
 const MAX_ITEMS: usize = 400;
 const BAD_FOLDER: &str = "Папка обоев недоступна. Выберите папку Workshop или DSH заново.";
@@ -39,6 +41,7 @@ struct Project {
     item: CatalogItem,
     media: Option<PathBuf>,
     preview: Option<PathBuf>,
+    gif_preview: bool,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -55,8 +58,8 @@ fn directory(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
 }
 
-fn selected_path(cache: &Path) -> Result<Option<PathBuf>, String> {
-    let path = cache.join(LINK);
+fn selected_path(cache: &Path, link: &str) -> Result<Option<PathBuf>, String> {
+    let path = cache.join(link);
     match fs::symlink_metadata(&path) {
         Ok(meta) if meta.file_type().is_file() => {
             let bytes = read_bounded(&path, 8192)?;
@@ -74,7 +77,7 @@ fn selected_path(cache: &Path) -> Result<Option<PathBuf>, String> {
     }
 }
 
-fn remember(cache: &Path, path: &Path) -> Result<(), String> {
+fn remember(cache: &Path, path: &Path, link: &str) -> Result<(), String> {
     let data = serde_json::to_vec(path).map_err(|_| BAD_FOLDER)?;
     let temp = cache.join(format!(".catalog-{}.tmp", uuid::Uuid::new_v4().simple()));
     let result = (|| {
@@ -84,7 +87,7 @@ fn remember(cache: &Path, path: &Path) -> Result<(), String> {
             .open(&temp)?;
         file.write_all(&data)?;
         drop(file);
-        fs::rename(&temp, cache.join(LINK))
+        fs::rename(&temp, cache.join(link))
     })();
     if result.is_err() {
         let _ = fs::remove_file(temp);
@@ -117,6 +120,54 @@ fn probe(dir: &Path, name: &str, limit: u64, family: &str) -> Option<(PathBuf, &
         .ok()?;
     let mime = media_type(&head)?;
     mime.starts_with(family).then_some((path, mime))
+}
+
+fn gif_preview(dir: &Path, name: &str) -> Option<PathBuf> {
+    if !direct_file(name) {
+        return None;
+    }
+    let path = dir.join(name);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !meta.file_type().is_file() || meta.len() < 13 || meta.len() > PREVIEW_LIMIT {
+        return None;
+    }
+    let mut header = [0; 10];
+    File::open(&path).ok()?.read_exact(&mut header).ok()?;
+    valid_gif_header(&header).then_some(path)
+}
+
+fn valid_gif_header(head: &[u8]) -> bool {
+    if head.len() < 10 || !(head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a")) {
+        return false;
+    }
+    let width = u16::from_le_bytes([head[6], head[7]]);
+    let height = u16::from_le_bytes([head[8], head[9]]);
+    width > 0 && height > 0 && width <= 4096 && height <= 4096
+        && u32::from(width) * u32::from(height) <= 8_000_000
+}
+
+fn static_gif_poster(path: &Path) -> Result<Vec<u8>, String> {
+    use image::{codecs::jpeg::JpegEncoder, ImageFormat, ImageReader, Limits};
+    let _operation = GIF_DECODE.lock().map_err(|_| BAD_ITEM)?;
+    let raw = read_bounded(path, PREVIEW_LIMIT)?;
+    if !valid_gif_header(&raw) {
+        return Err(BAD_ITEM.into());
+    }
+    let mut reader = ImageReader::with_format(std::io::Cursor::new(raw), ImageFormat::Gif);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    let frame = reader.decode().map_err(|_| BAD_ITEM)?.thumbnail(960, 540).into_rgb8();
+    let mut bytes = Vec::new();
+    JpegEncoder::new_with_quality(&mut bytes, 82)
+        .encode_image(&frame)
+        .map_err(|_| BAD_ITEM)?;
+    if bytes.len() as u64 > PREVIEW_LIMIT {
+        return Err(BAD_ITEM.into());
+    }
+    Ok(bytes)
 }
 
 fn project(base: &Path, id: &str) -> Option<Project> {
@@ -163,6 +214,11 @@ fn project(base: &Path, id: &str) -> Option<Project> {
             }
             field("file").and_then(|name| probe(&dir, name, PREVIEW_LIMIT, "image/"))
         });
+    let gif = if image.is_none() {
+        field("preview").and_then(|name| gif_preview(&dir, name))
+    } else {
+        None
+    };
     let import_kind = actual
         .as_ref()
         .map(|(_, mime)| {
@@ -172,9 +228,10 @@ fn project(base: &Path, id: &str) -> Option<Project> {
                 "image"
             }
         })
-        .or_else(|| image.as_ref().map(|_| "preview"));
-    let preview_mime = image.as_ref().map(|(_, mime)| *mime);
-    let preview = image.map(|(path, _)| path);
+        .or_else(|| (image.is_some() || gif.is_some()).then_some("preview"));
+    let preview_mime = image.as_ref().map(|(_, mime)| *mime).or_else(|| gif.as_ref().map(|_| "image/jpeg"));
+    let gif_preview = gif.is_some();
+    let preview = image.map(|(path, _)| path).or(gif);
     let media = actual.map(|(path, _)| path).or_else(|| preview.clone());
     Some(Project {
         item: CatalogItem {
@@ -187,6 +244,7 @@ fn project(base: &Path, id: &str) -> Option<Project> {
         },
         media,
         preview,
+        gif_preview,
     })
 }
 
@@ -223,14 +281,106 @@ fn scan(base: &Path) -> Result<Catalog, String> {
     })
 }
 
+fn ensure_library_path(cache: &Path, dir: &Path) -> Result<(), String> {
+    let cache = cache.canonicalize().map_err(|_| BAD_FOLDER)?;
+    if dir.starts_with(cache) {
+        return Err("Папка библиотеки и кэш обоев должны быть разными.".into());
+    }
+    Ok(())
+}
+
+fn library_path(cache: &Path) -> Result<PathBuf, String> {
+    let dir = match selected_path(cache, LIBRARY_LINK) {
+        Ok(Some(path)) => path,
+        Ok(None) => {
+            let path = cache.with_file_name("wallpaper-library");
+            fs::create_dir_all(&path).map_err(|_| BAD_FOLDER)?;
+            if !directory(&path) {
+                return Err(BAD_FOLDER.into());
+            }
+            path.canonicalize().map_err(|_| BAD_FOLDER)?
+        }
+        Err(_) => return Err("Папка библиотеки недоступна. Выберите другую папку или восстановите стандартную.".into()),
+    };
+    ensure_library_path(cache, &dir)?;
+    Ok(dir)
+}
+
+fn library_project(base: &Path, name: &str) -> Option<Project> {
+    if name.len() > 1024 || !direct_file(name) {
+        return None;
+    }
+    let extension = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
+    let expected = match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        _ => return None,
+    };
+    let (path, mime) = probe(base, name, FILE_LIMIT, expected)?;
+    if path.canonicalize().ok()?.parent() != Some(base) {
+        return None;
+    }
+    let image = mime.starts_with("image/");
+    Some(Project {
+        item: CatalogItem {
+            id: name.to_owned(),
+            title: tidy(name, 120),
+            kind: if image { "image" } else { "video" }.into(),
+            tags: vec![],
+            import_kind: Some(if image { "image" } else { "video" }),
+            preview_mime: Some(mime),
+        },
+        gif_preview: false,
+        preview: Some(path.clone()),
+        media: Some(path),
+    })
+}
+
+fn scan_library(base: &Path) -> Result<Catalog, String> {
+    let mut items = Vec::new();
+    let mut limited = false;
+    for (count, entry) in fs::read_dir(base).map_err(|_| "Папка библиотеки недоступна.")?.enumerate() {
+        if count >= MAX_ENTRIES || items.len() >= MAX_ITEMS {
+            limited = true;
+            break;
+        }
+        if let Some(item) = entry.ok().and_then(|entry| entry.file_name().to_str().and_then(|name| library_project(base, name))) {
+            items.push(item.item);
+        }
+    }
+    items.sort_by_cached_key(|item| item.title.to_lowercase());
+    Ok(Catalog { folder: tidy(&base.to_string_lossy(), 4096), items, limited })
+}
+
+fn catalog_project(cache: &Path, id: &str, library: bool) -> Result<Project, String> {
+    if library {
+        library_project(&library_path(cache)?, id).ok_or_else(|| BAD_ITEM.into())
+    } else {
+        project(&selected_path(cache, LINK)?.ok_or(BAD_FOLDER)?, id).ok_or_else(|| BAD_ITEM.into())
+    }
+}
+
 #[tauri::command]
-pub async fn pick_wallpaper_catalog(window: WebviewWindow) -> Result<Option<Catalog>, String> {
+pub async fn open_wallpaper_library(window: WebviewWindow) -> Result<(), String> {
     let cache = root(&window)?;
+    let dir = tauri::async_runtime::spawn_blocking(move || library_path(&cache))
+        .await.map_err(|_| BAD_FOLDER)??;
+    tauri_plugin_opener::open_path(&dir, None::<&str>)
+        .map_err(|_| "Не удалось открыть папку библиотеки.".into())
+}
+
+#[tauri::command]
+pub async fn pick_wallpaper_catalog(window: WebviewWindow, library: Option<bool>) -> Result<Option<Catalog>, String> {
+    let cache = root(&window)?;
+    let library = library.unwrap_or(false);
     let picker = window
         .dialog()
         .file()
         .set_parent(&window)
-        .set_title("Выберите Workshop / 431960 или DSH / uploads");
+        .set_title(if library { "Выберите папку с обоями" } else { "Выберите Workshop / 431960 или DSH / uploads" });
     tauri::async_runtime::spawn_blocking(move || {
         let Some(chosen) = picker.blocking_pick_folder() else {
             return Ok(None);
@@ -240,8 +390,13 @@ pub async fn pick_wallpaper_catalog(window: WebviewWindow) -> Result<Option<Cata
         if !directory(&dir) {
             return Err(BAD_FOLDER.into());
         }
-        let catalog = scan(&dir)?;
-        remember(&cache, &dir)?;
+        let catalog = if library {
+            ensure_library_path(&cache, &dir)?;
+            scan_library(&dir)?
+        } else {
+            scan(&dir)?
+        };
+        remember(&cache, &dir, if library { LIBRARY_LINK } else { LINK })?;
         Ok(Some(catalog))
     })
     .await
@@ -249,18 +404,22 @@ pub async fn pick_wallpaper_catalog(window: WebviewWindow) -> Result<Option<Cata
 }
 
 #[tauri::command]
-pub async fn read_wallpaper_catalog(window: WebviewWindow) -> Result<Option<Catalog>, String> {
+pub async fn read_wallpaper_catalog(window: WebviewWindow, library: Option<bool>) -> Result<Option<Catalog>, String> {
     let cache = root(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
-        selected_path(&cache)?.map(|dir| scan(&dir)).transpose()
+        if library.unwrap_or(false) {
+            Ok(Some(scan_library(&library_path(&cache)?)?))
+        } else {
+            selected_path(&cache, LINK)?.map(|dir| scan(&dir)).transpose()
+        }
     })
     .await
     .map_err(|_| BAD_FOLDER)?
 }
 
 #[tauri::command]
-pub async fn forget_wallpaper_catalog(window: WebviewWindow) -> Result<(), String> {
-    let link = root(&window)?.join(LINK);
+pub async fn forget_wallpaper_catalog(window: WebviewWindow, library: Option<bool>) -> Result<(), String> {
+    let link = root(&window)?.join(if library.unwrap_or(false) { LIBRARY_LINK } else { LINK });
     match fs::remove_file(link) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -272,12 +431,18 @@ pub async fn forget_wallpaper_catalog(window: WebviewWindow) -> Result<(), Strin
 pub async fn preview_wallpaper_catalog(
     window: WebviewWindow,
     id: String,
+    library: Option<bool>,
 ) -> Result<Response, String> {
     let cache = root(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let base = selected_path(&cache)?.ok_or(BAD_FOLDER)?;
-        let entry = project(&base, &id).ok_or(BAD_ITEM)?;
-        let bytes = read_bounded(&entry.preview.ok_or(BAD_ITEM)?, PREVIEW_LIMIT)?;
+        let library = library.unwrap_or(false);
+        let entry = catalog_project(&cache, &id, library)?;
+        let preview = entry.preview.ok_or(BAD_ITEM)?;
+        let bytes = if entry.gif_preview {
+            static_gif_poster(&preview)?
+        } else {
+            read_bounded(&preview, if library { FILE_LIMIT } else { PREVIEW_LIMIT })?
+        };
         if !media_type(&bytes).is_some_and(|mime| Some(mime) == entry.item.preview_mime) {
             return Err(BAD_ITEM.into());
         }
@@ -288,12 +453,16 @@ pub async fn preview_wallpaper_catalog(
 }
 
 #[tauri::command]
-pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String) -> Result<Asset, String> {
+pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library: Option<bool>) -> Result<Asset, String> {
     let cache = root(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let base = selected_path(&cache)?.ok_or(BAD_FOLDER)?;
-        let entry = project(&base, &id).ok_or(BAD_ITEM)?;
-        save(&cache, &entry.media.ok_or(BAD_ITEM)?)
+        let entry = catalog_project(&cache, &id, library.unwrap_or(false))?;
+        let media = entry.media.ok_or(BAD_ITEM)?;
+        if entry.gif_preview && entry.item.import_kind == Some("preview") {
+            save_bytes(&cache, &static_gif_poster(&media)?)
+        } else {
+            save(&cache, &media)
+        }
     })
     .await
     .map_err(|_| BAD_ITEM)?
@@ -349,6 +518,78 @@ mod tests {
         for id in ["0", "01", "1/2", "1?x=y", "18446744073709551616"] {
             assert!(open_workshop_item(id, |_| panic!("invalid ID reached opener")).is_err());
         }
+    }
+
+    #[test]
+    fn plain_library_scans_supported_direct_files_without_projects() {
+        let tmp = std::env::temp_dir().join(format!("sombra-library-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join("wallpapers")).unwrap();
+        let cache = tmp.join("wallpapers");
+        let default = library_path(&cache).unwrap();
+        assert_ne!(default, cache.canonicalize().unwrap());
+        fs::write(default.join("Dunes.jpg"), b"\xff\xd8\xfftest").unwrap();
+        fs::write(default.join("Clouds.mp4"), b"\0\0\0\x18ftypisom").unwrap();
+        fs::write(default.join("spoof.webp"), b"\xff\xd8\xfftest").unwrap();
+        fs::write(default.join("page.html"), b"<script>bad</script>").unwrap();
+        fs::create_dir_all(default.join("private")).unwrap();
+        fs::write(default.join("private/hidden.jpg"), b"\xff\xd8\xfftest").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(default.join("Dunes.jpg"), default.join("linked.jpg")).unwrap();
+        let list = scan_library(&default).unwrap();
+        assert_eq!(list.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["Clouds.mp4", "Dunes.jpg"]);
+        assert!(library_project(&default, "private/hidden.jpg").is_none());
+        assert_eq!(catalog_project(&cache, "Clouds.mp4", true).unwrap().item.preview_mime, Some("video/mp4"));
+        let custom = tmp.join("custom");
+        fs::create_dir(&custom).unwrap();
+        remember(&cache, &custom.canonicalize().unwrap(), LIBRARY_LINK).unwrap();
+        assert!(scan_library(&library_path(&cache).unwrap()).unwrap().items.is_empty());
+        fs::remove_file(cache.join(LIBRARY_LINK)).unwrap();
+        assert_eq!(library_path(&cache).unwrap(), default);
+        assert!(default.join("Dunes.jpg").is_file());
+        assert!(ensure_library_path(&cache, &cache.canonicalize().unwrap()).is_err());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn gif_posters_are_static_jpegs_and_large_dimensions_are_rejected() {
+        let tmp = std::env::temp_dir().join(format!("sombra-gif-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&tmp).unwrap();
+        let data = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff!\xf9\x04\x01\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
+        let poster = tmp.join("preview.gif");
+        fs::write(&poster, data).unwrap();
+        assert_eq!(gif_preview(&tmp, "preview.gif").as_deref(), Some(poster.as_path()));
+        assert_eq!(media_type(&static_gif_poster(&poster).unwrap()), Some("image/jpeg"));
+        let mut enlarged = *data;
+        enlarged[6] = 255;
+        enlarged[7] = 255;
+        fs::write(&poster, enlarged).unwrap();
+        assert!(gif_preview(&tmp, "preview.gif").is_none());
+        assert!(static_gif_poster(&poster).is_err());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn larger_workshop_posters_remain_bounded() {
+        let tmp = std::env::temp_dir().join(format!("sombra-poster-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join("1")).unwrap();
+        fs::create_dir_all(tmp.join("2")).unwrap();
+        let base = tmp.canonicalize().unwrap();
+        fs::write(base.join("1/project.json"), br#"{"type":"scene","file":"scene.pkg","preview":"a.jpg"}"#).unwrap();
+        fs::write(base.join("2/project.json"), br#"{"type":"video","file":"a.mp4","preview":"a.jpg"}"#).unwrap();
+        fs::write(base.join("2/a.mp4"), b"\0\0\0\x18ftypisom").unwrap();
+        for (id, size) in [("1", 795_837), ("2", 636_139)] {
+            let mut poster = vec![0; size];
+            poster[..3].copy_from_slice(b"\xff\xd8\xff");
+            fs::write(base.join(id).join("a.jpg"), poster).unwrap();
+            let entry = project(&base, id).unwrap();
+            assert_eq!(entry.item.preview_mime, Some("image/jpeg"));
+            assert_eq!(entry.item.import_kind, Some(if id == "1" { "preview" } else { "video" }));
+        }
+        let oversized = File::create(base.join("1/a.jpg")).unwrap();
+        oversized.set_len(PREVIEW_LIMIT + 1).unwrap();
+        drop(oversized);
+        assert!(project(&base, "1").unwrap().item.import_kind.is_none());
+        fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]

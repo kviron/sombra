@@ -9,6 +9,7 @@ import {groupService} from '@/entities/group';
 import {MeshGradient} from '@paper-design/shaders-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTheme} from '../lib/useTheme';
+import {useWallpaperPlayback} from '../lib/wallpaper-playback';
 import './app-background.css';
 
 const palettes = {
@@ -29,6 +30,7 @@ const noColors: string[] = [];
 
 export function AppBackground({preview = false, groupsEnabled = true}: {preview?: boolean; groupsEnabled?: boolean}) {
  const {background, backgroundImage} = useTheme();
+ const playback = useWallpaperPlayback();
  const activeGroup = useActiveGroupWallpaper();
  const group = !preview && groupsEnabled ? activeGroup : undefined;
  const personal = useWallpaper(group?.scope);
@@ -60,6 +62,7 @@ export function AppBackground({preview = false, groupsEnabled = true}: {preview?
     key={active.key}
     url={active.url}
     mime={active.mime}
+    filter={`brightness(${playback.brightness}%) saturate(${playback.saturation}%)`}
     source={active.source}
     groupId={active.source.endsWith('-group') ? group?.group : undefined}
     onError={() => setFailed(items => [...items.slice(-7), active.key])}

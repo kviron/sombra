@@ -116,6 +116,7 @@ async function rendered(page, rgb) {
   return [...document.querySelectorAll('[data-app-background="custom"] img, [data-group-background] img')].some(
    image => {
     if (!image.complete || !image.naturalWidth || !image.checkVisibility()) return false;
+    if (getComputedStyle(image).filter !== 'brightness(0.9) saturate(1)') return false;
     const c = document.createElement('canvas');
     c.width = c.height = 1;
     const ctx = c.getContext('2d');
@@ -265,7 +266,14 @@ async function main() {
    await v.waitFor();
    await page.waitForFunction(() => {
     const v = document.querySelector('[data-app-background="custom"] video, [data-group-background] video');
-    return v && v.readyState >= 2 && v.paused && v.muted && v.loop;
+    return (
+     v &&
+     v.readyState >= 2 &&
+     v.paused &&
+     v.muted &&
+     v.loop &&
+     getComputedStyle(v).filter === 'brightness(0.9) saturate(1)'
+    );
    });
    await navigate(page, groupA);
    await v.waitFor({state: 'detached'});

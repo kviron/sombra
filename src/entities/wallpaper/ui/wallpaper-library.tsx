@@ -1,0 +1,254 @@
+import {useCallback, useEffect, useRef, useState} from 'react';
+import {Dialog} from 'radix-ui';
+import {FolderOpen, X} from 'lucide-react';
+import {tauri} from '@/shared/api';
+import type {CatalogItem, WallpaperCatalog} from '@/shared/types';
+import {Button} from '@/shared/ui/button';
+import {Input} from '@/shared/ui/input';
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {setWallpaper} from '../model/wallpaper';
+
+const pageSize = 12;
+
+function LibraryPreview({item}: {item: CatalogItem}) {
+ const [open, setOpen] = useState(false);
+ const [src, setSrc] = useState('');
+ const [error, setError] = useState(false);
+ useEffect(() => {
+  if (!open) return;
+  let active = true;
+  let url = '';
+  void tauri.commands.wallpapers
+   .previewCatalog(item.id, true)
+   .then(bytes => {
+    if (!active) return;
+    url = URL.createObjectURL(new Blob([bytes], {type: item.previewMime ?? undefined}));
+    setSrc(url);
+   })
+   .catch(() => {
+    if (active) setError(true);
+   });
+  return () => {
+   active = false;
+   if (url) URL.revokeObjectURL(url);
+  };
+ }, [open, item.id, item.previewMime]);
+ return (
+  <Dialog.Root
+   open={open}
+   onOpenChange={value => {
+    setOpen(value);
+    if (!value) {
+     setSrc('');
+     setError(false);
+    }
+   }}
+  >
+   <Dialog.Trigger asChild>
+    <Button type="button" size="sm" variant="ghost" aria-label={'Посмотреть обои: ' + item.title}>
+     Превью
+    </Button>
+   </Dialog.Trigger>
+   <Dialog.Portal>
+    <DialogBackdrop className="z-[160]" />
+    <DialogSurface className="border-glass-line text-foreground fixed top-1/2 left-1/2 z-[161] grid w-[min(94vw,840px)] -translate-1/2 gap-3 rounded-xl border p-3">
+     <header className="flex items-center justify-between gap-2">
+      <Dialog.Title className="min-w-0 text-sm font-semibold break-words">{item.title}</Dialog.Title>
+      <Dialog.Close asChild>
+       <Button type="button" size="icon-sm" variant="ghost" aria-label="Закрыть превью">
+        <X />
+       </Button>
+      </Dialog.Close>
+     </header>
+     <Dialog.Description className="sr-only">Предпросмотр локальных обоев</Dialog.Description>
+     {error ? (
+      <p role="alert">Не удалось открыть этот файл. Проверьте формат и кодек.</p>
+     ) : src ? (
+      item.importKind === 'video' ? (
+       <video
+        src={src}
+        muted
+        controls
+        playsInline
+        onError={() => setError(true)}
+        className="max-h-[72dvh] w-full rounded-md"
+       />
+      ) : (
+       <img
+        alt={item.title}
+        src={src}
+        onError={() => setError(true)}
+        className="max-h-[72dvh] w-full rounded-md object-contain"
+       />
+      )
+     ) : (
+      <p role="status">Загружаю превью…</p>
+     )}
+    </DialogSurface>
+   </Dialog.Portal>
+  </Dialog.Root>
+ );
+}
+
+export function WallpaperLibrary({scope}: {scope: string}) {
+ const native = tauri.isTauri();
+ const [catalog, setCatalog] = useState<WallpaperCatalog | null>(null);
+ const [query, setQuery] = useState('');
+ const [page, setPage] = useState(0);
+ const [message, setMessage] = useState('');
+ const [error, setError] = useState('');
+ const [busy, setBusy] = useState(false);
+ const lock = useRef(false);
+ const run = useCallback(async (action: () => Promise<void>) => {
+  if (lock.current) return;
+  lock.current = true;
+  setBusy(true);
+  setError('');
+  setMessage('');
+  try {
+   await action();
+  } catch (cause) {
+   setError(cause instanceof Error ? cause.message : String(cause));
+  } finally {
+   lock.current = false;
+   setBusy(false);
+  }
+ }, []);
+ const refresh = useCallback(async () => {
+  setCatalog(await tauri.commands.wallpapers.readCatalog(true));
+  setPage(0);
+ }, []);
+ useEffect(() => {
+  if (native) void run(refresh);
+ }, [native, refresh, run]);
+ const results =
+  catalog?.items.filter(item => item.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
+ if (!native)
+  return (
+   <p className="text-muted-foreground text-xs">
+    Папка с обоями доступна в настольной Sombra. Здесь можно выбрать отдельный файл.
+   </p>
+  );
+ const button = (text: string, action: () => Promise<void>) => (
+  <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void run(action)}>
+   {text}
+  </Button>
+ );
+ return (
+  <section aria-label="Мои обои" className="glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3">
+   <div>
+    <h3 className="text-sm font-semibold">Мои обои</h3>
+    <p className="text-muted-foreground text-xs">PNG, JPEG, WebP, MP4 и WebM до 32 МиБ. Steam не нужен.</p>
+   </div>
+   {catalog && (
+    <p title={catalog.folder} className="text-muted-foreground text-xs break-all">
+     {catalog.folder}
+    </p>
+   )}
+   <div className="flex flex-wrap gap-2">
+    <Button
+     type="button"
+     variant="outline"
+     size="sm"
+     disabled={busy}
+     onClick={() =>
+      void run(async () => {
+       const next = await tauri.commands.wallpapers.pickCatalog(true);
+       if (next) {
+        setCatalog(next);
+        setPage(0);
+       }
+      })
+     }
+    >
+     <FolderOpen />
+     Выбрать папку с обоями
+    </Button>
+    {button('Открыть папку', async () => {
+     await tauri.commands.wallpapers.openLibrary();
+    })}
+    {button('Обновить', refresh)}
+    {button('Вернуть стандартную папку', async () => {
+     await tauri.commands.wallpapers.forgetCatalog(true);
+     await refresh();
+    })}
+   </div>
+   <p className="text-muted-foreground text-xs">
+    Смена папки не переносит файлы и не сбрасывает применённые обои. Подпапки не просматриваются.
+   </p>
+   {busy && (
+    <p role="status" className="text-muted-foreground text-xs">
+     Открываю библиотеку…
+    </p>
+   )}
+   {error && (
+    <p role="alert" className="text-destructive text-xs">
+     {error}
+    </p>
+   )}
+   {message && (
+    <p role="status" className="text-muted-foreground text-xs">
+     {message}
+    </p>
+   )}
+   {!!catalog?.items.length && (
+    <Input
+     type="search"
+     aria-label="Поиск в моих обоях"
+     placeholder="Поиск в моих обоях"
+     value={query}
+     maxLength={100}
+     onChange={event => {
+      setQuery(event.currentTarget.value);
+      setPage(0);
+     }}
+    />
+   )}
+   {catalog?.limited && <p className="text-muted-foreground text-xs">Показана только часть файлов.</p>}
+   {catalog && !results.length && (
+    <p className="text-muted-foreground text-xs">
+     {query ? 'Нет совпадений.' : 'Нет поддерживаемых файлов. Добавьте их в папку и обновите список.'}
+    </p>
+   )}
+   {!!results.length && (
+    <ul className="divide-border/60 divide-y">
+     {results.slice(page * pageSize, (page + 1) * pageSize).map(item => (
+      <li key={catalog?.folder + ':' + item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+       <div className="min-w-0 flex-1">
+        <p title={item.title} className="truncate text-sm font-medium">
+         {item.title}
+        </p>
+        <p className="text-muted-foreground text-xs">{item.importKind === 'video' ? 'Видео' : 'Изображение'}</p>
+       </div>
+       <LibraryPreview item={item} />
+       {button('Применить', async () => {
+        const asset = await tauri.commands.wallpapers.importCatalog(item.id, true);
+        await setWallpaper(scope, {mode: 'custom', asset});
+        setMessage('Установлены обои: ' + item.title + '.');
+       })}
+      </li>
+     ))}
+    </ul>
+   )}
+   {results.length > pageSize && (
+    <nav aria-label="Страницы моих обоев" className="flex items-center justify-between">
+     <Button type="button" variant="outline" size="sm" disabled={!page} onClick={() => setPage(page - 1)}>
+      Назад
+     </Button>
+     <span className="text-xs">
+      {page + 1} / {Math.ceil(results.length / pageSize)}
+     </span>
+     <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      disabled={(page + 1) * pageSize >= results.length}
+      onClick={() => setPage(page + 1)}
+     >
+      Дальше
+     </Button>
+    </nav>
+   )}
+  </section>
+ );
+}

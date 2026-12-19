@@ -8,3 +8,10 @@
  border-block-start: 0;
  background: transparent;
 }
+
+/* The profile card is an inset on the navigation surface, not a second blur
+   layer. Keep its distinct fill, radius, border and control affordances. */
+[data-slot='navigation-sidebar-footer'] .chat-profile-widget {
+ -webkit-backdrop-filter: none;
+ backdrop-filter: none;
+}

@@ -5,12 +5,14 @@ export function WallpaperLayer({
  mime,
  source,
  groupId,
+ filter,
  onError
 }: {
  url: string;
  mime: string;
  source: string;
  groupId?: string;
+ filter?: string;
  onError: () => void;
 }) {
  const ref = useRef<HTMLVideoElement>(null);
@@ -42,6 +44,7 @@ export function WallpaperLayer({
     <video
      ref={ref}
      src={url}
+     style={{filter}}
      muted
      playsInline
      loop
@@ -51,7 +54,7 @@ export function WallpaperLayer({
      onLoadedData={() => setReady(true)}
     />
    ) : (
-    <img alt="" src={url} draggable={false} className="size-full object-cover" onError={onError} />
+    <img alt="" src={url} style={{filter}} draggable={false} className="size-full object-cover" onError={onError} />
    )}
   </div>
  );

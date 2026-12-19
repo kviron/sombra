@@ -320,7 +320,7 @@ export function ChatServerRail({state, nav, panels, calls}: Pick<Props, 'state' 
  const shortcut = useShortcuts(s => s.search);
  return (
   <nav
-   className="server-rail glass-panel glass-paper-pane flex shrink-0 [scrollbar-width:none] flex-col items-center gap-2 overflow-auto"
+   className="server-rail bg-transparent flex shrink-0 [scrollbar-width:none] flex-col items-center gap-2 overflow-auto"
    aria-label="Группы"
   >
    <TooltipLabel content="Личные сообщения">

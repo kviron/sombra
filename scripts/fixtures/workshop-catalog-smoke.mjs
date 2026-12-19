@@ -101,17 +101,37 @@ try {
    const bytes = new Uint8Array([...atob(c.toDataURL().split(',')[1])].map(char => char.charCodeAt(0)));
    return bytes.buffer;
   };
+  const files = [
+   {id: 'Янтарь.png', title: 'Янтарь.png', kind: 'image', tags: [], importKind: 'image', previewMime: 'image/png'}
+  ];
+  const library = () => ({
+   folder: localStorage.getItem('test-library') || 'wallpaper-library',
+   items: files,
+   limited: false
+  });
   window.__TAURI_INTERNALS__ = {
    invoke: async (cmd, args) => {
     if (cmd === 'open_steam_workshop_item') {
      sessionStorage.setItem('test-opened-steam-item', args.id);
      return;
     }
-    if (cmd === 'read_wallpaper_catalog') return null;
-    if (cmd === 'pick_wallpaper_catalog') return {folder: 'uploads', items, limited: false};
-    if (cmd === 'forget_wallpaper_catalog') return;
+    if (cmd === 'read_wallpaper_catalog') return args.library ? library() : null;
+    if (cmd === 'pick_wallpaper_catalog') {
+     if (!args.library) return {folder: 'uploads', items, limited: false};
+     localStorage.setItem('test-library', 'Custom album');
+     return library();
+    }
+    if (cmd === 'forget_wallpaper_catalog') {
+     if (args.library) localStorage.removeItem('test-library');
+     return;
+    }
+    if (cmd === 'open_wallpaper_library') {
+     sessionStorage.setItem('test-library-open', library().folder);
+     return;
+    }
     if (cmd === 'preview_wallpaper_catalog') return sample(args.id);
-    if (cmd === 'import_wallpaper_catalog') return {id: 'a'.repeat(32), mime: 'video/mp4', source: 'desktop'};
+    if (cmd === 'import_wallpaper_catalog')
+     return {id: 'a'.repeat(32), mime: args.library ? 'image/png' : 'video/mp4', source: 'desktop'};
     if (cmd === 'remote_api' && args.request.op === 'steam_workshop_search') {
      if (args.request.status_only) return {configured: true, items: []};
      return {
@@ -155,9 +175,24 @@ try {
    const reactDom = await import('/node_modules/.vite/deps/react-dom_client.js');
    const {createRoot} = reactDom.default ?? reactDom;
    const {WorkshopCatalog} = await import('/src/entities/wallpaper/ui/workshop-catalog.tsx');
+   const {WallpaperLibrary} = await import('/src/entities/wallpaper/ui/wallpaper-library.tsx');
+   const {WallpaperPlaybackSettings} =
+    await import('/src/app/providers/ThemeProvider/ui/WallpaperPlaybackSettings.tsx');
+   const {useWallpaperPlayback} = await import('/src/app/providers/ThemeProvider/lib/wallpaper-playback.ts');
+   const {WallpaperLayer} = await import('/src/entities/wallpaper/ui/wallpaper-layer.tsx');
    const {TooltipProvider} = await import('/src/shared/ui/tooltip.tsx');
    await import('/src/app/styles/index.css?import');
    const h = React.createElement;
+   function PlaybackProbe() {
+    const playback = useWallpaperPlayback();
+    const filter = 'brightness(' + playback.brightness + '%) saturate(' + playback.saturation + '%)';
+    const blob = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+    return h(
+     'div',
+     {hidden: true},
+     h(WallpaperLayer, {url: blob, mime: 'image/gif', source: 'app', filter, onError() {}})
+    );
+   }
    createRoot(document.getElementById('fixture')).render(
     h(
      TooltipProvider,
@@ -175,6 +210,9 @@ try {
        }
       },
       h('h1', {className: 'text-lg font-semibold'}, 'Внешний вид'),
+      h(WallpaperLibrary, {scope: 'app'}),
+      h(WallpaperPlaybackSettings),
+      h(PlaybackProbe),
       h(WorkshopCatalog, {
        scope: 'app',
        onShare: file =>
@@ -186,8 +224,45 @@ try {
   },
   {inter, latin}
  );
+ const library = page.getByRole('region', {name: 'Мои обои'});
+ await library.getByText('wallpaper-library', {exact: true}).waitFor();
+ await library.getByRole('button', {name: 'Выбрать папку с обоями'}).click();
+ await library.getByText('Custom album', {exact: true}).waitFor();
+ await library.getByRole('button', {name: 'Открыть папку'}).click();
+ await page.waitForFunction(() => sessionStorage.getItem('test-library-open') === 'Custom album');
+ await library.getByRole('button', {name: 'Посмотреть обои: Янтарь.png'}).click();
+ const localPreview = page.getByRole('dialog', {name: 'Янтарь.png'});
+ await localPreview.locator('img').waitFor();
+ await localPreview.getByRole('button', {name: 'Закрыть превью'}).click();
+ await library.getByRole('button', {name: 'Применить'}).click();
+ await library.getByText('Установлены обои: Янтарь.png.', {exact: true}).waitFor();
+ await library.getByRole('button', {name: 'Вернуть стандартную папку'}).click();
+ await library.getByText('wallpaper-library', {exact: true}).waitFor();
+ assert.match(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), /image\/png/);
+ const brightness = page.getByRole('slider', {name: 'Яркость фона'});
+ const saturation = page.getByRole('slider', {name: 'Насыщенность фона'});
+ await brightness.focus();
+ await brightness.press('End');
+ await saturation.focus();
+ await saturation.press('Home');
+ await page.waitForFunction(
+  () =>
+   getComputedStyle(document.querySelector('[data-wallpaper-source="app"] img')).filter ===
+   'brightness(1.5) saturate(0)'
+ );
+ assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('sombra.wallpaper.playback.v1'))), {
+  brightness: 150,
+  saturation: 0
+ });
+ await page.getByRole('button', {name: 'Сбросить цвет обоев'}).click();
+ await page.waitForFunction(
+  () =>
+   getComputedStyle(document.querySelector('[data-wallpaper-source="app"] img')).filter ===
+   'brightness(0.9) saturate(1)'
+ );
+ await page.screenshot({path: path.join(output, 'sombra-library-playback.png'), fullPage: true});
  await page.getByRole('button', {name: 'Открыть каталог'}).click();
- await page.getByRole('button', {name: 'Выбрать папку с обоями'}).click();
+ await page.getByRole('button', {name: 'Выбрать папку Workshop или DSH'}).click();
  const first = page.getByText('Полярная ночь', {exact: true});
  await first.waitFor({state: 'attached'});
  await first.waitFor();
@@ -232,7 +307,10 @@ try {
  await page.getByRole('searchbox', {name: 'Поиск обоев'}).fill('');
  await page.getByRole('button', {name: 'Избранное: Полярная ночь'}).click();
  await page.getByRole('button', {name: 'Избранное', exact: true}).click();
- assert.equal(await page.getByRole('listitem').count(), 1);
+ assert.equal(
+  await page.getByRole('region', {name: 'Каталог обоев Wallpaper Engine'}).getByRole('listitem').count(),
+  1
+ );
  await page.getByRole('button', {name: 'Установить фон'}).click();
  await page.getByText('Установлены обои: Полярная ночь.', {exact: true}).waitFor();
  assert.match(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), /video\/mp4/);
@@ -248,7 +326,7 @@ try {
  await localCard.getByRole('button', {name: 'Установить фон'}).click();
  await page.getByText('Установлены обои: Полярная ночь.', {exact: true}).waitFor();
  console.log(
-  'PASS gallery selection, previews, tag search, favorites, apply, and configured online search (mock IPC).'
+  'PASS personal library default/change/open/preview/apply/reset, playback color, gallery selection, previews, tag search, favorites, apply, and configured online search (mock IPC).'
  );
 } finally {
  await browser.close();

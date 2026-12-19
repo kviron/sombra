@@ -16,6 +16,10 @@ export type ThemeContextValue = {
  appearances: readonly Appearance[];
  setAppearance: (appearance: AppearanceId) => void;
  glassTint: number;
+ glassColor: string | null;
+ setGlassColor: (color: string | null) => void;
+ glassBlur: number;
+ setGlassBlur: (blur: number) => void;
  setGlassTint: (level: number) => void;
  accent: Accent;
  setAccent: (accent: Accent) => void;

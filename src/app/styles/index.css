@@ -99,8 +99,16 @@
  /* Materials follow the active palette, independently from the wallpaper. */
  --glass-tint-strength: 0.35;
  /* A little palette chroma keeps the material from turning into a black plate. */
- --glass-panel-pigment: color-mix(in oklab, var(--sidebar) 84%, var(--primary));
- --glass-raised-pigment: color-mix(in oklab, var(--popover) 86%, var(--primary));
+ --glass-panel-pigment: color-mix(
+  in oklab,
+  color-mix(in oklab, var(--sidebar) 84%, var(--primary)),
+  var(--glass-color-custom, transparent) var(--glass-color-mix, 0%)
+ );
+ --glass-raised-pigment: color-mix(
+  in oklab,
+  color-mix(in oklab, var(--popover) 86%, var(--primary)),
+  var(--glass-color-custom, transparent) var(--glass-color-mix, 0%)
+ );
  --glass-panel: color-mix(in oklab, var(--glass-panel-pigment) calc(var(--glass-tint-strength) * 50%), transparent);
  --glass-content: color-mix(in oklab, var(--glass-raised-pigment) calc(var(--glass-tint-strength) * 38%), transparent);
  --glass-raised: color-mix(
@@ -127,7 +135,11 @@
  --glass-scrim: color-mix(in oklab, var(--background) calc(var(--glass-tint-strength) * 14%), transparent);
  --glass-dimmer: color-mix(in oklab, var(--background) calc(var(--glass-tint-strength) * 19%), transparent);
  /* Dark ink needs a light floor on text-bearing glass, even at zero wallpaper dimming. */
- --glass-paper-pigment: color-mix(in oklab, var(--sidebar) 94%, var(--primary));
+ --glass-paper-pigment: color-mix(
+  in oklab,
+  color-mix(in oklab, var(--sidebar) 94%, var(--primary)),
+  var(--glass-color-custom, transparent) var(--glass-color-mix, 0%)
+ );
  --glass-paper-fill: color-mix(
   in srgb,
   var(--glass-paper-pigment) calc(78% + var(--glass-tint-strength) * 15%),
@@ -144,8 +156,8 @@
  --glass-paper-active: color-mix(in oklab, var(--sidebar) 84%, var(--primary));
  --glass-ink-shadow: color-mix(in oklab, var(--background) 90%, transparent);
  --glass-blur: 14px;
- --glass-detail-blur: 12px;
- --glass-modal-backdrop-filter: blur(var(--glass-detail-blur));
+ --glass-detail-blur: max(0px, calc(var(--glass-blur) - 2px));
+ --glass-modal-backdrop-filter: blur(12px);
  --glass-filter: blur(var(--glass-blur)) saturate(1.3) brightness(1.04) contrast(1.01);
  --glass-detail-filter: blur(var(--glass-detail-blur)) saturate(1.13);
  /* Message ink stays palette-relative even with a custom sender accent or clear shell glass. */

@@ -2,6 +2,7 @@ import type {ComponentProps, ReactNode} from 'react';
 import {cn} from '@/shared/lib/utils';
 import {ResizableHandle, ResizablePanel} from '@/shared/ui/resizable';
 import {sidePanelWidth} from './geometry';
+import './navigation-sidebar.css';
 
 export function NavigationSidebarPanel({
  navigation,
@@ -20,14 +21,38 @@ export function NavigationSidebarPanel({
    maxSize={sidePanelWidth(480)}
    groupResizeBehavior="preserve-pixel-size"
   >
-   <div data-slot="navigation-sidebar" className="flex h-full min-h-0 flex-col overflow-hidden">
-    <div className="flex min-h-0 flex-1">
-     {navigation}
-     {children}
-    </div>
-    {footer}
-   </div>
+   <NavigationSidebarShell navigation={navigation} footer={footer}>
+    {children}
+   </NavigationSidebarShell>
   </ResizablePanel>
+ );
+}
+
+/** One material across the icon rail, list, and footer on every chat/workshop route. */
+export function NavigationSidebarShell({
+ navigation,
+ footer,
+ children
+}: {
+ navigation?: ReactNode;
+ footer?: ReactNode;
+ children: ReactNode;
+}) {
+ return (
+  <div
+   data-slot="navigation-sidebar"
+   className="glass-panel glass-paper-pane relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl"
+  >
+   <div data-slot="navigation-sidebar-columns" className="flex min-h-0 min-w-0 flex-1">
+    {navigation}
+    {children}
+   </div>
+   {footer && (
+    <div data-slot="navigation-sidebar-footer" className="relative z-[1] min-w-0 shrink-0">
+     {footer}
+    </div>
+   )}
+  </div>
  );
 }
 
@@ -36,7 +61,7 @@ export function NavigationSidebarSurface({className, ...props}: ComponentProps<'
   <aside
    {...props}
    data-slot="navigation-sidebar-surface"
-   className={cn('glass-panel glass-paper-pane flex min-w-0 flex-1 flex-col rounded-tl-lg', className)}
+   className={cn('flex min-w-0 flex-1 flex-col bg-transparent', className)}
   />
  );
 }

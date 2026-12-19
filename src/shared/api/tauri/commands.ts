@@ -44,11 +44,12 @@ export type McpReply = {kind: 'success'; data: unknown} | {kind: 'failure'; code
 export const commands = {
  gameOverlay,
  wallpapers: {
-  pickCatalog: () => invoke<WallpaperCatalog | null>('pick_wallpaper_catalog'),
-  readCatalog: () => invoke<WallpaperCatalog | null>('read_wallpaper_catalog'),
-  forgetCatalog: () => invoke<void>('forget_wallpaper_catalog'),
-  previewCatalog: (id: string) => invoke<ArrayBuffer>('preview_wallpaper_catalog', {id}),
-  importCatalog: (id: string) => invoke<WallpaperAsset>('import_wallpaper_catalog', {id}),
+  pickCatalog: (library = false) => invoke<WallpaperCatalog | null>('pick_wallpaper_catalog', {library}),
+  openLibrary: () => invoke<void>('open_wallpaper_library'),
+  readCatalog: (library = false) => invoke<WallpaperCatalog | null>('read_wallpaper_catalog', {library}),
+  forgetCatalog: (library = false) => invoke<void>('forget_wallpaper_catalog', {library}),
+  previewCatalog: (id: string, library = false) => invoke<ArrayBuffer>('preview_wallpaper_catalog', {id, library}),
+  importCatalog: (id: string, library = false) => invoke<WallpaperAsset>('import_wallpaper_catalog', {id, library}),
   namespace: () => invoke<string>('wallpaper_server_namespace'),
   importFile: () => invoke<{id: string; mime: string; source: 'desktop'} | null>('import_wallpaper'),
   cacheShared: (bytes: ArrayBuffer) => invoke<WallpaperAsset>('cache_shared_wallpaper', bytes),

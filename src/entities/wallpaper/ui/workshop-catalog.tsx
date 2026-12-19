@@ -16,10 +16,15 @@ const typeOptions = [
  {value: 'all', label: 'Все типы'},
  {value: 'video', label: 'Видео'},
  {value: 'image', label: 'Изображения'},
- {value: 'preview', label: 'Только превью'},
+ {value: 'preview', label: 'Статичное превью'},
  {value: 'unsupported', label: 'Несовместимые'}
 ] as const;
-const labels = {video: 'Видео', image: 'Изображение', preview: 'Только превью', unsupported: 'Несовместимо'};
+const labels = {
+ video: 'Видео',
+ image: 'Изображение',
+ preview: 'Статичное превью',
+ unsupported: 'Нет доступного файла или превью'
+};
 
 function CatalogPreview({item}: {item: CatalogItem}) {
  const [src, setSrc] = useState<string>();
@@ -183,7 +188,9 @@ export function WorkshopCatalog({
    <header className="flex flex-wrap items-center justify-between gap-2">
     <div>
      <h3 className="text-sm font-semibold">Каталог Wallpaper Engine</h3>
-     <p className="text-muted-foreground text-xs">Скачанные проекты Steam Workshop, в том числе из DSH</p>
+     <p className="text-muted-foreground text-xs">
+      Дополнительный источник: проекты Steam Workshop и DSH. Сцены и Web-обои доступны только как статичное превью.
+     </p>
     </div>
     {!embedded && (
      <Button
@@ -239,7 +246,7 @@ export function WorkshopCatalog({
           }
          >
           <FolderOpen />
-          {catalog ? 'Сменить папку' : 'Выбрать папку с обоями'}
+          {catalog ? 'Сменить папку' : 'Выбрать папку Workshop или DSH'}
          </Button>
          {catalog && (
           <>
@@ -377,7 +384,7 @@ export function WorkshopCatalog({
             disabled={busy || !item.importKind}
             onClick={() => apply(item)}
            >
-            {item.importKind === 'preview' ? 'Поставить превью' : 'Установить фон'}
+            {item.importKind === 'preview' ? 'Применить статичное превью' : 'Установить фон'}
            </Button>
            {onShare && (item.importKind === 'image' || item.previewMime) && (
             <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => share(item)}>

@@ -8,7 +8,7 @@ import {OptionsSelect} from '@/shared/ui/select';
 import {Label} from '@/shared/ui/label';
 import {getAccentColor, normalizeAccentColor} from '../lib/accent';
 import {isAppearance} from '../lib/appearance';
-import {DEFAULT_GLASS_TINT} from '../lib/glass';
+import {DEFAULT_GLASS_BLUR, DEFAULT_GLASS_TINT, MAX_GLASS_BLUR} from '../lib/glass';
 import {useTheme} from '../lib/useTheme';
 import {AppBackground} from './AppBackground';
 import {BackgroundSettings} from './BackgroundSettings';
@@ -41,6 +41,10 @@ export function AppearanceSettings({steamScope}: {steamScope?: string}) {
   setAppearance,
   glassTint,
   setGlassTint,
+  glassColor,
+  setGlassColor,
+  glassBlur,
+  setGlassBlur,
   accent,
   setAccent
  } = useTheme();
@@ -136,6 +140,64 @@ export function AppearanceSettings({steamScope}: {steamScope?: string}) {
           aria-label="Сбросить затемнение стекла"
           disabled={glassTint === DEFAULT_GLASS_TINT}
           onClick={() => setGlassTint(DEFAULT_GLASS_TINT)}
+         >
+          <RotateCcw />
+         </Button>
+        </div>
+       }
+      />
+      <SettingsField
+       label={<Label htmlFor="glass-color">Цвет стекла</Label>}
+       description="Лёгкий оттенок панелей. Не меняет цвет текста или обоев."
+       control={
+        <div className="flex items-center gap-2">
+         <Input
+          id="glass-color"
+          type="color"
+          value={glassColor ?? '#b7a5e8'}
+          onChange={event => setGlassColor(event.currentTarget.value)}
+          className="size-8 cursor-pointer p-1"
+         />
+         <span className="text-muted-foreground text-xs">{glassColor ?? 'Без оттенка'}</span>
+         <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Сбросить цвет стекла"
+          disabled={glassColor === null}
+          onClick={() => setGlassColor(null)}
+         >
+          <RotateCcw />
+         </Button>
+        </div>
+       }
+      />
+      <SettingsField
+       label={<Label htmlFor="glass-blur">Размытие стекла</Label>}
+       description="Общая сила размытия панелей. Сообщения и фон за модальным окном не меняются."
+       control={
+        <div className="flex items-center gap-2">
+         <input
+          id="glass-blur"
+          type="range"
+          min={0}
+          max={MAX_GLASS_BLUR}
+          step={1}
+          value={glassBlur}
+          onChange={event => setGlassBlur(event.currentTarget.valueAsNumber)}
+          className="accent-primary min-w-0 flex-1"
+          aria-valuetext={glassBlur + ' пикс.'}
+         />
+         <output htmlFor="glass-blur" className="text-muted-foreground w-12 shrink-0 text-right text-xs tabular-nums">
+          {glassBlur} px
+         </output>
+         <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Сбросить размытие стекла"
+          disabled={glassBlur === DEFAULT_GLASS_BLUR}
+          onClick={() => setGlassBlur(DEFAULT_GLASS_BLUR)}
          >
           <RotateCcw />
          </Button>

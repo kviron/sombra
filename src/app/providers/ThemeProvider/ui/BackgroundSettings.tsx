@@ -1,7 +1,14 @@
 import {useId} from 'react';
-import {appScope, SteamWallpaperSettings, WallpaperSettings, WorkshopCatalog} from '@/entities/wallpaper';
+import {
+ appScope,
+ SteamWallpaperSettings,
+ WallpaperLibrary,
+ WallpaperSettings,
+ WorkshopCatalog
+} from '@/entities/wallpaper';
 import {PresetBackgroundSettings} from './PresetBackgroundSettings';
 import {BackgroundImageSettings} from './BackgroundImageSettings';
+import {WallpaperPlaybackSettings} from './WallpaperPlaybackSettings';
 import {useTheme} from '../lib/useTheme';
 
 export function BackgroundSettings({steamScope}: {steamScope?: string}) {
@@ -23,13 +30,15 @@ export function BackgroundSettings({steamScope}: {steamScope?: string}) {
      По умолчанию для приложения. Личные фоны групп настраиваются отдельно.
     </p>
    </header>
-   <WorkshopCatalog scope={appScope} initiallyOpen embedded />
+   <WallpaperLibrary scope={appScope} />
    <WallpaperSettings
     scope={appScope}
     fallbackLabel={fallback}
     fallbackControl={<PresetBackgroundSettings />}
     legacyAction={backgroundImage ? <BackgroundImageSettings /> : undefined}
    />
+   <WallpaperPlaybackSettings />
+   <WorkshopCatalog scope={appScope} />
    <SteamWallpaperSettings key={steamScope} scope={steamScope} />
   </section>
  );
