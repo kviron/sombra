@@ -1,0 +1,375 @@
+diff --git a/DepotDownloader/AccountSettingsStore.cs b/DepotDownloader/AccountSettingsStore.cs
+index 7f2bbfe..cb4d812 100644
+--- a/DepotDownloader/AccountSettingsStore.cs
++++ b/DepotDownloader/AccountSettingsStore.cs
+@@ -1 +1 @@
+-// This file is subject to the terms and conditions defined
++﻿// This file is subject to the terms and conditions defined
+@@ -45 +45,11 @@ namespace DepotDownloader
+-        static readonly IsolatedStorageFile IsolatedStorage = IsolatedStorageFile.GetUserStoreForAssembly();
++        static readonly Lazy<IsolatedStorageFile> Store =
++            new(IsolatedStorageFile.GetUserStoreForAssembly);
++        private static IsolatedStorageFile IsolatedStorage => Store.Value;
++
++        public static void LoadTransient()
++        {
++            if (Loaded)
++                throw new Exception("Config already loaded");
++
++            Instance = new AccountSettingsStore();
++        }
+@@ -77,0 +88,2 @@ namespace DepotDownloader
++            if (Instance.FileName == null)
++                return; // A transient Workshop login cannot read or write account.config.
+diff --git a/DepotDownloader/ContentDownloader.cs b/DepotDownloader/ContentDownloader.cs
+index 967cc49..0e77127 100644
+--- a/DepotDownloader/ContentDownloader.cs
++++ b/DepotDownloader/ContentDownloader.cs
+@@ -1 +1 @@
+-// This file is subject to the terms and conditions defined
++﻿// This file is subject to the terms and conditions defined
+@@ -10,0 +11 @@ using System.Net;
++using System.Net.Http;
+@@ -341,0 +343,11 @@ namespace DepotDownloader
++            if (Config.WorkshopSafe && (details == null || details.consumer_appid != appId ||
++                details.publishedfileid != publishedFileId || details.banned))
++            {
++                throw new ContentDownloaderException("Wallpaper Engine Workshop item is unavailable.");
++            }
++
++            if (Config.WorkshopSafe && !await AccountHasAccess(appId, appId))
++            {
++                throw new ContentDownloaderException("The Steam account does not have access to Wallpaper Engine.");
++            }
++
+@@ -378,0 +391,3 @@ namespace DepotDownloader
++        private static string ContentPath(string folder, string name) =>
++            Config.WorkshopSafe ? WorkshopPathPolicy.MediaPath(folder, name) : Path.Combine(folder, name);
++
+@@ -380,0 +396,26 @@ namespace DepotDownloader
++            if (Config.WorkshopSafe)
++            {
++                if (!WorkshopPathPolicy.IsAllowedSteamUri(url, out var source))
++                    throw new ContentDownloaderException("Unsupported Workshop file host.");
++
++                var destination = WorkshopPathPolicy.MediaPath(Config.InstallDirectory, fileName);
++                using var handler = new HttpClientHandler { AllowAutoRedirect = false };
++                using var client = new HttpClient(handler);
++                using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(10));
++                using var response = await client.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, cancel.Token);
++                response.EnsureSuccessStatusCode();
++                if (response.Content.Headers.ContentLength is long length &&
++                    (length <= 0 || !WorkshopPathPolicy.Fits(0, (ulong)length)))
++                {
++                    throw new ContentDownloaderException("Workshop file exceeds the download size limit.");
++                }
++
++                Console.WriteLine("Downloading Workshop media");
++                using var input = await response.Content.ReadAsStreamAsync(cancel.Token);
++                using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
++                await WorkshopPathPolicy.CopyBoundedAsync(input, output, cancel.Token);
++                await output.FlushAsync(cancel.Token);
++                Console.WriteLine("Download complete: Workshop media");
++                return;
++            }
++
+@@ -422 +463,2 @@ namespace DepotDownloader
+-            DepotConfigStore.LoadFromFile(Path.Combine(configPath, CONFIG_DIR, "depot.config"));
++            if (!Config.WorkshopSafe)
++                DepotConfigStore.LoadFromFile(Path.Combine(configPath, CONFIG_DIR, "depot.config"));
+@@ -428 +470 @@ namespace DepotDownloader
+-                if (steam3.steamUser.SteamID.AccountType != EAccountType.AnonUser && await steam3.RequestFreeAppLicense(appId))
++                if (!Config.WorkshopSafe && steam3.steamUser.SteamID.AccountType != EAccountType.AnonUser && await steam3.RequestFreeAppLicense(appId))
+@@ -720 +762,3 @@ namespace DepotDownloader
+-            DepotConfigStore.Instance.InstalledManifestIDs.TryGetValue(depot.DepotId, out lastManifestId);
++            if (!Config.WorkshopSafe)
++            {
++                DepotConfigStore.Instance.InstalledManifestIDs.TryGetValue(depot.DepotId, out lastManifestId);
+@@ -722,3 +766,3 @@ namespace DepotDownloader
+-            // In case we have an early exit, this will force equiv of verifyall next run.
+-            DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = INVALID_MANIFEST_ID;
+-            DepotConfigStore.Save();
++                // In case we have an early exit, this will force equiv of verifyall next run.
++                DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = INVALID_MANIFEST_ID;
++                DepotConfigStore.Save();
+@@ -726,5 +770,6 @@ namespace DepotDownloader
+-            if (lastManifestId != INVALID_MANIFEST_ID)
+-            {
+-                // We only have to show this warning if the old manifest ID was different
+-                var badHashWarning = (lastManifestId != depot.ManifestId);
+-                oldManifest = Util.LoadManifestFromFile(configDir, depot.DepotId, lastManifestId, badHashWarning);
++                if (lastManifestId != INVALID_MANIFEST_ID)
++                {
++                    // We only have to show this warning if the old manifest ID was different
++                    var badHashWarning = (lastManifestId != depot.ManifestId);
++                    oldManifest = Util.LoadManifestFromFile(configDir, depot.DepotId, lastManifestId, badHashWarning);
++                }
+@@ -859 +904,2 @@ namespace DepotDownloader
+-                    Util.SaveManifestToFile(configDir, newManifest);
++                    if (!Config.WorkshopSafe)
++                        Util.SaveManifestToFile(configDir, newManifest);
+@@ -872,0 +919,3 @@ namespace DepotDownloader
++            if (Config.WorkshopSafe && oldManifest != null)
++                throw new ContentDownloaderException("A fresh Workshop staging directory is required.");
++
+@@ -873,0 +923,40 @@ namespace DepotDownloader
++            if (Config.WorkshopSafe)
++            {
++                // Validate the full selected write set before processing any content file.
++                // Unneeded nested files, directories and executable formats are never passed to the writer.
++                filesAfterExclusions = filesAfterExclusions.Where(file =>
++                    !file.Flags.HasFlag(EDepotFileFlag.Directory) && WorkshopPathPolicy.IsMedia(file.FileName)).ToList();
++                if (filesAfterExclusions.Count is 0 or > WorkshopPathPolicy.FileLimit)
++                    throw new ContentDownloaderException("Workshop item has no compatible bounded media files.");
++
++                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
++                ulong total = 0;
++                int chunks = 0;
++                foreach (var file in filesAfterExclusions)
++                {
++                    if (!seen.Add(file.FileName) || file.TotalSize == 0 ||
++                        !WorkshopPathPolicy.Fits(total, file.TotalSize) ||
++                        file.Chunks.Count > WorkshopPathPolicy.ChunkLimit - chunks)
++                    {
++                        throw new ContentDownloaderException("Workshop manifest exceeds the supported bounds.");
++                    }
++
++                    ulong end = 0;
++                    foreach (var chunk in file.Chunks.OrderBy(chunk => chunk.Offset))
++                    {
++                        if (chunk.Offset != end || chunk.CompressedLength > WorkshopPathPolicy.ChunkBytesLimit ||
++                            chunk.UncompressedLength > WorkshopPathPolicy.ChunkBytesLimit ||
++                            !WorkshopPathPolicy.ValidRange(file.TotalSize, end, chunk.UncompressedLength))
++                        {
++                            throw new ContentDownloaderException("Workshop file blocks exceed the supported bounds.");
++                        }
++                        end += chunk.UncompressedLength;
++                    }
++                    if (end != file.TotalSize)
++                        throw new ContentDownloaderException("Workshop file is incomplete.");
++
++                    chunks += file.Chunks.Count;
++                    total += file.TotalSize;
++                }
++            }
++
+@@ -881,2 +970,2 @@ namespace DepotDownloader
+-                var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
+-                var fileStagingPath = Path.Combine(stagingDir, file.FileName);
++                var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
++                var fileStagingPath = ContentPath(stagingDir, file.FileName);
+@@ -962 +1051 @@ namespace DepotDownloader
+-                    var fileFinalPath = Path.Combine(depot.InstallDir, existingFileName);
++                    var fileFinalPath = ContentPath(depot.InstallDir, existingFileName);
+@@ -972,2 +1061,5 @@ namespace DepotDownloader
+-            DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = depot.ManifestId;
+-            DepotConfigStore.Save();
++            if (!Config.WorkshopSafe)
++            {
++                DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = depot.ManifestId;
++                DepotConfigStore.Save();
++            }
+@@ -997,2 +1089,2 @@ namespace DepotDownloader
+-            var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
+-            var fileStagingPath = Path.Combine(stagingDir, file.FileName);
++            var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
++            var fileStagingPath = ContentPath(stagingDir, file.FileName);
+@@ -1289 +1381 @@ namespace DepotDownloader
+-                        var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
++                        var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
+@@ -1332 +1424 @@ namespace DepotDownloader
+-                var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
++                var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
+diff --git a/DepotDownloader/DownloadConfig.cs b/DepotDownloader/DownloadConfig.cs
+index 144853b..78ec3cb 100644
+--- a/DepotDownloader/DownloadConfig.cs
++++ b/DepotDownloader/DownloadConfig.cs
+@@ -33,0 +34 @@ namespace DepotDownloader
++        public bool WorkshopSafe { get; set; }
+diff --git a/DepotDownloader/Program.cs b/DepotDownloader/Program.cs
+index 26b7f16..037896b 100644
+--- a/DepotDownloader/Program.cs
++++ b/DepotDownloader/Program.cs
+@@ -1 +1 @@
+-// This file is subject to the terms and conditions defined
++﻿// This file is subject to the terms and conditions defined
+@@ -41 +41,32 @@ namespace DepotDownloader
+-            AccountSettingsStore.LoadFromFile("account.config");
++            if (Array.Exists(args, arg => arg.Equals("-workshop-safe", StringComparison.OrdinalIgnoreCase)))
++            {
++                // In this mode only the host's fixed, credential-free command line is accepted.
++                // Perform this before touching DepotDownloader's normal account storage.
++                if (args.Length != 10 || args[0] != "-workshop-safe" || args[1] != "-app" ||
++                    args[2] != "431960" || args[3] != "-pubfile" ||
++                    !ulong.TryParse(args[4], System.Globalization.NumberStyles.None,
++                        System.Globalization.CultureInfo.InvariantCulture, out var item) || item == 0 ||
++                    args[5] != "-qr" || args[6] != "-dir" || args[8] != "-max-downloads" || args[9] != "4")
++                {
++                    Console.WriteLine("Invalid bounded Workshop request.");
++                    return 1;
++                }
++
++                ContentDownloader.Config.WorkshopSafe = true;
++                try
++                {
++                    args[7] = WorkshopPathPolicy.RequireEmptyRoot(args[7]);
++                }
++                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
++                {
++                    Console.WriteLine("Workshop staging is unavailable.");
++                    return 1;
++                }
++                args = args[1..];
++                Console.OutputEncoding = System.Text.Encoding.UTF8;
++                AccountSettingsStore.LoadTransient();
++            }
++            else
++            {
++                AccountSettingsStore.LoadFromFile("account.config");
++            }
+diff --git a/DepotDownloader/WorkshopPathPolicy.cs b/DepotDownloader/WorkshopPathPolicy.cs
+new file mode 100644
+index 0000000..b07b6bb
+--- /dev/null
++++ b/DepotDownloader/WorkshopPathPolicy.cs
+@@ -0,0 +1,140 @@
++// This file is subject to the terms and conditions defined
++// in file 'LICENSE', which is part of this source code package.
++using System;
++using System.Buffers;
++using System.IO;
++using System.Linq;
++using System.Threading;
++using System.Threading.Tasks;
++
++namespace DepotDownloader;
++
++internal static class WorkshopPathPolicy
++{
++    internal const ulong DownloadLimit = 512UL * 1024 * 1024;
++    internal const int FileLimit = 256;
++    internal const int ChunkLimit = 16384;
++    internal const ulong ChunkBytesLimit = 16UL * 1024 * 1024;
++
++    internal static bool IsPlainFile(string name)
++    {
++        if (string.IsNullOrEmpty(name) || name.Length > 160 || name[0] == '.' || name[0] == ' ' ||
++            name[^1] == '.' || name[^1] == ' ' ||
++            name.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format ||
++                c is '/' or '\\' or ':' or '*' or '?' or '"' or '<' or '>' or '|'))
++        {
++            return false;
++        }
++
++        // Win32 device names are invalid even with an ordinary media extension.
++        var prefix = name.Split('.')[0].TrimEnd().ToUpperInvariant();
++        if (prefix is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
++            (prefix.Length == 4 && (prefix.StartsWith("COM", StringComparison.Ordinal) ||
++                prefix.StartsWith("LPT", StringComparison.Ordinal)) &&
++                "0123456789¹²³".Contains(prefix[3], StringComparison.Ordinal)))
++        {
++            return false;
++        }
++
++        return true;
++    }
++
++    internal static bool IsMedia(string name) =>
++        IsPlainFile(name) && (name.Equals("project.json", StringComparison.OrdinalIgnoreCase) ||
++        Path.GetExtension(name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".mp4" or ".webm");
++
++    internal static string RequireEmptyRoot(string root)
++    {
++        if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root))
++        {
++            throw new IOException("An absolute, empty Workshop staging directory is required.");
++        }
++
++        var full = Path.GetFullPath(root);
++        for (var directory = new DirectoryInfo(full); directory != null; directory = directory.Parent)
++        {
++            var flags = directory.Attributes;
++            if (flags == (FileAttributes)(-1) || !flags.HasFlag(FileAttributes.Directory) ||
++                flags.HasFlag(FileAttributes.ReparsePoint) || directory.LinkTarget != null)
++            {
++                throw new IOException("Workshop staging must not use links or reparse points.");
++            }
++        }
++
++        if (Directory.EnumerateFileSystemEntries(full).Any())
++        {
++            throw new IOException("Workshop staging must be empty.");
++        }
++
++        return full;
++    }
++
++    internal static string MediaPath(string folder, string name)
++    {
++        if (!IsMedia(name))
++        {
++            throw new IOException("Workshop file name was not accepted.");
++        }
++
++        var parent = Path.GetFullPath(folder);
++        var path = Path.GetFullPath(Path.Combine(parent, name));
++        if (!string.Equals(Path.GetDirectoryName(path), parent, StringComparison.Ordinal) ||
++            new FileInfo(path).LinkTarget != null)
++        {
++            throw new IOException("Workshop attempted to write outside its staging folder.");
++        }
++
++        return path;
++    }
++
++    internal static bool IsAllowedSteamUri(string value, out Uri uri)
++    {
++        if (!Uri.TryCreate(value, UriKind.Absolute, out uri) || uri.Scheme != Uri.UriSchemeHttps ||
++            !uri.IsDefaultPort || !string.IsNullOrEmpty(uri.UserInfo))
++        {
++            return false;
++        }
++
++        var host = uri.IdnHost;
++        return host.Equals("steamusercontent.com", StringComparison.OrdinalIgnoreCase) ||
++            host.EndsWith(".steamusercontent.com", StringComparison.OrdinalIgnoreCase) ||
++            host.Equals("steamuserimages-a.akamaihd.net", StringComparison.OrdinalIgnoreCase) ||
++            host.Equals("steamusercontent-a.akamaihd.net", StringComparison.OrdinalIgnoreCase);
++    }
++
++    internal static bool Fits(ulong total, ulong size) => total <= DownloadLimit && size <= DownloadLimit - total;
++
++    internal static bool ValidRange(ulong fileSize, ulong offset, ulong length) =>
++        length > 0 && offset <= fileSize && length <= fileSize - offset;
++
++    internal static async Task CopyBoundedAsync(Stream input, Stream output, CancellationToken token)
++    {
++        var buffer = ArrayPool<byte>.Shared.Rent(65536);
++        try
++        {
++            ulong count = 0;
++            while (true)
++            {
++                var read = await input.ReadAsync(buffer.AsMemory(0, 65536), token);
++                if (read == 0)
++                {
++                    if (count == 0)
++                    {
++                        throw new IOException("Workshop returned an empty file.");
++                    }
++                    return;
++                }
++                if (!Fits(count, (ulong)read))
++                {
++                    throw new IOException("Workshop exceeded the download size limit.");
++                }
++                await output.WriteAsync(buffer.AsMemory(0, read), token);
++                count += (ulong)read;
++            }
++        }
++        finally
++        {
++            ArrayPool<byte>.Shared.Return(buffer);
++        }
++    }
++}

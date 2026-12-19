@@ -10,6 +10,7 @@ name = "sombra"
 path = "src/main.rs"
 
 [build-dependencies]
+ring = "0.17"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]

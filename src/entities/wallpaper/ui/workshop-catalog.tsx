@@ -192,6 +192,18 @@ export function WorkshopCatalog({
   });
  }
  const refresh = () => void run(async () => replace(await tauri.commands.wallpapers.readCatalog()));
+ const downloaded = (item: CatalogItem) =>
+  setCatalog(current => {
+   const items = (current?.items ?? []).filter(entry => entry.id !== item.id);
+   return current
+    ? {...current, items: [...items, item]}
+    : {
+       folder: 'Загрузки Sombra',
+       items: [item],
+       limited: false,
+       external: false
+      };
+  });
  const scanPendingDownload = useCallback(
   async (id: string, signal: AbortSignal) => {
    const folder = catalog?.folder;
@@ -394,6 +406,7 @@ export function WorkshopCatalog({
        applyToSelf={applyToSelf}
        busyApplying={busy}
        onRefresh={native ? refresh : undefined}
+       onDownloaded={downloaded}
        scanPendingDownload={native && open && tab === 'online' && catalog?.folder ? scanPendingDownload : undefined}
       />
      </TabsContent>
@@ -414,24 +427,30 @@ export function WorkshopCatalog({
           aria-label="Папка Workshop или DSH"
           className="min-w-0 flex-1 text-ellipsis"
          />
-         <CatalogAction label="Сменить папку" disabled={busy} onClick={pick}>
+         <CatalogAction
+          label={catalog.external === false ? 'Подключить папку Steam или DSH' : 'Сменить папку'}
+          disabled={busy}
+          onClick={pick}
+         >
           <FolderOpen />
          </CatalogAction>
          <CatalogAction label="Проверить загрузки" disabled={busy} onClick={refresh}>
           <RefreshCw />
          </CatalogAction>
-         <CatalogAction
-          label="Отключить папку"
-          disabled={busy}
-          onClick={() =>
-           void run(async () => {
-            await tauri.commands.wallpapers.forgetCatalog();
-            replace(null);
-           })
-          }
-         >
-          <Unplug />
-         </CatalogAction>
+         {catalog.external !== false && (
+          <CatalogAction
+           label="Отключить папку"
+           disabled={busy}
+           onClick={() =>
+            void run(async () => {
+             await tauri.commands.wallpapers.forgetCatalog();
+             replace(await tauri.commands.wallpapers.readCatalog());
+            })
+           }
+          >
+           <Unplug />
+          </CatalogAction>
+         )}
         </div>
        )}
        {catalog?.limited && <p className="text-muted-foreground text-xs">Показана часть папки.</p>}

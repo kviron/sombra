@@ -7,7 +7,7 @@ export type CatalogItem = {
  importKind: 'video' | 'image' | 'preview' | null;
  previewMime: 'image/png' | 'image/jpeg' | 'image/webp' | null;
 };
-export type WallpaperCatalog = {folder: string; items: CatalogItem[]; limited: boolean};
+export type WallpaperCatalog = {folder: string; items: CatalogItem[]; limited: boolean; external?: boolean};
 
 export type SteamWorkshopItem = {
  id: string;
@@ -30,3 +30,7 @@ export type SteamWorkshopResults = {
  catalogFilters?: boolean;
  nextCursor?: string | null;
 };
+
+export type WorkshopDownloaderStatus = 'ready' | 'unsupported';
+export type WorkshopDownloadEvent =
+ {state: 'preparing'} | {state: 'qr'; rows: string[]} | {state: 'downloading'; percent: number | null};

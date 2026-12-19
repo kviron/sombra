@@ -30,3 +30,7 @@ Thumbs.db
 /.agents/
 /.claude/
 /skills-lock.json
+
+# Optional locally built Workshop companion binary
+/src-tauri/resources/workshop-helper/DepotDownloader.exe
+/src-tauri/resources/workshop-helper/LICENSE

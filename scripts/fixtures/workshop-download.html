@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ru" class="dark">
+ <meta charset="utf-8" />
+ <title>Проверка загрузки Workshop</title>
+ <main id="app"></main>
+ <output id="result">Проверка…</output>
+ <script type="module">
+  import '@/app/styles/index.css';
+  import {createElement as h, StrictMode} from 'react';
+  import {createRoot} from 'react-dom/client';
+  import {TooltipProvider} from '@/shared/ui/tooltip';
+  import {WallpaperCatalogPicker} from '@/entities/wallpaper';
+
+  const root = createRoot(document.querySelector('#app'));
+  const listed = [
+   {id: '44100123', title: 'Волны', kind: 'video', tags: [], previewUrl: null},
+   {id: '44100456', title: 'Рассвет', kind: 'video', tags: [], previewUrl: null}
+  ];
+  const complete = {...listed[0], importKind: 'video', previewMime: null};
+  const calls = [];
+  const callbacks = new Map();
+  let callbackId = 0;
+  let active;
+  let downloaded = false;
+  Object.defineProperty(window, 'isTauri', {value: true, configurable: true});
+  window.__TAURI_INTERNALS__ = {
+   transformCallback(callback) {
+    callbacks.set(++callbackId, callback);
+    return callbackId;
+   },
+   unregisterCallback: id => callbacks.delete(id),
+   invoke: async (name, args) => {
+    calls.push(name);
+    if (name === 'remote_api' && args.request.op === 'steam_workshop_search')
+     return {configured: true, catalogFilters: true, items: args.request.status_only ? [] : listed};
+    if (name === 'workshop_downloader_status') return 'ready';
+    if (name === 'read_wallpaper_catalog') return downloaded ? {folder: 'Загрузки Sombra', items: [complete], external: false, limited: false} : null;
+    if (name === 'download_workshop_item') {
+     if (!listed.some(item => item.id === args.id) || !args.attempt) throw Error('Bad download request');
+     const send = callbacks.get(args.updates.id);
+     return new Promise((resolve, reject) => {
+      active = {args, send, pass: () => { downloaded = true; resolve(complete); }, reject};
+      const qr = Array.from({length: 29}, (_, i) => i > 5 && i < 21 ? '00001111111111111111111110000' : '0'.repeat(29));
+      send({index: 0, message: {state: 'qr', rows: qr}});
+     });
+    }
+    if (name === 'cancel_workshop_download') {
+     if (active?.args.attempt !== args.attempt) throw Error('Wrong cancellation target');
+     active.reject('Загрузка отменена.');
+     return;
+    }
+    if (name === 'import_wallpaper_catalog') {
+     if (!downloaded || args.id !== complete.id) throw Error('Only the downloaded fixture can be applied');
+     return {id: 'a'.repeat(32), mime: 'video/webm', source: 'desktop'};
+    }
+    if (name === 'prune_wallpapers') return 0;
+    throw Error('Unexpected mocked command: ' + name);
+   }
+  };
+  function assert(value, reason) { if (!value) throw Error(reason); }
+  async function until(predicate, reason) {
+   const deadline = performance.now() + 7000;
+   let value;
+   while (!(value = predicate())) {
+    if (performance.now() > deadline) throw Error('Timed out: ' + reason);
+    await new Promise(resolve => setTimeout(resolve, 20));
+   }
+   return value;
+  }
+  async function click(name) {
+   const button = await until(() => [...document.querySelectorAll('button')]
+    .find(el => (el.getAttribute('aria-label') === name || el.textContent.trim() === name) && el.checkVisibility() && !el.disabled), name);
+   button.focus();
+   button.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, button: 0}));
+   button.click();
+  }
+
+  try {
+   localStorage.setItem('sombra.wallpaper.v1.test-workshop', JSON.stringify({mode: 'off'}));
+   const previous = localStorage.getItem('sombra.wallpaper.v1.test-workshop');
+   root.render(h(StrictMode, null, h(TooltipProvider, null, h(WallpaperCatalogPicker, {scope: 'test-workshop', group: false, disabled: false}))));
+   await click('Выбрать фон');
+   await click('Steam Workshop');
+   await click('Скачать: Волны');
+   await until(() => document.querySelector('canvas[aria-label="QR-код авторизации Steam"]')?.width === 145, 'QR pixels');
+   active.send({index: 1, message: {state: 'downloading', percent: 45}});
+   await until(() => document.body.textContent.includes('45%') && !document.querySelector('canvas'), 'QR replaced by progress');
+   active.pass();
+   await until(() => document.body.textContent.includes('Скачано.'), 'transfer finished in the catalog');
+   assert(localStorage.getItem('sombra.wallpaper.v1.test-workshop') === previous, 'Download must not change wallpaper');
+   assert(!calls.includes('open_steam_workshop_item'), 'Native flow must not hand off to Steam');
+   await click('Готово');
+   await click('Скачать: Рассвет');
+   await until(() => active?.args.id === listed[1].id && document.querySelector('canvas'), 'second job started');
+   await click('Отмена');
+   await until(() => calls.includes('cancel_workshop_download'), 'close cancels only the active job');
+   assert(!calls.includes('import_wallpaper_catalog'), 'Download and cancel must not import');
+   await click('Установить: Волны');
+   await until(() => localStorage.getItem('sombra.wallpaper.v1.test-workshop') !== previous, 'explicit Apply updates wallpaper');
+   assert(calls.filter(name => name === 'download_workshop_item').length === 2, 'StrictMode must not spawn extra jobs');
+   document.querySelector('#result').textContent = 'OK';
+  } catch (error) {
+   document.querySelector('#result').textContent = error.message;
+  } finally { root.unmount(); }
+ </script>
+</html>

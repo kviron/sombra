@@ -36,6 +36,8 @@ pub struct Catalog {
     folder: String,
     items: Vec<CatalogItem>,
     limited: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    external: Option<bool>,
 }
 
 struct Project {
@@ -45,7 +47,7 @@ struct Project {
     gif_preview: bool,
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() <= 20
         && id
             .as_bytes()
@@ -283,6 +285,7 @@ fn scan(base: &Path) -> Result<Catalog, String> {
         folder: tidy(folder, 85),
         items,
         limited,
+        external: None,
     })
 }
 
@@ -357,15 +360,140 @@ fn scan_library(base: &Path) -> Result<Catalog, String> {
         }
     }
     items.sort_by_cached_key(|item| item.title.to_lowercase());
-    Ok(Catalog { folder: tidy(&base.to_string_lossy(), 4096), items, limited })
+    Ok(Catalog { folder: tidy(&base.to_string_lossy(), 4096), items, limited, external: None })
+}
+
+fn managed_path(cache: &Path) -> PathBuf {
+    cache.join("workshop-downloads")
+}
+
+pub(crate) fn managed_workshop(cache: &Path) -> Result<PathBuf, String> {
+    let dir = managed_path(cache);
+    let _ = fs::create_dir(&dir);
+    if !directory(&dir) {
+        return Err(BAD_FOLDER.into());
+    }
+    let dir = dir.canonicalize().map_err(|_| BAD_FOLDER)?;
+    if dir.parent() != cache.canonicalize().ok().as_deref() {
+        return Err(BAD_FOLDER.into());
+    }
+    Ok(dir)
+}
+
+fn managed_project(base: &Path, id: &str) -> Option<Project> {
+    if let Some(item) = project(base, id) {
+        return Some(item);
+    }
+    if !valid_id(id) {
+        return None;
+    }
+    let dir = base.join(id);
+    if !directory(&dir) || dir.canonicalize().ok()?.parent() != Some(base) {
+        return None;
+    }
+    // A legacy Workshop entry can be a single direct media file without a manifest.
+    // Do not guess if the folder contains multiple media files or execute any project.
+    let mut candidates = fs::read_dir(&dir).ok()?
+        .take(MAX_ENTRIES + 1)
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_owned();
+            let ty = match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+                "mp4" | "webm" => ("video", "video/"),
+                "png" | "jpg" | "jpeg" | "webp" => ("image", "image/"),
+                _ => return None,
+            };
+            let (path, mime) = probe(&dir, &name, FILE_LIMIT, ty.1)?;
+            Some((name, path, ty.0, mime))
+        });
+    let candidate = candidates.next();
+    if candidates.next().is_some() {
+        return None;
+    }
+    let Some((name, path, kind, mime)) = candidate else {
+        // A completed but unsupported transfer is not the same as a missing transfer.
+        // An empty staging folder is never eligible for publication.
+        let has_direct_file = fs::read_dir(&dir).ok()?.take(MAX_ENTRIES).filter_map(Result::ok)
+            .any(|entry| entry.file_type().is_ok_and(|ty| ty.is_file()));
+        return has_direct_file.then(|| Project {
+            item: CatalogItem {
+                id: id.into(), title: id.into(), kind: "unknown".into(),
+                tags: Vec::new(), import_kind: None, preview_mime: None,
+            },
+            media: None, preview: None, gif_preview: false,
+        });
+    };
+    let preview = (kind == "image").then(|| path.clone());
+    Some(Project {
+        item: CatalogItem {
+            id: id.into(), title: tidy(&name, 120), kind: kind.into(), tags: Vec::new(),
+            import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime),
+        },
+        media: Some(path), preview, gif_preview: false,
+    })
+}
+
+pub(crate) fn managed_item(base: &Path, id: &str) -> Option<CatalogItem> {
+    managed_project(base, id).map(|p| p.item)
+}
+
+pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str) -> Result<CatalogItem, String> {
+    if !valid_id(id) || stage.file_name().and_then(|n| n.to_str()) != Some(id)
+        || stage.parent().and_then(Path::parent) != Some(base)
+    {
+        return Err(BAD_ITEM.into());
+    }
+    let item = managed_item(stage.parent().ok_or(BAD_ITEM)?, id)
+        .ok_or("Steam не вернул файлы этой загрузки.")?;
+    let target = base.join(id);
+    if fs::symlink_metadata(&target).is_ok() {
+        return managed_item(base, id).ok_or_else(|| BAD_ITEM.into());
+    }
+    fs::rename(stage, target).map_err(|_| "Не удалось сохранить загруженные обои.")?;
+    Ok(item)
+}
+
+fn read_workshop_catalog(cache: &Path, external: Option<PathBuf>) -> Result<Option<Catalog>, String> {
+    let mut catalog = external.as_ref().map(|path| scan(path)).transpose()?.unwrap_or_else(|| Catalog {
+        folder: "Загрузки Sombra".into(), items: Vec::new(), limited: false, external: Some(false),
+    });
+    catalog.external = Some(external.is_some());
+    if directory(&managed_path(cache)) {
+        let base = managed_workshop(cache)?;
+        for (index, entry) in fs::read_dir(&base).map_err(|_| BAD_FOLDER)?.enumerate() {
+            if index >= MAX_ENTRIES || catalog.items.len() >= MAX_ITEMS {
+                catalog.limited = true;
+                break;
+            }
+            if let Some(item) = entry.ok().and_then(|entry| entry.file_name().to_str().and_then(|id| managed_item(&base, id))) {
+                if let Some(old) = catalog.items.iter_mut().find(|old| old.id == item.id) {
+                    if old.import_kind.is_none() {
+                        *old = item;
+                    }
+                } else {
+                    catalog.items.push(item);
+                }
+            }
+        }
+        catalog.items.sort_by_cached_key(|item| item.title.to_lowercase());
+    }
+    if catalog.items.is_empty() && external.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(catalog))
 }
 
 fn catalog_project(cache: &Path, id: &str, library: bool) -> Result<Project, String> {
     if library {
-        library_project(&library_path(cache)?, id).ok_or_else(|| BAD_ITEM.into())
-    } else {
-        project(&selected_path(cache, LINK)?.ok_or(BAD_FOLDER)?, id).ok_or_else(|| BAD_ITEM.into())
+        return library_project(&library_path(cache)?, id).ok_or_else(|| BAD_ITEM.into());
     }
+    let external = selected_path(cache, LINK).ok().flatten().and_then(|path| project(&path, id));
+    if external.as_ref().is_some_and(|p| p.item.import_kind.is_some()) {
+        return external.ok_or_else(|| BAD_ITEM.into());
+    }
+    let managed = directory(&managed_path(cache)).then(|| managed_workshop(cache).ok()).flatten()
+        .and_then(|base| managed_project(&base, id));
+    managed.or(external).ok_or_else(|| BAD_ITEM.into())
 }
 
 fn bundled_project(dir: &Path) -> Option<Project> {
@@ -413,14 +541,16 @@ pub async fn pick_wallpaper_catalog(window: WebviewWindow, library: Option<bool>
         if !directory(&dir) {
             return Err(BAD_FOLDER.into());
         }
-        let catalog = if library {
+        if library {
             ensure_library_path(&cache, &dir)?;
-            scan_library(&dir)?
+            let catalog = scan_library(&dir)?;
+            remember(&cache, &dir, LIBRARY_LINK)?;
+            Ok(Some(catalog))
         } else {
-            scan(&dir)?
-        };
-        remember(&cache, &dir, if library { LIBRARY_LINK } else { LINK })?;
-        Ok(Some(catalog))
+            let catalog = read_workshop_catalog(&cache, Some(dir.clone()))?;
+            remember(&cache, &dir, LINK)?;
+            Ok(catalog)
+        }
     })
     .await
     .map_err(|_| BAD_FOLDER)?
@@ -433,7 +563,7 @@ pub async fn read_wallpaper_catalog(window: WebviewWindow, library: Option<bool>
         if library.unwrap_or(false) {
             Ok(Some(scan_library(&library_path(&cache)?)?))
         } else {
-            selected_path(&cache, LINK)?.map(|dir| scan(&dir)).transpose()
+            read_workshop_catalog(&cache, selected_path(&cache, LINK).ok().flatten())
         }
     })
     .await
@@ -622,6 +752,52 @@ mod tests {
         fs::remove_file(dir.join("cover original.jpg")).unwrap();
         assert_eq!(bundled_media(&dir, false).unwrap().as_slice(), &video[..]);
         assert!(bundled_media(&dir, true).is_err(), "a plain video has no image preview");
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn managed_download_appears_without_changing_external_folder_or_importing() {
+        let tmp = std::env::temp_dir().join(format!("sombra-workshop-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join("cache")).unwrap();
+        fs::create_dir_all(tmp.join("external/111")).unwrap();
+        let cache = tmp.join("cache");
+        let external = tmp.join("external").canonicalize().unwrap();
+        fs::write(external.join("111/project.json"), br#"{"type":"scene","title":"External item"}"#).unwrap();
+        remember(&cache, &external, LINK).unwrap();
+        let base = managed_workshop(&cache).unwrap();
+        let staging = base.join(".stage-fixture/222");
+        fs::create_dir_all(&staging).unwrap();
+        assert!(publish_workshop_download(&base, &staging, "222").is_err());
+        let video = b"\x1a\x45\xdf\xa3fixture";
+        fs::write(staging.join("Clouds.webm"), video).unwrap();
+        assert!(managed_item(&base, "222").is_none());
+        let item = publish_workshop_download(&base, &staging, "222").unwrap();
+        assert_eq!(item.import_kind, Some("video"));
+        assert!(!staging.exists());
+        assert_eq!(selected_path(&cache, LINK).unwrap().as_ref(), Some(&external));
+        let list = read_workshop_catalog(&cache, Some(external)).unwrap().unwrap();
+        assert_eq!(list.external, Some(true));
+        assert_eq!(list.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["222", "111"]);
+        let content = catalog_project(&cache, "222", false).unwrap();
+        assert_eq!(project_media(&content).unwrap().as_slice(), video);
+        assert!(fs::read_dir(&cache).unwrap().filter_map(Result::ok)
+            .all(|entry| entry.path().extension().and_then(|ext| ext.to_str()) != Some("asset")));
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn a_completed_oversize_file_is_downloaded_but_not_applyable() {
+        let tmp = std::env::temp_dir().join(format!("sombra-workshop-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let base = managed_workshop(&tmp).unwrap();
+        let stage = base.join(".stage-fixture/123");
+        fs::create_dir_all(&stage).unwrap();
+        let media = stage.join("large.webm");
+        fs::write(&media, b"\x1a\x45\xdf\xa3fixture").unwrap();
+        File::options().write(true).open(&media).unwrap().set_len(FILE_LIMIT + 1).unwrap();
+        assert!(publish_workshop_download(&base, &stage, "123").unwrap().import_kind.is_none());
+        assert!(base.join("123/large.webm").is_file());
+        assert_eq!(read_workshop_catalog(&tmp, None).unwrap().unwrap().external, Some(false));
         fs::remove_dir_all(&tmp).unwrap();
     }
 

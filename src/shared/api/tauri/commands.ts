@@ -1,4 +1,10 @@
-import type {WallpaperAsset, WallpaperCatalog} from '@/shared/types';
+import type {
+ CatalogItem,
+ WallpaperAsset,
+ WallpaperCatalog,
+ WorkshopDownloadEvent,
+ WorkshopDownloaderStatus
+} from '@/shared/types';
 import {invoke, Channel} from '@tauri-apps/api/core';
 import type {RemoteInput, DesktopPresentationSource, PresentationCaptureQuality} from '@/shared/types/presentation';
 
@@ -60,6 +66,10 @@ export const commands = {
   read: (id: string) => invoke<ArrayBuffer>('read_wallpaper', {id}),
   remove: (id: string) => invoke<void>('remove_wallpaper', {id}),
   openSteamWorkshopItem: (id: string) => invoke<void>('open_steam_workshop_item', {id}),
+  workshopDownloaderStatus: () => invoke<WorkshopDownloaderStatus>('workshop_downloader_status'),
+  downloadWorkshopItem: (id: string, attempt: string, updates: Channel<WorkshopDownloadEvent>) =>
+   invoke<CatalogItem>('download_workshop_item', {id, attempt, updates}),
+  cancelWorkshopDownload: (attempt: string) => invoke<void>('cancel_workshop_download', {attempt}),
   steamSignIn: (attempt: string) => invoke<string>('wallpaper_steam_sign_in', {attempt}),
   steamCancel: (attempt: string) => invoke<void>('wallpaper_steam_cancel', {attempt})
  },

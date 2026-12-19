@@ -1,7 +1,13 @@
 import {useEffect, useRef, useState, type MouseEvent} from 'react';
 import {Check, Download, ExternalLink, Image, RefreshCw, Search} from 'lucide-react';
 import {tauri} from '@/shared/api';
-import type {CatalogItem, SteamWorkshopItem, SteamWorkshopSort, WorkshopKind} from '@/shared/types';
+import type {
+ CatalogItem,
+ SteamWorkshopItem,
+ SteamWorkshopSort,
+ WorkshopDownloaderStatus,
+ WorkshopKind
+} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {OptionsSelect} from '@/shared/ui/select';
@@ -11,6 +17,7 @@ import {workshopService} from '../model/workshop-service';
 import {watchWorkshopDownload} from '../model/pending-workshop-download';
 import {WorkshopCard, WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {LocalWorkshopPreview, WorkshopPreview} from './workshop-preview';
+import {WorkshopDownload} from './workshop-download';
 
 const sorts = [
  {value: 'relevance', label: 'По умолчанию'},
@@ -32,6 +39,7 @@ export function WorkshopOnline({
  applyToSelf = false,
  busyApplying,
  onRefresh,
+ onDownloaded,
  scanPendingDownload
 }: {
  installed?: CatalogItem[];
@@ -40,6 +48,7 @@ export function WorkshopOnline({
  applyToSelf?: boolean;
  busyApplying: boolean;
  onRefresh?: () => void;
+ onDownloaded?: (item: CatalogItem) => void;
  scanPendingDownload?: (id: string, signal: AbortSignal) => Promise<boolean>;
 }) {
  const [availability, setAvailability] = useState<'checking' | 'ready' | 'off' | 'error'>('checking');
@@ -53,11 +62,27 @@ export function WorkshopOnline({
  const [page, setPage] = useState<{key: string; cursor: string}>();
  const [steamError, setSteamError] = useState('');
  const [steamOpened, setSteamOpened] = useState(false);
+ const [downloader, setDownloader] = useState<WorkshopDownloaderStatus>('unsupported');
+ const [downloadItem, setDownloadItem] = useState<SteamWorkshopItem>();
  const lastSearch = useRef(Number.NEGATIVE_INFINITY);
  const queryKey = JSON.stringify([query, kind, sort, revision]);
  const cursor = page?.key === queryKey ? page.cursor : undefined;
  const visible = results?.key === queryKey ? results : undefined;
  const downloadWatch = useRef<ReturnType<typeof watchWorkshopDownload> | null>(null);
+
+ useEffect(() => {
+  if (!tauri.isTauri()) return;
+  let active = true;
+  void tauri.commands.wallpapers
+   .workshopDownloaderStatus()
+   .then(result => {
+    if (active && result === 'ready') setDownloader(result);
+   })
+   .catch(() => undefined);
+  return () => {
+   active = false;
+  };
+ }, []);
 
  useEffect(() => {
   if (!scanPendingDownload) return;
@@ -166,6 +191,14 @@ export function WorkshopOnline({
 
  return (
   <div className="grid min-w-0 gap-3">
+   {downloadItem && downloader !== 'unsupported' && (
+    <WorkshopDownload
+     key={downloadItem.id}
+     item={downloadItem}
+     onComplete={entry => onDownloaded?.(entry)}
+     onClose={() => setDownloadItem(undefined)}
+    />
+   )}
    <form
     className="flex min-w-0 flex-wrap items-center gap-2"
     onSubmit={event => {
@@ -263,7 +296,7 @@ export function WorkshopOnline({
    {visible && visible.items.length > 0 && (
     <WorkshopGrid columns={columns}>
      {visible.items.map(item => {
-      const match = installed?.find(project => project.id === item.id && project.importKind);
+      const match = installed?.find(project => project.id === item.id);
       return (
        <WorkshopCard
         key={item.id}
@@ -279,7 +312,7 @@ export function WorkshopOnline({
          )
         }
        >
-        {match ? (
+        {match?.importKind ? (
          <WorkshopCardAction
           label={
            match.importKind === 'preview'
@@ -294,6 +327,19 @@ export function WorkshopOnline({
           onClick={() => onApply(match)}
          >
           {match.importKind === 'preview' ? <Image aria-hidden /> : <Check aria-hidden />}
+         </WorkshopCardAction>
+        ) : match ? (
+         <span className="text-xs text-white" title="Sombra не поддерживает этот формат или размер">
+          Скачано
+         </span>
+        ) : downloader !== 'unsupported' ? (
+         <WorkshopCardAction
+          label={'Скачать: ' + item.title}
+          tip="Скачать в Sombra"
+          download
+          onClick={() => setDownloadItem(item)}
+         >
+          <Download aria-hidden />
          </WorkshopCardAction>
         ) : (
          <WorkshopCardAction

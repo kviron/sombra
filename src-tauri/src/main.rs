@@ -10,6 +10,7 @@ mod remote;
 mod wallpapers;
 mod wallpaper_catalog;
 mod wallpaper_steam;
+mod workshop_download;
 mod state_events;
 mod attachment_download;
 mod attachment_cache;
@@ -73,6 +74,8 @@ fn main() {
             wallpapers::cache_shared_wallpaper, wallpapers::import_wallpaper, wallpapers::import_workshop_wallpaper, wallpapers::read_wallpaper,
             wallpapers::remove_wallpaper, wallpapers::prune_wallpapers, wallpapers::wallpaper_server_namespace,
             wallpaper_steam::wallpaper_steam_sign_in, wallpaper_steam::wallpaper_steam_cancel,
+            workshop_download::workshop_downloader_status,
+            workshop_download::download_workshop_item, workshop_download::cancel_workshop_download,
             mcp::mcp_subscribe, mcp::mcp_unsubscribe, mcp::mcp_status, mcp::mcp_set_enabled,
             mcp::mcp_claim, mcp::mcp_reply,
             state_events::start_state_events, state_events::stop_state_events,

@@ -1,4 +1,38 @@
+fn validate_optional_workshop_helper() {
+    use std::{fs, io::Read, path::Path};
+    const HELPER: &str = "resources/workshop-helper/DepotDownloader.exe";
+    const SHA_ENV: &str = "SOMBRA_WORKSHOP_HELPER_SHA256";
+    // Watch the directory, not a missing file, so an ordinary build without the
+    // helper stays incremental and adding/removing it always changes the inputs.
+    println!("cargo:rerun-if-changed=resources/workshop-helper");
+    println!("cargo:rerun-if-env-changed={SHA_ENV}");
+    let expected = std::env::var(SHA_ENV).ok();
+    let path = Path::new(HELPER);
+    match (expected, path.exists()) {
+        (None, false) => {}
+        (Some(expected), true) => {
+            assert_eq!(std::env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("windows"));
+            assert_eq!(std::env::var("CARGO_CFG_TARGET_ARCH").as_deref(), Ok("x86_64"));
+            let file = fs::File::open(path).expect("open optional Workshop helper");
+            let size = file.metadata().expect("stat optional Workshop helper").len();
+            assert!(size > 0 && size <= 128 * 1024 * 1024, "Unexpected Workshop helper size");
+            let mut reader = file.take(size + 1);
+            let mut sha = ring::digest::Context::new(&ring::digest::SHA256);
+            let mut buffer = [0; 65536];
+            loop {
+                let read = reader.read(&mut buffer).expect("hash optional Workshop helper");
+                if read == 0 { break; }
+                sha.update(&buffer[..read]);
+            }
+            let actual: String = sha.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(actual, expected.to_ascii_lowercase(), "Workshop helper digest mismatch");
+        }
+        _ => panic!("Workshop helper file and build digest must be supplied together"),
+    }
+}
+
 fn main() {
+    validate_optional_workshop_helper();
     // Windows cannot replace a running executable: close the previous dev build first.
     #[cfg(windows)]
     {
