@@ -117,6 +117,19 @@ try {
      sessionStorage.setItem('test-opened-steam-item', args.id);
      return;
     }
+    if (cmd === 'import_wallpaper') {
+     await new Promise(resolve => setTimeout(resolve, 350));
+     return {id: 'b'.repeat(32), mime: 'video/webm', source: 'desktop'};
+    }
+    if (cmd === 'import_workshop_wallpaper') {
+     if (!sessionStorage.getItem('test-project-ok')) throw new Error('Тест: не удалось открыть проект');
+     return {id: 'c'.repeat(32), mime: 'image/png', source: 'desktop'};
+    }
+    if (cmd === 'remove_wallpaper') return;
+    if (cmd === 'prune_wallpapers') {
+     sessionStorage.setItem('test-prune-keep', JSON.stringify(args.keep));
+     return 0;
+    }
     if (cmd === 'read_wallpaper_catalog') return args.library ? library() : null;
     if (cmd === 'pick_wallpaper_catalog') {
      if (!args.library) return {folder: 'uploads', items, limited: false};
@@ -178,6 +191,7 @@ try {
    const {createRoot} = reactDom.default ?? reactDom;
    const {WorkshopCatalog} = await import('/src/entities/wallpaper/ui/workshop-catalog.tsx');
    const {WallpaperLibrary} = await import('/src/entities/wallpaper/ui/wallpaper-library.tsx');
+   const {WallpaperSettings} = await import('/src/entities/wallpaper/ui/wallpaper-settings.tsx');
    const {WallpaperPlaybackSettings} =
     await import('/src/app/providers/ThemeProvider/ui/WallpaperPlaybackSettings.tsx');
    const {useWallpaperPlayback} = await import('/src/app/providers/ThemeProvider/lib/wallpaper-playback.ts');
@@ -213,6 +227,7 @@ try {
       },
       h('h1', {className: 'text-lg font-semibold'}, 'Внешний вид'),
       h(WallpaperLibrary, {scope: 'app'}),
+      h(WallpaperSettings, {scope: 'app', fallbackLabel: 'Встроенный фон Sombra'}),
       h(WallpaperPlaybackSettings),
       h(PlaybackProbe),
       h(WorkshopCatalog, {
@@ -226,6 +241,65 @@ try {
   },
   {inter, latin}
  );
+ const device = page.getByRole('region', {name: 'Обои на этом устройстве'});
+ await device.getByText('Встроенный фон Sombra', {exact: true}).waitFor();
+ const chooseFile = device.getByRole('button', {name: 'Выбрать файл'});
+ const replaceFile = device.getByRole('button', {name: 'Заменить обои'});
+ const project = device.getByRole('button', {name: 'Импорт одного проекта'});
+ const clearCache = device.getByRole('button', {name: 'Очистить кэш'});
+ const reset = device.getByRole('button', {name: 'Сбросить обои'});
+ assert.equal(await device.getByText(/Выбрано:|локально|локальном кэше|PNG, JPEG/).count(), 0);
+ assert.equal(await project.innerText(), '');
+ assert.equal(await clearCache.innerText(), '');
+ await chooseFile.click();
+ await device.getByRole('status', {name: ''}).filter({hasText: 'Обработка обоев…'}).waitFor();
+ assert(await project.isDisabled(), 'other actions are held during import');
+ await device.getByText('Видео', {exact: true}).waitFor();
+ await replaceFile.waitFor();
+ assert.equal(await reset.innerText(), '');
+ await page.setViewportSize({width: 350, height: 900});
+ const deviceFits = await device.evaluate(el => el.scrollWidth <= el.clientWidth + 1);
+ assert(deviceFits, 'device controls wrap without scrolling');
+ await device.screenshot({path: path.join(output, 'sombra-device-wallpaper-narrow.png')});
+ await page.setViewportSize({width: 1280, height: 940});
+ await device.screenshot({path: path.join(output, 'sombra-device-wallpaper.png')});
+ await project.hover();
+ await page.getByRole('tooltip', {name: 'Импорт одного проекта'}).waitFor();
+ await project.click();
+ await device.getByRole('alert').getByText('Тест: не удалось открыть проект').waitFor();
+ await device.getByText('Видео', {exact: true}).waitFor();
+ await page.evaluate(() => sessionStorage.setItem('test-project-ok', 'yes'));
+ await project.click();
+ await device.getByText('Изображение', {exact: true}).waitFor();
+ assert.equal(await device.getByRole('alert').count(), 0);
+ await page.mouse.move(0, 0);
+ await replaceFile.focus();
+ await page.keyboard.press('Tab');
+ assert(await project.evaluate(el => el === document.activeElement));
+ await page.getByRole('tooltip', {name: 'Импорт одного проекта'}).waitFor();
+ await page.keyboard.press('Tab');
+ assert(await reset.evaluate(el => el === document.activeElement));
+ await page.keyboard.press('Tab');
+ assert(await clearCache.evaluate(el => el === document.activeElement));
+ let prompts = [];
+ const prompt = action =>
+  page.once('dialog', dialog => {
+   prompts.push(dialog.message());
+   void dialog[action]();
+  });
+ prompt('dismiss');
+ await reset.click();
+ await device.getByText('Изображение', {exact: true}).waitFor();
+ prompt('accept');
+ await clearCache.click();
+ await device.getByRole('status').getByText('Неиспользуемых файлов старше суток нет.').waitFor();
+ assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem('test-prune-keep'))), ['c'.repeat(32)]);
+ prompt('accept');
+ await reset.click();
+ await chooseFile.waitFor();
+ assert.equal(await reset.count(), 0);
+ assert.equal(prompts.length, 3, 'cache and reset still confirm before applying');
+ assert.equal(await device.getByText(/Выбрано:|локально|локальном кэше|PNG, JPEG/).count(), 0);
  const library = page.getByRole('region', {name: 'Мои обои'});
  const folderPath = library.getByRole('textbox', {name: 'Путь к папке с обоями'});
  await page.waitForFunction(

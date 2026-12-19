@@ -1,9 +1,46 @@
 import {useId, useRef, useState, type ReactNode} from 'react';
-import {FolderOpen, ImagePlus, Image as WallpaperIcon, Trash2} from 'lucide-react';
+import {Film, FolderOpen, ImagePlus, Image as WallpaperIcon, Trash2, Undo2} from 'lucide-react';
 import {tauri} from '@/shared/api';
 import {Button} from '@/shared/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {accept} from '../model/selection';
 import {importWallpaper, pruneWallpapers, setWallpaper, useSelection} from '../model/wallpaper';
+
+function WallpaperAction({
+ label,
+ compact,
+ disabled,
+ onClick,
+ children
+}: {
+ label: string;
+ compact: boolean;
+ disabled: boolean;
+ onClick: () => void;
+ children: ReactNode;
+}) {
+ const button = (
+  <Button
+   type="button"
+   size={compact ? 'icon-sm' : 'sm'}
+   variant="ghost"
+   aria-label={compact ? label : undefined}
+   disabled={disabled}
+   onClick={onClick}
+  >
+   {children}
+   {!compact && label}
+  </Button>
+ );
+ return compact ? (
+  <Tooltip>
+   <TooltipTrigger disabled={disabled} render={button} />
+   <TooltipContent>{label}</TooltipContent>
+  </Tooltip>
+ ) : (
+  button
+ );
+}
 
 export function WallpaperSettings({
  scope,
@@ -33,10 +70,11 @@ export function WallpaperSettings({
  const current = useSelection(scope);
  const native = tauri.isTauri();
  const custom = current?.mode === 'custom';
+ const video = current?.mode === 'custom' && current.asset.mime.startsWith('video/');
  const selection = custom
-  ? current.asset.mime.startsWith('video/')
-    ? 'Видео с устройства'
-    : 'Картинка с устройства'
+  ? video
+    ? 'Видео'
+    : 'Изображение'
   : group
     ? current?.mode === 'none'
       ? 'Фон приложения'
@@ -62,110 +100,119 @@ export function WallpaperSettings({
  }
 
  return (
-  <section aria-labelledby={heading} className="bg-glass-content border-glass-line grid gap-3 rounded-xl border p-3.5">
-   <header className="flex items-start gap-3">
-    <span
-     className="bg-muted/40 border-glass-line text-foreground grid size-9 shrink-0 place-items-center rounded-lg border"
-     aria-hidden="true"
-    >
-     <WallpaperIcon className="size-4" />
-    </span>
-    <div className="min-w-0">
-     <h3 id={heading} className="text-sm font-semibold">
-      {group ? 'Личный фон группы' : 'Обои на этом устройстве'}
-     </h3>
-     <p className="text-muted-foreground mt-0.5 text-xs">
-      Выбрано: {selection}. {group ? 'Видно только тебе.' : 'Файлы хранятся локально.'}
-     </p>
+  <section
+   aria-labelledby={heading}
+   className="bg-glass-content border-glass-line grid min-w-0 gap-2 rounded-xl border p-3"
+  >
+   <div className="flex flex-wrap items-center justify-between gap-2">
+    <header className="flex min-w-0 items-center gap-2.5">
+     <span
+      className="bg-muted/40 border-glass-line text-foreground grid size-8 shrink-0 place-items-center rounded-lg border"
+      aria-hidden="true"
+     >
+      {video ? <Film className="size-4" /> : <WallpaperIcon className="size-4" />}
+     </span>
+     <div className="min-w-0">
+      <h3 id={heading} className="text-sm font-semibold">
+       {group ? 'Личный фон группы' : 'Обои на этом устройстве'}
+      </h3>
+      <p className="text-muted-foreground text-xs">
+       {selection}
+       {group ? ' · Видно только тебе' : ''}
+      </p>
+     </div>
+    </header>
+    <div className="flex flex-wrap items-center gap-1">
+     {!native && (
+      <input
+       ref={ref}
+       type="file"
+       accept={accept}
+       hidden
+       onChange={event => {
+        const f = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (f) void run(() => importWallpaper(scope, f, false, signInScope));
+       }}
+      />
+     )}
+     <Button
+      type="button"
+      size="sm"
+      isLoading={busy}
+      onClick={() =>
+       native ? void run(() => importWallpaper(scope, undefined, false, signInScope)) : ref.current?.click()
+      }
+     >
+      <ImagePlus aria-hidden="true" />
+      {custom ? 'Заменить обои' : 'Выбрать файл'}
+     </Button>
+     {catalogAction}
+     {native && (
+      <WallpaperAction
+       label="Импорт одного проекта"
+       compact={!group}
+       disabled={busy}
+       onClick={() => void run(() => importWallpaper(scope, undefined, true, signInScope))}
+      >
+       <FolderOpen aria-hidden="true" />
+      </WallpaperAction>
+     )}
+     {group && current?.mode !== 'none' && (
+      <Button
+       type="button"
+       size="sm"
+       variant="ghost"
+       disabled={busy}
+       onClick={() => void run(() => setWallpaper(scope, {mode: 'none'}))}
+      >
+       Фон приложения
+      </Button>
+     )}
+     {current && (
+      <WallpaperAction
+       label={group ? 'Как в группе' : 'Сбросить обои'}
+       compact={!group}
+       disabled={busy}
+       onClick={() => {
+        if (custom && !window.confirm(group ? 'Вернуть общий фон группы?' : 'Сбросить выбранные обои?')) return;
+        void run(() => setWallpaper(scope, undefined, signInScope));
+       }}
+      >
+       <Undo2 aria-hidden="true" />
+      </WallpaperAction>
+     )}
+     {!group && (
+      <WallpaperAction
+       label="Очистить кэш"
+       compact
+       disabled={busy}
+       onClick={() => {
+        if (!window.confirm('Очистить кэш обоев? Будут удалены только неиспользуемые файлы старше суток.')) return;
+        void run(async () => {
+         const count = await pruneWallpapers();
+         setMessage(
+          count ? 'Неиспользуемых файлов удалено: ' + count + '.' : 'Неиспользуемых файлов старше суток нет.'
+         );
+        });
+       }}
+      >
+       <Trash2 aria-hidden="true" />
+      </WallpaperAction>
+     )}
     </div>
-   </header>
-   <div className="flex flex-wrap items-center gap-2">
-    {!native && (
-     <input
-      ref={ref}
-      type="file"
-      accept={accept}
-      hidden
-      onChange={event => {
-       const f = event.currentTarget.files?.[0];
-       event.currentTarget.value = '';
-       if (f) void run(() => importWallpaper(scope, f, false, signInScope));
-      }}
-     />
-    )}
-    <Button
-     type="button"
-     size="sm"
-     disabled={busy}
-     onClick={() =>
-      native ? void run(() => importWallpaper(scope, undefined, false, signInScope)) : ref.current?.click()
-     }
-    >
-     <ImagePlus />
-     {custom ? 'Заменить обои' : 'Выбрать файл'}
-    </Button>
-    {catalogAction}
-    {native && (
-     <Button
-      type="button"
-      size="sm"
-      variant="ghost"
-      disabled={busy}
-      onClick={() => void run(() => importWallpaper(scope, undefined, true, signInScope))}
-     >
-      <FolderOpen />
-      Импорт одного проекта
-     </Button>
-    )}
    </div>
-   <p className="text-muted-foreground text-xs">PNG, JPEG, WebP, MP4 или WebM до 32 МиБ.</p>
-   {fallbackControl && <div className="border-glass-line border-t pt-2">{fallbackControl}</div>}
-   <div className="border-glass-line flex flex-wrap items-center gap-2 border-t pt-2">
-    {group && current?.mode !== 'none' && (
-     <Button
-      type="button"
-      size="sm"
-      variant="ghost"
-      disabled={busy}
-      onClick={() => void run(() => setWallpaper(scope, {mode: 'none'}))}
-     >
-      Фон приложения
-     </Button>
-    )}
-    {current && (
-     <Button
-      type="button"
-      size="sm"
-      variant="ghost"
-      disabled={busy}
-      onClick={() => {
-       if (custom && !window.confirm(group ? 'Вернуть общий фон группы?' : 'Сбросить выбранные обои?')) return;
-       void run(() => setWallpaper(scope, undefined, signInScope));
-      }}
-     >
-      <Trash2 />
-      {group ? 'Как в группе' : 'Сбросить обои'}
-     </Button>
-    )}
-    {legacyAction}
-    {!group && (
-     <Button
-      type="button"
-      size="sm"
-      variant="ghost"
-      disabled={busy}
-      onClick={() => {
-       if (!window.confirm('Очистить кэш обоев? Будут удалены только неиспользуемые файлы старше суток.')) return;
-       void run(async () => {
-        const count = await pruneWallpapers();
-        setMessage(count ? 'Неиспользуемых файлов удалено: ' + count + '.' : 'Неиспользуемых файлов старше суток нет.');
-       });
-      }}
-     >
-      Очистить кэш
-     </Button>
-    )}
-   </div>
+   {(fallbackControl || legacyAction) && (
+    <div className="border-glass-line grid min-w-0 gap-1 border-t pt-2">
+     {fallbackControl}
+     {legacyAction}
+    </div>
+   )}
+   {busy && (
+    <span role="status" className="sr-only">
+     Обработка обоев…
+    </span>
+   )}
    {error ? (
     <p role="alert" className="text-destructive text-sm">
      {error}
@@ -174,8 +221,6 @@ export function WallpaperSettings({
     <p role="status" className="text-muted-foreground text-xs">
      {message}
     </p>
-   ) : custom ? (
-    <p className="text-muted-foreground text-xs">Обои сохранены в локальном кэше.</p>
    ) : undefined}
   </section>
  );
