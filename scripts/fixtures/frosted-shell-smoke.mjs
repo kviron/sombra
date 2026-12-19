@@ -311,10 +311,11 @@ async function main() {
   const openCatalog = button(page, 'Выбрать фон');
   await openCatalog.click();
   const catalog = page.getByRole('dialog', {name: 'Каталог обоев'});
-  await catalog.getByRole('region', {name: 'Каталог обоев Wallpaper Engine'}).waitFor();
+  await catalog.getByRole('tab', {name: 'Steam Workshop', exact: true}).waitFor();
   await page.keyboard.press('Escape');
   await catalog.waitFor({state: 'hidden'});
-  assert(await openCatalog.evaluate(el => el === document.activeElement), 'catalog returns focus to trigger');
+  // Radix restores focus after the portal and its focus scope finish closing.
+  await page.waitForFunction(element => element === document.activeElement, await openCatalog.elementHandle());
   assert.equal(await slider.count(), 0, 'theme controls are hidden on Background');
   await pick(page, 'Выбрать файл', 'nightfall.png', 'image/png', blue);
   await button(page, 'Заменить обои').waitFor();
@@ -383,13 +384,15 @@ async function main() {
     railAction: metrics('.server-rail button'),
     railGroup: metrics('.server-rail .server'),
     sidebar: metrics('.chat-shell #channels'),
-    sidebarLayer: metrics('.channel-sidebar.glass-panel'),
+    sidebarLayer: metrics('[data-slot="navigation-sidebar"]'),
+    sidebarContent: metrics('.channel-sidebar'),
     composer: metrics('.sombra-assistant-composer')
    };
   });
   const referenceFrost = 'blur(14px) saturate(1.3) brightness(1.04) contrast(1.01)';
-  assert.equal(geo.rail.blur, referenceFrost, 'shell rail uses the refined frost');
-  assert.equal(geo.sidebarLayer.blur, referenceFrost, 'sidebar uses the refined frost');
+  assert.equal(geo.rail.blur, 'none', 'shell rail uses the shared glass instead of stacking another filter');
+  assert.equal(geo.sidebarContent.blur, 'none', 'list uses the shared glass instead of stacking another filter');
+  assert.equal(geo.sidebarLayer.blur, referenceFrost, 'shared sidebar wrapper uses the refined frost');
   console.log('GEOMETRY', JSON.stringify(geo));
   assert(geo.rail.w <= 56, 'rail no wider than 56 CSS px');
   assert(geo.railAction.w >= 40 && geo.railAction.h >= 40, '40 x 40 minimum action');
@@ -613,7 +616,10 @@ async function main() {
   await button(page, 'Удалить свой фон').waitFor();
   page.once('dialog', dialog => void dialog.accept());
   await button(page, 'Сбросить обои').click();
-  await page.getByText('Выбрано: Ранее сохранённая картинка. Файлы хранятся локально.', {exact: true}).waitFor();
+  await page
+   .getByRole('region', {name: 'Текущий фон'})
+   .getByText('Ранее сохранённая картинка', {exact: true})
+   .waitFor();
   await closeDialog(page);
   await rendered(page, '0,0,255');
   assert.equal(mutations, 0, 'personal wallpapers do not change shared group backgrounds');

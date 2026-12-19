@@ -124,7 +124,7 @@ export function WallpaperSettings({
      </span>
      <div className="min-w-0">
       <h3 id={heading} className="text-sm font-semibold">
-       {group ? 'Личный фон группы' : 'Обои на этом устройстве'}
+       {group ? 'Личный фон группы' : 'Текущий фон'}
       </h3>
       <p className="text-muted-foreground text-xs">
        {selection}

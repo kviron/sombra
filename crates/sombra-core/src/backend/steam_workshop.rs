@@ -14,13 +14,55 @@ const BACKOFF: Duration = Duration::from_secs(2);
 const UNAVAILABLE: &str = "Не удалось получить каталог Steam. Попробуйте позже.";
 static LAST_REQUEST: Mutex<Option<Instant>> = Mutex::new(None);
 
-fn request_body(search: &str) -> Value {
-    json!({
+fn valid_cursor(value: &Value) -> Option<&str> {
+    value.as_str().filter(|value| {
+        !value.is_empty()
+            && value.len() <= 256
+            && value.bytes().all(|c| c.is_ascii_alphanumeric() || b"+/=_-".contains(&c))
+    })
+}
+
+fn request_body(search: &str, request: &Value) -> Value {
+    let query_type = match request["sort"].as_str() {
+        Some("recent") => 1,      // RankedByPublicationDate
+        Some("updated") => 21,    // RankedByLastUpdatedDate
+        Some("subscribed") => 9,  // RankedByTotalUniqueSubscriptions
+        Some("trending") => 3,    // RankedByTrend
+        Some("rated") => 0,       // RankedByVote
+        _ if search.is_empty() => 9,
+        _ => 12,                  // RankedByTextSearch
+    };
+    let mut body = json!({
         "appid": WALLPAPER_ENGINE, "creator_appid": WALLPAPER_ENGINE,
-        "query_type": if search.is_empty() { 9 } else { 12 }, "filetype": 0, "page": 1, "cursor": "*", "numperpage": LIMIT,
+        "query_type": query_type, "filetype": 0, "page": 1,
+        "cursor": valid_cursor(&request["cursor"]).unwrap_or("*"), "numperpage": LIMIT,
         "search_text": search, "excludedtags": ["Mature"],
         "ids_only": false, "return_tags": true, "return_previews": true
-    })
+    });
+    if query_type == 3 {
+        body["days"] = json!(7);
+    }
+    let tags = match request["kind"].as_str() {
+        Some("video") => Some(json!(["Video"])),
+        Some("image") => Some(json!(["Image", "Picture"])),
+        Some("web") => Some(json!(["Web"])),
+        Some("scene") => Some(json!(["Scene"])),
+        _ => None,
+    };
+    if let Some(tags) = tags {
+        body["requiredtags"] = tags;
+        body["match_all_tags"] = json!(false);
+    }
+    body
+}
+
+fn wallpaper_kind(tag: &str) -> Option<&'static str> {
+    for (name, kind) in [("Video", "video"), ("Image", "image"), ("Picture", "image"), ("Web", "web"), ("Scene", "scene")] {
+        if tag.eq_ignore_ascii_case(name) {
+            return Some(kind);
+        }
+    }
+    None
 }
 
 fn unsigned(value: &Value) -> Option<u64> {
@@ -100,8 +142,14 @@ fn catalog(data: Value) -> Option<Vec<Value>> {
                     .map(|tag| clean(tag, 36))
                     .filter(|tag| !tag.is_empty())
                     .collect();
+                let kind = row["tags"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|tag| tag["tag"].as_str().or_else(|| tag.as_str()))
+                    .find_map(wallpaper_kind);
                 let preview = row["preview_url"].as_str().and_then(preview);
-                Some(json!({"id": id, "title": title, "tags": tags, "previewUrl": preview}))
+                Some(json!({"id": id, "title": title, "tags": tags, "previewUrl": preview, "kind": kind}))
             })
             .collect(),
     )
@@ -134,7 +182,7 @@ pub(super) async fn search(request: &Value) -> Result<Value, String> {
         return Ok(json!({"configured": false, "items": []}));
     };
     if request["status_only"] == true {
-        return Ok(json!({"configured": true, "items": []}));
+        return Ok(json!({"configured": true, "items": [], "catalogFilters": true}));
     }
     let query = clean(request["query"].as_str().unwrap_or(""), 100);
     {
@@ -154,7 +202,7 @@ pub(super) async fn search(request: &Value) -> Result<Value, String> {
         .build()
         .map_err(|_| UNAVAILABLE)?;
     // Service interfaces consume input_json. Keep the Steam credential out of URLs and logs.
-    let encoded = request_body(&query).to_string();
+    let encoded = request_body(&query, request).to_string();
     let mut url = Url::parse(API).map_err(|_| UNAVAILABLE)?;
     url.query_pairs_mut().append_pair("input_json", &encoded);
     let mut credential = reqwest::header::HeaderValue::from_str(&key).map_err(|_| UNAVAILABLE)?;
@@ -165,8 +213,13 @@ pub(super) async fn search(request: &Value) -> Result<Value, String> {
         .send()
         .await
         .map_err(|_| UNAVAILABLE)?;
-    let items = catalog(read_limited(response).await?).ok_or(UNAVAILABLE)?;
-    Ok(json!({"configured": true, "items": items}))
+    let body = read_limited(response).await?;
+    let next = valid_cursor(&body["response"]["next_cursor"])
+        .filter(|cursor| Some(*cursor) != valid_cursor(&request["cursor"]))
+        .map(str::to_owned);
+    let items = catalog(body).ok_or(UNAVAILABLE)?;
+    let next = next.filter(|_| !items.is_empty());
+    Ok(json!({"configured": true, "items": items, "catalogFilters": true, "nextCursor": next}))
 }
 
 #[cfg(test)]
@@ -191,8 +244,27 @@ mod tests {
         assert!(list[0].get("file_url").is_none());
         assert_eq!(list[1]["previewUrl"], Value::Null);
         assert_eq!(catalog(json!({"response":{"total":0}})), Some(vec![]));
-        assert_eq!(request_body("&appid=1")["appid"], WALLPAPER_ENGINE);
+        assert_eq!(request_body("&appid=1", &Value::Null)["appid"], WALLPAPER_ENGINE);
     }
+    #[test]
+    fn catalog_query_only_allows_documented_sorts_and_fixed_wallpaper_types() {
+        for (sort, code) in [("recent", 1), ("updated", 21), ("subscribed", 9), ("trending", 3), ("rated", 0), ("relevance", 12)] {
+            let data = request_body("Aurora", &json!({"sort": sort, "kind": "scene", "cursor": "AAAA+=/"}));
+            assert_eq!(data["query_type"], code);
+            assert_eq!(data["requiredtags"], json!(["Scene"]));
+            assert_eq!(data["cursor"], "AAAA+=/");
+            assert_eq!(data["days"].as_u64(), (sort == "trending").then_some(7));
+        }
+        let data = request_body("", &json!({"sort": 99, "kind": "__proto__", "cursor": "bad?appid=1"}));
+        assert_eq!(data["query_type"], 9);
+        assert_eq!(data["cursor"], "*");
+        assert!(data.get("requiredtags").is_none());
+        assert_eq!(data["excludedtags"], json!(["Mature"]));
+        let data = request_body("", &json!({"kind": "image"}));
+        assert_eq!(data["requiredtags"], json!(["Image", "Picture"]));
+        assert_eq!(data["match_all_tags"], false);
+    }
+
     #[tokio::test]
     async fn reads_mock_json_and_rejects_non_success() {
         use axum::{http::StatusCode, routing::get, Json, Router};

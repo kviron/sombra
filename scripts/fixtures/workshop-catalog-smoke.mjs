@@ -178,13 +178,22 @@ try {
     if (cmd === 'import_wallpaper_catalog')
      return {id: 'a'.repeat(32), mime: args.library ? 'image/png' : 'video/mp4', source: 'desktop'};
     if (cmd === 'remote_api' && args.request.op === 'steam_workshop_search') {
-     if (args.request.status_only) return {configured: true, items: []};
+     const configured = sessionStorage.getItem('test-workshop-offline') !== '1';
+     const legacy = sessionStorage.getItem('test-workshop-legacy') === '1';
+     if (args.request.status_only) return {configured, ...(!legacy && {catalogFilters: true}), items: []};
+     sessionStorage.setItem('test-workshop-query', JSON.stringify(args.request));
+     const entries = [
+      {id: '9007199254740993', title: 'Тестовая карточка Steam', kind: 'web', tags: ['Web'], previewUrl: null},
+      {id: '2345678917', title: 'Локальная карточка Steam', kind: 'video', tags: ['Video'], previewUrl: null},
+      {id: '9999999999', title: 'Онлайн-сцена', kind: 'scene', tags: ['Scene'], previewUrl: null}
+     ];
      return {
-      configured: true,
-      items: [
-       {id: '9007199254740993', title: 'Тестовая карточка Steam', tags: ['Природа'], previewUrl: null},
-       {id: '2345678917', title: 'Локальная карточка Steam', tags: ['Ночь'], previewUrl: null}
-      ]
+      configured,
+      ...(!legacy && {catalogFilters: true}),
+      items: args.request.cursor
+       ? [{id: '8888888888', title: 'Звёздная сцена', kind: 'scene', tags: ['Scene'], previewUrl: null}]
+       : entries.filter(item => !args.request.kind || item.kind === args.request.kind),
+      nextCursor: args.request.kind === 'scene' && !args.request.cursor ? 'dGVzdA==' : undefined
      };
     }
     throw new Error('Unexpected mocked command: ' + cmd);
@@ -271,7 +280,7 @@ try {
   },
   {inter, latin}
  );
- const device = page.getByRole('region', {name: 'Обои на этом устройстве'});
+ const device = page.getByRole('region', {name: 'Текущий фон'});
  await device.getByText('Встроенный фон Sombra', {exact: true}).waitFor();
  const chooseFile = device.getByRole('button', {name: 'Выбрать файл'});
  const replaceFile = device.getByRole('button', {name: 'Заменить обои'});
@@ -290,7 +299,7 @@ try {
  await thumb.waitFor();
  await page.waitForFunction(() => {
   const section = [...document.querySelectorAll('section')].find(
-   el => el.querySelector('h3')?.textContent === 'Обои на этом устройстве'
+   el => el.querySelector('h3')?.textContent === 'Текущий фон'
   );
   return section?.querySelector('img')?.naturalWidth === 160;
  });
@@ -398,7 +407,7 @@ try {
  await page.evaluate(() => {
   const key = 'sombra.wallpaper.playback.v1';
   localStorage.setItem(key, JSON.stringify({brightness: 90}));
-  window.dispatchEvent(new StorageEvent('storage', {key}));
+  window.dispatchEvent(new window.StorageEvent('storage', {key}));
  });
  await page.getByRole('slider', {name: 'Яркость фона'}).and(page.locator('[aria-valuetext="90%"]')).waitFor();
  const fps = playbackCard.getByRole('group', {name: 'Частота обновления'});
@@ -498,7 +507,7 @@ try {
  assert.equal(await page.getByText('Полярная ночь', {exact: true}).count(), 0);
  await page.getByRole('searchbox', {name: 'Поиск обоев'}).fill('');
  await page.getByRole('button', {name: 'Избранное: Полярная ночь'}).click();
- await page.getByRole('button', {name: 'Избранное', exact: true}).click();
+ await page.getByRole('tab', {name: 'Избранное', exact: true}).click();
  assert.equal(
   await page.getByRole('region', {name: 'Каталог обоев Wallpaper Engine'}).getByRole('listitem').count(),
   1
@@ -509,16 +518,52 @@ try {
  await page.getByRole('tab', {name: 'Steam Workshop', exact: true}).click();
  await page.getByRole('searchbox', {name: 'Поиск в Steam Workshop'}).fill('сияние');
  await page.getByRole('button', {name: 'Найти', exact: true}).click();
- const steam = page.getByRole('link', {name: 'Подписаться в Steam'});
+ const steam = page
+  .getByRole('listitem')
+  .filter({hasText: 'Тестовая карточка Steam'})
+  .getByRole('link', {name: 'Установить через Steam'});
  await steam.waitFor();
+ await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('test-workshop-query') || '{}').query === 'сияние');
  assert.match(await steam.getAttribute('href'), /id=9007199254740993$/);
  await steam.click();
  assert.equal(await page.evaluate(() => sessionStorage.getItem('test-opened-steam-item')), '9007199254740993');
  const localCard = page.getByRole('listitem').filter({hasText: 'Локальная карточка Steam'});
  await localCard.getByRole('button', {name: 'Установить фон'}).click();
  await page.getByText('Установлены обои: Полярная ночь.', {exact: true}).waitFor();
+ await page.getByRole('combobox', {name: 'Сортировка Steam'}).click();
+ await page.getByRole('option', {name: 'Недавно обновлены'}).click();
+ await page.getByRole('combobox', {name: 'Тип обоев Steam'}).click();
+ await page.getByRole('option', {name: 'Сцены'}).click();
+ await page.waitForFunction(() => {
+  const request = JSON.parse(sessionStorage.getItem('test-workshop-query') || '{}');
+  return request.sort === 'updated' && request.kind === 'scene';
+ });
+ await page.getByText('Онлайн-сцена', {exact: true}).waitFor();
+ assert.equal(await page.getByText('Тестовая карточка Steam', {exact: true}).count(), 0);
+ await page.getByRole('button', {name: 'Показать ещё'}).click();
+ await page.getByText('Звёздная сцена', {exact: true}).waitFor();
+ assert.equal(await page.getByText('Онлайн-сцена', {exact: true}).count(), 1);
+ await page.evaluate(() => sessionStorage.setItem('test-workshop-legacy', '1'));
+ await page.getByRole('tab', {name: 'Установленные', exact: true}).click();
+ await page.getByRole('tab', {name: 'Steam Workshop', exact: true}).click();
+ await page.getByText('Тестовая карточка Steam', {exact: true}).waitFor();
+ assert.equal(await page.getByRole('combobox', {name: 'Сортировка Steam'}).count(), 0);
+ assert.equal(await page.getByRole('combobox', {name: 'Тип обоев Steam'}).count(), 0);
+ await page.getByRole('searchbox', {name: 'Поиск в Steam Workshop'}).fill('старый сервер');
+ await page.getByRole('button', {name: 'Найти', exact: true}).click();
+ await page.waitForFunction(() => {
+  const request = JSON.parse(sessionStorage.getItem('test-workshop-query') || '{}');
+  return request.query === 'старый сервер' && !('kind' in request) && !('sort' in request) && !('cursor' in request);
+ });
+ await page.evaluate(() => sessionStorage.setItem('test-workshop-offline', '1'));
+ await page.getByRole('tab', {name: 'Установленные', exact: true}).click();
+ await page.getByText('Полярная ночь', {exact: true}).waitFor();
+ await page.getByRole('tab', {name: 'Steam Workshop', exact: true}).click();
+ await page.getByText('Онлайн-каталог выключен.', {exact: false}).waitFor();
+ await page.getByRole('tab', {name: 'Избранное', exact: true}).click();
+ await page.getByText('Полярная ночь', {exact: true}).waitFor();
  console.log(
-  'PASS personal library default/change/open/preview/apply/reset, playback color, gallery selection, previews, tag search, favorites, apply, and configured online search (mock IPC).'
+  'PASS personal library default/change/open/preview/apply/reset, playback color, gallery selection, previews, local favorites, apply, Workshop search/type/sorting/cursor and offline behavior (mock IPC).'
  );
 } finally {
  await browser.close();

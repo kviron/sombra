@@ -144,7 +144,7 @@ async function openAppearance(page) {
   await page.getByRole('option', exact('Внешний вид')).click();
  }
  await page.getByRole('tab', {name: 'Фон', exact: true}).click();
- await page.getByText('Обои на этом устройстве', {exact: true}).waitFor();
+ await page.getByText('Текущий фон', {exact: true}).waitFor();
 }
 async function openGroupBackground(page, group) {
  await button(page, group.name).click();
@@ -276,7 +276,7 @@ async function main() {
   await openAppearance(page);
   await pick(page, 'Выбрать файл', 'nightfall.png', 'image/png', blue);
   await button(page, 'Заменить обои').waitFor();
-  await page.getByText('Обои на этом устройстве', {exact: true}).scrollIntoViewIfNeeded();
+  await page.getByText('Текущий фон', {exact: true}).scrollIntoViewIfNeeded();
   await page.screenshot({path: path.join(output, 'sombra-wallpaper-settings.png')});
   await closeDialog(page);
   await rendered(page, '0,0,255');

@@ -22,6 +22,7 @@ import {useLegacyBackground} from '../lib/legacy-background-context';
 
 export function BackgroundSettings({steamScope, signInScope}: {steamScope?: string; signInScope?: string}) {
  const heading = useId();
+ const [catalogOpen, setCatalogOpen] = useState(false);
  const {background} = useTheme();
  const {backgroundImage} = useLegacyBackground();
  const fallback = backgroundImage
@@ -31,7 +32,7 @@ export function BackgroundSettings({steamScope, signInScope}: {steamScope?: stri
     : 'Встроенный фон Sombra';
 
  return (
-  <Dialog.Root>
+  <Dialog.Root open={catalogOpen} onOpenChange={setCatalogOpen}>
    <section aria-labelledby={heading} className="grid min-w-0 gap-3">
     <header>
      <h2 data-settings-plain-heading id={heading} className="text-base font-semibold">
@@ -65,7 +66,9 @@ export function BackgroundSettings({steamScope, signInScope}: {steamScope?: stri
     <DialogSurface className="border-glass-line text-foreground fixed top-1/2 left-1/2 z-[151] grid max-h-[90dvh] w-[min(94vw,920px)] -translate-1/2 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-xl border">
      <header className="border-glass-line flex items-center justify-between gap-2 border-b p-3">
       <Dialog.Title className="text-sm font-semibold">Каталог обоев</Dialog.Title>
-      <Dialog.Description className="sr-only">Выберите обои из мастерской</Dialog.Description>
+      <Dialog.Description className="sr-only">
+       Выберите установленные обои или найдите новые в Steam Workshop
+      </Dialog.Description>
       <Dialog.Close asChild>
        <Button type="button" size="icon-sm" variant="ghost" aria-label="Закрыть каталог">
         <X aria-hidden="true" />
@@ -73,7 +76,13 @@ export function BackgroundSettings({steamScope, signInScope}: {steamScope?: stri
       </Dialog.Close>
      </header>
      <div className="grid min-h-0 min-w-0 content-start gap-3 overflow-y-auto p-3">
-      <WorkshopCatalog scope={appScope} signInScope={signInScope} />
+      <WorkshopCatalog
+       scope={appScope}
+       signInScope={signInScope}
+       embedded
+       initiallyOpen
+       onApplied={() => setCatalogOpen(false)}
+      />
       <SteamWallpaperSettings key={steamScope} scope={steamScope} />
      </div>
     </DialogSurface>

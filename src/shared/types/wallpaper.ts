@@ -9,5 +9,24 @@ export type CatalogItem = {
 };
 export type WallpaperCatalog = {folder: string; items: CatalogItem[]; limited: boolean};
 
-export type SteamWorkshopItem = {id: string; title: string; tags: string[]; previewUrl: string | null};
-export type SteamWorkshopResults = {configured: boolean; items: SteamWorkshopItem[]};
+export type SteamWorkshopItem = {
+ id: string;
+ title: string;
+ tags: string[];
+ previewUrl: string | null;
+ kind?: WorkshopKind | null;
+};
+export type WorkshopKind = 'video' | 'image' | 'web' | 'scene';
+export type SteamWorkshopSort = 'relevance' | 'recent' | 'updated' | 'subscribed' | 'trending' | 'rated';
+export type SteamWorkshopQuery = {
+ query: string;
+ kind?: WorkshopKind | null;
+ sort?: SteamWorkshopSort;
+ cursor?: string;
+};
+export type SteamWorkshopResults = {
+ configured: boolean;
+ items: SteamWorkshopItem[];
+ catalogFilters?: boolean;
+ nextCursor?: string | null;
+};

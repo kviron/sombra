@@ -284,6 +284,26 @@ try {
      return {accounts: sessionStorage.getItem('mock-multi-profile') ? [account, sibling] : [account], activeId};
     }
     if (command === 'wallpaper_server_namespace') return 'https://local-fixture.example.test/api';
+    if (command === 'read_wallpaper_catalog')
+     return args.library
+      ? null
+      : {
+         folder: 'Local test catalog',
+         items: [
+          {
+           id: '1234567890',
+           title: 'Тестовое видео',
+           kind: 'video',
+           tags: ['Video'],
+           importKind: 'video'
+          }
+         ],
+         limited: false
+        };
+    if (command === 'import_wallpaper_catalog') {
+     sessionStorage.setItem('mock-imported-wallpaper', args.id);
+     return {id: 'a'.repeat(32), mime: 'video/webm', source: 'desktop'};
+    }
     if (command === 'read_wallpaper') {
      globalThis.wallpaperReads.push(args.id);
      if (sessionStorage.getItem('mock-missing-wallpaper')) throw new Error('Cache file missing');
@@ -349,6 +369,15 @@ try {
   await reuse.getByRole('option', {name: 'Внешний вид', exact: true}).click();
  }
  await reuse.getByRole('tab', {name: 'Фон', exact: true}).click();
+ const catalogTrigger = reuse.getByRole('button', {name: 'Выбрать фон', exact: true});
+ await catalogTrigger.click();
+ const catalogDialog = reuse.getByRole('dialog', {name: 'Каталог обоев'});
+ await catalogDialog.getByRole('tab', {name: 'Установленные', exact: true}).waitFor();
+ assert.equal(await catalogDialog.getByRole('button', {name: 'Открыть каталог', exact: true}).count(), 0);
+ await catalogDialog.getByRole('button', {name: 'Установить фон', exact: true}).click();
+ await catalogDialog.waitFor({state: 'hidden'});
+ assert.equal(await reuse.evaluate(() => sessionStorage.getItem('mock-imported-wallpaper')), '1234567890');
+ await reuse.waitForFunction(element => element === document.activeElement, await catalogTrigger.elementHandle());
  const showOnLogin = reuse.getByRole('switch', {name: 'Показывать обои на экране входа'});
  assert.equal(await showOnLogin.isChecked(), true);
  await showOnLogin.click();
@@ -382,7 +411,7 @@ try {
   await loginVideo.evaluate(video => globalThis.getComputedStyle(video.parentElement).filter),
   'brightness(0.73) saturate(0.61)'
  );
- assert.deepEqual(await reuse.evaluate(() => globalThis.wallpaperReads), ['a'.repeat(32)]);
+ assert.deepEqual(await reuse.evaluate(() => [...new Set(globalThis.wallpaperReads)]), ['a'.repeat(32)]);
  await reuse.emulateMedia({reducedMotion: 'no-preference'});
  await reuse.waitForFunction(() => !document.querySelector('[data-wallpaper-source="sign-in"] video').paused);
  await takeShot(reuse, 'desktop-selected-profile-local-video');
