@@ -73,7 +73,7 @@ export function WallpaperCatalogPicker({
      data-sombra-select-portal
      onPointerDownOutside={preventNativeTitlebarOutside}
      onFocusOutside={event => event.preventDefault()}
-     className="sombra-workshop-surface border-glass-line text-foreground fixed inset-0 z-[151] m-auto grid h-fit w-[min(94vw,920px)] grid-rows-[auto_minmax(0,1fr)] overflow-visible rounded-xl border"
+     className="sombra-workshop-surface border-glass-line text-foreground fixed inset-0 z-[151] m-auto grid h-[44rem] w-[min(94vw,920px)] grid-rows-[auto_minmax(0,1fr)] overflow-visible rounded-xl border"
      onEscapeKeyDown={event => {
       event.preventDefault();
       event.stopPropagation();
@@ -93,7 +93,7 @@ export function WallpaperCatalogPicker({
        </Button>
       </Dialog.Close>
      </header>
-     <div className="grid min-h-0 min-w-0 content-start gap-3 overflow-y-auto p-3">
+     <div className="grid min-h-0 min-w-0 content-start gap-3 overflow-y-auto p-3 [scrollbar-gutter:stable]">
       {beforeCatalog}
       <WorkshopCatalog
        scope={scope}

@@ -18,11 +18,11 @@ type Remote = {
 type Entry = {local: CatalogItem; remote?: Remote} | {local?: CatalogItem; remote: Remote};
 
 export function WorkshopEntryCard({
- entry, transferring, details, applyToSelf, busy, onApply, extra, secondary, favorite, onRemove
+ entry, transferring, overlay, applyToSelf, busy, onApply, extra, secondary, favorite, onRemove
 }: {
  entry: Entry;
  transferring?: boolean;
- details?: ReactNode;
+ overlay?: ReactNode;
  applyToSelf: boolean;
  busy: boolean;
  onApply: (item: CatalogItem) => void;
@@ -33,7 +33,7 @@ export function WorkshopEntryCard({
 }) {
  const {local, remote} = entry;
  const title = local?.title ?? remote?.item.title ?? '';
- const action = workshopCardAction({local, transferring, awaitingRetry: !!details, downloader: remote?.downloader});
+ const action = workshopCardAction({local, transferring, awaitingRetry: !!overlay, downloader: remote?.downloader});
  const apply = local && (action === 'apply' || action === 'poster') ? () => onApply(local) : undefined;
  const direct = action === 'download' ? remote?.download : undefined;
  const steam = action === 'steam' && remote ? {href: workshopItem(remote.item.id), onClick: remote.openInSteam} : undefined;
@@ -55,14 +55,13 @@ export function WorkshopEntryCard({
    extra={extra}
    menu={menu}
    preview={local ? <LocalWorkshopPreview item={local} fallback={remote?.item.previewUrl} /> : <WorkshopPreview src={remote?.item.previewUrl} title={title} />}
-   details={details}
+   overlay={overlay}
   >
    {apply && (
     <WorkshopCardAction label={applyLabel} tip={applyTip} disabled={busy} onClick={apply}>
      <Check aria-hidden />
     </WorkshopCardAction>
    )}
-   {action === 'progress' && <span className="text-xs text-white">Загрузка</span>}
    {action === 'unavailable' && (
     <span className="text-xs text-white" title="Sombra не поддерживает этот формат или размер">Нет фона</span>
    )}

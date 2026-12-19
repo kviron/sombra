@@ -1,6 +1,7 @@
 import {useCallback, useState, type MouseEvent, type ReactNode} from 'react';
 import {Badge} from '@/shared/ui/badge';
 import {Button} from '@/shared/ui/button';
+import {Skeleton} from '@/shared/ui/skeleton';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import type {WorkshopKind} from '@/shared/types';
 import {workshopKindLabels} from '../model/catalog';
@@ -21,6 +22,20 @@ export function WorkshopGrid({columns, children}: {columns: WorkshopColumns; chi
    >
     {children}
    </ul>
+  </div>
+ );
+}
+
+export function WorkshopGridSkeleton({columns}: {columns: WorkshopColumns}) {
+ return (
+  <div aria-hidden="true">
+   <WorkshopGrid columns={columns}>
+    {Array.from({length: columns * 2}, (_, index) => (
+     <li key={index} className="border-glass-line overflow-hidden rounded-lg border">
+      <Skeleton className="aspect-video rounded-none" />
+     </li>
+    ))}
+   </WorkshopGrid>
   </div>
  );
 }
@@ -82,7 +97,7 @@ export function WorkshopCard({
  extra,
  onApply,
  busyApplying,
- details,
+ overlay,
  menu,
  children
 }: {
@@ -92,7 +107,7 @@ export function WorkshopCard({
  extra?: ReactNode;
  onApply?: () => void;
  busyApplying?: boolean;
- details?: ReactNode;
+ overlay?: ReactNode;
  menu?: (container: HTMLElement | null) => ReactNode;
  children: ReactNode;
 }) {
@@ -103,6 +118,7 @@ export function WorkshopCard({
  const previewSurface = (
    <div className="workshop-card relative aspect-video">
     <div className="workshop-card-preview absolute inset-0">{preview}</div>
+    {overlay}
     {onApply && (
      <Button
       type="button"
@@ -144,7 +160,6 @@ export function WorkshopCard({
     } : undefined}
   >
    {previewSurface}
-   {details}
   </li>
  );
  return menu ? (

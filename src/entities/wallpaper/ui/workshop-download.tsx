@@ -1,7 +1,10 @@
 import {useEffect, useRef, useState} from 'react';
 import {Dialog} from 'radix-ui';
+import {CircleAlert, QrCode, RotateCcw} from 'lucide-react';
 import {DialogBackdrop, DialogSurface, preventNativeTitlebarOutside} from '@/shared/ui/dialog-surface';
 import {Button} from '@/shared/ui/button';
+import {MediaTransferIndicator} from '@/shared/ui/media-transfer-indicator';
+import {TooltipLabel} from '@/shared/ui/tooltip';
 import {cancelWorkshopTransfer, startWorkshopTransfer, type WorkshopTransfer} from '../model/workshop-download';
 
 function LoginQr({rows}: {rows: string[]}) {
@@ -38,110 +41,135 @@ function LoginQr({rows}: {rows: string[]}) {
 
 let lastShownQrAttempt: string | undefined;
 
-export function WorkshopDownloadDetails({transfer}: {transfer: WorkshopTransfer}) {
+const overlayButton =
+ 'pointer-events-auto rounded-full bg-black/80 text-white hover:bg-black hover:text-white focus-visible:ring-white';
+
+export function WorkshopDownloadOverlay({transfer}: {transfer: WorkshopTransfer}) {
  const {state, item, attempt, cancelError, sessionNotSaved} = transfer;
  const canCancel = state.phase === 'preparing' || state.phase === 'qr' || state.phase === 'downloading';
  const retry = state.phase === 'error' || state.phase === 'canceled';
- const [showQr, setShowQr] = useState(false);
+ const [shownQr, setShownQr] = useState<string>();
  useEffect(() => {
   if (state.phase === 'qr' && lastShownQrAttempt !== attempt) {
    lastShownQrAttempt = attempt;
-   setShowQr(true);
+   setShownQr(attempt);
   }
  }, [state.phase, attempt]);
+ const showQr = shownQr === attempt;
+ const setShowQr = (open: boolean) => setShownQr(open ? attempt : undefined);
+
+ const sessionWarning = sessionNotSaved ? 'Вход в Steam не сохранён. Следующая загрузка снова попросит QR.' : undefined;
+ const status =
+  state.phase === 'preparing'
+   ? 'Подготавливаю загрузку…'
+   : state.phase === 'qr'
+     ? 'Нужно подтверждение в Steam Mobile.'
+     : state.phase === 'canceling'
+       ? 'Отменяю загрузку…'
+       : state.phase === 'canceled'
+         ? 'Загрузка отменена.'
+         : state.phase === 'complete'
+           ? state.entry.importKind === 'preview'
+             ? 'Скачано. Доступно статичное превью.'
+             : state.entry.importKind
+               ? 'Скачано. Фон не изменён.'
+               : 'Скачано, но этот формат или размер нельзя поставить как фон.'
+           : undefined;
+ const warning = cancelError || (state.phase === 'error' ? state.message : sessionWarning);
 
  return (
-  <section className="border-glass-line grid min-w-0 gap-2 border-t px-2.5 py-2 text-xs" aria-label="Загрузка Workshop">
-   {state.phase === 'preparing' && <p role="status">Подготавливаю загрузку…</p>}
-   {state.phase === 'qr' && (
+  <div
+   data-slot="workshop-download-overlay"
+   className="pointer-events-none absolute inset-0 z-20 grid place-items-center"
+  >
+   {status && (
+    <span role="status" className="sr-only">
+     {status}
+    </span>
+   )}
+   {warning && (
     <>
-     <p role="status">Нужно подтверждение в Steam Mobile.</p>
-     <Button type="button" size="xs" variant="outline" className="justify-self-start" onClick={() => setShowQr(true)}>
-      Показать QR
-     </Button>
-     <Dialog.Root open={showQr} onOpenChange={setShowQr}>
-      <Dialog.Portal>
-       <DialogBackdrop className="z-[160]" />
-       <DialogSurface
-        className="sombra-workshop-surface text-foreground border-glass-line fixed inset-0 z-[161] m-auto grid h-fit w-[min(90vw,360px)] gap-3 overflow-y-auto rounded-xl border p-4"
-        onPointerDownOutside={preventNativeTitlebarOutside}
-        onFocusOutside={event => event.preventDefault()}
-        onEscapeKeyDown={event => event.stopPropagation()}
-       >
-        <Dialog.Title className="text-sm font-semibold">Вход в Steam для загрузки</Dialog.Title>
-        <Dialog.Description className="text-muted-foreground text-xs">
-         Подтвердите QR в Steam Mobile, чтобы скачать «{item.title}».
-        </Dialog.Description>
-        <LoginQr rows={state.rows} />
-        <Dialog.Close asChild>
-         <Button type="button" variant="outline" size="sm" className="justify-self-end">
-          Скрыть QR
-         </Button>
-        </Dialog.Close>
-       </DialogSurface>
-      </Dialog.Portal>
-     </Dialog.Root>
+     <TooltipLabel content={warning}>
+      <Button
+       type="button"
+       size="icon-xs"
+       variant="ghost"
+       aria-label={warning}
+       className={overlayButton + ' absolute top-1 left-1/2 -translate-x-1/2'}
+      >
+       <CircleAlert aria-hidden="true" />
+      </Button>
+     </TooltipLabel>
+     <span role={cancelError || state.phase === 'error' ? 'alert' : 'status'} className="sr-only">
+      {warning}
+     </span>
     </>
    )}
-   {state.phase === 'downloading' && (
-    <>
-     <p role="status" aria-live="polite">
-      {state.percent === undefined ? 'Скачиваю…' : 'Скачиваю… ' + state.percent + '%'}
-     </p>
-     <progress
-      className="h-1 w-full accent-current"
-      aria-label={'Прогресс загрузки: ' + item.title}
-      max={100}
-      value={state.percent}
+   {(canCancel || state.phase === 'canceling') && (
+    <div className="relative">
+     <MediaTransferIndicator
+      label={'Прогресс загрузки: ' + item.title}
+      percent={state.phase === 'downloading' ? state.percent : undefined}
+      cancel={
+       canCancel
+        ? {label: 'Отменить загрузку: ' + item.title, onClick: () => void cancelWorkshopTransfer(attempt)}
+        : undefined
+      }
      />
-    </>
+     {state.phase === 'qr' && (
+      <TooltipLabel content="Показать QR">
+       <Button
+        type="button"
+        size="icon-sm"
+        variant="ghost"
+        aria-label="Показать QR"
+        className={overlayButton + ' absolute top-1/2 left-full ml-1 -translate-y-1/2'}
+        onClick={() => setShowQr(true)}
+       >
+        <QrCode aria-hidden="true" />
+       </Button>
+      </TooltipLabel>
+     )}
+    </div>
    )}
-   {state.phase === 'canceling' && <p role="status">Отменяю загрузку…</p>}
-   {state.phase === 'canceled' && <p role="status">Загрузка отменена.</p>}
-   {state.phase === 'error' && (
-    <p className="text-destructive wrap-break-word" role="alert">
-     {state.message}
-    </p>
-   )}
-   {state.phase === 'complete' && (
-    <p className="text-muted-foreground" role="status">
-     {state.entry.importKind
-      ? state.entry.importKind === 'preview'
-        ? 'Скачано. Доступно статичное превью.'
-        : 'Скачано. Фон не изменён.'
-      : 'Скачано, но этот формат или размер нельзя поставить как фон.'}
-    </p>
-   )}
-   {sessionNotSaved && <p role="status">Steam не сохранён на этом устройстве. Следующая загрузка снова попросит QR.</p>}
-   {cancelError && (
-    <p className="text-destructive" role="alert">
-     {cancelError}
-    </p>
-   )}
-   {canCancel && (
-    <Button
-     type="button"
-     size="xs"
-     variant="outline"
-     className="justify-self-start"
-     aria-label={'Отменить загрузку: ' + item.title}
-     onClick={() => void cancelWorkshopTransfer(attempt)}
-    >
-     Отменить
-    </Button>
+   {state.phase === 'qr' && (
+    <Dialog.Root open={showQr} onOpenChange={setShowQr}>
+     <Dialog.Portal>
+      <DialogBackdrop className="z-[160]" />
+      <DialogSurface
+       className="sombra-workshop-surface text-foreground border-glass-line fixed inset-0 z-[161] m-auto grid h-fit w-[min(90vw,360px)] gap-3 overflow-y-auto rounded-xl border p-4"
+       onPointerDownOutside={preventNativeTitlebarOutside}
+       onFocusOutside={event => event.preventDefault()}
+       onEscapeKeyDown={event => event.stopPropagation()}
+      >
+       <Dialog.Title className="text-sm font-semibold">Вход в Steam для загрузки</Dialog.Title>
+       <Dialog.Description className="text-muted-foreground text-xs">
+        Подтвердите QR в Steam Mobile, чтобы скачать «{item.title}».
+       </Dialog.Description>
+       <LoginQr rows={state.rows} />
+       <Dialog.Close asChild>
+        <Button type="button" variant="outline" size="sm" className="justify-self-end">
+         Скрыть QR
+        </Button>
+       </Dialog.Close>
+      </DialogSurface>
+     </Dialog.Portal>
+    </Dialog.Root>
    )}
    {retry && (
-    <Button
-     type="button"
-     size="xs"
-     variant="outline"
-     className="justify-self-start"
-     aria-label={'Повторить загрузку: ' + item.title}
-     onClick={() => void startWorkshopTransfer(item)}
-    >
-     Повторить
-    </Button>
+    <TooltipLabel content="Повторить загрузку">
+     <Button
+      type="button"
+      size="icon"
+      variant="ghost"
+      className={overlayButton}
+      aria-label={'Повторить загрузку: ' + item.title}
+      onClick={() => void startWorkshopTransfer(item)}
+     >
+      <RotateCcw aria-hidden="true" />
+     </Button>
+    </TooltipLabel>
    )}
-  </section>
+  </div>
  );
 }

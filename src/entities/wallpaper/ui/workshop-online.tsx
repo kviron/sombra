@@ -9,9 +9,9 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {workshopBrowse, workshopKinds} from '../model/catalog';
 import {useWorkshopSearch, workshopSorts} from '../model/workshop-search';
 import {watchWorkshopDownload} from '../model/pending-workshop-download';
-import {WorkshopGrid, type WorkshopColumns} from './workshop-card';
+import {WorkshopGrid, WorkshopGridSkeleton, type WorkshopColumns} from './workshop-card';
 import {WorkshopEntryCard} from './workshop-entry-card';
-import {WorkshopDownloadDetails} from './workshop-download';
+import {WorkshopDownloadOverlay} from './workshop-download';
 import {
  startWorkshopTransfer,
  transferActive,
@@ -42,7 +42,7 @@ export function WorkshopOnline({
  onToggleFavorite?: (id: string) => void;
  scanPendingDownload?: (id: string, signal: AbortSignal) => Promise<boolean>;
 }) {
- const {availability, supportsFilters, draft, setDraft, kind, sort, visible, cursor, submit, selectKind, selectSort, nextPage} =
+ const {availability, supportsFilters, draft, setDraft, kind, sort, visible, items: listed, pendingFirstPage, cursor, submit, selectKind, selectSort, nextPage} =
   useWorkshopSearch();
  const [steamError, setSteamError] = useState('');
  const [steamOpened, setSteamOpened] = useState(false);
@@ -92,7 +92,7 @@ export function WorkshopOnline({
    .catch(() => setSteamError('Не удалось открыть карточку Steam.'));
  }
 
- const listed = visible?.items ?? [];
+ const showSkeleton = pendingFirstPage && listed.length === 0;
  const shown = transfer && !listed.some(item => item.id === transfer.item.id) ? [transfer.item, ...listed] : listed;
  const showSteamLink = (downloader !== 'checking' && downloader !== 'ready') || availability === 'off' || availability === 'error';
 
@@ -165,11 +165,8 @@ export function WorkshopOnline({
      </Tooltip>
     )}
    </div>
-   {(availability === 'checking' || (availability === 'ready' && !visible)) && (
-    <p role="status" className="text-muted-foreground text-xs">
-     Загружаю каталог…
-    </p>
-   )}
+   {pendingFirstPage && <p role="status" className="sr-only">Загружаю каталог…</p>}
+   {showSkeleton && <WorkshopGridSkeleton columns={columns} />}
    {availability === 'off' && (
     <p className="text-muted-foreground text-xs">Онлайн-каталог выключен. Для загрузок можно открыть Steam.</p>
    )}
@@ -209,7 +206,7 @@ export function WorkshopOnline({
          openInSteam: event => openItem(event, item.id)
         }}}
         transferring={transferActive(job)}
-        details={job && <WorkshopDownloadDetails transfer={job} />}
+        overlay={job && <WorkshopDownloadOverlay transfer={job} />}
         applyToSelf={applyToSelf}
         busy={busyApplying}
         onApply={onApply}

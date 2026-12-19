@@ -31,6 +31,9 @@ export function useWorkshopSearch() {
  const queryKey = JSON.stringify([query, kind, sort, revision]);
  const cursor = page?.key === queryKey ? page.cursor : undefined;
  const visible = results?.key === queryKey ? results : undefined;
+ const pendingFirstPage = availability === 'checking' || (availability === 'ready' && !visible);
+ // Keep the last grid visible while fetching a replacement, but never offer its old page cursor.
+ const items = visible?.items ?? (pendingFirstPage ? results?.items : undefined) ?? [];
  useEffect(() => {
   let active = true;
   void workshopService
@@ -102,7 +105,7 @@ export function useWorkshopSearch() {
  }
 
  return {
-  availability, supportsFilters, draft, setDraft, kind, sort, visible, cursor, submit,
+  availability, supportsFilters, draft, setDraft, kind, sort, visible, items, pendingFirstPage, cursor, submit,
   selectKind(value: string) {
    if (workshopKinds.some(option => option.value === value)) setKind(value);
   },

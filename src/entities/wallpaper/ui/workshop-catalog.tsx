@@ -1,21 +1,21 @@
 import {acknowledgeWorkshopCatalog, forgetRemovedWorkshopItem, useWorkshopCompletedItems} from '../model/workshop-download';
 import {overlayCompletedWorkshopItems} from '../model/workshop-installed';
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
-import {Check, FolderOpen, RefreshCw, Share2, Star, Unplug} from 'lucide-react';
+import {FolderOpen, Images, RefreshCw, Share2, Star, Unplug} from 'lucide-react';
 import {tauri} from '@/shared/api';
 import type {CatalogItem, WallpaperCatalog} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
+import {Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle} from '@/shared/ui/empty';
 import {Input} from '@/shared/ui/input';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
 import {OptionsSelect} from '@/shared/ui/select';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
-import {FAVORITES, filterCatalog, PAGE_SIZE, readFavorites, workshopKind, workshopKinds} from '../model/catalog';
+import {FAVORITES, filterCatalog, PAGE_SIZE, readFavorites, workshopKinds} from '../model/catalog';
 import {setWallpaper} from '../model/wallpaper';
 
 import {WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {WorkshopOnline} from './workshop-online';
 import {WorkshopEntryCard} from './workshop-entry-card';
-import {LocalWorkshopPreview} from './workshop-preview';
 
 const columnsKey = 'sombra.wallpaper.catalog.columns.v1';
 
@@ -87,9 +87,9 @@ export function WorkshopCatalog({
   }
  }
 
- const [catalogSnapshot, setCatalog] = useState<WallpaperCatalog | null>(null);
+ const [catalogSnapshot, setCatalog] = useState<WallpaperCatalog | null>();
  const pendingDownloads = useWorkshopCompletedItems();
- const catalog = overlayCompletedWorkshopItems(catalogSnapshot, pendingDownloads);
+ const catalog = overlayCompletedWorkshopItems(catalogSnapshot ?? null, pendingDownloads);
  const reads = useRef(0);
  const [generation, setGeneration] = useState(0);
  const [busy, setBusy] = useState(false);
@@ -103,6 +103,12 @@ export function WorkshopCatalog({
  const [kind, setKind] = useState('all');
  const [page, setPage] = useState(0);
  const [tab, setTab] = useState(native ? 'installed' : 'online');
+ const workshopTab = useRef<HTMLButtonElement>(null);
+ function selectTab(value: string) {
+  setTab(value);
+  setPage(0);
+ }
+ const installedEmpty = tab === 'installed' && catalogSnapshot !== undefined && !catalog?.items.length && !busy && !error;
  const [favorites, setFavorites] = useState(() => {
   try {
    return readFavorites(localStorage.getItem(FAVORITES));
@@ -307,10 +313,26 @@ export function WorkshopCatalog({
      </div>
     </div>
    )}
-   {catalog && found.length === 0 && (
+   {catalog && !installedEmpty && found.length === 0 && (
     <p className="text-muted-foreground text-xs">
      {tab === 'favorites' && favorites.size === 0 ? 'Пока нет избранных обоев.' : 'Ничего не найдено.'}
     </p>
+   )}
+   {installedEmpty && (
+    <Empty className="min-h-36 content-center">
+     <EmptyHeader>
+      <EmptyMedia><Images aria-hidden="true" /></EmptyMedia>
+      <EmptyTitle>Нет установленных фонов</EmptyTitle>
+     </EmptyHeader>
+     <EmptyContent>
+      <Button type="button" size="sm" onClick={() => {
+       selectTab('online');
+       workshopTab.current?.focus();
+      }}>
+       Перейти в каталог
+      </Button>
+     </EmptyContent>
+    </Empty>
    )}
    {visible.length > 0 && <WorkshopGrid columns={columns}>{visible.map(card)}</WorkshopGrid>}
    {found.length > PAGE_SIZE && (
@@ -371,16 +393,13 @@ export function WorkshopCatalog({
    {open && (
     <Tabs
      value={tab}
-     onValueChange={value => {
-      setTab(value);
-      setPage(0);
-     }}
+     onValueChange={selectTab}
      className="min-w-0"
     >
      <div className="flex flex-wrap items-center justify-between gap-2">
       <TabsList aria-label="Источник обоев" className="h-auto w-fit max-w-full flex-wrap gap-y-1">
        {native && <TabsTrigger value="installed">Установленные</TabsTrigger>}
-       <TabsTrigger value="online">Steam Workshop</TabsTrigger>
+       <TabsTrigger ref={workshopTab} value="online">Steam Workshop</TabsTrigger>
        {native && <TabsTrigger value="favorites">Избранное</TabsTrigger>}
       </TabsList>
       <div role="group" aria-label="Колонки каталога" className="flex items-center gap-1">
