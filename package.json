@@ -21,6 +21,7 @@
   "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"scripts/**/*.mjs\" \"*.{mjs,json}\"",
   "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"scripts/**/*.mjs\" \"*.{mjs,json}\"",
   "check:code": "npm run lint && npm run check:fsd",
+  "test:workshop-dev": "node --test scripts/workshop-helper-dev.test.mjs scripts/workshop-dev-launch.test.mjs",
   "test:src": "node --experimental-strip-types --test \"src/**/*.test.mjs\"",
   "verify:release": "node scripts/verify-release.mjs",
   "test:updater": "node --experimental-strip-types --test check-updater.mjs",

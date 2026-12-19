@@ -52,6 +52,7 @@ jobs:
           npm run test:updater
           npm run test:avatars
           npm run test:src
+          npm run test:workshop-dev
       - name: Chat browser smoke tests
         timeout-minutes: 2
         run: node scripts/check-chat-browser.mjs

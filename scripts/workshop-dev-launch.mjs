@@ -2,12 +2,10 @@ import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {devWorkshopHelperSha} from './workshop-helper-dev.mjs';
 
-export function prepareWorkshopDev(root, {
- platform = process.platform,
- arch = process.arch,
- verify = devWorkshopHelperSha,
- run = execFileSync
-} = {}) {
+export function prepareWorkshopDev(
+ root,
+ {platform = process.platform, arch = process.arch, verify = devWorkshopHelperSha, run = execFileSync} = {}
+) {
  if (platform !== 'win32' || arch !== 'x64')
   throw new Error('Встроенный загрузчик Workshop для dev доступен только на Windows x64.');
 
@@ -25,7 +23,9 @@ export function prepareWorkshopDev(root, {
   // Report dependency rather than a platform-specific process-launch error.
  }
  if (!/^10\.\d+\.\d+\s+\[/m.test(sdks ?? '')) {
-  throw new Error('Для сборки помощника Workshop нужен .NET 10 SDK. Установите его (winget install Microsoft.DotNet.SDK.10), откройте новый PowerShell и повторите команду.');
+  throw new Error(
+   'Для сборки помощника Workshop нужен .NET 10 SDK. Установите его (winget install Microsoft.DotNet.SDK.10), откройте новый PowerShell и повторите команду.'
+  );
  }
 
  const script = join(root, 'tools', 'workshop-helper', 'build.ps1');
@@ -58,10 +58,16 @@ export function planTauriDev(root, argv, env, dependencies = {}) {
  const dryRun = workshop && flags.includes('--workshop-dry-run');
  const sha = workshop ? prepareWorkshopDev(root, dependencies) : devWorkshopHelperSha(root);
  const childEnv = {...env};
- delete childEnv.SOMBRA_WORKSHOP_HELPER_SHA256;
+ for (const key of Object.keys(childEnv)) {
+  if (key.toLowerCase() === 'sombra_workshop_helper_sha256') delete childEnv[key];
+ }
  if (sha) childEnv.SOMBRA_WORKSHOP_HELPER_SHA256 = sha;
  return {
-  argv: ['node_modules/@tauri-apps/cli/tauri.js', 'dev', ...flags.filter(arg => !dryRun || arg !== '--workshop-dry-run')],
+  argv: [
+   'node_modules/@tauri-apps/cli/tauri.js',
+   'dev',
+   ...flags.filter(arg => !dryRun || arg !== '--workshop-dry-run')
+  ],
   env: childEnv,
   dryRun
  };
