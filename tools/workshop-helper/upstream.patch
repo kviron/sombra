@@ -245,7 +245,7 @@ index 26b7f16f7f1fbb91f0bc9c95048b75ce2c650a31..4f3b522953038ab8b880ec16b84de0a2
 -            ContentDownloader.Config.RememberPassword = HasParameter(args, "-remember-password");
 +            ContentDownloader.Config.RememberPassword = ContentDownloader.Config.WorkshopSafe || HasParameter(args, "-remember-password");
 diff --git a/DepotDownloader/Steam3Session.cs b/DepotDownloader/Steam3Session.cs
-index 9104f332f09e4d5530a7a08cc13386eae0e8ee5c..4dc3a96762f645a1b2787cb7b7bc83627e9f7eb4 100644
+index 9104f332f09e4d5530a7a08cc13386eae0e8ee5c..884090be9673a60e031b7aa60fa80eb00dc5e057 100644
 --- a/DepotDownloader/Steam3Session.cs
 +++ b/DepotDownloader/Steam3Session.cs
 @@ -58,0 +59,2 @@ namespace DepotDownloader
@@ -330,7 +330,7 @@ index 9104f332f09e4d5530a7a08cc13386eae0e8ee5c..4dc3a96762f645a1b2787cb7b7bc8362
 +            if (workshopQrAuthorized && logonDetails.Username is { } name && logonDetails.AccessToken is { } token)
 +            {
 +                workshopQrAuthorized = false;
-+                Program.WorkshopSession?.Save(new WorkshopSessionStore.Credential(name, token));
++                if (Program.WorkshopSession?.Save(new WorkshopSessionStore.Credential(name, token)) == false) Console.WriteLine("SOMBRA_SESSION_NOT_SAVED");
 +            }
 diff --git a/DepotDownloader/WorkshopPathPolicy.cs b/DepotDownloader/WorkshopPathPolicy.cs
 new file mode 100644

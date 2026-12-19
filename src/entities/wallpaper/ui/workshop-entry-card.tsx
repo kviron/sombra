@@ -1,0 +1,95 @@
+import type {MouseEvent, ReactNode} from 'react';
+import {Check, Download} from 'lucide-react';
+import type {CatalogItem, SteamWorkshopItem, WorkshopDownloaderStatus} from '@/shared/types';
+import {workshopDownloadTip, workshopItem, workshopKind} from '../model/catalog';
+import {workshopCardAction} from '../model/workshop-card-action';
+import {WorkshopCard, WorkshopCardAction} from './workshop-card';
+import {LocalWorkshopPreview, WorkshopPreview} from './workshop-preview';
+import {WorkshopStaticPreview} from './workshop-static-preview';
+import {WorkshopCardMenu} from './workshop-card-menu';
+
+type Remote = {
+ item: SteamWorkshopItem;
+ downloader: WorkshopDownloaderStatus | 'checking';
+ download: () => void;
+ openInSteam: (event: MouseEvent<HTMLAnchorElement>) => void;
+ disabled: boolean;
+};
+
+type Entry = {local: CatalogItem; remote?: Remote} | {local?: CatalogItem; remote: Remote};
+
+export function WorkshopEntryCard({
+ entry, transferring, details, applyToSelf, busy, onApply, extra, secondary, favorite
+}: {
+ entry: Entry;
+ transferring?: boolean;
+ details?: ReactNode;
+ applyToSelf: boolean;
+ busy: boolean;
+ onApply: (item: CatalogItem) => void;
+ extra?: ReactNode;
+ secondary?: ReactNode;
+ favorite?: {selected: boolean; toggle: () => void};
+}) {
+ const {local, remote} = entry;
+ const title = local?.title ?? remote?.item.title ?? '';
+ const action = workshopCardAction({local, transferring, awaitingRetry: !!details, downloader: remote?.downloader});
+ const apply = local && (action === 'apply' || action === 'poster') ? () => onApply(local) : undefined;
+ const direct = action === 'download' ? remote?.download : undefined;
+ const steam = action === 'steam' && remote ? {href: workshopItem(remote.item.id), onClick: remote.openInSteam} : undefined;
+ const menu = !!(apply || direct || steam || favorite) && (
+  <WorkshopCardMenu action={action} busy={busy || (action === 'download' && !!remote?.disabled)}
+   onApply={action === 'apply' ? apply : undefined} onDownload={direct} steam={steam} favorite={favorite} />
+ );
+ const applyLabel = applyToSelf ? 'Установить для себя' : 'Установить фон';
+
+ return (
+  <WorkshopCard
+   title={title}
+   kind={workshopKind(local?.kind ?? remote?.item.kind ?? undefined, local?.tags ?? remote?.item.tags ?? [], local?.importKind)}
+   onApply={action === 'apply' ? apply : undefined}
+   busyApplying={busy}
+   extra={extra}
+   menu={menu || undefined}
+   preview={local ? <LocalWorkshopPreview item={local} fallback={remote?.item.previewUrl} /> : <WorkshopPreview src={remote?.item.previewUrl} title={title} />}
+   details={
+    <>
+     {details}
+     {local && action !== 'progress' && <WorkshopStaticPreview item={local} busy={busy} onApply={() => onApply(local)} />}
+    </>
+   }
+  >
+   {action === 'apply' && apply && (
+    <WorkshopCardAction label={applyLabel} disabled={busy} onClick={apply}>
+     <Check aria-hidden />
+    </WorkshopCardAction>
+   )}
+   {action === 'progress' && <span className="text-xs text-white">Загрузка</span>}
+   {action === 'unavailable' && (
+    <span className="text-xs text-white" title="Sombra не поддерживает этот формат или размер">Нет фона</span>
+   )}
+   {remote && action === 'download' && (
+    <WorkshopCardAction
+     label={'Скачать: ' + title}
+     tip={workshopDownloadTip('Скачать в Sombra', remote.item.publishedFileBytes)}
+     download
+     disabled={remote.disabled}
+     onClick={remote.download}
+    >
+     <Download aria-hidden />
+    </WorkshopCardAction>
+   )}
+   {remote && action === 'steam' && (
+    <WorkshopCardAction
+     label="Скачать через Steam"
+     tip={workshopDownloadTip('Скачать через Steam: откроется страница подписки', remote.item.publishedFileBytes)}
+     download
+     href={{url: workshopItem(remote.item.id), onClick: remote.openInSteam}}
+    >
+     <Download aria-hidden />
+    </WorkshopCardAction>
+   )}
+   {secondary}
+  </WorkshopCard>
+ );
+}

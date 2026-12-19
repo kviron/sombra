@@ -33,6 +33,6 @@ export type SteamWorkshopResults = {
  nextCursor?: string | null;
 };
 
-export type WorkshopDownloaderStatus = 'ready' | 'unsupported';
+export type WorkshopDownloaderStatus = 'ready' | 'missing' | 'integrityFailed' | 'unsupported';
 export type WorkshopDownloadEvent =
- {state: 'preparing'} | {state: 'qr'; rows: string[]} | {state: 'downloading'; percent: number | null};
+ {state: 'preparing'} | {state: 'sessionNotSaved'} | {state: 'qr'; rows: string[]} | {state: 'downloading'; percent: number | null};

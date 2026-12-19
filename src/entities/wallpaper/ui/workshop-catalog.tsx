@@ -1,3 +1,5 @@
+import {acknowledgeWorkshopCatalog, useWorkshopCompletedItems} from '../model/workshop-download';
+import {overlayCompletedWorkshopItems} from '../model/workshop-installed';
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
 import {Check, FolderOpen, RefreshCw, Share2, Star, Unplug} from 'lucide-react';
 import {tauri} from '@/shared/api';
@@ -10,9 +12,9 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {FAVORITES, filterCatalog, PAGE_SIZE, readFavorites, workshopKind, workshopKinds} from '../model/catalog';
 import {setWallpaper} from '../model/wallpaper';
 
-import {WorkshopCard, WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
+import {WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {WorkshopOnline} from './workshop-online';
-import {WorkshopStaticPreview} from './workshop-static-preview';
+import {WorkshopEntryCard} from './workshop-entry-card';
 import {LocalWorkshopPreview} from './workshop-preview';
 
 const columnsKey = 'sombra.wallpaper.catalog.columns.v1';
@@ -85,7 +87,10 @@ export function WorkshopCatalog({
   }
  }
 
- const [catalog, setCatalog] = useState<WallpaperCatalog | null>(null);
+ const [catalogSnapshot, setCatalog] = useState<WallpaperCatalog | null>(null);
+ const pendingDownloads = useWorkshopCompletedItems();
+ const catalog = overlayCompletedWorkshopItems(catalogSnapshot, pendingDownloads);
+ const reads = useRef(0);
  const [generation, setGeneration] = useState(0);
  const [busy, setBusy] = useState(false);
  const lock = useRef(false);
@@ -131,13 +136,25 @@ export function WorkshopCatalog({
  );
  const replace = useCallback((value: WallpaperCatalog | null) => {
   catalogRevision.current += 1;
+  reads.current += 1;
   setCatalog(value);
   setGeneration(n => n + 1);
   setPage(0);
  }, []);
+ const readCatalog = useCallback(async () => {
+  const request = ++reads.current;
+  const snapshot = await tauri.commands.wallpapers.readCatalog();
+  if (request === reads.current) {
+   replace(snapshot);
+   acknowledgeWorkshopCatalog(snapshot);
+  }
+ }, [replace]);
  useEffect(() => {
-  if (initiallyOpen && native) void run(async () => replace(await tauri.commands.wallpapers.readCatalog()));
- }, [initiallyOpen, native, replace, run]);
+  if (initiallyOpen && native) void run(readCatalog);
+ }, [initiallyOpen, native, readCatalog, run]);
+ useEffect(() => {
+  if (initiallyOpen && native && pendingDownloads.length) void readCatalog().catch(() => {});
+ }, [initiallyOpen, native, pendingDownloads, readCatalog]);
  function toggleFavorite(id: string) {
   const next = new Set(favorites);
   if (next.has(id)) next.delete(id);
@@ -192,21 +209,7 @@ export function WorkshopCatalog({
    }
   });
  }
- const refresh = () => void run(async () => replace(await tauri.commands.wallpapers.readCatalog()));
- const downloaded = useCallback((item: CatalogItem) => {
-  setCatalog(current => {
-   if (current?.items.some(entry => entry.id === item.id && entry.importKind === item.importKind)) return current;
-   const items = (current?.items ?? []).filter(entry => entry.id !== item.id);
-   return current
-    ? {...current, items: [...items, item]}
-    : {
-       folder: 'Загрузки Sombra',
-       items: [item],
-       limited: false,
-       external: false
-      };
-  });
- }, []);
+ const refresh = () => void run(readCatalog);
  const scanPendingDownload = useCallback(
   async (id: string, signal: AbortSignal) => {
    const folder = catalog?.folder;
@@ -233,15 +236,13 @@ export function WorkshopCatalog({
    if (next) replace(next);
   });
  const card = (item: CatalogItem) => (
-  <WorkshopCard
+  <WorkshopEntryCard
    key={generation + ':' + item.id}
-   title={item.title}
-   kind={workshopKind(item.kind, item.tags, item.importKind)}
-   preview={<LocalWorkshopPreview item={item} />}
-   onApply={item.importKind && item.importKind !== 'preview' ? () => apply(item) : undefined}
-   applyOnDoubleClick
-   busyApplying={busy}
-   details={<WorkshopStaticPreview item={item} busy={busy} onApply={() => apply(item)} />}
+   entry={{local: item}}
+   applyToSelf={applyToSelf}
+   busy={busy}
+   onApply={apply}
+   favorite={{selected: favorites.has(item.id), toggle: () => toggleFavorite(item.id)}}
    extra={
     <WorkshopCardAction
      label={'Избранное: ' + item.title}
@@ -252,27 +253,18 @@ export function WorkshopCatalog({
      <Star className={favorites.has(item.id) ? 'fill-current' : undefined} />
     </WorkshopCardAction>
    }
-  >
-   {item.importKind && item.importKind !== 'preview' && (
-    <WorkshopCardAction
-     label={applyToSelf ? 'Установить для себя' : 'Установить фон'}
-     disabled={busy}
-     onClick={() => apply(item)}
-    >
-     <Check aria-hidden />
-    </WorkshopCardAction>
-   )}
-   {!item.importKind && <span className="sr-only">Нет файла для показа</span>}
-   {onShare && (item.importKind === 'image' || item.previewMime) && (
-    <WorkshopCardAction
-     label={item.importKind === 'image' ? 'Установить для группы' : 'Установить превью для группы'}
-     disabled={busy}
-     onClick={() => share(item)}
-    >
-     <Share2 aria-hidden />
-    </WorkshopCardAction>
-   )}
-  </WorkshopCard>
+   secondary={
+    onShare && (item.importKind === 'image' || item.previewMime) && (
+     <WorkshopCardAction
+      label={item.importKind === 'image' ? 'Установить для группы' : 'Установить превью для группы'}
+      disabled={busy}
+      onClick={() => share(item)}
+     >
+      <Share2 aria-hidden />
+     </WorkshopCardAction>
+    )
+   }
+  />
  );
  const localItems = (
   <>
@@ -403,7 +395,8 @@ export function WorkshopCatalog({
        applyToSelf={applyToSelf}
        busyApplying={busy}
        onRefresh={native ? refresh : undefined}
-       onDownloaded={downloaded}
+       favorites={favorites}
+       onToggleFavorite={toggleFavorite}
        scanPendingDownload={native && open && tab === 'online' && catalog?.folder ? scanPendingDownload : undefined}
       />
      </TabsContent>
@@ -441,7 +434,7 @@ export function WorkshopCatalog({
            onClick={() =>
             void run(async () => {
              await tauri.commands.wallpapers.forgetCatalog();
-             replace(await tauri.commands.wallpapers.readCatalog());
+             await readCatalog();
             })
            }
           >

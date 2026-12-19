@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {Dialog} from 'radix-ui';
-import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {DialogBackdrop, DialogSurface, preventNativeTitlebarOutside} from '@/shared/ui/dialog-surface';
 import {Button} from '@/shared/ui/button';
 import {cancelWorkshopTransfer, startWorkshopTransfer, type WorkshopTransfer} from '../model/workshop-download';
 
@@ -39,7 +39,7 @@ function LoginQr({rows}: {rows: string[]}) {
 let lastShownQrAttempt: string | undefined;
 
 export function WorkshopDownloadDetails({transfer}: {transfer: WorkshopTransfer}) {
- const {state, item, attempt, cancelError} = transfer;
+ const {state, item, attempt, cancelError, sessionNotSaved} = transfer;
  const canCancel = state.phase === 'preparing' || state.phase === 'qr' || state.phase === 'downloading';
  const retry = state.phase === 'error' || state.phase === 'canceled';
  const [showQr, setShowQr] = useState(false);
@@ -63,7 +63,9 @@ export function WorkshopDownloadDetails({transfer}: {transfer: WorkshopTransfer}
       <Dialog.Portal>
        <DialogBackdrop className="z-[160]" />
        <DialogSurface
-        className="text-foreground border-glass-line fixed top-1/2 left-1/2 z-[161] grid max-h-[85dvh] w-[min(90vw,360px)] -translate-1/2 gap-3 overflow-y-auto rounded-xl border p-4"
+        className="sombra-workshop-surface text-foreground border-glass-line fixed inset-0 z-[161] m-auto grid h-fit w-[min(90vw,360px)] gap-3 overflow-y-auto rounded-xl border p-4"
+        onPointerDownOutside={preventNativeTitlebarOutside}
+        onFocusOutside={event => event.preventDefault()}
         onEscapeKeyDown={event => event.stopPropagation()}
        >
         <Dialog.Title className="text-sm font-semibold">Вход в Steam для загрузки</Dialog.Title>
@@ -110,6 +112,7 @@ export function WorkshopDownloadDetails({transfer}: {transfer: WorkshopTransfer}
       : 'Скачано, но этот формат или размер нельзя поставить как фон.'}
     </p>
    )}
+   {sessionNotSaved && <p role="status">Steam не сохранён на этом устройстве. Следующая загрузка снова попросит QR.</p>}
    {cancelError && (
     <p className="text-destructive" role="alert">
      {cancelError}

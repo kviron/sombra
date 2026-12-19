@@ -313,6 +313,18 @@
  top: var(--sombra-titlebar-bottom, 0px);
 }
 
+/* A modal lends its blur to the title strip's own background only. Window
+   controls and labels remain crisp and above this non-interactive paint. */
+:root:has(.sombra-modal-overlay:not([data-state='closed'])) [data-native-title-bar]::before {
+ content: '';
+ position: absolute;
+ inset: 0;
+ z-index: -1;
+ pointer-events: none;
+ -webkit-backdrop-filter: var(--glass-modal-backdrop-filter);
+ backdrop-filter: var(--glass-modal-backdrop-filter);
+}
+
 @media (prefers-reduced-transparency: reduce) {
  :is(.glass-panel, .glass-composer, .glass-raised) {
   transition-property: none;
@@ -387,4 +399,10 @@
 :root:not(.dark) .glass-paper-tray {
  border-radius: var(--radius-lg);
  padding: 3px 6px;
+}
+
+/* Center these surfaces in the app content, not beneath the native controls. */
+.sombra-workshop-surface {
+ inset-block-start: var(--sombra-titlebar-bottom, 0px);
+ max-height: calc(100dvh - var(--sombra-titlebar-bottom, 0px) - 1rem);
 }

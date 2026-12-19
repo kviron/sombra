@@ -480,6 +480,18 @@ pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str) -> 
     Ok(item)
 }
 
+fn availability_rank(item: &CatalogItem) -> u8 {
+    match item.import_kind {
+        Some("video" | "image") => 2,
+        Some("preview") => 1,
+        _ => 0,
+    }
+}
+
+fn prefer_managed(external: &CatalogItem, managed: &CatalogItem) -> bool {
+    availability_rank(managed) > availability_rank(external)
+}
+
 fn read_workshop_catalog(cache: &Path, external: Option<PathBuf>) -> Result<Option<Catalog>, String> {
     let mut catalog = external.as_ref().map(|path| scan(path)).transpose()?.unwrap_or_else(|| Catalog {
         folder: "Загрузки Sombra".into(), items: Vec::new(), limited: false, external: Some(false),
@@ -488,17 +500,19 @@ fn read_workshop_catalog(cache: &Path, external: Option<PathBuf>) -> Result<Opti
     if directory(&managed_path(cache)) {
         let base = managed_workshop(cache)?;
         for (index, entry) in fs::read_dir(&base).map_err(|_| BAD_FOLDER)?.enumerate() {
-            if index >= MAX_ENTRIES || catalog.items.len() >= MAX_ITEMS {
+            if index >= MAX_ENTRIES {
                 catalog.limited = true;
                 break;
             }
             if let Some(item) = entry.ok().and_then(|entry| entry.file_name().to_str().and_then(|id| managed_item(&base, id))) {
                 if let Some(old) = catalog.items.iter_mut().find(|old| old.id == item.id) {
-                    if old.import_kind.is_none() {
+                    if prefer_managed(old, &item) {
                         *old = item;
                     }
-                } else {
+                } else if catalog.items.len() < MAX_ITEMS {
                     catalog.items.push(item);
+                } else {
+                    catalog.limited = true;
                 }
             }
         }
@@ -515,12 +529,14 @@ fn catalog_project(cache: &Path, id: &str, library: bool) -> Result<Project, Str
         return library_project(&library_path(cache)?, id).ok_or_else(|| BAD_ITEM.into());
     }
     let external = selected_path(cache, LINK).ok().flatten().and_then(|path| project(&path, id));
-    if external.as_ref().is_some_and(|p| p.item.import_kind.is_some()) {
-        return external.ok_or_else(|| BAD_ITEM.into());
-    }
     let managed = directory(&managed_path(cache)).then(|| managed_workshop(cache).ok()).flatten()
         .and_then(|base| managed_project(&base, id));
-    managed.or(external).ok_or_else(|| BAD_ITEM.into())
+    match (external, managed) {
+        (Some(external), Some(managed)) if prefer_managed(&external.item, &managed.item) => Ok(managed),
+        (Some(external), _) => Ok(external),
+        (None, Some(managed)) => Ok(managed),
+        (None, None) => Err(BAD_ITEM.into()),
+    }
 }
 
 fn bundled_project(dir: &Path) -> Option<Project> {
@@ -809,6 +825,38 @@ mod tests {
         assert_eq!(project_media(&content).unwrap().as_slice(), video);
         assert!(fs::read_dir(&cache).unwrap().filter_map(Result::ok)
             .all(|entry| entry.path().extension().and_then(|ext| ext.to_str()) != Some("asset")));
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn listed_preview_and_apply_choose_the_same_playable_item_over_an_external_poster() {
+        let tmp = std::env::temp_dir().join(format!("sombra-workshop-duplicate-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join("cache")).unwrap();
+        fs::create_dir_all(tmp.join("external/47")).unwrap();
+        let cache = tmp.join("cache");
+        let external = tmp.join("external").canonicalize().unwrap();
+        fs::write(external.join("47/project.json"), br#"{"type":"scene","title":"Shared ID","preview":"poster.jpg"}"#).unwrap();
+        fs::write(external.join("47/poster.jpg"), b"\xff\xd8\xffposter").unwrap();
+        remember(&cache, &external, LINK).unwrap();
+        for n in 100..100 + MAX_ITEMS - 1 {
+            let item = external.join(n.to_string());
+            fs::create_dir(&item).unwrap();
+            fs::write(item.join("project.json"), br#"{"type":"scene","title":"External fixture"}"#).unwrap();
+        }
+
+        let base = managed_workshop(&cache).unwrap();
+        fs::create_dir(base.join("47")).unwrap();
+        let video = b"\x1a\x45\xdf\xa3fixture";
+        fs::write(base.join("47/video.webm"), video).unwrap();
+
+        let list = read_workshop_catalog(&cache, Some(external)).unwrap().unwrap();
+        assert_eq!(list.items.len(), MAX_ITEMS);
+        let matched = list.items.iter().find(|item| item.id == "47").unwrap();
+        assert_eq!(matched.import_kind, Some("video"));
+        let resolved = catalog_project(&cache, "47", false).unwrap();
+        assert_eq!(resolved.item.import_kind, matched.import_kind);
+        assert_eq!(project_media(&resolved).unwrap().as_slice(), video);
+        assert_eq!(live_preview(resolved).unwrap().as_slice(), video);
         fs::remove_dir_all(&tmp).unwrap();
     }
 

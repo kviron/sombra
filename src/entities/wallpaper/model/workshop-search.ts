@@ -1,0 +1,121 @@
+import {useEffect, useRef, useState} from 'react';
+import type {SteamWorkshopItem, SteamWorkshopSort, WorkshopKind} from '@/shared/types';
+import {workshopService} from './workshop-service';
+import {workshopKinds} from './catalog';
+
+export const workshopSorts = [
+ {value: 'relevance', label: 'По умолчанию'},
+ {value: 'recent', label: 'Новые'},
+ {value: 'updated', label: 'Недавно обновлены'},
+ {value: 'subscribed', label: 'По подписчикам'},
+ {value: 'trending', label: 'В тренде'},
+ {value: 'rated', label: 'По оценке'}
+] as const;
+const MIN_SEARCH_GAP = 2100;
+const MAX_RESULTS = 96;
+
+type Results = {key: string; items: SteamWorkshopItem[]; cursor?: string; error?: string};
+
+export function useWorkshopSearch() {
+ const [availability, setAvailability] = useState<'checking' | 'ready' | 'off' | 'error'>('checking');
+ const [supportsFilters, setSupportsFilters] = useState(false);
+ const [draft, setDraft] = useState('');
+ const [query, setQuery] = useState('');
+ const [kind, setKind] = useState('all');
+ const [sort, setSort] = useState('relevance');
+ const [revision, setRevision] = useState(0);
+ const [retry, setRetry] = useState(0);
+ const [results, setResults] = useState<Results>();
+ const [page, setPage] = useState<{key: string; cursor: string}>();
+ const lastSearch = useRef(Number.NEGATIVE_INFINITY);
+ const queryKey = JSON.stringify([query, kind, sort, revision]);
+ const cursor = page?.key === queryKey ? page.cursor : undefined;
+ const visible = results?.key === queryKey ? results : undefined;
+ useEffect(() => {
+  let active = true;
+  void workshopService
+   .status()
+   .then(result => {
+    if (!active) return;
+    setSupportsFilters(result.catalogFilters === true);
+    setAvailability(result.configured ? 'ready' : 'off');
+   })
+   .catch(() => {
+    if (active) setAvailability('error');
+   });
+  return () => {
+   active = false;
+  };
+ }, []);
+
+ useEffect(() => {
+  if (availability !== 'ready') return;
+  let active = true;
+  const timer = window.setTimeout(
+   () => {
+    lastSearch.current = performance.now();
+    void workshopService
+     .search({
+      query,
+      ...(supportsFilters
+       ? {kind: kind === 'all' ? undefined : (kind as WorkshopKind), sort: sort as SteamWorkshopSort, cursor}
+       : {})
+     })
+     .then(result => {
+      if (!active) return;
+      if (!result.configured) {
+       setAvailability('off');
+       return;
+      }
+      setResults(previous => {
+       const items = cursor && previous?.key === queryKey ? previous.items : [];
+       const distinct = new Map([...items, ...result.items].map(item => [item.id, item]));
+       return {
+        key: queryKey,
+        items: [...distinct.values()].slice(0, MAX_RESULTS),
+        cursor:
+         distinct.size < MAX_RESULTS && result.nextCursor !== cursor ? (result.nextCursor ?? undefined) : undefined
+       };
+      });
+     })
+     .catch(reason => {
+      if (!active) return;
+      setResults(previous => ({
+       key: queryKey,
+       items: cursor && previous?.key === queryKey ? previous.items : [],
+       cursor: cursor && previous?.key === queryKey ? cursor : undefined,
+       error: reason instanceof Error ? reason.message : String(reason)
+      }));
+     });
+   },
+   Math.max(0, MIN_SEARCH_GAP - (performance.now() - lastSearch.current))
+  );
+  return () => {
+   active = false;
+   window.clearTimeout(timer);
+  };
+ }, [availability, cursor, kind, query, queryKey, retry, sort, supportsFilters]);
+
+ function submit() {
+  setQuery(draft.trim());
+  setRevision(value => value + 1);
+ }
+
+ return {
+  availability, supportsFilters, draft, setDraft, kind, sort, visible, cursor, submit,
+  selectKind(value: string) {
+   if (workshopKinds.some(option => option.value === value)) setKind(value);
+  },
+  selectSort(value: string) {
+   if (workshopSorts.some(option => option.value === value)) setSort(value);
+  },
+  nextPage() {
+   if (!visible?.cursor) return;
+   if (cursor === visible.cursor) {
+    if (visible.error) setRetry(attempt => attempt + 1);
+    return;
+   }
+   setPage({key: queryKey, cursor: visible.cursor});
+  }
+ };
+}

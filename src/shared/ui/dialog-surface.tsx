@@ -60,3 +60,9 @@ export function AlertBackdrop({className, ref, ...props}: ComponentProps<typeof 
 export function AlertSurface({className, ...props}: ComponentProps<typeof AlertDialog.Content>) {
  return <AlertDialog.Content className={cn('sombra-dialog-surface', className)} {...props} />;
 }
+
+/** Focus loss or a native window click is not a request to dismiss a dialog. */
+export function preventNativeTitlebarOutside(event: CustomEvent<{originalEvent: Event}>) {
+ const target = event.detail.originalEvent.target;
+ if (target instanceof Element && target.closest('[data-native-title-bar]')) event.preventDefault();
+}

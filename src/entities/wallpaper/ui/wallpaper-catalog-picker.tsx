@@ -2,7 +2,7 @@ import {useCallback, useState, type ReactNode} from 'react';
 import {Images, X} from 'lucide-react';
 import {Dialog} from 'radix-ui';
 import {Button} from '@/shared/ui/button';
-import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {DialogBackdrop, DialogSurface, preventNativeTitlebarOutside} from '@/shared/ui/dialog-surface';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {WorkshopCatalog} from './workshop-catalog';
 
@@ -71,7 +71,9 @@ export function WallpaperCatalogPicker({
     <DialogBackdrop className="z-[150]" />
     <DialogSurface
      data-sombra-select-portal
-     className="border-glass-line text-foreground fixed inset-0 z-[151] m-auto grid h-fit max-h-[90dvh] w-[min(94vw,920px)] grid-rows-[auto_minmax(0,1fr)] overflow-visible rounded-xl border"
+     onPointerDownOutside={preventNativeTitlebarOutside}
+     onFocusOutside={event => event.preventDefault()}
+     className="sombra-workshop-surface border-glass-line text-foreground fixed inset-0 z-[151] m-auto grid h-fit w-[min(94vw,920px)] grid-rows-[auto_minmax(0,1fr)] overflow-visible rounded-xl border"
      onEscapeKeyDown={event => {
       event.preventDefault();
       event.stopPropagation();

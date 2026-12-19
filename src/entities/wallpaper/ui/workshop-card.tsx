@@ -4,6 +4,7 @@ import {Button} from '@/shared/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import type {WorkshopKind} from '@/shared/types';
 import {workshopKindLabels} from '../model/catalog';
+import {ContextMenu, ContextMenuTrigger} from '@/shared/ui/context-menu';
 import './workshop-card.css';
 
 export type WorkshopColumns = 3 | 4;
@@ -80,9 +81,9 @@ export function WorkshopCard({
  preview,
  extra,
  onApply,
- applyOnDoubleClick = false,
  busyApplying,
  details,
+ menu,
  children
 }: {
  title: string;
@@ -90,14 +91,23 @@ export function WorkshopCard({
  preview: ReactNode;
  extra?: ReactNode;
  onApply?: () => void;
- applyOnDoubleClick?: boolean;
  busyApplying?: boolean;
  details?: ReactNode;
+ menu?: ReactNode;
  children: ReactNode;
 }) {
- return (
-  <li className="border-glass-line bg-glass-content min-w-0 self-start overflow-hidden rounded-lg border">
-   <div className="workshop-card relative aspect-video">
+ const previewSurface = (
+   <div
+    className="workshop-card relative aspect-video"
+    onKeyDown={menu ? event => {
+     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+     event.preventDefault();
+     const bounds = event.currentTarget.getBoundingClientRect();
+     event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: bounds.left + 8, clientY: bounds.bottom - 8
+     }));
+    } : undefined}
+   >
     <div className="workshop-card-preview absolute inset-0">{preview}</div>
     {onApply && (
      <Button
@@ -106,10 +116,7 @@ export function WorkshopCard({
       className="workshop-card-apply absolute inset-0 z-[1] size-full rounded-none"
       aria-label={'Установить: ' + title}
       disabled={busyApplying}
-      onClick={event => {
-       if (!applyOnDoubleClick || event.detail === 0) onApply();
-      }}
-      onDoubleClick={applyOnDoubleClick ? onApply : undefined}
+      onClick={onApply}
      />
     )}
     <Badge
@@ -128,6 +135,15 @@ export function WorkshopCard({
      <div className="workshop-card-actions pointer-events-auto flex shrink-0 items-center gap-1">{children}</div>
     </div>
    </div>
+ );
+ return (
+  <li className="border-glass-line bg-glass-content min-w-0 self-start overflow-hidden rounded-lg border">
+   {menu ? (
+    <ContextMenu modal={false}>
+     <ContextMenuTrigger asChild>{previewSurface}</ContextMenuTrigger>
+     {menu}
+    </ContextMenu>
+   ) : previewSurface}
    {details}
   </li>
  );

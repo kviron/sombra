@@ -1,0 +1,31 @@
+# Sombra Workshop contracts
+
+These are the review boundaries for Windows direct download plus the shared
+catalog. A repository build without a verified optional helper keeps the
+explicit Steam handoff. No module grants a new Steam entitlement.
+
+| Module | Owns and may depend on | Public input → output | Must not do |
+| --- | --- | --- | --- |
+| `backend/steam_workshop.rs` | Steam Web API catalog query, allowlisted public metadata, cursor and size normalization | bounded query + sort/type/cursor → typed public items plus optional primary file bytes | expose Steam URLs outside the preview allowlist, secrets, or guess installed/video byte count |
+| `model/workshop-service`, `model/workshop-search` | transport selection and search/filter/page orchestration, bounded result count and stale-response suppression | filter interactions → catalog results and paging actions | read/download local media, set a wallpaper, know which button a card renders |
+| `ui/workshop-entry-card`, `model/workshop-card-action` | common action policy for Workshop, installed and favorite results; visual preview/status slots; accessibility | typed local/remote item and busy/transfer state → one primary action, optional buttons and the same context menu; single click on a playable local card delegates explicit Apply | run a helper itself, choose a source path, apply on transfer completion, duplicate action branches by tab or offer deletion for unowned external media |
+| `ui/workshop-card`, `ui/workshop-preview`, `ui/workshop-static-preview` | low-level card chrome, preview and explicit poster affordance | prevalidated media/typed state and callbacks → rendered controls | claim a poster is video, execute Scene/Web files, touch credentials or start jobs |
+| `model/workshop-transfer-state` | pure attempt- and phase-scoped transition policy | snapshot + attempt/event → new or unchanged snapshot | invoke IPC, manage session credentials or change the wallpaper |
+| `model/workshop-download`, `ui/workshop-download` | one app-lifetime native job, channel, cancel/retry/teardown; progress UI on the card, modal for QR alone | published ID → job snapshots/typed error; state → UI | accept late events from a stale attempt/account, log QR contents, apply after completion, let closing/switching catalog cancel the job |
+| `model/pending-workshop-download` | ordinary external Steam handoff watcher with bounded retries and lifecycle cleanup | opened item + scoped catalog scan → whether a matching local project appeared | auto-subscribe, reuse a native attempt, scan arbitrary paths, apply |
+| `ui/workshop-catalog`, `model/workshop-installed` | local scan replacement and immediate completion overlay, tabs, explicit apply/share | scan snapshots and matching completion → local item list | let an older read overwrite a newer scan/completion, run authentication or serialize whole large videos |
+| `ui/wallpaper-catalog-picker`, shared dialog surface, TitleBar | modal presentation, actual titlebar height, a temporary same-material blur painted behind crisp titlebar controls and exclusion from dismissal/backdrop hit area | pointer/focus/escape and app bounds → controlled open/close state | close on native titlebar window actions, block titlebar, keep download work alive itself |
+| `src-tauri/src/workshop_download.rs` | native owner/argument validation, project-local resource paths, typed IPC result | main window + valid ID/attempt → helper status/job/cancel | process raw helper text, read a user-provided arbitrary file, grant download privilege or wallpaper apply implicitly |
+| `workshop_download/win.rs` | verified executable, process permit, timeout, cancellation and staging lifecycle, then publication call | app-owned roots + verified config + bounded request → recognized local item | use stock helper, send raw stdout/credentials, interpret wallpaper project format itself |
+| `workshop_download/protocol.rs` | pure bounded parsing for fixed helper status/event patterns | allowlisted lines → safe enums/QR cells/completion marker | launch anything, send raw log text, persist state |
+| `tools/workshop-helper` | pinned upstream build, verification/stamp and bounded file writes; helper-owned Steam QR auth | opt-in developer build → byte-verified local capability; fixed Windows request → bounded staged media | install software from dev launcher, read other Steam credentials, ask for a license |
+| `WorkshopSessionStore.cs` (helper patch) | app-owned Windows user-scoped DPAPI store, bounded decode and atomic replacement | own Steam QR refresh credential → encrypted local state; rejected authorization → clear | save passwords, forward credentials, save under media tree, share across Windows users |
+| `src-tauri/src/wallpaper_catalog.rs`, `src-tauri/src/wallpapers.rs` | canonical, bounded local project recognition and same-ID precedence; explicit application/cache and cleanup | validated installed ID → poster, playable media or reason not playable | execute any Workshop document/script, overwrite selected wallpaper after download, use an unrestricted filesystem scope |
+| Disk video transport (separate follow-up) | opened authorized file handle, fixed media MIME and bounded byte-range transfer | opaque per-process ID → GET/HEAD with 200/206/416 | accept paths via URL/renderer, allocate the whole movie, widen IPC blob caps, expose a directory |
+
+Review checklist: direct and Steam handoff; same downloaded item in both tabs;
+progress/cancel/auth transition and catalog reopen; stale result vs fresh
+completion; titlebar render/hit test at minimum height; QR allowed but no
+credentials in logs; backend schema absent/old-compatible; no Desktop sign-in
+or real Steam QR in automated fixtures. Stable branch/release responsibilities
+are outside this feature.
