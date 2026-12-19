@@ -235,7 +235,7 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
   });
  }, [rowState, visibleMessages, jumpTarget, userName, refresh, setError, references, handlers, outbox, search]);
  return (
-  <MessageScroller className={voiceLayout ? 'voice-messages flex-1' : 'chat-message-scroller flex-1'}>
+  <MessageScroller className={voiceLayout ? 'voice-messages mt-1.5 flex-1' : 'chat-message-scroller flex-1'}>
    <MessageScrollerViewport
     ref={viewport}
     className="message-scroll"
@@ -306,6 +306,7 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
      )}
     </MessageScrollerContent>
    </MessageScrollerViewport>
+   {voiceLayout && !hidden && <VoiceScrollFade />}
    {storageKey && channel && !hidden && (
     <TranscriptBookmark
      rows={rows}
@@ -329,6 +330,11 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
    )}
   </MessageScroller>
  );
+}
+
+function VoiceScrollFade() {
+ const {start} = useMessageScrollerScrollable();
+ return start ? <div aria-hidden className="voice-scroll-fade" /> : null;
 }
 
 type RowRefs = {rows: RefObject<HTMLDivElement | null>; viewport: RefObject<HTMLDivElement | null>};

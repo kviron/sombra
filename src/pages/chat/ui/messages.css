@@ -301,9 +301,29 @@
 .voice-chat-glass::before {
  position: absolute;
  inset: 0;
+ border-radius: inherit;
  background-color: var(--glass-panel);
  -webkit-backdrop-filter: var(--glass-filter);
  backdrop-filter: var(--glass-filter);
  pointer-events: none;
  content: '';
+}
+
+/* Blur only this shallow overlay, not the scroll viewport or composer. */
+.voice-scroll-fade {
+ position: absolute;
+ inset: 0 0 auto;
+ z-index: 1;
+ height: calc(var(--spacing) * 5);
+ background-color: var(--glass-panel);
+ -webkit-backdrop-filter: blur(min(6px, var(--glass-detail-blur)));
+ backdrop-filter: blur(min(6px, var(--glass-detail-blur)));
+ mask-image: linear-gradient(to bottom, #000, transparent);
+ pointer-events: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+ .voice-scroll-fade {
+  display: none;
+ }
 }

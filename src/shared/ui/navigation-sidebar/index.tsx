@@ -41,7 +41,7 @@ export function NavigationSidebarShell({
  return (
   <div
    data-slot="navigation-sidebar"
-   className="glass-panel glass-paper-pane relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl"
+   className="glass-panel glass-paper-pane relative ms-1.5 flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl max-[480px]:ms-1"
   >
    <div data-slot="navigation-sidebar-columns" className="flex min-h-0 min-w-0 flex-1">
     {navigation}

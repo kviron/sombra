@@ -112,7 +112,10 @@ try {
     expectedBackground: raised.backgroundColor,
     filter: css.backdropFilter,
     expectedFilter: raised.backdropFilter,
-    position: css.position
+    position: css.position,
+    radius: css.borderRadius,
+    margin: css.marginInlineEnd,
+    gap: element.parentElement.getBoundingClientRect().right - element.getBoundingClientRect().right
    };
    probe.remove();
    return measured;
@@ -121,6 +124,9 @@ try {
   assert.equal(style.filter, style.expectedFilter, 'panel uses the shared blur setting');
   assert.match(style.filter, /blur/);
   assert.equal(style.position, width < 1280 ? 'absolute' : 'static');
+  assert.equal(style.radius, '14px');
+  assert.equal(style.margin, '6px');
+  assert(Math.abs(style.gap - 6) <= 1, 'right gutter remains visible without overflow');
   await panel.getByRole('button', {name: /Ссылки/}).click();
   await panel.getByRole('heading', exact('Ссылки')).waitFor();
   await panel.screenshot({path: path.join(output, `sombra-materials-${theme}-${route}.png`)});

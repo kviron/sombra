@@ -95,7 +95,7 @@ export function ConversationMaterials({
   <aside
    ref={panel}
    id="conversation-materials"
-   className="conversation-materials glass-raised text-popover-foreground"
+   className="conversation-materials glass-raised text-popover-foreground me-1.5 rounded-xl max-[480px]:me-1"
    aria-label="Материалы переписки"
   >
    <header className="materials-heading">

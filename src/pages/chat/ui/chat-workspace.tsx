@@ -197,7 +197,7 @@ export function ChatWorkspace({
         minSize={voiceVertical ? '25%' : '240px'}
         maxSize={voiceVertical ? '55%' : '720px'}
         groupResizeBehavior={voiceVertical ? 'preserve-relative-size' : 'preserve-pixel-size'}
-        className="voice-chat-glass flex min-h-0 flex-col"
+        className="voice-chat-glass me-1.5 flex min-h-0 flex-col rounded-xl max-[480px]:me-1"
         style={{overflow: 'hidden'}}
        >
         {conversation}

@@ -174,7 +174,7 @@
 @media (max-width: 1279px) {
  .conversation-materials {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   top: 0;
   bottom: var(--materials-composer-inset, 0px);
   z-index: 35;
@@ -184,6 +184,12 @@
 
 @media (max-width: 860px) {
  .conversation-materials {
-  width: 100%;
+  width: calc(100% - var(--spacing) * 1.5);
+ }
+}
+
+@media (max-width: 480px) {
+ .conversation-materials {
+  width: calc(100% - var(--spacing));
  }
 }
