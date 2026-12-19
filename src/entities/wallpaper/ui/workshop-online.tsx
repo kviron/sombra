@@ -1,13 +1,7 @@
 import {useEffect, useRef, useState, type MouseEvent} from 'react';
-import {Check, Download, ExternalLink, Image, RefreshCw, Search} from 'lucide-react';
+import {Check, Download, ExternalLink, RefreshCw, Search} from 'lucide-react';
 import {tauri} from '@/shared/api';
-import type {
- CatalogItem,
- SteamWorkshopItem,
- SteamWorkshopSort,
- WorkshopDownloaderStatus,
- WorkshopKind
-} from '@/shared/types';
+import type {CatalogItem, SteamWorkshopItem, SteamWorkshopSort, WorkshopKind} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {OptionsSelect} from '@/shared/ui/select';
@@ -17,7 +11,14 @@ import {workshopService} from '../model/workshop-service';
 import {watchWorkshopDownload} from '../model/pending-workshop-download';
 import {WorkshopCard, WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {LocalWorkshopPreview, WorkshopPreview} from './workshop-preview';
-import {WorkshopDownload} from './workshop-download';
+import {WorkshopDownloadDetails} from './workshop-download';
+import {WorkshopStaticPreview} from './workshop-static-preview';
+import {
+ startWorkshopTransfer,
+ transferActive,
+ useWorkshopDownloaderStatus,
+ useWorkshopTransfer
+} from '../model/workshop-download';
 
 const sorts = [
  {value: 'relevance', label: 'По умолчанию'},
@@ -62,27 +63,21 @@ export function WorkshopOnline({
  const [page, setPage] = useState<{key: string; cursor: string}>();
  const [steamError, setSteamError] = useState('');
  const [steamOpened, setSteamOpened] = useState(false);
- const [downloader, setDownloader] = useState<WorkshopDownloaderStatus>('unsupported');
- const [downloadItem, setDownloadItem] = useState<SteamWorkshopItem>();
+ const downloader = useWorkshopDownloaderStatus();
+ const transfer = useWorkshopTransfer();
+ const activeTransfer = transferActive(transfer);
+ const completed = transfer?.state.phase === 'complete' ? transfer.state.entry : undefined;
  const lastSearch = useRef(Number.NEGATIVE_INFINITY);
  const queryKey = JSON.stringify([query, kind, sort, revision]);
  const cursor = page?.key === queryKey ? page.cursor : undefined;
  const visible = results?.key === queryKey ? results : undefined;
  const downloadWatch = useRef<ReturnType<typeof watchWorkshopDownload> | null>(null);
 
+ // A job can finish with the catalog closed. Its native result is available immediately
+ // when the user returns, even if the first catalog read is still in flight.
  useEffect(() => {
-  if (!tauri.isTauri()) return;
-  let active = true;
-  void tauri.commands.wallpapers
-   .workshopDownloaderStatus()
-   .then(result => {
-    if (active && result === 'ready') setDownloader(result);
-   })
-   .catch(() => undefined);
-  return () => {
-   active = false;
-  };
- }, []);
+  if (completed) onDownloaded?.(completed);
+ }, [completed, onDownloaded]);
 
  useEffect(() => {
   if (!scanPendingDownload) return;
@@ -189,16 +184,12 @@ export function WorkshopOnline({
    .catch(() => setSteamError('Не удалось открыть карточку Steam.'));
  }
 
+ const listed = visible?.items ?? [];
+ const shown = transfer && !listed.some(item => item.id === transfer.item.id) ? [transfer.item, ...listed] : listed;
+ const showSteamLink = downloader === 'unsupported' || availability === 'off' || availability === 'error';
+
  return (
   <div className="grid min-w-0 gap-3">
-   {downloadItem && downloader !== 'unsupported' && (
-    <WorkshopDownload
-     key={downloadItem.id}
-     item={downloadItem}
-     onComplete={entry => onDownloaded?.(entry)}
-     onClose={() => setDownloadItem(undefined)}
-    />
-   )}
    <form
     className="flex min-w-0 flex-wrap items-center gap-2"
     onSubmit={event => {
@@ -244,12 +235,14 @@ export function WorkshopOnline({
       </div>
      </>
     )}
-    <Button type="button" size="sm" variant="outline" asChild>
-     <a href={workshopBrowse(draft)} target="_blank" rel="noopener noreferrer" onClick={external}>
-      <ExternalLink />
-      Открыть Steam
-     </a>
-    </Button>
+    {showSteamLink && (
+     <Button type="button" size="sm" variant="outline" asChild>
+      <a href={workshopBrowse(draft)} target="_blank" rel="noopener noreferrer" onClick={external}>
+       <ExternalLink />
+       Открыть Steam
+      </a>
+     </Button>
+    )}
     {onRefresh && (
      <Tooltip>
       <TooltipTrigger
@@ -293,16 +286,28 @@ export function WorkshopOnline({
    {visible && !visible.error && visible.items.length === 0 && (
     <p className="text-muted-foreground text-xs">Ничего не найдено.</p>
    )}
-   {visible && visible.items.length > 0 && (
+   {shown.length > 0 && (
     <WorkshopGrid columns={columns}>
-     {visible.items.map(item => {
-      const match = installed?.find(project => project.id === item.id);
+     {shown.map(item => {
+      const job = item.id === transfer?.item.id ? transfer : undefined;
+      const match =
+       (completed?.id === item.id ? completed : undefined) ?? installed?.find(project => project.id === item.id);
       return (
        <WorkshopCard
         key={item.id}
         title={item.title}
-        onApply={match?.importKind && match.importKind !== 'preview' ? () => onApply(match) : undefined}
+        onApply={
+         !transferActive(job) && match?.importKind && match.importKind !== 'preview' ? () => onApply(match) : undefined
+        }
         busyApplying={busyApplying}
+        details={
+         <>
+          {job && <WorkshopDownloadDetails transfer={job} />}
+          {match && !transferActive(job) && (
+           <WorkshopStaticPreview item={match} busy={busyApplying} onApply={() => onApply(match)} />
+          )}
+         </>
+        }
         kind={workshopKind(match?.kind ?? item.kind ?? undefined, item.tags, match?.importKind)}
         preview={
          match ? (
@@ -312,36 +317,31 @@ export function WorkshopOnline({
          )
         }
        >
-        {match?.importKind ? (
+        {transferActive(job) ? (
+         <span className="text-xs text-white">Загрузка</span>
+        ) : match?.importKind === 'preview' ? null : match?.importKind ? (
          <WorkshopCardAction
-          label={
-           match.importKind === 'preview'
-            ? applyToSelf
-              ? 'Поставить превью для себя'
-              : 'Поставить превью'
-            : applyToSelf
-              ? 'Установить для себя'
-              : 'Установить фон'
-          }
+          label={applyToSelf ? 'Установить для себя' : 'Установить фон'}
           disabled={busyApplying}
           onClick={() => onApply(match)}
          >
-          {match.importKind === 'preview' ? <Image aria-hidden /> : <Check aria-hidden />}
+          <Check aria-hidden />
          </WorkshopCardAction>
         ) : match ? (
          <span className="text-xs text-white" title="Sombra не поддерживает этот формат или размер">
           Скачано
          </span>
-        ) : downloader !== 'unsupported' ? (
+        ) : job ? null : downloader === 'ready' ? (
          <WorkshopCardAction
           label={'Скачать: ' + item.title}
           tip="Скачать в Sombra"
           download
-          onClick={() => setDownloadItem(item)}
+          disabled={activeTransfer}
+          onClick={() => void startWorkshopTransfer(item)}
          >
           <Download aria-hidden />
          </WorkshopCardAction>
-        ) : (
+        ) : downloader === 'unsupported' ? (
          <WorkshopCardAction
           label="Скачать через Steam"
           tip="Скачать через Steam: откроется страница подписки"
@@ -350,7 +350,7 @@ export function WorkshopOnline({
          >
           <Download aria-hidden />
          </WorkshopCardAction>
-        )}
+        ) : null}
        </WorkshopCard>
       );
      })}

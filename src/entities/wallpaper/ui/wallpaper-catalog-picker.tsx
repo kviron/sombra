@@ -70,7 +70,8 @@ export function WallpaperCatalogPicker({
    <Dialog.Portal>
     <DialogBackdrop className="z-[150]" />
     <DialogSurface
-     className="border-glass-line text-foreground fixed top-1/2 left-1/2 z-[151] grid max-h-[90dvh] w-[min(94vw,920px)] -translate-1/2 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-xl border"
+     data-sombra-select-portal
+     className="border-glass-line text-foreground fixed inset-0 z-[151] m-auto grid h-fit max-h-[90dvh] w-[min(94vw,920px)] grid-rows-[auto_minmax(0,1fr)] overflow-visible rounded-xl border"
      onEscapeKeyDown={event => {
       event.preventDefault();
       event.stopPropagation();

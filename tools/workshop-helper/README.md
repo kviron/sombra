@@ -14,7 +14,7 @@ names, destination paths and chunk ranges before the standard download writer. D
 HTTPS media uses an explicit Steam CDN allowlist, no redirects, and capped streaming.
 This is application-level input validation, not a Windows OS sandbox.
 
-From the checkout on Windows x64, with Git and the .NET 9 SDK installed:
+From the checkout on Windows x64, with Git and the .NET 10 LTS SDK installed:
 
     & .\tools\workshop-helper\build.ps1
 

@@ -111,7 +111,7 @@ export function AttachmentImageViewer({
       size="icon"
       className={
        iconButton +
-       ' attachment-viewer-close fixed top-[max(.5rem,env(safe-area-inset-top))] right-[max(.5rem,env(safe-area-inset-right))] z-10'
+       ' attachment-viewer-close fixed top-[max(calc(var(--sombra-titlebar-bottom,0px)+.5rem),env(safe-area-inset-top))] right-[max(.5rem,env(safe-area-inset-right))] z-10'
       }
       aria-label="Закрыть просмотр фото"
       title="Закрыть просмотр фото"

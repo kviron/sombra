@@ -1,6 +1,7 @@
 import {useId} from 'react';
 import {Button} from '@/shared/ui/button';
 import {SettingsField} from '@/shared/ui/settings-field';
+import {useWorkshopDownloaderStatus} from '../model/workshop-download';
 import type {SteamWallpaperIdentity} from '../model/use-steam-wallpaper-identity';
 
 function SteamIdentityAction({identity}: {identity: SteamWallpaperIdentity}) {
@@ -27,7 +28,8 @@ function SteamIdentityAction({identity}: {identity: SteamWallpaperIdentity}) {
 
 export function SteamWallpaperSettings({identity}: {identity: SteamWallpaperIdentity}) {
  const heading = useId();
- if (!identity.available) return null;
+ const downloader = useWorkshopDownloaderStatus();
+ if (!identity.available || (downloader !== 'unsupported' && !identity.steamId)) return null;
  return (
   <section aria-labelledby={heading} className="glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3">
    <h3 id={heading} className="text-sm font-semibold">
@@ -58,7 +60,8 @@ export function SteamWallpaperSettings({identity}: {identity: SteamWallpaperIden
 }
 
 export function WorkshopSteamIdentityBanner({identity}: {identity: SteamWallpaperIdentity}) {
- if (!identity.available || identity.steamId) return null;
+ const downloader = useWorkshopDownloaderStatus();
+ if (!identity.available || identity.steamId || downloader !== 'unsupported') return null;
  return (
   <aside
    aria-label="Подтверждение аккаунта Steam"

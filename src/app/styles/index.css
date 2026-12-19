@@ -306,6 +306,13 @@
  }
 }
 
+/* Modal portals are attached to the document, outside the app layout. Never
+   paint or intercept the actual native title strip, even for nested dialogs. */
+.sombra-modal-overlay,
+.attachment-viewer {
+ top: var(--sombra-titlebar-bottom, 0px);
+}
+
 @media (prefers-reduced-transparency: reduce) {
  :is(.glass-panel, .glass-composer, .glass-raised) {
   transition-property: none;

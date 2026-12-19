@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
-import {Check, FolderOpen, Image, RefreshCw, Share2, Star, Unplug} from 'lucide-react';
+import {Check, FolderOpen, RefreshCw, Share2, Star, Unplug} from 'lucide-react';
 import {tauri} from '@/shared/api';
 import type {CatalogItem, WallpaperCatalog} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
@@ -12,6 +12,7 @@ import {setWallpaper} from '../model/wallpaper';
 
 import {WorkshopCard, WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {WorkshopOnline} from './workshop-online';
+import {WorkshopStaticPreview} from './workshop-static-preview';
 import {LocalWorkshopPreview} from './workshop-preview';
 
 const columnsKey = 'sombra.wallpaper.catalog.columns.v1';
@@ -192,8 +193,9 @@ export function WorkshopCatalog({
   });
  }
  const refresh = () => void run(async () => replace(await tauri.commands.wallpapers.readCatalog()));
- const downloaded = (item: CatalogItem) =>
+ const downloaded = useCallback((item: CatalogItem) => {
   setCatalog(current => {
+   if (current?.items.some(entry => entry.id === item.id && entry.importKind === item.importKind)) return current;
    const items = (current?.items ?? []).filter(entry => entry.id !== item.id);
    return current
     ? {...current, items: [...items, item]}
@@ -204,6 +206,7 @@ export function WorkshopCatalog({
        external: false
       };
   });
+ }, []);
  const scanPendingDownload = useCallback(
   async (id: string, signal: AbortSignal) => {
    const folder = catalog?.folder;
@@ -236,7 +239,9 @@ export function WorkshopCatalog({
    kind={workshopKind(item.kind, item.tags, item.importKind)}
    preview={<LocalWorkshopPreview item={item} />}
    onApply={item.importKind && item.importKind !== 'preview' ? () => apply(item) : undefined}
+   applyOnDoubleClick
    busyApplying={busy}
+   details={<WorkshopStaticPreview item={item} busy={busy} onApply={() => apply(item)} />}
    extra={
     <WorkshopCardAction
      label={'Избранное: ' + item.title}
@@ -248,21 +253,13 @@ export function WorkshopCatalog({
     </WorkshopCardAction>
    }
   >
-   {item.importKind && (
+   {item.importKind && item.importKind !== 'preview' && (
     <WorkshopCardAction
-     label={
-      item.importKind === 'preview'
-       ? applyToSelf
-         ? 'Поставить превью для себя'
-         : 'Поставить превью'
-       : applyToSelf
-         ? 'Установить для себя'
-         : 'Установить фон'
-     }
+     label={applyToSelf ? 'Установить для себя' : 'Установить фон'}
      disabled={busy}
      onClick={() => apply(item)}
     >
-     {item.importKind === 'preview' ? <Image aria-hidden /> : <Check aria-hidden />}
+     <Check aria-hidden />
     </WorkshopCardAction>
    )}
    {!item.importKind && <span className="sr-only">Нет файла для показа</span>}

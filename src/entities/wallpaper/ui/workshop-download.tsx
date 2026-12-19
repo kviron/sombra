@@ -1,11 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 import {Dialog} from 'radix-ui';
-import {Channel, tauri} from '@/shared/api';
-import type {CatalogItem, SteamWorkshopItem, WorkshopDownloadEvent} from '@/shared/types';
-import {Button} from '@/shared/ui/button';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
-
-type Phase = 'preparing' | 'qr' | 'downloading' | 'complete' | 'error';
+import {Button} from '@/shared/ui/button';
+import {cancelWorkshopTransfer, startWorkshopTransfer, type WorkshopTransfer} from '../model/workshop-download';
 
 function LoginQr({rows}: {rows: string[]}) {
  const canvas = useRef<HTMLCanvasElement>(null);
@@ -34,126 +31,114 @@ function LoginQr({rows}: {rows: string[]}) {
    height={225}
    role="img"
    aria-label="QR-код авторизации Steam"
-   className="mx-auto aspect-square w-[min(100%,225px)] bg-white [image-rendering:pixelated]"
+   className="mx-auto aspect-square w-[min(100%,216px)] bg-white [image-rendering:pixelated]"
   />
  );
 }
 
-export function WorkshopDownload({
- item,
- onComplete,
- onClose
-}: {
- item: SteamWorkshopItem;
- onComplete: (entry: CatalogItem) => void;
- onClose: () => void;
-}) {
- const [phase, setPhase] = useState<Phase>('preparing');
- const [error, setError] = useState('');
- const [progress, setProgress] = useState<number>();
- const [qr, setQr] = useState<string[]>([]);
- const [result, setResult] = useState<CatalogItem>();
- const [request, setRequest] = useState(1);
- const handlers = useRef(onComplete);
- handlers.current = onComplete;
+let lastShownQrAttempt: string | undefined;
 
+export function WorkshopDownloadDetails({transfer}: {transfer: WorkshopTransfer}) {
+ const {state, item, attempt, cancelError} = transfer;
+ const canCancel = state.phase === 'preparing' || state.phase === 'qr' || state.phase === 'downloading';
+ const retry = state.phase === 'error' || state.phase === 'canceled';
+ const [showQr, setShowQr] = useState(false);
  useEffect(() => {
-  if (!request) return;
-  const id = crypto.randomUUID();
-  const updates = new Channel<WorkshopDownloadEvent>();
-  let active = true;
-  let started = false;
-  updates.onmessage = update => {
-   if (!active) return;
-   if (update.state === 'qr') {
-    setQr(update.rows);
-    setPhase('qr');
-   } else if (update.state === 'downloading') {
-    setQr([]);
-    setProgress(update.percent ?? undefined);
-    setPhase('downloading');
-   }
-  };
-  // StrictMode runs an initial setup/cleanup cycle synchronously; avoid
-  // starting a second native process before the first cleanup can cancel it.
-  void Promise.resolve().then(async () => {
-   if (!active) return;
-   started = true;
-   setError('');
-   setQr([]);
-   setProgress(undefined);
-   setPhase('preparing');
-   try {
-    const value = await tauri.commands.wallpapers.downloadWorkshopItem(item.id, id, updates);
-    if (!active) return;
-    started = false;
-    setQr([]);
-    setResult(value);
-    setPhase('complete');
-    handlers.current(value);
-   } catch (reason) {
-    if (!active) return;
-    started = false;
-    setQr([]);
-    setError(typeof reason === 'string' ? reason : 'Не удалось скачать обои.');
-    setPhase('error');
-   }
-  });
-  return () => {
-   active = false;
-   updates.onmessage = () => {};
-   if (started) void tauri.commands.wallpapers.cancelWorkshopDownload(id).catch(() => undefined);
-  };
- }, [item.id, request]);
+  if (state.phase === 'qr' && lastShownQrAttempt !== attempt) {
+   lastShownQrAttempt = attempt;
+   setShowQr(true);
+  }
+ }, [state.phase, attempt]);
 
  return (
-  <Dialog.Root open onOpenChange={open => !open && onClose()}>
-   <Dialog.Portal>
-    <DialogBackdrop className="z-[160]" />
-    <DialogSurface className="text-foreground border-glass-line fixed top-1/2 left-1/2 z-[161] grid max-h-[90dvh] w-[min(92vw,420px)] -translate-1/2 gap-3 overflow-y-auto rounded-xl border p-4">
-     <Dialog.Title className="text-sm font-semibold">Скачать обои Workshop</Dialog.Title>
-     <Dialog.Description className="text-muted-foreground text-xs break-words">{item.title}</Dialog.Description>
-     {phase === 'preparing' && <p role="status">Подготавливаю загрузку…</p>}
-     {phase === 'qr' && (
-      <>
-       <p>Отсканируйте код в Steam Mobile и подтвердите вход.</p>
-       <LoginQr rows={qr} />
-       <p className="text-muted-foreground text-xs">
-        Вход используется только для этой загрузки. Sombra не сохраняет его и не отправляет данные входа на свой сервер.
-       </p>
-      </>
-     )}
-     {phase === 'downloading' && (
-      <p role="status">{progress === undefined ? 'Скачиваю обои…' : 'Скачиваю обои… ' + progress + '%'}</p>
-     )}
-     {phase === 'complete' && (
-      <p role="status">
-       {!result?.importKind
-        ? 'Скачано, но Sombra не может показать этот формат или размер. Текущий фон не изменён.'
-        : result.importKind === 'preview'
-          ? 'Скачано. В каталоге доступно статичное превью. Текущий фон не изменён.'
-          : 'Скачано. Установите фон отдельной кнопкой в каталоге.'}
-      </p>
-     )}
-     {error && (
-      <p role="alert" className="text-destructive text-xs">
-       {error}
-      </p>
-     )}
-     <div className="flex flex-wrap justify-end gap-2">
-      <Dialog.Close asChild>
-       <Button type="button" size="sm" variant={phase === 'complete' ? 'default' : 'outline'}>
-        {phase === 'complete' ? 'Готово' : phase === 'error' ? 'Закрыть' : 'Отмена'}
-       </Button>
-      </Dialog.Close>
-      {phase === 'error' && (
-       <Button type="button" size="sm" onClick={() => setRequest(value => value + 1)}>
-        Повторить
-       </Button>
-      )}
-     </div>
-    </DialogSurface>
-   </Dialog.Portal>
-  </Dialog.Root>
+  <section className="border-glass-line grid min-w-0 gap-2 border-t px-2.5 py-2 text-xs" aria-label="Загрузка Workshop">
+   {state.phase === 'preparing' && <p role="status">Подготавливаю загрузку…</p>}
+   {state.phase === 'qr' && (
+    <>
+     <p role="status">Нужно подтверждение в Steam Mobile.</p>
+     <Button type="button" size="xs" variant="outline" className="justify-self-start" onClick={() => setShowQr(true)}>
+      Показать QR
+     </Button>
+     <Dialog.Root open={showQr} onOpenChange={setShowQr}>
+      <Dialog.Portal>
+       <DialogBackdrop className="z-[160]" />
+       <DialogSurface
+        className="text-foreground border-glass-line fixed top-1/2 left-1/2 z-[161] grid max-h-[85dvh] w-[min(90vw,360px)] -translate-1/2 gap-3 overflow-y-auto rounded-xl border p-4"
+        onEscapeKeyDown={event => event.stopPropagation()}
+       >
+        <Dialog.Title className="text-sm font-semibold">Вход в Steam для загрузки</Dialog.Title>
+        <Dialog.Description className="text-muted-foreground text-xs">
+         Подтвердите QR в Steam Mobile, чтобы скачать «{item.title}».
+        </Dialog.Description>
+        <LoginQr rows={state.rows} />
+        <Dialog.Close asChild>
+         <Button type="button" variant="outline" size="sm" className="justify-self-end">
+          Скрыть QR
+         </Button>
+        </Dialog.Close>
+       </DialogSurface>
+      </Dialog.Portal>
+     </Dialog.Root>
+    </>
+   )}
+   {state.phase === 'downloading' && (
+    <>
+     <p role="status" aria-live="polite">
+      {state.percent === undefined ? 'Скачиваю…' : 'Скачиваю… ' + state.percent + '%'}
+     </p>
+     <progress
+      className="h-1 w-full accent-current"
+      aria-label={'Прогресс загрузки: ' + item.title}
+      max={100}
+      value={state.percent}
+     />
+    </>
+   )}
+   {state.phase === 'canceling' && <p role="status">Отменяю загрузку…</p>}
+   {state.phase === 'canceled' && <p role="status">Загрузка отменена.</p>}
+   {state.phase === 'error' && (
+    <p className="text-destructive wrap-break-word" role="alert">
+     {state.message}
+    </p>
+   )}
+   {state.phase === 'complete' && (
+    <p className="text-muted-foreground" role="status">
+     {state.entry.importKind
+      ? state.entry.importKind === 'preview'
+        ? 'Скачано. Доступно статичное превью.'
+        : 'Скачано. Фон не изменён.'
+      : 'Скачано, но этот формат или размер нельзя поставить как фон.'}
+    </p>
+   )}
+   {cancelError && (
+    <p className="text-destructive" role="alert">
+     {cancelError}
+    </p>
+   )}
+   {canCancel && (
+    <Button
+     type="button"
+     size="xs"
+     variant="outline"
+     className="justify-self-start"
+     aria-label={'Отменить загрузку: ' + item.title}
+     onClick={() => void cancelWorkshopTransfer(attempt)}
+    >
+     Отменить
+    </Button>
+   )}
+   {retry && (
+    <Button
+     type="button"
+     size="xs"
+     variant="outline"
+     className="justify-self-start"
+     aria-label={'Повторить загрузку: ' + item.title}
+     onClick={() => void startWorkshopTransfer(item)}
+    >
+     Повторить
+    </Button>
+   )}
+  </section>
  );
 }

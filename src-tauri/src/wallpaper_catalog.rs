@@ -29,6 +29,16 @@ pub struct CatalogItem {
     tags: Vec<String>,
     import_kind: Option<&'static str>,
     preview_mime: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video_issue: Option<VideoIssue>,
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "reason", rename_all = "camelCase")]
+enum VideoIssue {
+    TooLarge { bytes: u64, limit: u64 },
+    Missing,
+    Unsupported,
 }
 
 #[derive(serde::Serialize)]
@@ -184,6 +194,20 @@ fn project(base: &Path, id: &str) -> Option<Project> {
     read_project(&dir, id)
 }
 
+fn video_issue(dir: &Path, name: Option<&str>) -> VideoIssue {
+    let Some(name) = name else { return VideoIssue::Missing; };
+    if !direct_file(name) {
+        return VideoIssue::Unsupported;
+    }
+    match fs::symlink_metadata(dir.join(name)) {
+        Ok(meta) if meta.file_type().is_file() && meta.len() > FILE_LIMIT => {
+            VideoIssue::TooLarge { bytes: meta.len(), limit: FILE_LIMIT }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => VideoIssue::Missing,
+        _ => VideoIssue::Unsupported,
+    }
+}
+
 fn read_project(dir: &Path, id: &str) -> Option<Project> {
     let raw = read_bounded(&dir.join("project.json"), MANIFEST_LIMIT).ok()?;
     let data: serde_json::Value = serde_json::from_slice(&raw).ok()?;
@@ -213,6 +237,7 @@ fn read_project(dir: &Path, id: &str) -> Option<Project> {
     let actual = family
         .zip(field("file"))
         .and_then(|(family, name)| probe(dir, name, FILE_LIMIT, family));
+    let video_issue = (kind == "video" && actual.is_none()).then(|| video_issue(dir, field("file")));
     let image = field("preview")
         .and_then(|name| probe(dir, name, PREVIEW_LIMIT, "image/"))
         .or_else(|| {
@@ -248,6 +273,7 @@ fn read_project(dir: &Path, id: &str) -> Option<Project> {
             tags,
             import_kind,
             preview_mime,
+            video_issue,
         },
         media,
         preview,
@@ -340,6 +366,7 @@ fn library_project(base: &Path, name: &str) -> Option<Project> {
             tags: vec![],
             import_kind: Some(if image { "image" } else { "video" }),
             preview_mime: Some(mime),
+            video_issue: None,
         },
         gif_preview: false,
         preview: Some(path.clone()),
@@ -418,7 +445,7 @@ fn managed_project(base: &Path, id: &str) -> Option<Project> {
         return has_direct_file.then(|| Project {
             item: CatalogItem {
                 id: id.into(), title: id.into(), kind: "unknown".into(),
-                tags: Vec::new(), import_kind: None, preview_mime: None,
+                tags: Vec::new(), import_kind: None, preview_mime: None, video_issue: None,
             },
             media: None, preview: None, gif_preview: false,
         });
@@ -427,7 +454,7 @@ fn managed_project(base: &Path, id: &str) -> Option<Project> {
     Some(Project {
         item: CatalogItem {
             id: id.into(), title: tidy(&name, 120), kind: kind.into(), tags: Vec::new(),
-            import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime),
+            import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime), video_issue: None,
         },
         media: Some(path), preview, gif_preview: false,
     })
@@ -828,6 +855,28 @@ mod tests {
         assert_eq!(library_path(&cache).unwrap(), default);
         assert!(default.join("Dunes.jpg").is_file());
         assert!(ensure_library_path(&cache, &cache.canonicalize().unwrap()).is_err());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn video_fallback_classifies_oversize_missing_and_unsupported_without_reading_large_media() {
+        let tmp = std::env::temp_dir().join(format!("sombra-video-reason-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&tmp).unwrap();
+        fs::write(tmp.join("project.json"), br#"{"type":"video","file":"item.mp4","preview":"poster.jpg"}"#).unwrap();
+        fs::write(tmp.join("poster.jpg"), b"\xff\xd8\xfftest").unwrap();
+        let media = tmp.join("item.mp4");
+        let inspect = || read_project(&tmp, "1234").unwrap().item;
+        assert_eq!(inspect().video_issue, Some(VideoIssue::Missing));
+        fs::write(&media, b"not a video").unwrap();
+        assert_eq!(inspect().video_issue, Some(VideoIssue::Unsupported));
+        File::options().write(true).open(&media).unwrap().set_len(FILE_LIMIT + 1).unwrap();
+        let item = inspect();
+        assert_eq!(item.import_kind, Some("preview"));
+        assert_eq!(item.video_issue, Some(VideoIssue::TooLarge { bytes: FILE_LIMIT + 1, limit: FILE_LIMIT }));
+        assert_eq!(serde_json::to_value(item).unwrap()["videoIssue"]["reason"], "tooLarge");
+        fs::write(&media, b"\0\0\0\x18ftypisom").unwrap();
+        assert_eq!(inspect().import_kind, Some("video"));
+        assert_eq!(inspect().video_issue, None);
         fs::remove_dir_all(&tmp).unwrap();
     }
 

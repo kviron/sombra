@@ -6,6 +6,7 @@ export type CatalogItem = {
  tags: string[];
  importKind: 'video' | 'image' | 'preview' | null;
  previewMime: 'image/png' | 'image/jpeg' | 'image/webp' | null;
+ videoIssue?: {reason: 'tooLarge'; bytes: number; limit: number} | {reason: 'missing' | 'unsupported'};
 };
 export type WallpaperCatalog = {folder: string; items: CatalogItem[]; limited: boolean; external?: boolean};
 

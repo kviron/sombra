@@ -168,6 +168,12 @@ export function WallpaperLibrary({scope, signInScope}: {scope: string; signInSco
    <TooltipContent side={variant === 'ghost' ? 'top' : 'bottom'}>{tooltip}</TooltipContent>
   </Tooltip>
  );
+ const applyItem = (item: CatalogItem) => async () => {
+  const asset = await tauri.commands.wallpapers.importCatalog(item.id, true);
+  await setWallpaper(scope, {mode: 'custom', asset}, signInScope);
+  setMessage('Установлены обои: ' + item.title + '.');
+ };
+
  return (
   <section aria-label="Мои обои" className="glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3">
    <header className="flex items-center justify-between gap-2">
@@ -241,7 +247,13 @@ export function WallpaperLibrary({scope, signInScope}: {scope: string; signInSco
    {!!results.length && (
     <ul className="divide-border/60 divide-y">
      {results.slice(page * pageSize, (page + 1) * pageSize).map(item => (
-      <li key={catalog?.folder + ':' + item.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+      <li
+       key={catalog?.folder + ':' + item.id}
+       className="flex flex-wrap items-center justify-between gap-2 py-2"
+       onDoubleClick={event => {
+        if (!busy && !(event.target as Element).closest('button, a, input')) void run(applyItem(item));
+       }}
+      >
        <div className="min-w-0 flex-1">
         <p title={item.title} className="truncate text-sm font-medium">
          {item.title}
@@ -249,11 +261,7 @@ export function WallpaperLibrary({scope, signInScope}: {scope: string; signInSco
         <p className="text-muted-foreground text-xs">{item.importKind === 'video' ? 'Видео' : 'Изображение'}</p>
        </div>
        <LibraryPreview item={item} />
-       {button('Применить', async () => {
-        const asset = await tauri.commands.wallpapers.importCatalog(item.id, true);
-        await setWallpaper(scope, {mode: 'custom', asset}, signInScope);
-        setMessage('Установлены обои: ' + item.title + '.');
-       })}
+       {button('Применить', applyItem(item))}
       </li>
      ))}
     </ul>
