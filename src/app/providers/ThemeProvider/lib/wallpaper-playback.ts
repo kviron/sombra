@@ -1,19 +1,34 @@
 import {useSyncExternalStore} from 'react';
 
 const key = 'sombra.wallpaper.playback.v1';
-export const defaultWallpaperPlayback = {brightness: 90, saturation: 100};
-type Playback = typeof defaultWallpaperPlayback;
+type Playback = {
+ brightness: number;
+ saturation: number;
+ frameRate: 0 | 15 | 30 | 60;
+ pauseWhenInactive: boolean;
+};
+export const defaultWallpaperPlayback: Playback = {
+ brightness: 90,
+ saturation: 100,
+ frameRate: 0,
+ pauseWhenInactive: false
+};
 const listeners = new Set<() => void>();
-function normalize(value: unknown, fallback: number): number {
+function normalizePercent(value: unknown, fallback: number): number {
  return typeof value === 'number' && Number.isFinite(value) ? Math.min(150, Math.max(0, Math.round(value))) : fallback;
+}
+function normalize(value?: Partial<Playback>): Playback {
+ const frameRate = value?.frameRate;
+ return {
+  brightness: normalizePercent(value?.brightness, defaultWallpaperPlayback.brightness),
+  saturation: normalizePercent(value?.saturation, defaultWallpaperPlayback.saturation),
+  frameRate: frameRate === 15 || frameRate === 30 || frameRate === 60 ? frameRate : 0,
+  pauseWhenInactive: value?.pauseWhenInactive === true
+ };
 }
 function restore(): Playback {
  try {
-  const value = JSON.parse(localStorage.getItem(key) ?? '{}');
-  return {
-   brightness: normalize(value?.brightness, defaultWallpaperPlayback.brightness),
-   saturation: normalize(value?.saturation, defaultWallpaperPlayback.saturation)
-  };
+  return normalize(JSON.parse(localStorage.getItem(key) ?? '{}'));
  } catch {
   return defaultWallpaperPlayback;
  }
@@ -40,10 +55,7 @@ export function useWallpaperPlayback() {
  );
 }
 export function setWallpaperPlayback(value: Playback) {
- current = {
-  brightness: normalize(value.brightness, defaultWallpaperPlayback.brightness),
-  saturation: normalize(value.saturation, defaultWallpaperPlayback.saturation)
- };
+ current = normalize(value);
  try {
   localStorage.setItem(key, JSON.stringify(current));
  } catch {

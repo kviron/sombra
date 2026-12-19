@@ -1,10 +1,12 @@
-/* global require, process, Buffer, console, document, URL, localStorage */
+/* global require, process, Buffer, console, document, URL, localStorage, CanvasRenderingContext2D, Event */
 /* eslint-disable @typescript-eslint/no-require-imports -- The optional Playwright executable is injected at runtime. */
 /*
  * Live Sombra browser test; API mocked, Web IDB/storage and UI real.
  * CHROME_PATH=/path/to/chromium PLAYWRIGHT_PATH=/path/to/playwright \
  * SOMBRA_URL=http://127.0.0.1:1420 node scripts/fixtures/wallpaper-browser-smoke.cjs
  * Invalid file and both actual picker paths are exercised. No personal data.
+ * For pacing, additionally pass WALLPAPER_FPS_TEST=1 and a 60fps WALLPAPER_VIDEO_FILE
+ * (for example ffmpeg -f lavfi -i testsrc2=size=480x270:rate=60 -t 7 -c:v libvpx-vp9 /tmp/wallpaper60.webm).
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -116,7 +118,7 @@ async function rendered(page, rgb) {
   return [...document.querySelectorAll('[data-app-background="custom"] img, [data-group-background] img')].some(
    image => {
     if (!image.complete || !image.naturalWidth || !image.checkVisibility()) return false;
-    if (getComputedStyle(image).filter !== 'brightness(0.9) saturate(1)') return false;
+    if (globalThis.getComputedStyle(image).filter !== 'brightness(0.9) saturate(1)') return false;
     const c = document.createElement('canvas');
     c.width = c.height = 1;
     const ctx = c.getContext('2d');
@@ -166,6 +168,74 @@ async function openDirect(page) {
  const dialog = page.locator('[aria-label="Переписки"]').getByRole('button').first();
  await dialog.click();
 }
+async function testVideoPlaybackControls(page, video) {
+ const range = () => page.getByRole('combobox', exact('Частота обновления'));
+ const pause = () => page.getByRole('checkbox', exact('Пауза в неактивном окне'));
+ const canvas = () => page.locator('[data-wallpaper-sampled="true"]');
+ await openAppearance(page);
+ assert.equal(await range().inputValue(), '0', 'default uses the source video');
+ assert.equal(await canvas().count(), 0, 'auto must not copy video frames through canvas');
+ await range().selectOption('15');
+ await pause().check();
+ await page.evaluate(() => {
+  const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+  globalThis.wallpaperDraws = 0;
+  CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+   if (this.canvas.matches('[data-wallpaper-sampled]')) globalThis.wallpaperDraws++;
+   return drawImage.apply(this, args);
+  };
+  Object.defineProperty(document, 'hasFocus', {configurable: true, value: () => true});
+  globalThis.dispatchEvent(new Event('focus'));
+ });
+ await closeDialog(page);
+ await page.emulateMedia({reducedMotion: 'no-preference'});
+ await canvas().waitFor();
+ await page.waitForFunction(() => !document.querySelector('[data-app-background="custom"] video').paused);
+ const baseline = await page.evaluate(() => ({
+  draws: globalThis.wallpaperDraws,
+  time: document.querySelector('[data-app-background="custom"] video').currentTime
+ }));
+ await page.waitForTimeout(1200);
+ const measurement = await page.evaluate(() => ({
+  draws: globalThis.wallpaperDraws,
+  time: document.querySelector('[data-app-background="custom"] video').currentTime
+ }));
+ const frames = measurement.draws - baseline.draws;
+ assert.ok(frames >= 12 && frames <= 22, `15fps cap drew ${frames} frames in 1.2s`);
+ assert.ok(measurement.time - baseline.time > 0.75, 'frame cap must not slow down source video');
+ await page.evaluate(() => {
+  Object.defineProperty(document, 'hasFocus', {configurable: true, value: () => false});
+  globalThis.dispatchEvent(new Event('blur'));
+ });
+ assert.equal(await video.evaluate(v => v.paused), true);
+ const still = await canvas().evaluate(c => c.getContext('2d').getImageData(32, 32, 1, 1).data[3]);
+ assert.equal(still, 255, 'the last canvas image stays visible while paused');
+ await page.evaluate(() => {
+  Object.defineProperty(document, 'hasFocus', {configurable: true, value: () => true});
+  globalThis.dispatchEvent(new Event('focus'));
+ });
+ await page.waitForFunction(() => !document.querySelector('[data-app-background="custom"] video').paused);
+ await page.evaluate(() => {
+  Object.defineProperty(document, 'hidden', {configurable: true, value: true});
+  document.dispatchEvent(new Event('visibilitychange'));
+ });
+ assert.equal(await video.evaluate(v => v.paused), true);
+ await page.evaluate(() => {
+  Object.defineProperty(document, 'hidden', {configurable: true, value: false});
+  document.dispatchEvent(new Event('visibilitychange'));
+ });
+ await page.reload();
+ await navigate(page, groupB);
+ await openAppearance(page);
+ assert.equal(await range().inputValue(), '15');
+ assert.equal(await pause().isChecked(), true);
+ await range().selectOption('0');
+ assert.equal(await canvas().count(), 0);
+ console.log(
+  `PASS: native auto, 15fps output (${frames} canvas frames/1.2s), unchanged speed, blur/hidden pause and persistence`
+ );
+}
+
 async function main() {
  let args = ['--no-sandbox'];
  let executablePath = process.env.CHROME_PATH;
@@ -272,13 +342,14 @@ async function main() {
      v.paused &&
      v.muted &&
      v.loop &&
-     getComputedStyle(v).filter === 'brightness(0.9) saturate(1)'
+     globalThis.getComputedStyle(v.parentElement).filter === 'brightness(0.9) saturate(1)'
     );
    });
    await navigate(page, groupA);
    await v.waitFor({state: 'detached'});
    await navigate(page, groupB);
    await v.waitFor();
+   if (process.env.WALLPAPER_FPS_TEST) await testVideoPlaybackControls(page, v);
   }
   console.log(
    'PASS: real file picker and navigation UI, two independent groups, group→DM→group, fast switch, reload, invalid file, fallback' +

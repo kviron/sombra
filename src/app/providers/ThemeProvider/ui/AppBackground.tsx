@@ -63,6 +63,8 @@ export function AppBackground({preview = false, groupsEnabled = true}: {preview?
     url={active.url}
     mime={active.mime}
     filter={`brightness(${playback.brightness}%) saturate(${playback.saturation}%)`}
+    frameRate={playback.frameRate}
+    pauseWhenInactive={playback.pauseWhenInactive}
     source={active.source}
     groupId={active.source.endsWith('-group') ? group?.group : undefined}
     onError={() => setFailed(items => [...items.slice(-7), active.key])}
