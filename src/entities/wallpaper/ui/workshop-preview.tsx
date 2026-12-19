@@ -1,10 +1,11 @@
 import {useEffect, useRef, useState} from 'react';
-import {Image, Maximize2, X} from 'lucide-react';
+import {Eye, Image, X} from 'lucide-react';
 import {Dialog} from 'radix-ui';
 import {tauri} from '@/shared/api';
 import type {CatalogItem} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {assetLimit, sniff} from '../model/selection';
 
 const previewBox =
@@ -42,7 +43,7 @@ export function LocalWorkshopPreview({item, fallback}: {item: CatalogItem; fallb
   };
  }, [item.id, item.previewMime]);
  return (
-  <div ref={anchor}>
+  <div ref={anchor} className="size-full">
    <WorkshopPreview
     src={src ?? fallback}
     title={item.title}
@@ -198,24 +199,34 @@ export function WorkshopPreview({
  hasPoster?: boolean;
 }) {
  const [open, setOpen] = useState(false);
- if (!src && !hasPoster && !videoId)
-  return (
-   <div className={previewBox}>
-    <Poster />
-   </div>
-  );
+ const poster = (
+  <div className={previewBox + ' h-full'}>
+   <Poster src={src} grid />
+  </div>
+ );
+ if (!src && !hasPoster && !videoId) return poster;
  return (
   <Dialog.Root open={open} onOpenChange={setOpen}>
-   <Dialog.Trigger
-    type="button"
-    aria-label={'Посмотреть обои: ' + title}
-    className={previewBox + ' group focus-visible:outline-ring relative cursor-zoom-in focus-visible:outline-2'}
-   >
-    <Poster src={src} grid />
-    <span className="bg-background/80 text-foreground group-hover:bg-background absolute right-2 bottom-2 rounded-md p-1.5">
-     <Maximize2 className="size-3.5" aria-hidden />
-    </span>
-   </Dialog.Trigger>
+   {poster}
+   <Tooltip>
+    <Dialog.Trigger asChild>
+     <TooltipTrigger
+      render={
+       <Button
+        type="button"
+        variant="outline"
+        size="icon-sm"
+        className="workshop-card-actions absolute top-1.5 right-1.5 z-20 border-white/25 bg-black/70 text-white hover:bg-black/90 hover:text-white dark:bg-black/70 dark:hover:bg-black/90"
+       />
+      }
+      aria-label={'Посмотреть обои: ' + title}
+      data-workshop-preview-trigger
+     >
+      <Eye aria-hidden />
+     </TooltipTrigger>
+    </Dialog.Trigger>
+    <TooltipContent>Предпросмотр</TooltipContent>
+   </Tooltip>
    <Dialog.Portal>
     <DialogBackdrop className="z-[160]" />
     <DialogSurface className="border-glass-line text-foreground fixed top-1/2 left-1/2 z-[161] grid w-[min(94vw,840px)] -translate-1/2 gap-3 rounded-xl border p-3">

@@ -8,7 +8,8 @@ export function OptionsSelect({
  options,
  label,
  disabled,
- size
+ size,
+ optionTooltips = true
 }: {
  id?: string;
  value: string;
@@ -17,6 +18,7 @@ export function OptionsSelect({
  label: string;
  disabled?: boolean;
  size?: 'default' | 'sm';
+ optionTooltips?: boolean;
 }) {
  // Radix reserves the empty string for clearing selection. Sombra uses it for the system default device.
  const prefix = 'value:';
@@ -33,11 +35,20 @@ export function OptionsSelect({
    </SelectTrigger>
    <SelectContent position="popper" align="start" collisionPadding={12} className="z-[200] max-w-[calc(100vw-24px)]">
     <SelectGroup>
-     {options.map(option => (
-      <TooltipLabel content={option.label} key={option.value}>
-       <SelectItem value={prefix + option.value}>{option.label}</SelectItem>
-      </TooltipLabel>
-     ))}
+     {options.map(option => {
+      const row = (
+       <SelectItem key={option.value} value={prefix + option.value}>
+        {option.label}
+       </SelectItem>
+      );
+      return optionTooltips ? (
+       <TooltipLabel content={option.label} key={option.value}>
+        {row}
+       </TooltipLabel>
+      ) : (
+       row
+      );
+     })}
     </SelectGroup>
    </SelectContent>
   </Select>

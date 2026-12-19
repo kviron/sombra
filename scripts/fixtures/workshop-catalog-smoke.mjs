@@ -137,6 +137,16 @@ try {
     : files,
    limited: false
   });
+  const workshop = () => ({
+   folder: 'uploads',
+   items: sessionStorage.getItem('test-workshop-downloaded')
+    ? [
+       ...items,
+       {...items[0], id: '9007199254740993', title: 'Тестовая карточка Steam', kind: 'video', importKind: 'video'}
+      ]
+    : items,
+   limited: false
+  });
   window.__TAURI_INTERNALS__ = {
    invoke: async (cmd, args) => {
     if (cmd === 'open_steam_workshop_item') {
@@ -160,9 +170,13 @@ try {
      sessionStorage.setItem('test-prune-keep', JSON.stringify(args.keep));
      return 0;
     }
-    if (cmd === 'read_wallpaper_catalog') return args.library ? library() : null;
+    if (cmd === 'read_wallpaper_catalog')
+     return args.library ? library() : sessionStorage.getItem('test-workshop-folder') ? workshop() : null;
     if (cmd === 'pick_wallpaper_catalog') {
-     if (!args.library) return {folder: 'uploads', items, limited: false};
+     if (!args.library) {
+      sessionStorage.setItem('test-workshop-folder', 'yes');
+      return workshop();
+     }
      localStorage.setItem('test-library', 'Custom album');
      return library();
     }
@@ -175,17 +189,24 @@ try {
      return;
     }
     if (cmd === 'preview_wallpaper_catalog') return args.live ? capture() : sample(args.id);
-    if (cmd === 'import_wallpaper_catalog')
+    if (cmd === 'import_wallpaper_catalog') {
+     if (!args.library) {
+      if (!workshop().items.some(item => item.id === args.id && item.importKind))
+       throw new Error('В тестовой папке нет читаемого проекта');
+      sessionStorage.setItem('test-last-installed-workshop', args.id);
+     }
      return {id: 'a'.repeat(32), mime: args.library ? 'image/png' : 'video/mp4', source: 'desktop'};
+    }
     if (cmd === 'remote_api' && args.request.op === 'steam_workshop_search') {
      const configured = sessionStorage.getItem('test-workshop-offline') !== '1';
      const legacy = sessionStorage.getItem('test-workshop-legacy') === '1';
      if (args.request.status_only) return {configured, ...(!legacy && {catalogFilters: true}), items: []};
      sessionStorage.setItem('test-workshop-query', JSON.stringify(args.request));
      const entries = [
-      {id: '9007199254740993', title: 'Тестовая карточка Steam', kind: 'web', tags: ['Web'], previewUrl: null},
+      {id: '9007199254740993', title: 'Тестовая карточка Steam', kind: 'video', tags: ['Web'], previewUrl: null},
       {id: '2345678917', title: 'Локальная карточка Steam', kind: 'video', tags: ['Video'], previewUrl: null},
-      {id: '9999999999', title: 'Онлайн-сцена', kind: 'scene', tags: ['Scene'], previewUrl: null}
+      {id: '9999999999', title: 'Онлайн-сцена', kind: 'scene', tags: ['Scene'], previewUrl: null},
+      {id: '7777777777', title: 'Картинка с независимым превью', kind: 'image', tags: ['Video'], previewUrl: null}
      ];
      return {
       configured,
@@ -484,9 +505,46 @@ try {
  await page.waitForFunction(() =>
   [...document.querySelectorAll('li img')].every(img => img.complete && img.naturalWidth === 600)
  );
+ const catalogRegion = page.getByRole('region', {name: 'Каталог обоев Wallpaper Engine'});
+ const workshopGrid = catalogRegion.locator('[data-workshop-grid]:visible');
+ const columns = catalogRegion.getByRole('group', {name: 'Колонки каталога'});
+ const gridColumns = async () =>
+  (await workshopGrid.evaluate(el => getComputedStyle(el).gridTemplateColumns)).split(' ').length;
+ assert.equal(await gridColumns(), 3);
+ await columns.getByRole('button', {name: '4 колонки'}).press('Space');
+ assert.equal(await gridColumns(), 4);
+ assert.equal(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.catalog.columns.v1')), '4');
+ await page.setViewportSize({width: 485, height: 900});
+ assert.equal(await gridColumns(), 2);
+ assert(await workshopGrid.evaluate(el => el.scrollWidth <= el.clientWidth));
+ await page.setViewportSize({width: 355, height: 900});
+ assert.equal(await gridColumns(), 1);
+ await page.setViewportSize({width: 1280, height: 940});
+ const installedCard = catalogRegion.getByRole('listitem').filter({hasText: 'Полярная ночь'});
+ const preview = installedCard.getByRole('button', {name: 'Посмотреть обои: Полярная ночь'});
+ const eyeOpacity = expected =>
+  page.waitForFunction(expected => {
+   const eye = document.querySelector('[aria-label="Посмотреть обои: Полярная ночь"]');
+   return eye && getComputedStyle(eye).opacity === expected;
+  }, expected);
+ await page.getByRole('searchbox', {name: 'Поиск обоев'}).focus();
+ await page.mouse.move(0, 0);
+ await eyeOpacity('0');
+ await installedCard.hover({position: {x: 30, y: 55}});
+ await eyeOpacity('1');
  await page.screenshot({path: path.join(output, 'sombra-workshop-installed.png'), fullPage: true});
- const preview = page.getByRole('button', {name: 'Посмотреть обои: Полярная ночь'});
- await preview.click();
+ await preview.focus();
+ await page.mouse.move(0, 0);
+ await eyeOpacity('1');
+ const emulation = await page.context().newCDPSession(page);
+ await emulation.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
+ await page.getByRole('searchbox', {name: 'Поиск обоев'}).focus();
+ await page.waitForFunction(() => window.matchMedia('(hover: none)').matches);
+ await eyeOpacity('1');
+ await emulation.send('Emulation.setTouchEmulationEnabled', {enabled: false});
+ await emulation.detach();
+ await preview.focus();
+ await preview.press('Enter');
  const previewDialog = page.getByRole('dialog', {name: 'Полярная ночь'});
  await previewDialog.waitFor();
  await previewDialog.locator('[data-workshop-video-preview]').waitFor();
@@ -507,6 +565,7 @@ try {
  const shareCard = page.getByRole('listitem').filter({hasText: 'Медные дюны'});
  const sharePreview = shareCard.getByRole('button', {name: 'Установить превью для группы'});
  page.once('dialog', dialog => void dialog.dismiss());
+ await shareCard.hover();
  await sharePreview.click();
  assert.equal(await page.evaluate(() => sessionStorage.getItem('test-shared-wallpaper')), null);
  page.once('dialog', dialog => void dialog.accept());
@@ -520,32 +579,60 @@ try {
  await page.getByText('Медные дюны', {exact: true}).waitFor();
  assert.equal(await page.getByText('Полярная ночь', {exact: true}).count(), 0);
  await page.getByRole('searchbox', {name: 'Поиск обоев'}).fill('');
- await page.getByRole('button', {name: 'Избранное: Полярная ночь'}).click();
+ const favorite = installedCard.getByRole('button', {name: 'Избранное: Полярная ночь'});
+ await favorite.press('Space');
  await page.getByRole('tab', {name: 'Избранное', exact: true}).click();
  assert.equal(
   await page.getByRole('region', {name: 'Каталог обоев Wallpaper Engine'}).getByRole('listitem').count(),
   1
  );
- await page.getByRole('button', {name: 'Установить фон'}).click();
+ await catalogRegion.getByRole('listitem').filter({hasText: 'Полярная ночь'}).click();
  await page.getByText('Установлены обои: Полярная ночь.', {exact: true}).waitFor();
  assert.match(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), /video\/mp4/);
  await page.getByRole('tab', {name: 'Steam Workshop', exact: true}).click();
  await page.getByRole('searchbox', {name: 'Поиск в Steam Workshop'}).fill('сияние');
  await page.getByRole('button', {name: 'Найти', exact: true}).click();
- const steam = page
-  .getByRole('listitem')
-  .filter({hasText: 'Тестовая карточка Steam'})
-  .getByRole('link', {name: 'Установить через Steam'});
+ const downloadable = catalogRegion.getByRole('listitem').filter({hasText: 'Тестовая карточка Steam'});
+ const steam = downloadable.getByRole('link', {name: 'Скачать через Steam'});
  await steam.waitFor();
  await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('test-workshop-query') || '{}').query === 'сияние');
  assert.match(await steam.getAttribute('href'), /id=9007199254740993$/);
- await steam.click();
+ assert.equal(await downloadable.getByRole('button', {name: /Установить/}).count(), 0);
+ await downloadable.click();
+ assert.equal(await page.evaluate(() => sessionStorage.getItem('test-opened-steam-item')), null);
+ assert.equal(await page.evaluate(() => sessionStorage.getItem('test-last-installed-workshop')), '2345678917');
+ await steam.focus();
+ await page.mouse.move(0, 0);
+ assert(await steam.evaluate(el => el === document.activeElement));
+ assert.equal(await steam.evaluate(el => getComputedStyle(el.parentElement).opacity), '1');
+ await downloadable.screenshot({path: path.join(output, 'sombra-workshop-download-action.png')});
+ await steam.press('Enter');
+ await catalogRegion.getByText('В Steam нажми «Подписаться»', {exact: false}).waitFor();
  assert.equal(await page.evaluate(() => sessionStorage.getItem('test-opened-steam-item')), '9007199254740993');
- const localCard = page.getByRole('listitem').filter({hasText: 'Локальная карточка Steam'});
- await localCard.getByRole('button', {name: 'Установить фон'}).click();
+ assert.equal(await page.evaluate(() => sessionStorage.getItem('test-last-installed-workshop')), '2345678917');
+ const onlineTab = catalogRegion.getByRole('tabpanel', {name: 'Steam Workshop'});
+ const verifyFiles = onlineTab.getByRole('button', {name: 'Проверить загрузки'});
+ await verifyFiles.click();
+ await steam.waitFor();
+ assert.equal(await downloadable.getByRole('button', {name: /Установить/}).count(), 0);
+ await page.evaluate(() => sessionStorage.setItem('test-workshop-downloaded', 'yes'));
+ await verifyFiles.click();
+ await downloadable.getByRole('button', {name: 'Установить фон', exact: true}).waitFor();
+ assert.equal(await steam.count(), 0);
+ await downloadable.click();
+ await page.getByText('Установлены обои: Тестовая карточка Steam.', {exact: true}).waitFor();
+ assert.equal(await page.evaluate(() => sessionStorage.getItem('test-last-installed-workshop')), '9007199254740993');
+ const localCard = catalogRegion.getByRole('listitem').filter({hasText: 'Локальная карточка Steam'});
+ await localCard.getByRole('button', {name: 'Установить: Локальная карточка Steam', exact: true}).press('Enter');
  await page.getByText('Установлены обои: Полярная ночь.', {exact: true}).waitFor();
+ const picture = catalogRegion.getByRole('listitem').filter({hasText: 'Картинка с независимым превью'});
+ assert.equal(await picture.getByText('Картинка', {exact: true}).count(), 1);
  await page.getByRole('combobox', {name: 'Сортировка Steam'}).click();
- await page.getByRole('option', {name: 'Недавно обновлены'}).click();
+ const newOption = page.getByRole('option', {name: 'Недавно обновлены'});
+ await newOption.hover();
+ await page.waitForTimeout(500);
+ assert.equal(await page.getByRole('tooltip', {name: 'Недавно обновлены'}).count(), 0);
+ await newOption.click();
  await page.getByRole('combobox', {name: 'Тип обоев Steam'}).click();
  await page.getByRole('option', {name: 'Сцены'}).click();
  await page.waitForFunction(() => {
@@ -577,7 +664,7 @@ try {
  await page.getByRole('tab', {name: 'Избранное', exact: true}).click();
  await page.getByText('Полярная ночь', {exact: true}).waitFor();
  console.log(
-  'PASS personal library default/change/open/preview/apply/reset, playback color, gallery selection, previews, local favorites, apply, Workshop search/type/sorting/cursor and offline behavior (mock IPC).'
+  'PASS library, wallpaper settings, catalog 3/4 columns and narrow layouts, mouse/keyboard/touch actions, separate preview, Steam handoff/local availability/install, filters and offline behavior (mock IPC).'
  );
 } finally {
  await browser.close();

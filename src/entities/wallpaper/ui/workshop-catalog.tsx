@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
-import {FolderOpen, RefreshCw, Star, Unplug} from 'lucide-react';
+import {Check, FolderOpen, Image, RefreshCw, Share2, Star, Unplug} from 'lucide-react';
 import {tauri} from '@/shared/api';
 import type {CatalogItem, WallpaperCatalog} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
@@ -10,9 +10,11 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {FAVORITES, filterCatalog, PAGE_SIZE, readFavorites, workshopKind, workshopKinds} from '../model/catalog';
 import {setWallpaper} from '../model/wallpaper';
 
-import {WorkshopCard} from './workshop-card';
+import {WorkshopCard, WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {WorkshopOnline} from './workshop-online';
 import {LocalWorkshopPreview} from './workshop-preview';
+
+const columnsKey = 'sombra.wallpaper.catalog.columns.v1';
 
 function CatalogAction({
  label,
@@ -30,7 +32,7 @@ function CatalogAction({
  return (
   <Tooltip>
    <TooltipTrigger
-    render={<Button type="button" size="icon-sm" variant="ghost" />}
+    render={<Button type="button" size="icon-sm" variant={pressed ? 'secondary' : 'ghost'} />}
     aria-label={label}
     aria-pressed={pressed}
     disabled={disabled}
@@ -64,6 +66,21 @@ export function WorkshopCatalog({
 }) {
  const native = tauri.isTauri();
  const [open, setOpen] = useState(initiallyOpen);
+ const [columns, setColumns] = useState<WorkshopColumns>(() => {
+  try {
+   return localStorage.getItem(columnsKey) === '4' ? 4 : 3;
+  } catch {
+   return 3;
+  }
+ });
+ function chooseColumns(value: WorkshopColumns) {
+  setColumns(value);
+  try {
+   localStorage.setItem(columnsKey, String(value));
+  } catch {
+   // Keep the choice for this session.
+  }
+ }
 
  const [catalog, setCatalog] = useState<WallpaperCatalog | null>(null);
  const [generation, setGeneration] = useState(0);
@@ -182,26 +199,37 @@ export function WorkshopCatalog({
    title={item.title}
    kind={workshopKind(item.kind, item.tags, item.importKind)}
    preview={<LocalWorkshopPreview item={item} />}
+   onApply={item.importKind && item.importKind !== 'preview' ? () => apply(item) : undefined}
+   busyApplying={busy}
    extra={
-    <CatalogAction
+    <WorkshopCardAction
      label={'Избранное: ' + item.title}
+     tip="Избранное"
      pressed={favorites.has(item.id)}
      onClick={() => toggleFavorite(item.id)}
     >
      <Star className={favorites.has(item.id) ? 'fill-current' : undefined} />
-    </CatalogAction>
+    </WorkshopCardAction>
    }
   >
    {item.importKind && (
-    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => apply(item)}>
-     {item.importKind === 'preview' ? 'Поставить превью' : 'Установить фон'}
-    </Button>
+    <WorkshopCardAction
+     label={item.importKind === 'preview' ? 'Поставить превью' : 'Установить фон'}
+     disabled={busy}
+     onClick={() => apply(item)}
+    >
+     {item.importKind === 'preview' ? <Image aria-hidden /> : <Check aria-hidden />}
+    </WorkshopCardAction>
    )}
-   {!item.importKind && <span className="text-muted-foreground text-xs">Нет файла для показа</span>}
+   {!item.importKind && <span className="sr-only">Нет файла для показа</span>}
    {onShare && (item.importKind === 'image' || item.previewMime) && (
-    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => share(item)}>
-     {item.importKind === 'image' ? 'Установить для группы' : 'Установить превью для группы'}
-    </Button>
+    <WorkshopCardAction
+     label={item.importKind === 'image' ? 'Установить для группы' : 'Установить превью для группы'}
+     disabled={busy}
+     onClick={() => share(item)}
+    >
+     <Share2 aria-hidden />
+    </WorkshopCardAction>
    )}
   </WorkshopCard>
  );
@@ -224,6 +252,7 @@ export function WorkshopCatalog({
      <div className="max-w-40 min-w-28 flex-1">
       <OptionsSelect
        label="Тип обоев"
+       optionTooltips={false}
        value={kind}
        options={workshopKinds}
        onValueChange={value => {
@@ -239,9 +268,7 @@ export function WorkshopCatalog({
      {tab === 'favorites' && favorites.size === 0 ? 'Пока нет избранных обоев.' : 'Ничего не найдено.'}
     </p>
    )}
-   {visible.length > 0 && (
-    <ul className="grid grid-cols-1 gap-2 min-[540px]:grid-cols-2 min-[850px]:grid-cols-3">{visible.map(card)}</ul>
-   )}
+   {visible.length > 0 && <WorkshopGrid columns={columns}>{visible.map(card)}</WorkshopGrid>}
    {found.length > PAGE_SIZE && (
     <div className="flex items-center justify-between gap-2">
      <Button
@@ -306,17 +333,34 @@ export function WorkshopCatalog({
      }}
      className="min-w-0"
     >
-     <TabsList aria-label="Источник обоев" className="h-auto w-fit max-w-full flex-wrap gap-y-1">
-      {native && <TabsTrigger value="installed">Установленные</TabsTrigger>}
-      <TabsTrigger value="online">Steam Workshop</TabsTrigger>
-      {native && <TabsTrigger value="favorites">Избранное</TabsTrigger>}
-     </TabsList>
+     <div className="flex flex-wrap items-center justify-between gap-2">
+      <TabsList aria-label="Источник обоев" className="h-auto w-fit max-w-full flex-wrap gap-y-1">
+       {native && <TabsTrigger value="installed">Установленные</TabsTrigger>}
+       <TabsTrigger value="online">Steam Workshop</TabsTrigger>
+       {native && <TabsTrigger value="favorites">Избранное</TabsTrigger>}
+      </TabsList>
+      <div role="group" aria-label="Колонки каталога" className="flex items-center gap-1">
+       {([3, 4] as const).map(value => (
+        <CatalogAction
+         key={value}
+         label={value === 3 ? '3 колонки' : '4 колонки'}
+         pressed={columns === value}
+         onClick={() => chooseColumns(value)}
+        >
+         <span aria-hidden className="text-xs tabular-nums">
+          {value}
+         </span>
+        </CatalogAction>
+       ))}
+      </div>
+     </div>
      <TabsContent value="online" className="min-w-0">
       <WorkshopOnline
        installed={catalog?.items}
+       columns={columns}
        onApply={apply}
        busyApplying={busy}
-       onRefresh={native && catalog ? refresh : undefined}
+       onRefresh={native ? refresh : undefined}
       />
      </TabsContent>
      <TabsContent value="installed" className="min-w-0">

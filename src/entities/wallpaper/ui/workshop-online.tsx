@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState, type MouseEvent} from 'react';
-import {ExternalLink, RefreshCw, Search} from 'lucide-react';
+import {Check, Download, ExternalLink, Image, RefreshCw, Search} from 'lucide-react';
 import {tauri} from '@/shared/api';
 import type {CatalogItem, SteamWorkshopItem, SteamWorkshopSort, WorkshopKind} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
@@ -8,7 +8,7 @@ import {OptionsSelect} from '@/shared/ui/select';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {workshopBrowse, workshopItem, workshopKind, workshopKinds} from '../model/catalog';
 import {workshopService} from '../model/workshop-service';
-import {WorkshopCard} from './workshop-card';
+import {WorkshopCard, WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {LocalWorkshopPreview, WorkshopPreview} from './workshop-preview';
 
 const sorts = [
@@ -26,11 +26,13 @@ type Results = {key: string; items: SteamWorkshopItem[]; cursor?: string; error?
 
 export function WorkshopOnline({
  installed,
+ columns,
  onApply,
  busyApplying,
  onRefresh
 }: {
  installed?: CatalogItem[];
+ columns: WorkshopColumns;
  onApply: (item: CatalogItem) => void;
  busyApplying: boolean;
  onRefresh?: () => void;
@@ -45,6 +47,7 @@ export function WorkshopOnline({
  const [results, setResults] = useState<Results>();
  const [page, setPage] = useState<{key: string; cursor: string}>();
  const [steamError, setSteamError] = useState('');
+ const [steamOpened, setSteamOpened] = useState(false);
  const lastSearch = useRef(Number.NEGATIVE_INFINITY);
  const queryKey = JSON.stringify([query, kind, sort, revision]);
  const cursor = page?.key === queryKey ? page.cursor : undefined;
@@ -121,13 +124,18 @@ export function WorkshopOnline({
   void tauri.openExternal(url).catch(() => setSteamError('Не удалось открыть Steam.'));
  }
  function openItem(event: MouseEvent<HTMLAnchorElement>, id: string) {
-  if (!tauri.isTauri()) return;
-  event.preventDefault();
   setSteamError('');
+  if (!tauri.isTauri()) {
+   setSteamOpened(true);
+   return;
+  }
+  event.preventDefault();
   const url = event.currentTarget.href;
-  void tauri.commands.wallpapers.openSteamWorkshopItem(id).catch(() => {
-   void tauri.openExternal(url).catch(() => setSteamError('Не удалось открыть карточку Steam.'));
-  });
+  void tauri.commands.wallpapers
+   .openSteamWorkshopItem(id)
+   .catch(() => tauri.openExternal(url))
+   .then(() => setSteamOpened(true))
+   .catch(() => setSteamError('Не удалось открыть карточку Steam.'));
  }
 
  return (
@@ -158,10 +166,22 @@ export function WorkshopOnline({
     {supportsFilters && availability === 'ready' && (
      <>
       <div className="max-w-40 min-w-28 flex-1">
-       <OptionsSelect label="Тип обоев Steam" value={kind} options={workshopKinds} onValueChange={setKind} />
+       <OptionsSelect
+        label="Тип обоев Steam"
+        optionTooltips={false}
+        value={kind}
+        options={workshopKinds}
+        onValueChange={setKind}
+       />
       </div>
       <div className="max-w-48 min-w-36 flex-1">
-       <OptionsSelect label="Сортировка Steam" value={sort} options={sorts} onValueChange={setSort} />
+       <OptionsSelect
+        label="Сортировка Steam"
+        optionTooltips={false}
+        value={sort}
+        options={sorts}
+        onValueChange={setSort}
+       />
       </div>
      </>
     )}
@@ -196,6 +216,16 @@ export function WorkshopOnline({
    {availability === 'error' && (
     <p className="text-muted-foreground text-xs">Онлайн-каталог недоступен. Можно открыть Steam.</p>
    )}
+   {steamOpened && !steamError && (
+    <p role="status" className="text-muted-foreground text-xs">
+     В Steam нажми «Подписаться» и дождись загрузки.
+     {onRefresh
+      ? installed
+        ? ' Затем проверь загрузки здесь.'
+        : ' Чтобы установить обои, укажи папку Steam во вкладке «Установленные».'
+      : ' Установить загруженные обои можно в настольной Sombra.'}
+    </p>
+   )}
    {(steamError || visible?.error) && (
     <p role="alert" className="text-destructive text-xs">
      {steamError || visible?.error}
@@ -205,13 +235,15 @@ export function WorkshopOnline({
     <p className="text-muted-foreground text-xs">Ничего не найдено.</p>
    )}
    {visible && visible.items.length > 0 && (
-    <ul className="grid grid-cols-1 gap-2 min-[540px]:grid-cols-2 min-[850px]:grid-cols-3">
+    <WorkshopGrid columns={columns}>
      {visible.items.map(item => {
       const match = installed?.find(project => project.id === item.id && project.importKind);
       return (
        <WorkshopCard
         key={item.id}
         title={item.title}
+        onApply={match?.importKind && match.importKind !== 'preview' ? () => onApply(match) : undefined}
+        busyApplying={busyApplying}
         kind={workshopKind(match?.kind ?? item.kind ?? undefined, item.tags, match?.importKind)}
         preview={
          match ? (
@@ -222,25 +254,27 @@ export function WorkshopOnline({
         }
        >
         {match ? (
-         <Button type="button" size="sm" variant="outline" disabled={busyApplying} onClick={() => onApply(match)}>
-          {match.importKind === 'preview' ? 'Поставить превью' : 'Установить фон'}
-         </Button>
+         <WorkshopCardAction
+          label={match.importKind === 'preview' ? 'Поставить превью' : 'Установить фон'}
+          disabled={busyApplying}
+          onClick={() => onApply(match)}
+         >
+          {match.importKind === 'preview' ? <Image aria-hidden /> : <Check aria-hidden />}
+         </WorkshopCardAction>
         ) : (
-         <Button type="button" size="sm" variant="outline" asChild>
-          <a
-           href={workshopItem(item.id)}
-           target="_blank"
-           rel="noopener noreferrer"
-           onClick={event => openItem(event, item.id)}
-          >
-           Установить через Steam
-          </a>
-         </Button>
+         <WorkshopCardAction
+          label="Скачать через Steam"
+          tip="Скачать через Steam: откроется страница подписки"
+          download
+          href={{url: workshopItem(item.id), onClick: event => openItem(event, item.id)}}
+         >
+          <Download aria-hidden />
+         </WorkshopCardAction>
         )}
        </WorkshopCard>
       );
      })}
-    </ul>
+    </WorkshopGrid>
    )}
    {visible?.cursor && (
     <Button

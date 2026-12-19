@@ -1,33 +1,124 @@
-import type {ReactNode} from 'react';
+import type {MouseEvent, ReactNode} from 'react';
+import {Badge} from '@/shared/ui/badge';
+import {Button} from '@/shared/ui/button';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import type {WorkshopKind} from '@/shared/types';
 import {workshopKindLabels} from '../model/catalog';
+import './workshop-card.css';
+
+export type WorkshopColumns = 3 | 4;
+
+export function WorkshopGrid({columns, children}: {columns: WorkshopColumns; children: ReactNode}) {
+ return (
+  <div className="@container">
+   <ul
+    data-workshop-grid={columns}
+    className={
+     'grid min-w-0 grid-cols-1 gap-2 @min-[340px]:grid-cols-2 @min-[510px]:grid-cols-3' +
+     (columns === 4 ? ' @min-[680px]:grid-cols-4' : '')
+    }
+   >
+    {children}
+   </ul>
+  </div>
+ );
+}
+
+export function WorkshopCardAction({
+ label,
+ tip = label,
+ download,
+ disabled,
+ pressed,
+ onClick,
+ href,
+ children
+}: {
+ label: string;
+ tip?: string;
+ download?: boolean;
+ disabled?: boolean;
+ pressed?: boolean;
+ onClick?: () => void;
+ href?: {url: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void};
+ children: ReactNode;
+}) {
+ const className = download
+  ? 'border-emerald-300/50 bg-emerald-800 text-white hover:bg-emerald-700 hover:text-white dark:bg-emerald-800 dark:hover:bg-emerald-700'
+  : 'border-white/25 bg-black/70 text-white hover:bg-black/90 hover:text-white dark:bg-black/70 dark:hover:bg-black/90';
+ const button = href ? (
+  <Button asChild size="icon-sm" variant="outline" className={className}>
+   <a href={href.url} target="_blank" rel="noopener noreferrer" aria-label={label} onClick={href.onClick}>
+    {children}
+   </a>
+  </Button>
+ ) : (
+  <Button
+   type="button"
+   size="icon-sm"
+   variant="outline"
+   className={className}
+   aria-label={label}
+   aria-pressed={pressed}
+   disabled={disabled}
+   onClick={onClick}
+  >
+   {children}
+  </Button>
+ );
+ return (
+  <Tooltip>
+   <TooltipTrigger render={button} disabled={disabled} />
+   <TooltipContent>{tip}</TooltipContent>
+  </Tooltip>
+ );
+}
 
 export function WorkshopCard({
  title,
  kind,
  preview,
  extra,
+ onApply,
+ busyApplying,
  children
 }: {
  title: string;
  kind?: WorkshopKind;
  preview: ReactNode;
  extra?: ReactNode;
+ onApply?: () => void;
+ busyApplying?: boolean;
  children: ReactNode;
 }) {
  return (
-  <li className="border-glass-line bg-glass-content flex min-w-0 flex-col gap-2 rounded-lg border p-2">
-   {preview}
-   <div className="flex items-start justify-between gap-2 px-0.5">
-    <div className="min-w-0">
-     <p className="truncate text-sm font-medium" title={title}>
-      {title}
-     </p>
-     <p className="text-muted-foreground text-xs">{kind ? workshopKindLabels[kind] : 'Тип не указан'}</p>
-    </div>
-    {extra}
+  <li className="workshop-card border-glass-line bg-glass-content relative aspect-video min-w-0 overflow-hidden rounded-lg border">
+   <div className="workshop-card-preview absolute inset-0">{preview}</div>
+   {onApply && (
+    <Button
+     type="button"
+     variant="ghost"
+     className="workshop-card-apply absolute inset-0 z-[1] size-full rounded-none"
+     aria-label={'Установить: ' + title}
+     disabled={busyApplying}
+     onClick={onApply}
+    />
+   )}
+   <Badge
+    title="Тип проекта; предпросмотр может быть анимированным"
+    className="pointer-events-none absolute top-1.5 left-1.5 z-10 border-white/25 bg-black/70 text-white"
+   >
+    {kind ? workshopKindLabels[kind] : 'Не указан'}
+   </Badge>
+   {extra && (
+    <div className="workshop-card-actions workshop-card-extra absolute top-1.5 right-1.5 z-10 flex gap-1">{extra}</div>
+   )}
+   <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex min-w-0 items-end gap-1.5 bg-linear-to-t from-black/90 via-black/55 to-transparent px-1.5 pt-5 pb-1.5">
+    <p className="min-w-0 flex-1 truncate pb-0.5 text-xs font-medium text-white" title={title}>
+     {title}
+    </p>
+    <div className="workshop-card-actions pointer-events-auto flex shrink-0 items-center gap-1">{children}</div>
    </div>
-   <div className="mt-auto flex flex-wrap items-center gap-1">{children}</div>
   </li>
  );
 }
