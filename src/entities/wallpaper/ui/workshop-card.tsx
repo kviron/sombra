@@ -98,6 +98,7 @@ export function WorkshopCard({
  onApply,
  busyApplying,
  overlay,
+ footerMeta,
  menu,
  children
 }: {
@@ -108,6 +109,7 @@ export function WorkshopCard({
  onApply?: () => void;
  busyApplying?: boolean;
  overlay?: ReactNode;
+ footerMeta?: ReactNode;
  menu?: (container: HTMLElement | null) => ReactNode;
  children: ReactNode;
 }) {
@@ -142,6 +144,7 @@ export function WorkshopCard({
      <p className="min-w-0 flex-1 truncate pb-0.5 text-xs font-medium text-white" title={title}>
       {title}
      </p>
+     {footerMeta}
      <div className="workshop-card-actions pointer-events-auto flex shrink-0 items-center gap-1">{children}</div>
     </div>
    </div>

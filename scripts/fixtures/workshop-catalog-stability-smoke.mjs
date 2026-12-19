@@ -6,17 +6,23 @@ const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH ||
 const origin = process.env.SOMBRA_URL || 'http://127.0.0.1:1487';
 const fixture =
  '<!doctype html><html lang="ru"><body><div id="fixture" style="padding-top:48px"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script></body></html>';
-const browser = await chromium.launch({
- executablePath: process.env.CHROME_PATH,
- headless: true,
- args: ['--no-sandbox']
-});
+const endpoint = process.env.WEBVIEW2_FIXTURE_CDP_URL;
+const browser = endpoint
+ ? await chromium.connectOverCDP(endpoint)
+ : await chromium.launch({executablePath: process.env.CHROME_PATH, headless: true, args: ['--no-sandbox']});
+const attachedPage = endpoint ? browser.contexts()[0]?.pages()[0] : undefined;
 try {
- for (const viewport of [
-  {width: 720, height: 520},
-  {width: 1280, height: 940}
+ for (const {viewport, fallback} of [
+  {viewport: {width: 720, height: 520}},
+  {viewport: {width: 1280, height: 940}},
+  {viewport: {width: 720, height: 520}, fallback: true}
  ]) {
-  const page = await browser.newPage({viewport, reducedMotion: 'reduce'});
+  const page = attachedPage ?? (await browser.newPage({viewport, reducedMotion: 'reduce'}));
+  if (attachedPage) {
+   await page.unrouteAll();
+   await page.setViewportSize(viewport);
+   await page.emulateMedia({reducedMotion: 'reduce'});
+  }
   page.setDefaultTimeout(7500);
   await page.route('**/*', route => {
    const url = new URL(route.request().url());
@@ -24,7 +30,7 @@ try {
    if (url.pathname === '/catalog-stability-fixture') return route.fulfill({body: fixture, contentType: 'text/html'});
    return route.continue();
   });
-  await page.addInitScript(() => {
+  await page.addInitScript(fallback => {
    const calls = [];
    const callbacks = new Map();
    let callbackId = 0;
@@ -43,10 +49,15 @@ try {
     },
     invoke(command, args) {
      if (command === 'read_wallpaper_catalog') return pending({local: true});
-     if (command === 'workshop_downloader_status') return Promise.resolve('ready');
+     if (command === 'workshop_downloader_status') return Promise.resolve(fallback ? 'missing' : 'ready');
+     if (command === 'open_steam_workshop_item' && fallback) {
+      window.dispatchEvent(new Event('blur'));
+      return Promise.resolve();
+     }
      if (command === 'download_workshop_item') {
       return new Promise((_resolve, reject) => {
        rejectTransfer = reject;
+       globalThis.completeWorkshopTransfer = _resolve;
        let index = 0;
        globalThis.emitWorkshopTransfer = message => callbacks.get(args.updates.id)({index: index++, message});
       });
@@ -59,7 +70,7 @@ try {
      throw new Error('Unexpected mocked command: ' + command);
     }
    };
-  });
+  }, fallback);
   await page.goto(origin + '/catalog-stability-fixture');
   await page.evaluate(async () => {
    await import('/src/app/styles/index.css');
@@ -142,11 +153,54 @@ try {
   await waitCall(2);
   assert.equal((await call(2, 'args')).status_only, undefined);
   const first = Array.from({length: 8}, (_, index) => remote(String(1100 + index), 'Результат ' + index));
+  first[0].publishedFileBytes = 208377344;
+  first[1].publishedFileBytes = 0;
   await call(2, {configured: true, items: first, nextCursor: 'page-2'});
   const firstCard = catalog.getByText('Результат 0', {exact: true});
   await firstCard.waitFor();
+  const badgeSize = catalog.locator('[data-slot=workshop-published-size]');
+  assert.equal(await badgeSize.count(), 1);
+  assert.match(await badgeSize.innerText(), /198,72 МиБ/);
+  const known = await catalog.getByRole('listitem').filter({hasText: 'Результат 0'}).boundingBox();
+  const unknown = await catalog.getByRole('listitem').filter({hasText: 'Результат 1'}).boundingBox();
+  closeTo(known.height, unknown.height);
   assert.equal(await skeleton.count(), 0);
   await stable();
+
+  if (fallback) {
+   await catalog
+    .getByRole('listitem')
+    .filter({hasText: 'Результат 0'})
+    .getByRole('link', {name: 'Скачать через Steam'})
+    .press('Enter');
+   await catalog.getByText('В Steam нажми', {exact: false}).waitFor();
+   await catalog.getByRole('tab', {name: 'Установленные'}).click();
+   await waitCall(3);
+   // Installed's full scan is still in flight when the Steam watcher finds the download.
+   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+   await waitCall(4);
+   const item = {id: '1100', title: 'Результат 0', kind: 'video', tags: [], importKind: 'video'};
+   await call(4, {folder: 'synthetic', items: [item], limited: false, external: false});
+   const installedSteam = catalog.getByRole('button', {name: 'Установить: Результат 0'});
+   await installedSteam.waitFor();
+   await call(3, {folder: 'synthetic', items: [], limited: false, external: false});
+   assert(await installedSteam.isVisible(), 'older full scan cannot erase observed Steam download');
+   await catalog.getByRole('button', {name: 'Проверить загрузки'}).click();
+   await waitCall(5);
+   await call(5, {error: 'Синтетическая ошибка каталога'});
+   const failure = catalog.getByRole('alert');
+   await failure.waitFor();
+   await new Promise(resolve => setTimeout(resolve, 750));
+   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+   await waitCall(6);
+   await call(6, {folder: 'synthetic', items: [item], limited: false, external: false});
+   await failure.waitFor({state: 'hidden'});
+   assert(await installedSteam.isVisible());
+   assert.equal(await workshop.getAttribute('aria-selected'), 'false');
+   console.log('PASS external Steam watcher survives leaving Workshop');
+   if (!attachedPage) await page.close();
+   continue;
+  }
 
   await catalog.getByRole('button', {name: 'Показать ещё'}).click();
   assert(await firstCard.isVisible());
@@ -158,9 +212,10 @@ try {
   assert(await firstCard.isVisible());
   await stable();
 
-  const filter = catalog.getByRole('combobox', {name: 'Тип обоев Steam'});
+  const filter = catalog.getByRole('button', {name: 'Тип обоев Steam'});
   await filter.click();
-  await page.getByRole('option', {name: 'Сцены', exact: true}).click();
+  await page.getByRole('menuitemradio', {name: 'Сцены', exact: true}).click();
+  assert.equal(await filter.innerText(), 'Сцены');
   assert(await firstCard.isVisible());
   assert.equal(await skeleton.count(), 0);
   await waitCall(4);
@@ -249,12 +304,56 @@ try {
   await page.mouse.click(viewport.width - 18, 15);
   await stable();
   assert((await page.evaluate(() => globalThis.titleClicks)) >= 1);
+
+  await card.getByRole('button', {name: 'Повторить загрузку: Проверка QR'}).click();
+  await progress.waitFor();
+  await catalog.getByRole('tab', {name: 'Установленные'}).click();
+  await waitCall(7);
+  const completed = {id: '1300', title: 'Проверка QR', kind: 'video', tags: [], importKind: 'video', managed: true};
+  await page.evaluate(item => globalThis.completeWorkshopTransfer(item), completed);
+  const installed = catalog.getByRole('button', {name: 'Установить: Проверка QR'});
+  await installed.waitFor();
+  await waitCall(8);
+  await call(7, {folder: 'synthetic', items: [], limited: false, external: false});
+  assert(await installed.isVisible(), 'late empty scan cannot erase completion');
+  await call(8, {folder: 'synthetic', items: [completed], limited: false, external: false});
+  await installed.waitFor();
+  const localFilter = catalog.getByRole('button', {name: 'Тип обоев', exact: true});
+  await localFilter.click();
+  await page.getByRole('menuitemradio', {name: 'Сцены', exact: true}).click();
+  assert.equal(await localFilter.innerText(), 'Сцены');
+  await catalog.getByText('Ничего не найдено.').waitFor();
+  await page.getByRole('menu').waitFor({state: 'hidden'});
+  await localFilter.click();
+  await page.getByRole('menuitemradio', {name: 'Все типы', exact: true}).click();
+  assert.equal(await localFilter.innerText(), 'Все типы');
+  await installed.waitFor();
+  await catalog.getByRole('tab', {name: 'Избранное'}).click();
+  const favoriteFilter = catalog.getByRole('button', {name: 'Тип обоев', exact: true});
+  await favoriteFilter.click();
+  await page.getByRole('menuitemradio', {name: 'Сцены', exact: true}).click();
+  assert.equal(await favoriteFilter.innerText(), 'Сцены');
+  await catalog.getByText('Пока нет избранных обоев.').waitFor();
+  await workshop.click();
+  await waitCall(9);
+  await call(9, {configured: true, catalogFilters: true, items: []});
+  await waitCall(10);
+  await call(10, {configured: true, items: [remote('1300', 'Проверка QR')]});
+  await catalog.getByRole('button', {name: 'Установить: Проверка QR'}).waitFor();
+  assert.equal(await catalog.getByText('Скачано. Фон не изменён.').count(), 0);
+  const sort = catalog.getByRole('button', {name: 'Сортировка Steam'});
+  await sort.click();
+  await page.getByRole('menuitemradio', {name: 'В тренде', exact: true}).click();
+  assert.equal(await sort.innerText(), 'В тренде');
+  await waitCall(11);
+  assert.equal((await call(11, 'args')).sort, 'trending');
+  await call(11, {configured: true, items: []});
   console.log(
    'PASS',
    viewport,
    'installed empty/CTA, skeleton and reduced motion, pagination, filter, empty/error, stable dialog and transfer card, progress/cancel and nested QR/titlebar'
   );
-  await page.close();
+  if (!attachedPage) await page.close();
  }
 } finally {
  await browser.close();

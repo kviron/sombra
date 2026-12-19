@@ -1,7 +1,7 @@
 import type {MouseEvent, ReactNode} from 'react';
 import {Check, Download} from 'lucide-react';
 import type {CatalogItem, SteamWorkshopItem, WorkshopDownloaderStatus} from '@/shared/types';
-import {workshopDownloadTip, workshopItem, workshopKind} from '../model/catalog';
+import {workshopDownloadTip, workshopItem, workshopKind, workshopSize} from '../model/catalog';
 import {workshopCardAction, workshopMediaRestriction} from '../model/workshop-card-action';
 import {WorkshopCard, WorkshopCardAction} from './workshop-card';
 import {LocalWorkshopPreview, WorkshopPreview} from './workshop-preview';
@@ -43,6 +43,7 @@ export function WorkshopEntryCard({
    onApply={apply} onDownload={direct} steam={steam} favorite={favorite} remove={remove} portalContainer={portal} />
  ) : undefined;
  const applyLabel = action === 'poster' ? 'Установить статичное превью' : applyToSelf ? 'Установить для себя' : 'Установить фон';
+ const downloadSize = (action === 'download' || action === 'steam') ? workshopSize(remote?.item.publishedFileBytes) : undefined;
  const mediaReason = local && workshopMediaRestriction(local);
  const applyTip = action === 'poster' && mediaReason ? applyLabel + ' · ' + mediaReason : applyLabel;
 
@@ -56,6 +57,11 @@ export function WorkshopEntryCard({
    menu={menu}
    preview={local ? <LocalWorkshopPreview item={local} fallback={remote?.item.previewUrl} /> : <WorkshopPreview src={remote?.item.previewUrl} title={title} />}
    overlay={overlay}
+   footerMeta={downloadSize && (
+    <span data-slot="workshop-published-size" className="shrink-0 self-end pb-0.5 text-[0.6875rem] whitespace-nowrap text-white/85 tabular-nums">
+     <span className="sr-only">Размер файла Workshop: </span>{downloadSize}
+    </span>
+   )}
   >
    {apply && (
     <WorkshopCardAction label={applyLabel} tip={applyTip} disabled={busy} onClick={apply}>

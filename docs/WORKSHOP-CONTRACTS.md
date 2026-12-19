@@ -13,8 +13,8 @@ explicit Steam handoff. No module grants a new Steam entitlement.
 | `shared/ui/media-transfer-indicator` | presentational centering affordance with a single accessible value/label and optional cancellation control; reused by Workshop and chat | known or unknown percentage and optional callback → accessible progress and cancel UI | calculate byte progress, invoke IPC, manage layout outside its host or control focus |
 | `model/workshop-transfer-state` | pure attempt- and phase-scoped transition policy | snapshot + attempt/event → new or unchanged snapshot | invoke IPC, manage session credentials or change the wallpaper |
 | `model/workshop-download`, `ui/workshop-download` | one app-lifetime native job, channel, cancel/retry/teardown; centered progress/cancel overlay that cannot grow the card, modal for QR alone | published ID → job snapshots/typed error; state → UI | accept late events from a stale attempt/account, log QR contents, apply after completion, let closing/switching catalog cancel the job |
-| `model/pending-workshop-download` | ordinary external Steam handoff watcher with bounded retries and lifecycle cleanup | opened item + scoped catalog scan → whether a matching local project appeared | auto-subscribe, reuse a native attempt, scan arbitrary paths, apply |
-| `ui/workshop-catalog`, `model/workshop-installed` | local scan replacement and immediate completion overlay, tabs, confirmed installed empty state, explicit apply/share | scan snapshots and matching completion → local item list | let an older read overwrite a newer scan/completion, run authentication or serialize whole large videos |
+| `model/pending-workshop-download`, `model/workshop-steam-handoff` | ordinary external Steam handoff watcher with bounded retries; life of the open catalog, not the online tab | opened item + scoped catalog scan → whether a matching local project appeared | auto-subscribe, reuse a native attempt, scan arbitrary paths, apply |
+| `ui/workshop-catalog`, `model/workshop-installed` | local scan replacement and immediate completion overlay, tabs, installed entry/foreground refresh and confirmed empty state, explicit apply/share | scan snapshots and matching completion → local item list | let an older read overwrite a newer scan/completion, run authentication or serialize whole large videos |
 | `ui/wallpaper-catalog-picker`, shared dialog surface, TitleBar | viewport-bounded catalog height across all states, actual titlebar height, a temporary same-material blur painted behind crisp titlebar controls and exclusion from dismissal/backdrop hit area | pointer/focus/escape and app bounds → controlled open/close state | close on native titlebar window actions, block titlebar, keep download work alive itself |
 | `src-tauri/src/workshop_download.rs` | native owner/argument validation, project-local resource paths, typed IPC result | main window + valid ID/attempt → helper status/job/cancel | process raw helper text, read a user-provided arbitrary file, grant download privilege or wallpaper apply implicitly |
 | `workshop_download/win.rs` | verified executable, process permit, timeout, cancellation and staging lifecycle, then publication call | app-owned roots + verified config + bounded request → recognized local item | use stock helper, send raw stdout/credentials, interpret wallpaper project format itself |
@@ -31,3 +31,14 @@ completion; installed empty CTA, initial skeleton and stable height through filt
 credentials in logs; backend schema absent/old-compatible; no Desktop sign-in
 or real Steam QR in automated fixtures. Stable branch/release responsibilities
 are outside this feature.
+
+## Two-pass method review
+
+1. On the exact candidate, review every changed function in each affected module
+   and its direct callers. Check inputs, return/errors, sequencing, ownership,
+   cache or concurrency where relevant, and duplication or extra responsibilities.
+   Exercise the claimed behavior through the real UI/native boundary or label the
+   simulated boundary in the evidence.
+2. Apply the findings or record why not, then give the same reviewers the revised
+   exact commit and regression results. The reviewers verify closed findings and
+   any new changed functions before moving the review branch.

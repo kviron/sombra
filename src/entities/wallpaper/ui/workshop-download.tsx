@@ -68,14 +68,13 @@ export function WorkshopDownloadOverlay({transfer}: {transfer: WorkshopTransfer}
        ? 'Отменяю загрузку…'
        : state.phase === 'canceled'
          ? 'Загрузка отменена.'
-         : state.phase === 'complete'
-           ? state.entry.importKind === 'preview'
-             ? 'Скачано. Доступно статичное превью.'
-             : state.entry.importKind
-               ? 'Скачано. Фон не изменён.'
-               : 'Скачано, но этот формат или размер нельзя поставить как фон.'
-           : undefined;
- const warning = cancelError || (state.phase === 'error' ? state.message : sessionWarning);
+         : undefined;
+ const warning =
+  cancelError ||
+  (state.phase === 'error' ? state.message : undefined) ||
+  (state.phase === 'complete' && !state.entry.importKind
+   ? 'Этот формат или размер нельзя поставить как фон.'
+   : sessionWarning);
 
  return (
   <div

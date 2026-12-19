@@ -1,14 +1,13 @@
-import {useEffect, useRef, useState, type MouseEvent} from 'react';
+import {useState, type MouseEvent} from 'react';
 import {ExternalLink, RefreshCw, Search} from 'lucide-react';
 import {tauri} from '@/shared/api';
 import type {CatalogItem} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
-import {OptionsSelect} from '@/shared/ui/select';
+import {FilterOptionsMenu} from '@/shared/ui/dropdown-menu/options-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {workshopBrowse, workshopKinds} from '../model/catalog';
 import {useWorkshopSearch, workshopSorts} from '../model/workshop-search';
-import {watchWorkshopDownload} from '../model/pending-workshop-download';
 import {WorkshopGrid, WorkshopGridSkeleton, type WorkshopColumns} from './workshop-card';
 import {WorkshopEntryCard} from './workshop-entry-card';
 import {WorkshopDownloadOverlay} from './workshop-download';
@@ -29,7 +28,7 @@ export function WorkshopOnline({
  onRefresh,
  favorites,
  onToggleFavorite,
- scanPendingDownload
+ steamHandoff
 }: {
  installed?: CatalogItem[];
  columns: WorkshopColumns;
@@ -40,7 +39,7 @@ export function WorkshopOnline({
  onRefresh?: () => void;
  favorites?: ReadonlySet<string>;
  onToggleFavorite?: (id: string) => void;
- scanPendingDownload?: (id: string, signal: AbortSignal) => Promise<boolean>;
+ steamHandoff?: (id: string, open: () => Promise<void>) => Promise<void>;
 }) {
  const {availability, supportsFilters, draft, setDraft, kind, sort, visible, items: listed, pendingFirstPage, cursor, submit, selectKind, selectSort, nextPage} =
   useWorkshopSearch();
@@ -49,28 +48,6 @@ export function WorkshopOnline({
  const downloader = useWorkshopDownloaderStatus();
  const transfer = useWorkshopTransfer();
  const activeTransfer = transferActive(transfer);
- const downloadWatch = useRef<ReturnType<typeof watchWorkshopDownload> | null>(null);
-
- useEffect(() => {
-  if (!scanPendingDownload) return;
-  const foreground = () => document.visibilityState === 'visible' && document.hasFocus();
-  const watcher = watchWorkshopDownload({foreground, scan: scanPendingDownload});
-  function visibility() {
-   if (foreground()) watcher.enter();
-   else watcher.leave();
-  }
-  downloadWatch.current = watcher;
-  window.addEventListener('focus', watcher.enter);
-  window.addEventListener('blur', watcher.leave);
-  document.addEventListener('visibilitychange', visibility);
-  return () => {
-   downloadWatch.current = null;
-   watcher.dispose();
-   window.removeEventListener('focus', watcher.enter);
-   window.removeEventListener('blur', watcher.leave);
-   document.removeEventListener('visibilitychange', visibility);
-  };
- }, [scanPendingDownload]);
 
  function external(event: MouseEvent<HTMLAnchorElement>) {
   if (!tauri.isTauri()) return;
@@ -87,7 +64,7 @@ export function WorkshopOnline({
   event.preventDefault();
   const url = event.currentTarget.href;
   const handoff = () => tauri.commands.wallpapers.openSteamWorkshopItem(id).catch(() => tauri.openExternal(url));
-  void (downloadWatch.current ? downloadWatch.current.handoff(id, handoff) : handoff())
+  void (steamHandoff ? steamHandoff(id, handoff) : handoff())
    .then(() => setSteamOpened(true))
    .catch(() => setSteamError('Не удалось открыть карточку Steam.'));
  }
@@ -123,18 +100,16 @@ export function WorkshopOnline({
     {supportsFilters && availability === 'ready' && (
      <>
       <div className="max-w-40 min-w-28 flex-1">
-       <OptionsSelect
+       <FilterOptionsMenu
         label="Тип обоев Steam"
-        optionTooltips={false}
         value={kind}
         options={workshopKinds}
         onValueChange={selectKind}
        />
       </div>
       <div className="max-w-48 min-w-36 flex-1">
-       <OptionsSelect
+       <FilterOptionsMenu
         label="Сортировка Steam"
-        optionTooltips={false}
         value={sort}
         options={workshopSorts}
         onValueChange={selectSort}
