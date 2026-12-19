@@ -179,6 +179,7 @@ export function WallpaperLayer({
    {video ? (
     <div style={{filter}} className="relative size-full">
      <video
+      crossOrigin="anonymous"
       ref={ref}
       src={url}
       muted

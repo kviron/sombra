@@ -4128,6 +4128,7 @@ version = "0.1.64"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "futures-util",
  "image",
  "reqwest",
  "ring",

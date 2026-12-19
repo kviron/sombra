@@ -23,6 +23,7 @@ export function WorkshopOnline({
  installed,
  columns,
  onApply,
+ onRemove,
  applyToSelf = false,
  busyApplying,
  onRefresh,
@@ -33,6 +34,7 @@ export function WorkshopOnline({
  installed?: CatalogItem[];
  columns: WorkshopColumns;
  onApply: (item: CatalogItem) => void;
+ onRemove?: (item: CatalogItem) => void;
  applyToSelf?: boolean;
  busyApplying: boolean;
  onRefresh?: () => void;
@@ -211,6 +213,7 @@ export function WorkshopOnline({
         applyToSelf={applyToSelf}
         busy={busyApplying}
         onApply={onApply}
+        onRemove={onRemove}
         favorite={match && onToggleFavorite ? {selected: !!favorites?.has(match.id), toggle: () => onToggleFavorite(match.id)} : undefined}
        />
       );

@@ -1,4 +1,4 @@
-import type {MouseEvent, ReactNode} from 'react';
+import {useCallback, useState, type MouseEvent, type ReactNode} from 'react';
 import {Badge} from '@/shared/ui/badge';
 import {Button} from '@/shared/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
@@ -93,9 +93,13 @@ export function WorkshopCard({
  onApply?: () => void;
  busyApplying?: boolean;
  details?: ReactNode;
- menu?: ReactNode;
+ menu?: (container: HTMLElement | null) => ReactNode;
  children: ReactNode;
 }) {
+ const [portal, setPortal] = useState<HTMLElement | null>(null);
+ const capturePortal = useCallback((element: HTMLLIElement | null) => {
+  setPortal(element?.closest<HTMLElement>('[data-sombra-select-portal]') ?? null);
+ }, []);
  const previewSurface = (
    <div className="workshop-card relative aspect-video">
     <div className="workshop-card-preview absolute inset-0">{preview}</div>
@@ -128,6 +132,7 @@ export function WorkshopCard({
  );
  const card = (
   <li
+   ref={menu ? capturePortal : undefined}
    className="border-glass-line bg-glass-content min-w-0 self-start overflow-hidden rounded-lg border"
     onKeyDown={menu ? event => {
      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
@@ -145,7 +150,7 @@ export function WorkshopCard({
  return menu ? (
   <ContextMenu modal={false}>
    <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
-   {menu}
+   {menu(portal)}
   </ContextMenu>
  ) : card;
 }

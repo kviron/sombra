@@ -11,6 +11,9 @@ mod wallpapers;
 mod wallpaper_catalog;
 mod wallpaper_steam;
 mod workshop_download;
+mod workshop_video;
+mod workshop_removal;
+mod workshop_ownership;
 mod state_events;
 mod attachment_download;
 mod attachment_cache;
@@ -68,10 +71,10 @@ fn main() {
     }
     let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             wallpaper_catalog::open_wallpaper_library, wallpaper_catalog::pick_wallpaper_catalog, wallpaper_catalog::read_wallpaper_catalog,
-            wallpaper_catalog::forget_wallpaper_catalog, wallpaper_catalog::preview_wallpaper_catalog,
+            wallpaper_catalog::forget_wallpaper_catalog, wallpaper_catalog::preview_wallpaper_catalog, wallpaper_catalog::workshop_catalog_video_url,
             wallpaper_catalog::read_bundled_wallpaper,
             wallpaper_catalog::import_wallpaper_catalog, wallpaper_catalog::open_steam_workshop_item,
-            wallpapers::cache_shared_wallpaper, wallpapers::import_wallpaper, wallpapers::import_workshop_wallpaper, wallpapers::read_wallpaper,
+            wallpapers::cache_shared_wallpaper, wallpapers::import_wallpaper, wallpapers::import_workshop_wallpaper, wallpapers::read_wallpaper, wallpapers::wallpaper_video_url, wallpapers::release_wallpaper_video, workshop_removal::remove_managed_workshop_item,
             wallpapers::remove_wallpaper, wallpapers::prune_wallpapers, wallpapers::wallpaper_server_namespace,
             wallpaper_steam::wallpaper_steam_sign_in, wallpaper_steam::wallpaper_steam_cancel,
             workshop_download::workshop_downloader_status,

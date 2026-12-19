@@ -3,7 +3,7 @@ import {ContextMenuContent, ContextMenuItem} from '@/shared/ui/context-menu';
 import type {WorkshopCardActionKind} from '../model/workshop-card-action';
 
 export function WorkshopCardMenu({
- action, busy, onApply, onDownload, steam, favorite
+ action, busy, onApply, onDownload, steam, favorite, remove, portalContainer
 }: {
  action: WorkshopCardActionKind;
  busy: boolean;
@@ -11,10 +11,12 @@ export function WorkshopCardMenu({
  onDownload?: () => void;
  steam?: {href: string; onClick: (event: MouseEvent<HTMLAnchorElement>) => void};
  favorite?: {selected: boolean; toggle: () => void};
+ remove?: () => void;
+ portalContainer: HTMLElement | null;
 }) {
- if (!onApply && !onDownload && !steam && !favorite) return null;
+ if (!onApply && !onDownload && !steam && !favorite && !remove) return null;
  return (
-  <ContextMenuContent className="z-[159]" aria-label="Действия с обоями">
+  <ContextMenuContent portalContainer={portalContainer} className="pointer-events-auto z-[159]" aria-label="Действия с обоями">
    {onDownload && action === 'download' && (
     <ContextMenuItem disabled={busy} onSelect={onDownload}>Скачать</ContextMenuItem>
    )}
@@ -31,6 +33,11 @@ export function WorkshopCardMenu({
    {favorite && (
     <ContextMenuItem onSelect={favorite.toggle}>
      {favorite.selected ? 'Убрать из избранного' : 'Добавить в избранное'}
+    </ContextMenuItem>
+   )}
+   {remove && (
+    <ContextMenuItem disabled={busy} className="text-destructive data-[highlighted]:text-destructive" onSelect={remove}>
+     Удалить скачанную копию
     </ContextMenuItem>
    )}
   </ContextMenuContent>

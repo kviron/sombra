@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+ <meta charset="utf-8" />
+ <title>Native Workshop stream fixture</title>
+ <main id="app"></main>
+ <output id="result">Проверка…</output>
+ <script type="module">
+  import {createElement as h} from 'react';
+  import {createRoot} from 'react-dom/client';
+  import {useWallpaper} from '@/entities/wallpaper/model/wallpaper';
+  import {WallpaperLayer} from '@/entities/wallpaper/ui/wallpaper-layer';
+  import {WorkshopPreview} from '@/entities/wallpaper/ui/workshop-preview';
+  import {TooltipProvider} from '@/shared/ui/tooltip';
+
+  const ticket = JSON.parse(new URLSearchParams(location.search).get('ticket') ?? '{}');
+  const scope = 'synthetic-stream-test';
+  const previewError = new URLSearchParams(location.search).has('previewError');
+  let playRequests = 0;
+  let releaseDeferred;
+  const id = 'a'.repeat(32);
+  const calls = [];
+  Object.defineProperty(window, 'isTauri', {value: true, configurable: true});
+  window.__TAURI_INTERNALS__ = {
+   invoke: async (name, args) => {
+    calls.push(name);
+    if (name === 'wallpaper_video_url' && args.id === id) {
+     if (++playRequests > 1) return new Promise(resolve => { releaseDeferred = () => resolve(ticket); });
+     return ticket;
+    }
+    if (name === 'workshop_catalog_video_url') return {...ticket, url: ticket.url + '/invalid'};
+    if (name === 'release_wallpaper_video' && args.token === ticket.token) return;
+    throw new Error('Unexpected mocked command: ' + name);
+   }
+  };
+  const key = 'sombra.wallpaper.v1.' + scope;
+  const encoded = JSON.stringify({
+   mode: 'custom', asset: {id, source: 'desktop', mime: 'video/mp4', stream: true}
+  });
+  localStorage.setItem(key, encoded);
+  function choose(value) {
+   localStorage.setItem(key, value);
+   window.dispatchEvent(new Event('sombra:wallpaper-change'));
+  }
+  function Fixture() {
+   const {url, selection} = useWallpaper(scope);
+   return url && selection?.mode === 'custom' ? h(WallpaperLayer, {
+    url, mime: selection.asset.mime, source: selection.asset.source, pauseWhenHidden: false,
+    onError: () => { document.querySelector('#result').textContent = 'Video decoder error'; }
+   }) : null;
+  }
+  async function until(fn) {
+   for (let i=0; i<160; i++) {
+    const value = fn();
+    if (value) return value;
+    await new Promise(resolve => setTimeout(resolve, 50));
+   }
+   throw new Error('Video decoder or native stream did not become ready');
+  }
+  const root = createRoot(document.querySelector('#app'));
+  try {
+   if (previewError) {
+    root.render(h(TooltipProvider, null, h(WorkshopPreview, {title:'Synthetic stream failure', videoId:'123'})));
+    const trigger = await until(() => document.querySelector('[data-workshop-preview-trigger]'));
+    trigger.click();
+    await until(() => calls.filter(name => name === 'release_wallpaper_video').length === 1);
+    if (!document.querySelector('[role=dialog]')) throw Error('Decoder failure must release the ticket without closing the dialog');
+    root.unmount();
+    if (calls.filter(name => name === 'release_wallpaper_video').length !== 1) throw Error('Lease release must be idempotent');
+    document.querySelector('#result').textContent = 'OK';
+   } else {
+    root.render(h(Fixture));
+   const video = await until(() => {
+    const node = document.querySelector('video');
+    return node?.readyState >= 2 && node.videoWidth > 0 && node;
+   });
+   await until(() => video.currentTime > 0);
+   video.currentTime = 1.5;
+   await until(() => video.currentTime >= 1.49 && !video.seeking && video.readyState >= 2);
+   if (calls.includes('read_wallpaper')) throw new Error('A large video must not come through blob IPC');
+   choose('{"mode":"none"}');
+   await until(() => !document.querySelector('video') && calls.filter(name => name === 'release_wallpaper_video').length === 1);
+   choose(encoded);
+   await until(() => playRequests === 2);
+   if (document.querySelector('video')) throw new Error('Old acquisition must not reappear after A → none → A');
+   releaseDeferred();
+   await until(() => document.querySelector('video')?.readyState >= 2);
+   root.unmount();
+   await until(() => calls.filter(name => name === 'release_wallpaper_video').length === 2);
+   document.querySelector('#result').textContent = 'OK';
+   }
+  } catch (error) {
+   document.querySelector('#result').textContent = error.message;
+  } finally { localStorage.removeItem('sombra.wallpaper.v1.' + scope); }
+ </script>
+</html>

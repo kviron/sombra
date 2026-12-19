@@ -1,5 +1,6 @@
 import {useEffect, useState} from 'react';
 import type {Asset} from './selection';
+import {acquireWallpaperSource} from './wallpaper-media';
 import {readWallpaperAsset} from './wallpaper';
 
 const previews = new Map<string, Promise<string | undefined>>();
@@ -19,9 +20,9 @@ function snapshot(source: CanvasImageSource, width: number, height: number) {
 }
 
 async function makePreview(asset: Asset) {
- const blob = await readWallpaperAsset(asset);
- if (!blob?.size) return;
- const url = URL.createObjectURL(blob);
+ const lease = await acquireWallpaperSource(asset, () => readWallpaperAsset(asset));
+ if (!lease) return;
+ const {url} = lease;
  const video = asset.mime.startsWith('video/') ? document.createElement('video') : undefined;
  try {
   if (!video) {
@@ -30,7 +31,8 @@ async function makePreview(asset: Asset) {
    await image.decode();
    return snapshot(image, image.naturalWidth, image.naturalHeight);
   }
-  video.preload = 'auto';
+  video.preload = 'metadata';
+  video.crossOrigin = 'anonymous';
   video.muted = true;
   video.playsInline = true;
   await new Promise<void>((resolve, reject) => {
@@ -54,7 +56,7 @@ async function makePreview(asset: Asset) {
    video.removeAttribute('src');
    video.load();
   }
-  URL.revokeObjectURL(url);
+  lease.dispose();
  }
 }
 
@@ -62,14 +64,15 @@ export function useWallpaperThumbnail(asset?: Asset) {
  const id = asset?.id;
  const source = asset?.source;
  const mime = asset?.mime;
- const key = id && source && mime ? [source, id, mime].join(':') : undefined;
+ const stream = asset?.stream;
+ const key = id && source && mime ? [source, id, mime, !!stream].join(':') : undefined;
  const [result, setResult] = useState<{key: string; url: string}>();
  useEffect(() => {
   if (!key || !id || !source || !mime) return;
   let active = true;
   let pending = previews.get(key);
   if (!pending) {
-   pending = makePreview({id, source, mime}).catch(() => undefined);
+   pending = makePreview({id, source, mime, stream}).catch(() => undefined);
    if (previews.size >= previewLimit) {
     const oldest = previews.keys().next().value;
     if (oldest) previews.delete(oldest);
@@ -82,6 +85,6 @@ export function useWallpaperThumbnail(asset?: Asset) {
   return () => {
    active = false;
   };
- }, [id, source, mime, key]);
+ }, [id, source, mime, key, stream]);
  return result?.key === key ? result?.url : undefined;
 }

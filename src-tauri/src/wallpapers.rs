@@ -21,6 +21,8 @@ pub struct Asset {
     id: String,
     mime: &'static str,
     source: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream: Option<bool>,
 }
 
 fn path_in_cache(root: &Path, id: &str) -> Result<PathBuf, String> {
@@ -32,6 +34,67 @@ fn path_in_cache(root: &Path, id: &str) -> Result<PathBuf, String> {
         return Err("Недопустимый идентификатор фона.".into());
     }
     Ok(root.join(format!("{id}.asset")))
+}
+
+pub(crate) fn save_stream_reference(root: &Path, item: &str, mime: &'static str) -> Result<Asset, String> {
+    if !crate::wallpaper_catalog::valid_id(item) || !matches!(mime, "video/mp4" | "video/webm") {
+        return Err(UNAVAILABLE.into());
+    }
+    let _operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| UNAVAILABLE)?;
+    if crate::wallpaper_catalog::managed_large_video(root, item).is_none() {
+        return Err(UNAVAILABLE.into());
+    }
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let path = path_in_cache(root, &id)?.with_extension("video_ref");
+    OpenOptions::new().create_new(true).write(true).open(path)
+        .and_then(|mut file| file.write_all(item.as_bytes()))
+        .map_err(|_| UNAVAILABLE)?;
+    Ok(Asset { id, mime, source: "desktop", stream: Some(true) })
+}
+
+fn stream_reference(root: &Path, id: &str) -> Result<String, String> {
+    let path = path_in_cache(root, id)?.with_extension("video_ref");
+    let bytes = read_bounded(&path, 20)?;
+    let item = String::from_utf8(bytes).map_err(|_| UNAVAILABLE)?;
+    if !crate::wallpaper_catalog::valid_id(&item) { return Err(UNAVAILABLE.into()); }
+    Ok(item)
+}
+
+// A reference can belong to a different app/group/lock-screen selection. Conservatively
+// preserve its source until applying another wallpaper removes that reference.
+pub(crate) fn has_video_reference(root: &Path, item: &str) -> Result<bool, String> {
+    for (count, entry) in fs::read_dir(root).map_err(|_| UNAVAILABLE)?.enumerate() {
+        if count >= 8192 { return Err(UNAVAILABLE.into()); }
+        let path = entry.map_err(|_| UNAVAILABLE)?.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("video_ref") {
+            continue;
+        }
+        let Some(id) = path.file_stem().and_then(|id| id.to_str()) else { continue };
+        if stream_reference(root, id).ok().as_deref() == Some(item) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+pub async fn wallpaper_video_url(window: tauri::WebviewWindow, id: String) -> Result<crate::workshop_video::VideoTicket, String> {
+    let root = root(&window)?;
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        let item = stream_reference(&root, &id)?;
+        crate::wallpaper_catalog::managed_large_video(&root, &item).map(|(path, _)| path)
+            .ok_or_else(|| UNAVAILABLE.to_owned())
+    }).await.map_err(|_| UNAVAILABLE)??;
+    crate::workshop_video::register(path).await
+}
+
+#[tauri::command]
+pub fn release_wallpaper_video(window: tauri::WebviewWindow, token: String) -> Result<(), String> {
+    if window.label() != "main" || token.len() != 32 || uuid::Uuid::parse_str(&token).is_err() {
+        return Err(UNAVAILABLE.into());
+    }
+    crate::workshop_video::release(&token);
+    Ok(())
 }
 
 pub(crate) fn media_type(head: &[u8]) -> Option<&'static str> {
@@ -137,6 +200,7 @@ pub(crate) fn save_bytes(root: &Path, bytes: &[u8]) -> Result<Asset, String> {
         id,
         mime,
         source: "desktop",
+        stream: None,
     })
 }
 
@@ -280,6 +344,12 @@ pub async fn remove_wallpaper(window: tauri::WebviewWindow, id: String) -> Resul
     let path = path_in_cache(&root(&window)?, &id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
+        let descriptor = path.with_extension("video_ref");
+        match fs::remove_file(descriptor) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(UNAVAILABLE.into()),
+        }
         match fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -305,7 +375,7 @@ pub async fn prune_wallpapers(
         let mut removed = 0;
         for entry in fs::read_dir(&root).map_err(|_| UNAVAILABLE)? {
             let path = entry.map_err(|_| UNAVAILABLE)?.path();
-            let Some(("asset" | "tmp", id)) = path
+            let Some(("asset" | "tmp" | "video_ref", id)) = path
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .zip(path.file_stem().and_then(|id| id.to_str()))

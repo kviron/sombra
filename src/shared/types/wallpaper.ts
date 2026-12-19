@@ -1,4 +1,4 @@
-export type WallpaperAsset = {id: string; mime: string; source: 'desktop'};
+export type WallpaperAsset = {id: string; mime: string; source: 'desktop'; stream?: boolean};
 export type CatalogItem = {
  id: string;
  title: string;
@@ -6,6 +6,7 @@ export type CatalogItem = {
  tags: string[];
  importKind: 'video' | 'image' | 'preview' | null;
  previewMime: 'image/png' | 'image/jpeg' | 'image/webp' | null;
+ managed?: boolean;
  videoIssue?: {reason: 'tooLarge'; bytes: number; limit: number} | {reason: 'missing' | 'unsupported'};
 };
 export type WallpaperCatalog = {folder: string; items: CatalogItem[]; limited: boolean; external?: boolean};

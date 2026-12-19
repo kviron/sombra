@@ -2,10 +2,9 @@ import type {MouseEvent, ReactNode} from 'react';
 import {Check, Download} from 'lucide-react';
 import type {CatalogItem, SteamWorkshopItem, WorkshopDownloaderStatus} from '@/shared/types';
 import {workshopDownloadTip, workshopItem, workshopKind} from '../model/catalog';
-import {workshopCardAction} from '../model/workshop-card-action';
+import {workshopCardAction, workshopMediaRestriction} from '../model/workshop-card-action';
 import {WorkshopCard, WorkshopCardAction} from './workshop-card';
 import {LocalWorkshopPreview, WorkshopPreview} from './workshop-preview';
-import {WorkshopStaticPreview} from './workshop-static-preview';
 import {WorkshopCardMenu} from './workshop-card-menu';
 
 type Remote = {
@@ -19,7 +18,7 @@ type Remote = {
 type Entry = {local: CatalogItem; remote?: Remote} | {local?: CatalogItem; remote: Remote};
 
 export function WorkshopEntryCard({
- entry, transferring, details, applyToSelf, busy, onApply, extra, secondary, favorite
+ entry, transferring, details, applyToSelf, busy, onApply, extra, secondary, favorite, onRemove
 }: {
  entry: Entry;
  transferring?: boolean;
@@ -30,6 +29,7 @@ export function WorkshopEntryCard({
  extra?: ReactNode;
  secondary?: ReactNode;
  favorite?: {selected: boolean; toggle: () => void};
+ onRemove?: (item: CatalogItem) => void;
 }) {
  const {local, remote} = entry;
  const title = local?.title ?? remote?.item.title ?? '';
@@ -37,11 +37,14 @@ export function WorkshopEntryCard({
  const apply = local && (action === 'apply' || action === 'poster') ? () => onApply(local) : undefined;
  const direct = action === 'download' ? remote?.download : undefined;
  const steam = action === 'steam' && remote ? {href: workshopItem(remote.item.id), onClick: remote.openInSteam} : undefined;
- const menu = !!(apply || direct || steam || favorite) && (
+ const remove = local?.managed && onRemove && !transferring ? () => onRemove(local) : undefined;
+ const menu = apply || direct || steam || favorite || remove ? (portal: HTMLElement | null) => (
   <WorkshopCardMenu action={action} busy={busy || (action === 'download' && !!remote?.disabled)}
-   onApply={apply} onDownload={direct} steam={steam} favorite={favorite} />
- );
- const applyLabel = applyToSelf ? 'Установить для себя' : 'Установить фон';
+   onApply={apply} onDownload={direct} steam={steam} favorite={favorite} remove={remove} portalContainer={portal} />
+ ) : undefined;
+ const applyLabel = action === 'poster' ? 'Установить статичное превью' : applyToSelf ? 'Установить для себя' : 'Установить фон';
+ const mediaReason = local && workshopMediaRestriction(local);
+ const applyTip = action === 'poster' && mediaReason ? applyLabel + ' · ' + mediaReason : applyLabel;
 
  return (
   <WorkshopCard
@@ -50,17 +53,12 @@ export function WorkshopEntryCard({
    onApply={action === 'apply' ? apply : undefined}
    busyApplying={busy}
    extra={extra}
-   menu={menu || undefined}
+   menu={menu}
    preview={local ? <LocalWorkshopPreview item={local} fallback={remote?.item.previewUrl} /> : <WorkshopPreview src={remote?.item.previewUrl} title={title} />}
-   details={
-    <>
-     {details}
-     {local && action !== 'progress' && <WorkshopStaticPreview item={local} busy={busy} onApply={() => onApply(local)} />}
-    </>
-   }
+   details={details}
   >
-   {action === 'apply' && apply && (
-    <WorkshopCardAction label={applyLabel} disabled={busy} onClick={apply}>
+   {apply && (
+    <WorkshopCardAction label={applyLabel} tip={applyTip} disabled={busy} onClick={apply}>
      <Check aria-hidden />
     </WorkshopCardAction>
    )}

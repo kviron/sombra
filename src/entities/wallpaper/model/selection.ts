@@ -2,7 +2,7 @@ export const assetLimit = 32 * 1024 * 1024;
 export const cacheLimit = 256 * 1024 * 1024;
 export const accept = 'image/png,image/jpeg,image/webp,video/mp4,video/webm';
 const media = new Set(accept.split(','));
-export type Asset = {id: string; mime: string; source: 'desktop' | 'web'};
+export type Asset = {id: string; mime: string; source: 'desktop' | 'web'; stream?: boolean};
 export type Selection = {mode: 'custom'; asset: Asset} | {mode: 'none'};
 export const appScope = 'app';
 export const groupScope = (server: string, account: string, group: string) => JSON.stringify([server, account, group]);
@@ -20,7 +20,13 @@ export function parseSelection(raw: string | null): Selection | undefined {
    media.has(a.mime) &&
    (a.source === 'web' || a.source === 'desktop')
   )
-   return {mode: 'custom', asset: a};
+   return {
+    mode: 'custom',
+    asset: {
+     id: a.id, mime: a.mime, source: a.source,
+     ...(a.stream === true && a.source === 'desktop' && a.mime.startsWith('video/') ? {stream: true} : {})
+    }
+   };
  } catch {
   /* Missing or old values mean default. */
  }

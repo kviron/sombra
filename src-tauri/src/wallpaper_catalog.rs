@@ -30,6 +30,8 @@ pub struct CatalogItem {
     import_kind: Option<&'static str>,
     preview_mime: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    managed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     video_issue: Option<VideoIssue>,
 }
 
@@ -184,6 +186,10 @@ fn static_gif_poster(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 fn project(base: &Path, id: &str) -> Option<Project> {
+    project_at(base, id, FILE_LIMIT)
+}
+
+fn project_at(base: &Path, id: &str, video_limit: u64) -> Option<Project> {
     if !valid_id(id) {
         return None;
     }
@@ -191,24 +197,24 @@ fn project(base: &Path, id: &str) -> Option<Project> {
     if !directory(&dir) || dir.canonicalize().ok()?.parent() != Some(base) {
         return None;
     }
-    read_project(&dir, id)
+    read_project(&dir, id, video_limit)
 }
 
-fn video_issue(dir: &Path, name: Option<&str>) -> VideoIssue {
+fn video_issue(dir: &Path, name: Option<&str>, limit: u64) -> VideoIssue {
     let Some(name) = name else { return VideoIssue::Missing; };
     if !direct_file(name) {
         return VideoIssue::Unsupported;
     }
     match fs::symlink_metadata(dir.join(name)) {
-        Ok(meta) if meta.file_type().is_file() && meta.len() > FILE_LIMIT => {
-            VideoIssue::TooLarge { bytes: meta.len(), limit: FILE_LIMIT }
+        Ok(meta) if meta.file_type().is_file() && meta.len() > limit => {
+            VideoIssue::TooLarge { bytes: meta.len(), limit }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => VideoIssue::Missing,
         _ => VideoIssue::Unsupported,
     }
 }
 
-fn read_project(dir: &Path, id: &str) -> Option<Project> {
+fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
     let raw = read_bounded(&dir.join("project.json"), MANIFEST_LIMIT).ok()?;
     let data: serde_json::Value = serde_json::from_slice(&raw).ok()?;
     let field = |key: &str| data.get(key).and_then(|v| v.as_str());
@@ -234,10 +240,11 @@ fn read_project(dir: &Path, id: &str) -> Option<Project> {
         "image" | "picture" => Some("image/"),
         _ => None,
     };
+    let limit = if family == Some("video/") { video_limit } else { FILE_LIMIT };
     let actual = family
         .zip(field("file"))
-        .and_then(|(family, name)| probe(dir, name, FILE_LIMIT, family));
-    let video_issue = (kind == "video" && actual.is_none()).then(|| video_issue(dir, field("file")));
+        .and_then(|(family, name)| probe(dir, name, limit, family));
+    let video_issue = (kind == "video" && actual.is_none()).then(|| video_issue(dir, field("file"), limit));
     let image = field("preview")
         .and_then(|name| probe(dir, name, PREVIEW_LIMIT, "image/"))
         .or_else(|| {
@@ -273,6 +280,7 @@ fn read_project(dir: &Path, id: &str) -> Option<Project> {
             tags,
             import_kind,
             preview_mime,
+            managed: None,
             video_issue,
         },
         media,
@@ -366,6 +374,7 @@ fn library_project(base: &Path, name: &str) -> Option<Project> {
             tags: vec![],
             import_kind: Some(if image { "image" } else { "video" }),
             preview_mime: Some(mime),
+            managed: None,
             video_issue: None,
         },
         gif_preview: false,
@@ -407,8 +416,56 @@ pub(crate) fn managed_workshop(cache: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+fn managed_video_limit() -> u64 {
+    if cfg!(windows) { crate::workshop_video::MAX_WORKSHOP_VIDEO } else { FILE_LIMIT }
+}
+
+pub(crate) fn managed_large_video(cache: &Path, id: &str) -> Option<(PathBuf, &'static str)> {
+    if !cfg!(windows) || !valid_id(id) {
+        return None;
+    }
+    let base = managed_workshop(cache).ok()?;
+    let item_dir = base.join(id);
+    if !directory(&item_dir) || item_dir.canonicalize().ok()?.parent() != Some(base.as_path()) {
+        return None;
+    }
+    let entry = managed_project(&base, id)?;
+    if entry.item.import_kind != Some("video") { return None; }
+    let media = entry.media?;
+    let (path, mime) = probe(&item_dir, media.file_name()?.to_str()?, managed_video_limit(), "video/")?;
+    let metadata = fs::symlink_metadata(&path).ok()?;
+    if metadata.len() <= FILE_LIMIT || path != path.canonicalize().ok()? {
+        return None;
+    }
+    Some((path, mime))
+}
+
+fn resolved_large_video(cache: &Path, id: &str) -> Option<(PathBuf, &'static str)> {
+    let entry = catalog_project(cache, id, false).ok()?;
+    stream_for_project(cache, id, &entry)
+}
+
+fn stream_for_project(cache: &Path, id: &str, entry: &Project) -> Option<(PathBuf, &'static str)> {
+    let (path, mime) = managed_large_video(cache, id)?;
+    (entry.item.import_kind == Some("video") && entry.media.as_ref() == Some(&path)).then_some((path, mime))
+}
+
+#[tauri::command]
+pub async fn workshop_catalog_video_url(window: WebviewWindow, id: String) -> Result<crate::workshop_video::VideoTicket, String> {
+    let cache = root(&window)?;
+    let path = tauri::async_runtime::spawn_blocking(move || resolved_large_video(&cache, &id).map(|(path, _)| path))
+        .await.map_err(|_| BAD_ITEM)?.ok_or(BAD_ITEM)?;
+    crate::workshop_video::register(path).await
+}
+
 fn managed_project(base: &Path, id: &str) -> Option<Project> {
-    if let Some(item) = project(base, id) {
+    let mut entry = read_managed_project(base, id)?;
+    if crate::workshop_ownership::owned_files(&base.join(id), id).is_ok() { entry.item.managed = Some(true); }
+    Some(entry)
+}
+
+fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
+    if let Some(item) = project_at(base, id, managed_video_limit()) {
         return Some(item);
     }
     if !valid_id(id) {
@@ -430,7 +487,7 @@ fn managed_project(base: &Path, id: &str) -> Option<Project> {
                 "png" | "jpg" | "jpeg" | "webp" => ("image", "image/"),
                 _ => return None,
             };
-            let (path, mime) = probe(&dir, &name, FILE_LIMIT, ty.1)?;
+            let (path, mime) = probe(&dir, &name, if ty.0 == "video" { managed_video_limit() } else { FILE_LIMIT }, ty.1)?;
             Some((name, path, ty.0, mime))
         });
     let candidate = candidates.next();
@@ -445,7 +502,7 @@ fn managed_project(base: &Path, id: &str) -> Option<Project> {
         return has_direct_file.then(|| Project {
             item: CatalogItem {
                 id: id.into(), title: id.into(), kind: "unknown".into(),
-                tags: Vec::new(), import_kind: None, preview_mime: None, video_issue: None,
+                tags: Vec::new(), import_kind: None, preview_mime: None, managed: None, video_issue: None,
             },
             media: None, preview: None, gif_preview: false,
         });
@@ -454,7 +511,7 @@ fn managed_project(base: &Path, id: &str) -> Option<Project> {
     Some(Project {
         item: CatalogItem {
             id: id.into(), title: tidy(&name, 120), kind: kind.into(), tags: Vec::new(),
-            import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime), video_issue: None,
+            import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime), managed: None, video_issue: None,
         },
         media: Some(path), preview, gif_preview: false,
     })
@@ -470,13 +527,16 @@ pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str) -> 
     {
         return Err(BAD_ITEM.into());
     }
-    let item = managed_item(stage.parent().ok_or(BAD_ITEM)?, id)
+    let _operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
+    let mut item = managed_item(stage.parent().ok_or(BAD_ITEM)?, id)
         .ok_or("Steam не вернул файлы этой загрузки.")?;
     let target = base.join(id);
     if fs::symlink_metadata(&target).is_ok() {
         return managed_item(base, id).ok_or_else(|| BAD_ITEM.into());
     }
+    let marked = crate::workshop_ownership::mark_published(stage, id).is_ok();
     fs::rename(stage, target).map_err(|_| "Не удалось сохранить загруженные обои.")?;
+    item.managed = marked.then_some(true);
     Ok(item)
 }
 
@@ -545,7 +605,7 @@ fn bundled_project(dir: &Path) -> Option<Project> {
     }
     let dir = dir.canonicalize().ok()?;
     match fs::symlink_metadata(dir.join("project.json")) {
-        Ok(_) => read_project(&dir, "default"),
+        Ok(_) => read_project(&dir, "default", FILE_LIMIT),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             let catalog = scan_library(&dir).ok()?;
             if catalog.limited || catalog.items.len() != 1 {
@@ -606,6 +666,7 @@ pub async fn read_wallpaper_catalog(window: WebviewWindow, library: Option<bool>
         if library.unwrap_or(false) {
             Ok(Some(scan_library(&library_path(&cache)?)?))
         } else {
+            crate::workshop_removal::retry_pending(&cache);
             read_workshop_catalog(&cache, selected_path(&cache, LINK).ok().flatten())
         }
     })
@@ -709,6 +770,11 @@ pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library
     let cache = root(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let entry = catalog_project(&cache, &id, library.unwrap_or(false))?;
+        if !library.unwrap_or(false) {
+            if let Some((_, mime)) = stream_for_project(&cache, &id, &entry) {
+                return crate::wallpapers::save_stream_reference(&cache, &id, mime);
+            }
+        }
         save_bytes(&cache, &project_media(&entry)?)
     })
     .await
@@ -860,8 +926,36 @@ mod tests {
         fs::remove_dir_all(&tmp).unwrap();
     }
 
+    #[cfg(windows)]
     #[test]
-    fn a_completed_oversize_file_is_downloaded_but_not_applyable() {
+    fn preview_and_apply_prefer_the_same_playable_project_with_a_duplicate_id() {
+        let tmp = std::env::temp_dir().join(format!("sombra-video-tie-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join("cache")).unwrap();
+        fs::create_dir_all(tmp.join("external/47")).unwrap();
+        let cache = tmp.join("cache");
+        let external = tmp.join("external").canonicalize().unwrap();
+        fs::write(external.join("47/project.json"), br#"{"type":"video","file":"small.webm"}"#).unwrap();
+        let small = b"\x1a\x45\xdf\xa3small";
+        fs::write(external.join("47/small.webm"), small).unwrap();
+        remember(&cache, &external, LINK).unwrap();
+
+        let base = managed_workshop(&cache).unwrap();
+        let item = base.join("47");
+        fs::create_dir(&item).unwrap();
+        let large = item.join("large.webm");
+        fs::write(&large, b"\x1a\x45\xdf\xa3large").unwrap();
+        File::options().write(true).open(&large).unwrap().set_len(FILE_LIMIT + 1).unwrap();
+        assert!(managed_large_video(&cache, "47").is_some());
+        assert!(resolved_large_video(&cache, "47").is_none());
+        let chosen = catalog_project(&cache, "47", false).unwrap();
+        assert!(stream_for_project(&cache, "47", &chosen).is_none());
+        assert_eq!(project_media(&chosen).unwrap(), small);
+        assert_eq!(live_preview(chosen).unwrap(), small);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn managed_large_video_uses_a_bounded_stream_candidate_without_importing() {
         let tmp = std::env::temp_dir().join(format!("sombra-workshop-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
         let base = managed_workshop(&tmp).unwrap();
@@ -870,7 +964,15 @@ mod tests {
         let media = stage.join("large.webm");
         fs::write(&media, b"\x1a\x45\xdf\xa3fixture").unwrap();
         File::options().write(true).open(&media).unwrap().set_len(FILE_LIMIT + 1).unwrap();
-        assert!(publish_workshop_download(&base, &stage, "123").unwrap().import_kind.is_none());
+                let item = publish_workshop_download(&base, &stage, "123").unwrap();
+        if cfg!(windows) {
+            assert_eq!(item.import_kind, Some("video"));
+            let (path, mime) = managed_large_video(&tmp, "123").unwrap();
+            assert_eq!(path, base.join("123/large.webm"));
+            assert_eq!(mime, "video/webm");
+        } else {
+            assert_eq!(item.import_kind, None);
+        }
         assert!(base.join("123/large.webm").is_file());
         assert_eq!(read_workshop_catalog(&tmp, None).unwrap().unwrap().external, Some(false));
         fs::remove_dir_all(&tmp).unwrap();
@@ -913,7 +1015,7 @@ mod tests {
         fs::write(tmp.join("project.json"), br#"{"type":"video","file":"item.mp4","preview":"poster.jpg"}"#).unwrap();
         fs::write(tmp.join("poster.jpg"), b"\xff\xd8\xfftest").unwrap();
         let media = tmp.join("item.mp4");
-        let inspect = || read_project(&tmp, "1234").unwrap().item;
+        let inspect = || read_project(&tmp, "1234", FILE_LIMIT).unwrap().item;
         assert_eq!(inspect().video_issue, Some(VideoIssue::Missing));
         fs::write(&media, b"not a video").unwrap();
         assert_eq!(inspect().video_issue, Some(VideoIssue::Unsupported));

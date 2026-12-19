@@ -1,3 +1,4 @@
+import {blobWallpaperSource, openManagedCatalogVideo, type MediaLease} from '../model/wallpaper-media';
 import {useEffect, useRef, useState} from 'react';
 import {Eye, Image, X} from 'lucide-react';
 import {Dialog} from 'radix-ui';
@@ -7,6 +8,7 @@ import {Button} from '@/shared/ui/button';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {assetLimit, sniff} from '../model/selection';
+import {workshopMediaRestriction} from '../model/workshop-card-action';
 
 const previewBox =
  'bg-muted/50 text-muted-foreground grid aspect-video w-full place-items-center overflow-hidden rounded-md';
@@ -48,6 +50,7 @@ export function LocalWorkshopPreview({item, fallback}: {item: CatalogItem; fallb
     src={src ?? fallback}
     title={item.title}
     hasPoster={!!item.previewMime}
+    reason={workshopMediaRestriction(item)}
     videoId={item.kind === 'video' && item.importKind === 'video' ? item.id : undefined}
    />
   </div>
@@ -101,25 +104,36 @@ function LivePreview({id, poster}: {id: string; poster?: string | null}) {
 function VideoFromCatalog({id, poster}: {id: string; poster?: string | null}) {
  const [result, setResult] = useState<{url: string} | {error: true}>();
  const [decoded, setDecoded] = useState(false);
+ const leased = useRef<MediaLease | undefined>(undefined);
  useEffect(() => {
   let active = true;
-  let url: string | undefined;
-  void tauri.commands.wallpapers
-   .previewCatalog(id, false, true)
-   .then(bytes => {
-    if (!active) return;
+  let lease: MediaLease | undefined;
+  void openManagedCatalogVideo(id)
+   .catch(async () => {
+    if (!active) return undefined;
+    const bytes = await tauri.commands.wallpapers.previewCatalog(id, false, true);
     const mime = sniff(new Uint8Array(bytes, 0, Math.min(16, bytes.byteLength)));
     if (bytes.byteLength > assetLimit || (mime !== 'video/mp4' && mime !== 'video/webm'))
      throw new Error('Unsupported preview');
-    url = URL.createObjectURL(new Blob([bytes], {type: mime}));
-    setResult({url});
+    return blobWallpaperSource(new Blob([bytes], {type: mime}));
+   })
+   .then(source => {
+    if (!active) {
+     source?.dispose();
+     return;
+    }
+    lease = source;
+    leased.current = source;
+    if (lease) setResult({url: lease.url});
+    else setResult({error: true});
    })
    .catch(() => {
     if (active) setResult({error: true});
    });
   return () => {
    active = false;
-   if (url) URL.revokeObjectURL(url);
+   lease?.dispose();
+   if (leased.current === lease) leased.current = undefined;
   };
  }, [id]);
  return (
@@ -131,7 +145,8 @@ function VideoFromCatalog({id, poster}: {id: string; poster?: string | null}) {
      url={result.url}
      ready={() => setDecoded(true)}
      onError={() => {
-      URL.revokeObjectURL(result.url);
+      leased.current?.dispose();
+      leased.current = undefined;
       setResult({error: true});
      }}
     />
@@ -179,6 +194,7 @@ function MotionPreview({url, ready, onError}: {url: string; ready: () => void; o
    loop
    playsInline
    preload="metadata"
+   crossOrigin="anonymous"
    data-workshop-video-preview
    onLoadedData={ready}
    onError={onError}
@@ -191,12 +207,14 @@ export function WorkshopPreview({
  src,
  title,
  videoId,
- hasPoster = false
+ hasPoster = false,
+ reason
 }: {
  src?: string | null;
  title: string;
  videoId?: string;
  hasPoster?: boolean;
+ reason?: string;
 }) {
  const [open, setOpen] = useState(false);
  const poster = (
@@ -204,7 +222,7 @@ export function WorkshopPreview({
    <Poster src={src} grid />
   </div>
  );
- if (!src && !hasPoster && !videoId) return poster;
+ if (!src && !hasPoster && !videoId && !reason) return poster;
  return (
   <Dialog.Root open={open} onOpenChange={setOpen}>
    {poster}
@@ -238,7 +256,7 @@ export function WorkshopPreview({
        </Button>
       </Dialog.Close>
      </div>
-     <Dialog.Description className="sr-only">Предпросмотр обоев</Dialog.Description>
+     <Dialog.Description className={reason ? 'text-muted-foreground text-xs' : 'sr-only'}>{reason ?? 'Предпросмотр обоев'}</Dialog.Description>
      {open && videoId ? <LivePreview key={videoId} id={videoId} poster={src} /> : <Poster src={src} />}
     </DialogSurface>
    </Dialog.Portal>

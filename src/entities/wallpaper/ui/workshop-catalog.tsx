@@ -1,4 +1,4 @@
-import {acknowledgeWorkshopCatalog, useWorkshopCompletedItems} from '../model/workshop-download';
+import {acknowledgeWorkshopCatalog, forgetRemovedWorkshopItem, useWorkshopCompletedItems} from '../model/workshop-download';
 import {overlayCompletedWorkshopItems} from '../model/workshop-installed';
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
 import {Check, FolderOpen, RefreshCw, Share2, Star, Unplug} from 'lucide-react';
@@ -235,6 +235,16 @@ export function WorkshopCatalog({
    const next = await tauri.commands.wallpapers.pickCatalog();
    if (next) replace(next);
   });
+ function removeDownloaded(item: CatalogItem) {
+  if (!item.managed || !window.confirm('Удалить скачанную в Sombra копию «' + item.title + '»?')) return;
+  void run(async () => {
+   const result = await tauri.commands.wallpapers.removeManagedWorkshopItem(item.id);
+   forgetRemovedWorkshopItem(item.id);
+   setCatalog(current => current ? {...current, items: current.items.filter(entry => entry.id !== item.id)} : current);
+   await readCatalog();
+   if (result === 'cleanupPending') setStatus('Копия скрыта из каталога. Занятые файлы будут удалены позже, если они освободятся.');
+  });
+ }
  const card = (item: CatalogItem) => (
   <WorkshopEntryCard
    key={generation + ':' + item.id}
@@ -242,6 +252,7 @@ export function WorkshopCatalog({
    applyToSelf={applyToSelf}
    busy={busy}
    onApply={apply}
+   onRemove={removeDownloaded}
    favorite={{selected: favorites.has(item.id), toggle: () => toggleFavorite(item.id)}}
    extra={
     <WorkshopCardAction
@@ -392,6 +403,7 @@ export function WorkshopCatalog({
        installed={catalog?.items}
        columns={columns}
        onApply={apply}
+       onRemove={removeDownloaded}
        applyToSelf={applyToSelf}
        busyApplying={busy}
        onRefresh={native ? refresh : undefined}

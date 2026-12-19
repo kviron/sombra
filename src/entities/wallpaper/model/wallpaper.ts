@@ -1,4 +1,5 @@
-import {useEffect, useState, useSyncExternalStore} from 'react';
+import {acquireWallpaperSource, type MediaLease} from './wallpaper-media';
+import {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import {tauri} from '@/shared/api';
 import {
  appScope,
@@ -310,29 +311,30 @@ export function useWallpaper(scope?: string) {
 }
 
 function useResolvedWallpaper(raw: string | null) {
+ const acquisition = useMemo(() => ({raw}), [raw]);
  const selection = parseSelection(raw);
- const [resolved, setResolved] = useState<{raw: string | null; url?: string}>({raw});
- // Invalidate before effect cleanup; a rapid A→B→A never exposes a revoked A URL.
- if (resolved.raw !== raw) setResolved({raw});
+ const [resolved, setResolved] = useState<{acquisition: typeof acquisition; url: string}>();
  useEffect(() => {
-  const item = parseSelection(raw);
+  const item = parseSelection(acquisition.raw);
   if (item?.mode !== 'custom') return;
   let active = true;
-  let url: string | undefined;
-  void readWallpaperAsset(item.asset)
-   .then(blob => {
-    if (active && blob?.size) {
-     url = URL.createObjectURL(blob);
-     setResolved({raw, url});
+  let lease: MediaLease | undefined;
+  void acquireWallpaperSource(item.asset, () => readWallpaperAsset(item.asset))
+   .then(source => {
+    if (!active) {
+     source?.dispose();
+     return;
     }
+    lease = source;
+    if (lease) setResolved({acquisition, url: lease.url});
    })
    .catch(() => {});
   return () => {
    active = false;
-   if (url) URL.revokeObjectURL(url);
+   lease?.dispose();
   };
- }, [raw]);
- return {selection, url: resolved.raw === raw ? resolved.url : undefined};
+ }, [acquisition]);
+ return {selection, url: resolved?.acquisition === acquisition ? resolved.url : undefined};
 }
 
 const serverListeners = new Set<() => void>();

@@ -52,6 +52,12 @@ export function acknowledgeWorkshopCatalog(snapshot: WallpaperCatalog | null) {
  notify();
 }
 
+export function forgetRemovedWorkshopItem(id: string) {
+ completedItems = completedItems.filter(item => item.id !== id);
+ if (current?.item.id === id && !transferActive(current)) setTransfer(undefined);
+ else notify();
+}
+
 export function useWorkshopTransfer() {
  return useSyncExternalStore(subscribe, getTransfer, () => undefined);
 }

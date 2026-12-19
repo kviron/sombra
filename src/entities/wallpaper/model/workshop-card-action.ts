@@ -19,3 +19,23 @@ export function workshopCardAction({
  if (downloader === 'ready') return 'download';
  return downloader && downloader !== 'checking' ? 'steam' : 'none';
 }
+
+const displayMiB = (bytes: number) =>
+ new Intl.NumberFormat('ru', {maximumFractionDigits: 2}).format(bytes / (1024 * 1024));
+
+export function workshopMediaRestriction(item: CatalogItem): string | undefined {
+ switch (item.videoIssue?.reason) {
+  case 'tooLarge':
+   return (
+    'Видео весит ' + displayMiB(item.videoIssue.bytes) + ' МиБ; предел ' + displayMiB(item.videoIssue.limit) + ' МиБ.'
+   );
+  case 'missing':
+   return 'В проекте не найден файл видео.';
+  case 'unsupported':
+   return 'Не удалось прочитать видео в MP4 или WebM.';
+ }
+ if (item.importKind !== 'preview') return;
+ if (item.kind === 'scene') return 'Сцены Wallpaper Engine не воспроизводятся в Sombra.';
+ if (item.kind === 'web') return 'Веб-обои Workshop не запускаются в Sombra.';
+ return 'Для этого проекта доступна только картинка.';
+}
