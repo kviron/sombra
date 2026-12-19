@@ -8,6 +8,7 @@ import {OptionsSelect} from '@/shared/ui/select';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {workshopBrowse, workshopItem, workshopKind, workshopKinds} from '../model/catalog';
 import {workshopService} from '../model/workshop-service';
+import {watchWorkshopDownload} from '../model/pending-workshop-download';
 import {WorkshopCard, WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {LocalWorkshopPreview, WorkshopPreview} from './workshop-preview';
 
@@ -29,13 +30,15 @@ export function WorkshopOnline({
  columns,
  onApply,
  busyApplying,
- onRefresh
+ onRefresh,
+ scanPendingDownload
 }: {
  installed?: CatalogItem[];
  columns: WorkshopColumns;
  onApply: (item: CatalogItem) => void;
  busyApplying: boolean;
  onRefresh?: () => void;
+ scanPendingDownload?: (id: string, signal: AbortSignal) => Promise<boolean>;
 }) {
  const [availability, setAvailability] = useState<'checking' | 'ready' | 'off' | 'error'>('checking');
  const [supportsFilters, setSupportsFilters] = useState(false);
@@ -52,6 +55,28 @@ export function WorkshopOnline({
  const queryKey = JSON.stringify([query, kind, sort, revision]);
  const cursor = page?.key === queryKey ? page.cursor : undefined;
  const visible = results?.key === queryKey ? results : undefined;
+ const downloadWatch = useRef<ReturnType<typeof watchWorkshopDownload> | null>(null);
+
+ useEffect(() => {
+  if (!scanPendingDownload) return;
+  const foreground = () => document.visibilityState === 'visible' && document.hasFocus();
+  const watcher = watchWorkshopDownload({foreground, scan: scanPendingDownload});
+  function visibility() {
+   if (foreground()) watcher.enter();
+   else watcher.leave();
+  }
+  downloadWatch.current = watcher;
+  window.addEventListener('focus', watcher.enter);
+  window.addEventListener('blur', watcher.leave);
+  document.addEventListener('visibilitychange', visibility);
+  return () => {
+   downloadWatch.current = null;
+   watcher.dispose();
+   window.removeEventListener('focus', watcher.enter);
+   window.removeEventListener('blur', watcher.leave);
+   document.removeEventListener('visibilitychange', visibility);
+  };
+ }, [scanPendingDownload]);
 
  useEffect(() => {
   let active = true;
@@ -131,9 +156,8 @@ export function WorkshopOnline({
   }
   event.preventDefault();
   const url = event.currentTarget.href;
-  void tauri.commands.wallpapers
-   .openSteamWorkshopItem(id)
-   .catch(() => tauri.openExternal(url))
+  const handoff = () => tauri.commands.wallpapers.openSteamWorkshopItem(id).catch(() => tauri.openExternal(url));
+  void (downloadWatch.current ? downloadWatch.current.handoff(id, handoff) : handoff())
    .then(() => setSteamOpened(true))
    .catch(() => setSteamError('Не удалось открыть карточку Steam.'));
  }
@@ -221,7 +245,7 @@ export function WorkshopOnline({
      В Steam нажми «Подписаться» и дождись загрузки.
      {onRefresh
       ? installed
-        ? ' Затем проверь загрузки здесь.'
+        ? ' Вернись сюда: проверю, появился ли этот фон.'
         : ' Чтобы установить обои, укажи папку Steam во вкладке «Установленные».'
       : ' Установить загруженные обои можно в настольной Sombra.'}
     </p>

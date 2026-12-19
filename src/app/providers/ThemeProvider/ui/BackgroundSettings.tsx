@@ -1,7 +1,15 @@
 import {useId, useState} from 'react';
 import {Images, X} from 'lucide-react';
 import {Dialog} from 'radix-ui';
-import {appScope, WallpaperLibrary, WallpaperSettings, WorkshopCatalog} from '@/entities/wallpaper';
+import {
+ appScope,
+ SteamWallpaperSettings,
+ useSteamWallpaperIdentity,
+ WallpaperLibrary,
+ WallpaperSettings,
+ WorkshopCatalog,
+ WorkshopSteamIdentityBanner
+} from '@/entities/wallpaper';
 import {Button} from '@/shared/ui/button';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {PresetBackgroundSettings} from './PresetBackgroundSettings';
@@ -12,6 +20,7 @@ import {useLegacyBackground} from '../lib/legacy-background-context';
 
 export function BackgroundSettings({signInScope}: {signInScope?: string}) {
  const heading = useId();
+ const steamIdentity = useSteamWallpaperIdentity(signInScope);
  const [catalogOpen, setCatalogOpen] = useState(false);
  const {background} = useTheme();
  const {backgroundImage} = useLegacyBackground();
@@ -49,6 +58,7 @@ export function BackgroundSettings({signInScope}: {signInScope?: string}) {
      legacyAction={backgroundImage ? <BackgroundImageSettings /> : undefined}
     />
     <WallpaperPlaybackSettings />
+    <SteamWallpaperSettings identity={steamIdentity} />
    </section>
    <Dialog.Portal>
     <DialogBackdrop className="z-[150]" />
@@ -65,6 +75,7 @@ export function BackgroundSettings({signInScope}: {signInScope?: string}) {
       </Dialog.Close>
      </header>
      <div className="grid min-h-0 min-w-0 content-start gap-3 overflow-y-auto p-3">
+      <WorkshopSteamIdentityBanner identity={steamIdentity} />
       <WorkshopCatalog
        scope={appScope}
        signInScope={signInScope}

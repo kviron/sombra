@@ -86,6 +86,7 @@ export function WorkshopCatalog({
  const [generation, setGeneration] = useState(0);
  const [busy, setBusy] = useState(false);
  const lock = useRef(false);
+ const catalogRevision = useRef(0);
  const shareRequest = useRef<AbortController>(null);
  useEffect(() => () => shareRequest.current?.abort(), []);
  const [error, setError] = useState('');
@@ -126,6 +127,7 @@ export function WorkshopCatalog({
   [onBusyChange]
  );
  const replace = useCallback((value: WallpaperCatalog | null) => {
+  catalogRevision.current += 1;
   setCatalog(value);
   setGeneration(n => n + 1);
   setPage(0);
@@ -188,6 +190,26 @@ export function WorkshopCatalog({
   });
  }
  const refresh = () => void run(async () => replace(await tauri.commands.wallpapers.readCatalog()));
+ const scanPendingDownload = useCallback(
+  async (id: string, signal: AbortSignal) => {
+   const folder = catalog?.folder;
+   if (!folder || signal.aborted || lock.current) return false;
+   const revision = catalogRevision.current;
+   const fresh = await tauri.commands.wallpapers.readCatalog();
+   if (signal.aborted || lock.current || revision !== catalogRevision.current || fresh?.folder !== folder) return false;
+   const match = fresh.items.find(item => item.id === id && item.importKind);
+   if (!match) return false;
+   setCatalog(current => {
+    if (!current || current.folder !== folder || revision !== catalogRevision.current) return current;
+    const items = current.items.some(item => item.id === id)
+     ? current.items.map(item => (item.id === id ? match : item))
+     : [...current.items, match];
+    return {...current, items};
+   });
+   return true;
+  },
+  [catalog?.folder]
+ );
  const pick = () =>
   void run(async () => {
    const next = await tauri.commands.wallpapers.pickCatalog();
@@ -361,6 +383,7 @@ export function WorkshopCatalog({
        onApply={apply}
        busyApplying={busy}
        onRefresh={native ? refresh : undefined}
+       scanPendingDownload={native && open && tab === 'online' && catalog?.folder ? scanPendingDownload : undefined}
       />
      </TabsContent>
      <TabsContent value="installed" className="min-w-0">

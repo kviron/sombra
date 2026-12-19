@@ -359,6 +359,14 @@ try {
   let minimized = false;
   const callbacks = new Map();
   const nativeListeners = new Map();
+  const steamRequests = new Map();
+  globalThis.steamCalls = {starts: [], cancels: []};
+  globalThis.settleSteam = value => {
+   const last = globalThis.steamCalls.starts.at(-1);
+   const request = steamRequests.get(last);
+   if (typeof value === 'string') request?.resolve(value);
+   else request?.reject(new Error('Steam не подтвердил аккаунт.'));
+  };
   const emit = (event, payload) => {
    for (const [id, listener] of nativeListeners) {
     if (listener.event === event) callbacks.get(listener.handler)?.({event, id, payload});
@@ -401,6 +409,15 @@ try {
      return {accounts: sessionStorage.getItem('mock-multi-profile') ? [account, sibling] : [account], activeId};
     }
     if (command === 'wallpaper_server_namespace') return 'https://local-fixture.example.test/api';
+    if (command === 'wallpaper_steam_sign_in') {
+     globalThis.steamCalls.starts.push(args.attempt);
+     return new Promise((resolve, reject) => steamRequests.set(args.attempt, {resolve, reject}));
+    }
+    if (command === 'wallpaper_steam_cancel') {
+     globalThis.steamCalls.cancels.push(args.attempt);
+     steamRequests.get(args.attempt)?.resolve('76561198000000000');
+     return;
+    }
     if (command === 'read_wallpaper_catalog')
      return args.library
       ? null
@@ -428,6 +445,12 @@ try {
     }
     if (command === 'remote_api') {
      const {op} = args.request;
+     if (op === 'steam_workshop_search')
+      return {
+       configured: true,
+       catalogFilters: true,
+       items: [{id: '9007199254740993', title: 'Внешняя карточка Steam', kind: 'video', tags: [], previewUrl: null}]
+      };
      if (op === 'login') {
       activeId = account.id;
       return {user};
@@ -490,6 +513,16 @@ try {
   await reuse.getByRole('option', {name: 'Внешний вид', exact: true}).click();
  }
  await reuse.getByRole('tab', {name: 'Фон', exact: true}).click();
+ const steamSettings = reuse.getByRole('region', {name: 'Авторизация в Steam'});
+ const signInSteam = {name: 'Войти через Steam', exact: true};
+ const cancelSteam = {name: 'Отменить вход', exact: true};
+ await steamSettings.waitFor();
+ await steamSettings.getByRole('button', signInSteam).click();
+ await steamSettings.getByRole('button', cancelSteam).click();
+ await steamSettings.getByRole('button', signInSteam).waitFor();
+ const canceled = await reuse.evaluate(() => JSON.parse(JSON.stringify(globalThis.steamCalls)));
+ assert.equal(canceled.starts.length, 1);
+ assert.deepEqual(canceled.cancels, canceled.starts, 'late completion of a canceled attempt cannot confirm Steam');
  const catalogTrigger = reuse.getByRole('button', {name: 'Выбрать фон', exact: true});
  await catalogTrigger.click();
  const catalogDialog = reuse.getByRole('dialog', {name: 'Каталог обоев'});
@@ -497,11 +530,39 @@ try {
  assert.equal(await catalogDialog.getByRole('button', {name: 'Открыть каталог', exact: true}).count(), 0);
  assert.equal(await catalogDialog.getByText('Войти в Steam в браузере', {exact: true}).count(), 0);
  assert.equal(await catalogDialog.getByText('Подписка и скачивание выполняются в Steam.', {exact: false}).count(), 0);
- await catalogDialog.getByRole('button', {name: 'Установить фон', exact: true}).click();
+ const banner = catalogDialog.getByRole('complementary', {name: 'Подтверждение аккаунта Steam'});
+ const installTestWallpaper = catalogDialog.getByRole('button', {name: 'Установить: Тестовое видео', exact: true});
+ await banner.waitFor();
+ assert.ok(await installTestWallpaper.isEnabled());
+ await catalogDialog.getByRole('tab', {name: 'Steam Workshop', exact: true}).click();
+ await catalogDialog.getByText('Внешняя карточка Steam', {exact: true}).waitFor();
+ assert.ok(await catalogDialog.getByRole('link', {name: 'Скачать через Steam'}).isEnabled());
+ assert.ok(await catalogDialog.getByRole('combobox', {name: 'Тип обоев Steam'}).isEnabled());
+ await banner.getByRole('button', signInSteam).click();
+ await banner.getByText('Завершите вход в браузере.', {exact: true}).waitFor();
+ await reuse.evaluate(() => globalThis.settleSteam(false));
+ await banner.getByRole('alert').waitFor();
+ assert.equal(await banner.getByRole('alert').innerText(), 'Steam не подтвердил аккаунт.');
+ await banner.getByRole('button', signInSteam).click();
+ await catalogDialog.getByRole('button', {name: 'Найти', exact: true}).click();
+ await reuse.evaluate(() => globalThis.settleSteam('76561198000000000'));
+ await banner.waitFor({state: 'hidden'});
+ assert.ok(await catalogDialog.getByRole('link', {name: 'Скачать через Steam'}).isEnabled());
+ await catalogDialog.getByRole('tab', {name: 'Установленные', exact: true}).click();
+ await installTestWallpaper.press('Enter');
  await catalogDialog.waitFor({state: 'hidden'});
  assert.equal(await reuse.evaluate(() => sessionStorage.getItem('mock-imported-wallpaper')), '1234567890');
  await reuse.waitForFunction(element => element === document.activeElement, await catalogTrigger.elementHandle());
  assert.equal(await reuse.getByRole('switch', {name: 'Показывать обои на экране входа'}).count(), 0);
+ await steamSettings.getByText('SteamID: 76561198000000000.', {exact: true}).waitFor();
+ await steamSettings.getByRole('button', {name: 'Сбросить подтверждение', exact: true}).click();
+ await catalogTrigger.click();
+ await banner.getByRole('button', signInSteam).waitFor();
+ await catalogDialog.getByRole('button', {name: 'Закрыть каталог', exact: true}).click();
+ await catalogDialog.waitFor({state: 'hidden'});
+ console.log(
+  'PASS: shared Steam confirmation in settings and top Workshop banner, cancellation/retry/reset; browsing and install never gated (mock OpenID).'
+ );
  await reuse.evaluate(() => {
   const scope = JSON.stringify(['https://local-fixture.example.test/api', 'wallpaper-owner']);
   localStorage.setItem('sombra.sign-in-wallpaper.hidden.v1.' + scope, '1');

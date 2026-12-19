@@ -1,114 +1,82 @@
-import {useEffect, useId, useRef, useState} from 'react';
-import {tauri} from '@/shared/api';
+import {useId} from 'react';
 import {Button} from '@/shared/ui/button';
+import {SettingsField} from '@/shared/ui/settings-field';
+import type {SteamWallpaperIdentity} from '../model/use-steam-wallpaper-identity';
 
-const workshop = 'https://steamcommunity.com/app/431960/workshop/';
-const confirmed = new Map<string, string>();
-
-export function SteamWallpaperSettings({scope}: {scope?: string}) {
- const heading = useId();
- const current = useRef<string | null>(null);
- const [pending, setPending] = useState(false);
- const [steamId, setSteamId] = useState(() => (scope ? confirmed.get(scope) : undefined));
- const [error, setError] = useState('');
- const native = tauri.isTauri();
- function cancel() {
-  const attempt = current.current;
-  current.current = null;
-  if (attempt) void tauri.commands.wallpapers.steamCancel(attempt).catch(() => {});
+function SteamIdentityAction({identity}: {identity: SteamWallpaperIdentity}) {
+ if (identity.steamId) {
+  return (
+   <Button type="button" size="sm" variant="outline" onClick={identity.reset}>
+    Сбросить подтверждение
+   </Button>
+  );
  }
- useEffect(() => cancel, []);
- async function connect() {
-  if (!scope || current.current) return;
-  const attempt = crypto.randomUUID();
-  current.current = attempt;
-  setPending(true);
-  setError('');
-  try {
-   const id = await tauri.commands.wallpapers.steamSignIn(attempt);
-   if (current.current !== attempt) return;
-   confirmed.set(scope, id);
-   setSteamId(id);
-  } catch (cause) {
-   if (current.current === attempt) setError(cause instanceof Error ? cause.message : String(cause));
-  } finally {
-   if (current.current === attempt) {
-    current.current = null;
-    setPending(false);
-   }
-  }
+ if (identity.pending) {
+  return (
+   <Button type="button" size="sm" variant="ghost" onClick={identity.cancel}>
+    Отменить вход
+   </Button>
+  );
  }
  return (
-  <section aria-labelledby={heading} className="border-glass-line bg-glass-content grid gap-2 rounded-xl border p-3.5">
-   <div className="min-w-0">
-    <h3 id={heading} className="text-sm font-semibold">
-     Steam
-    </h3>
-    <p className="text-muted-foreground mt-0.5 text-xs">
-     Для скачанных обоев вход не нужен. Подписка и скачивание выполняются в Steam.
-    </p>
-   </div>
-   <div className="flex flex-wrap gap-2">
-    <Button type="button" size="sm" variant="outline" asChild>
-     <a
-      href={workshop}
-      target="_blank"
-      rel="noopener noreferrer"
-      onClick={event => {
-       if (!native) return;
-       event.preventDefault();
-       setError('');
-       void tauri.openExternal(workshop).catch(() => setError('Не удалось открыть мастерскую Steam.'));
-      }}
-     >
-      Мастерская Steam
-     </a>
-    </Button>
-    {native &&
-     scope &&
-     (pending ? (
-      <Button
-       type="button"
-       size="sm"
-       variant="ghost"
-       onClick={() => {
-        cancel();
-        setPending(false);
-       }}
-      >
-       Отменить вход
-      </Button>
-     ) : steamId ? (
-      <Button
-       type="button"
-       size="sm"
-       variant="ghost"
-       onClick={() => {
-        confirmed.delete(scope);
-        setSteamId(undefined);
-       }}
-      >
-       Отвязать Steam
-      </Button>
-     ) : (
-      <Button type="button" size="sm" variant="outline" onClick={() => void connect()}>
-       Войти в Steam в браузере
-      </Button>
-     ))}
-   </div>
-   {error ? (
-    <p role="alert" className="text-destructive text-sm">
-     {error}
-    </p>
-   ) : pending ? (
-    <p role="status" className="text-muted-foreground text-xs">
-     Заверши вход в браузере.
-    </p>
-   ) : steamId ? (
-    <p role="status" className="text-muted-foreground text-xs">
-     SteamID подтверждён: {steamId}. Связь действует до перезапуска Sombra.
-    </p>
-   ) : null}
+  <Button type="button" size="sm" variant="outline" onClick={() => void identity.connect()}>
+   Войти через Steam
+  </Button>
+ );
+}
+
+export function SteamWallpaperSettings({identity}: {identity: SteamWallpaperIdentity}) {
+ const heading = useId();
+ if (!identity.available) return null;
+ return (
+  <section aria-labelledby={heading} className="glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3">
+   <h3 id={heading} className="text-sm font-semibold">
+    Авторизация в Steam
+   </h3>
+   <SettingsField
+    label={identity.steamId ? 'Аккаунт подтверждён' : 'Подтверждение аккаунта'}
+    description={
+     identity.steamId
+      ? `SteamID: ${identity.steamId}.`
+      : 'Откроется страница Steam в браузере. Если Steam покажет QR-код, его можно отсканировать там.'
+    }
+    control={<SteamIdentityAction identity={identity} />}
+    footer={
+     identity.error ? (
+      <p role="alert" className="text-destructive text-xs">
+       {identity.error}
+      </p>
+     ) : identity.pending ? (
+      <p role="status" className="text-muted-foreground text-xs">
+       Подтвердите аккаунт на странице Steam.
+      </p>
+     ) : undefined
+    }
+   />
   </section>
+ );
+}
+
+export function WorkshopSteamIdentityBanner({identity}: {identity: SteamWallpaperIdentity}) {
+ if (!identity.available || identity.steamId) return null;
+ return (
+  <aside
+   aria-label="Подтверждение аккаунта Steam"
+   className="bg-glass-content border-glass-line flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2"
+  >
+   <div className="min-w-0 flex-1">
+    <p className="text-sm font-medium">Подтвердить аккаунт Steam</p>
+    {identity.error ? (
+     <p role="alert" className="text-destructive text-xs">
+      {identity.error}
+     </p>
+    ) : (
+     <p role={identity.pending ? 'status' : undefined} className="text-muted-foreground text-xs">
+      {identity.pending ? 'Завершите вход в браузере.' : 'Каталог работает и без входа.'}
+     </p>
+    )}
+   </div>
+   <SteamIdentityAction identity={identity} />
+  </aside>
  );
 }

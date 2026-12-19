@@ -20,7 +20,7 @@ const browser = await chromium.launch({
  headless: true
 });
 try {
- const page = await browser.newPage({viewport: {width: 860, height: 560}, reducedMotion: 'no-preference'});
+ const page = await browser.newPage({viewport: {width: 360, height: 410}, reducedMotion: 'no-preference'});
  await page.route('**/*', route => {
   const url = new URL(route.request().url());
   if (url.href === 'https://example.test/preview.jpg')
@@ -116,6 +116,7 @@ try {
  await preview('Элемент 01').waitFor();
  assert.equal(await items.count(), 8);
  await page.waitForFunction(() => globalThis.previewStats.poster.length > 0);
+ assert(await items.nth(7).evaluate(row => row.getBoundingClientRect().top >= window.innerHeight));
  assert.equal((await stats()).poster.includes('8'), false, 'offscreen poster should not request IPC');
  assert.equal(await allVideo.count(), 0);
  assert.deepEqual((await stats()).video, []);
@@ -130,7 +131,7 @@ try {
  assert.equal(await preview('Элемент 09').count(), 0);
  assert.equal(await allVideo.count(), 0);
  assert.deepEqual((await stats()).video, []);
- await preview('Элемент 17').click();
+ await preview('Элемент 17').press('Enter');
  const dialog = page.getByRole('dialog', {name: 'Элемент 17'});
  await dialog.waitFor();
  await page.waitForFunction(() => {
@@ -159,27 +160,27 @@ try {
  await dialog.getByRole('button', {name: 'Закрыть превью'}).click();
  await dialog.waitFor({state: 'hidden'});
  await page.emulateMedia({reducedMotion: 'no-preference'});
- await preview('Элемент 20').click();
+ await preview('Элемент 20').press('Enter');
  const pending = page.getByRole('dialog', {name: 'Элемент 20'});
  await pending.waitFor();
  await page.waitForFunction(() => globalThis.previewStats.video.includes('20'));
  await pending.getByRole('button', {name: 'Закрыть превью'}).click();
  await pending.waitFor({state: 'hidden'});
- await preview('Элемент 21').click();
+ await preview('Элемент 21').press('Enter');
  const unsupported = page.getByRole('dialog', {name: 'Элемент 21'});
  await unsupported.getByText('Видео не удалось воспроизвести. Показано изображение.', {exact: true}).waitFor();
  assert.equal(await unsupported.locator('img').count(), 1);
  assert.equal(await allVideo.count(), 0);
  await unsupported.getByRole('button', {name: 'Закрыть превью'}).click();
  await unsupported.waitFor({state: 'hidden'});
- await preview('Элемент 22').click();
+ await preview('Элемент 22').press('Enter');
  const scene = page.getByRole('dialog', {name: 'Элемент 22'});
  await scene.locator('img').waitFor();
  assert.equal(await allVideo.count(), 0);
  assert.deepEqual((await stats()).video, ['17', '20', '21']);
  await scene.getByRole('button', {name: 'Закрыть превью'}).click();
  await scene.waitFor({state: 'hidden'});
- await preview('Элемент 24').click();
+ await preview('Элемент 24').press('Enter');
  const withoutPoster = page.getByRole('dialog', {name: 'Элемент 24'});
  await withoutPoster.locator('video').waitFor();
  await page.waitForFunction(() => document.querySelector('video')?.readyState >= 2);
@@ -193,7 +194,7 @@ try {
   'a canceled read never creates a preview object URL'
  );
  await region.getByRole('tab', {name: 'Steam Workshop'}).click();
- await preview('Только онлайн').click();
+ await preview('Только онлайн').press('Enter');
  const online = page.getByRole('dialog', {name: 'Только онлайн'});
  await online.locator('img').waitFor();
  assert.equal(await allVideo.count(), 0);

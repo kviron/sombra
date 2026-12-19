@@ -615,10 +615,20 @@ try {
  await verifyFiles.click();
  await steam.waitFor();
  assert.equal(await downloadable.getByRole('button', {name: /Установить/}).count(), 0);
- await page.evaluate(() => sessionStorage.setItem('test-workshop-downloaded', 'yes'));
- await verifyFiles.click();
+ await page.evaluate(() => {
+  Object.defineProperty(document, 'hasFocus', {configurable: true, value: () => false});
+  window.dispatchEvent(new Event('blur'));
+  sessionStorage.setItem('test-workshop-downloaded', 'yes');
+ });
+ await steam.waitFor();
+ assert.equal(await downloadable.getByRole('button', {name: /Установить/}).count(), 0);
+ await page.evaluate(() => {
+  Object.defineProperty(document, 'hasFocus', {configurable: true, value: () => true});
+  window.dispatchEvent(new Event('focus'));
+ });
  await downloadable.getByRole('button', {name: 'Установить фон', exact: true}).waitFor();
  assert.equal(await steam.count(), 0);
+ assert.equal(await page.evaluate(() => sessionStorage.getItem('test-last-installed-workshop')), '2345678917');
  await downloadable.click();
  await page.getByText('Установлены обои: Тестовая карточка Steam.', {exact: true}).waitFor();
  assert.equal(await page.evaluate(() => sessionStorage.getItem('test-last-installed-workshop')), '9007199254740993');
@@ -664,7 +674,7 @@ try {
  await page.getByRole('tab', {name: 'Избранное', exact: true}).click();
  await page.getByText('Полярная ночь', {exact: true}).waitFor();
  console.log(
-  'PASS library, wallpaper settings, catalog 3/4 columns and narrow layouts, mouse/keyboard/touch actions, separate preview, Steam handoff/local availability/install, filters and offline behavior (mock IPC).'
+  'PASS library, wallpaper settings, catalog 3/4 columns and narrow layouts, mouse/keyboard/touch actions, separate preview, Steam handoff/foreground scan/manual install, filters and offline behavior (mock IPC).'
  );
 } finally {
  await browser.close();

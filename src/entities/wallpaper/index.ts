@@ -13,7 +13,8 @@ export {
 } from './model/wallpaper';
 export {WallpaperLayer} from './ui/wallpaper-layer';
 export {WallpaperSettings} from './ui/wallpaper-settings';
-export {SteamWallpaperSettings} from './ui/steam-settings';
+export {SteamWallpaperSettings, WorkshopSteamIdentityBanner} from './ui/steam-settings';
+export {useSteamWallpaperIdentity} from './model/use-steam-wallpaper-identity';
 export {WorkshopCatalog} from './ui/workshop-catalog';
 
 export {WallpaperLibrary} from './ui/wallpaper-library';
