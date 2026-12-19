@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -244,6 +245,158 @@ try {
  assert.equal(await desktop.evaluate(() => globalThis.desktopWallpaperRequested), undefined);
  console.log('PASS: desktop picker, desktop auth routing and no private wallpaper read before authentication');
  await desktop.close();
+
+ const reuse = await browser.newPage({colorScheme: 'dark', reducedMotion: 'reduce'});
+ reuse.on('pageerror', error => console.error('Desktop mock error:', error.message));
+ await configure(reuse);
+ const videoBytes = [...(await readFile(new URL('./wallpaper-test-fixture.webm', import.meta.url)))];
+ await reuse.addInitScript(videoBytes => {
+  const account = {
+   id: 'wallpaper-owner',
+   username: 'owner',
+   name: 'Профиль владельца',
+   email: 'owner@example.test',
+   expired: true
+  };
+  const sibling = {id: 'other', username: 'other', name: 'Другой профиль', email: 'other@example.test', expired: true};
+  const user = {...account, bio: ''};
+  let activeId = null;
+  let callbackId = 0;
+  let listenerId = 0;
+  globalThis.wallpaperReads = [];
+  localStorage.setItem(
+   'sombra.wallpaper.v1.app',
+   JSON.stringify({
+    mode: 'custom',
+    asset: {id: 'a'.repeat(32), mime: 'video/webm', source: 'desktop'}
+   })
+  );
+  localStorage.setItem('sombra.wallpaper.playback.v1', JSON.stringify({brightness: 73, saturation: 61, frameRate: 15}));
+  localStorage.setItem('sombra-glass-blur', '20');
+  window.isTauri = true;
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener() {}};
+  window.__TAURI_INTERNALS__ = {
+   metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main'}},
+   transformCallback: () => ++callbackId,
+   unregisterCallback() {},
+   async invoke(command, args) {
+    if (command === 'desktop_accounts') {
+     return {accounts: sessionStorage.getItem('mock-multi-profile') ? [account, sibling] : [account], activeId};
+    }
+    if (command === 'wallpaper_server_namespace') return 'https://local-fixture.example.test/api';
+    if (command === 'read_wallpaper') {
+     globalThis.wallpaperReads.push(args.id);
+     if (sessionStorage.getItem('mock-missing-wallpaper')) throw new Error('Cache file missing');
+     return new Uint8Array(videoBytes).buffer;
+    }
+    if (command === 'remote_api') {
+     const {op} = args.request;
+     if (op === 'login') {
+      activeId = account.id;
+      return {user};
+     }
+     if (op === 'me') return {user};
+     if (op === 'state')
+      return {
+       me: user,
+       email: account.email,
+       users: [user],
+       groups: [],
+       dialogs: [],
+       messages: [],
+       friends: [],
+       stickers: [],
+       bots: [],
+       features: {}
+      };
+     if (op === 'sessions') return [];
+     if (op === 'mail_auth_status') return {enabled: false};
+     return {};
+    }
+    if (command === 'plugin:app|version') return '0.1.64';
+    if (command === 'plugin:event|listen') return ++listenerId;
+    if (command === 'plugin:window|is_maximized') return false;
+    return null;
+   }
+  };
+ }, videoBytes);
+ await reuse.goto(origin);
+ const picker = reuse.getByRole('heading', {name: 'Выберите аккаунт'});
+ const ownerLogin = reuse.getByRole('heading', {name: 'Вход в аккаунт «Профиль владельца»'});
+ const pickOwner = () => reuse.getByRole('button', {name: /Профиль владельца/}).click();
+ const cancel = () => reuse.getByRole('button', {name: 'Отмена', exact: true}).click();
+ const loginVideo = reuse.locator('[data-wallpaper-source="sign-in"] video');
+ await picker.waitFor();
+ assert.deepEqual(await reuse.evaluate(() => globalThis.wallpaperReads), []);
+ await pickOwner();
+ await ownerLogin.waitFor();
+ await reuse.getByLabel('Пароль', {exact: true}).fill('mock-password-1');
+ await reuse.getByRole('button', {name: 'Войти', exact: true}).click();
+ await reuse.locator('[data-wallpaper-source="app"] video').waitFor();
+ await reuse.waitForFunction(() => !!localStorage.getItem('sombra.sign-in-wallpaper.owner.v1'));
+ await reuse.getByRole('button', {name: 'Настройки пользователя'}).click();
+ try {
+  await reuse.locator('.account-modal').waitFor();
+ } catch (error) {
+  await takeShot(reuse, 'desktop-mock-settings-failure');
+  throw error;
+ }
+ const accountNavigation = reuse.getByRole('navigation', {name: 'Настройки учётной записи'});
+ if (await accountNavigation.getByText('Внешний вид', {exact: true}).isVisible()) {
+  await accountNavigation.getByText('Внешний вид', {exact: true}).click();
+ } else {
+  await reuse.getByRole('combobox', {name: 'Выбрать раздел настроек'}).click();
+  await reuse.getByRole('option', {name: 'Внешний вид', exact: true}).click();
+ }
+ await reuse.getByRole('tab', {name: 'Фон', exact: true}).click();
+ const showOnLogin = reuse.getByRole('switch', {name: 'Показывать обои на экране входа'});
+ assert.equal(await showOnLogin.isChecked(), true);
+ await showOnLogin.click();
+ assert.equal(await showOnLogin.isChecked(), false);
+ await reuse.reload();
+ await picker.waitFor();
+ await pickOwner();
+ await ownerLogin.waitFor();
+ assert.equal(await reuse.locator(builtIn).count(), 1);
+ assert.deepEqual(await reuse.evaluate(() => globalThis.wallpaperReads), []);
+
+ await reuse.evaluate(() => {
+  const scope = JSON.stringify(['https://local-fixture.example.test/api', 'wallpaper-owner']);
+  localStorage.removeItem('sombra.sign-in-wallpaper.hidden.v1.' + scope);
+  sessionStorage.setItem('mock-multi-profile', '1');
+ });
+ await reuse.reload();
+ await picker.waitFor();
+ assert.equal(await loginVideo.count(), 0);
+ await reuse.getByRole('button', {name: /Другой профиль/}).click();
+ await reuse.getByRole('heading', {name: 'Вход в аккаунт «Другой профиль»'}).waitFor();
+ assert.equal(await reuse.locator(builtIn).count(), 1);
+ assert.deepEqual(await reuse.evaluate(() => globalThis.wallpaperReads), []);
+ await cancel();
+ await pickOwner();
+ await ownerLogin.waitFor();
+ await loginVideo.waitFor();
+ await reuse.waitForFunction(() => document.querySelector('[data-wallpaper-source="sign-in"] video').readyState >= 2);
+ assert.equal(await loginVideo.evaluate(video => video.paused), true);
+ assert.equal(
+  await loginVideo.evaluate(video => globalThis.getComputedStyle(video.parentElement).filter),
+  'brightness(0.73) saturate(0.61)'
+ );
+ assert.deepEqual(await reuse.evaluate(() => globalThis.wallpaperReads), ['a'.repeat(32)]);
+ await reuse.emulateMedia({reducedMotion: 'no-preference'});
+ await reuse.waitForFunction(() => !document.querySelector('[data-wallpaper-source="sign-in"] video').paused);
+ await takeShot(reuse, 'desktop-selected-profile-local-video');
+ await cancel();
+ assert.equal(await loginVideo.count(), 0);
+ await reuse.evaluate(() => sessionStorage.setItem('mock-missing-wallpaper', '1'));
+ await pickOwner();
+ await reuse.waitForFunction(() => globalThis.wallpaperReads.length >= 2);
+ assert.equal(await reuse.locator(builtIn).count(), 1);
+ assert.equal(await loginVideo.count(), 0);
+ console.log(
+  'PASS: cached sign-in video for selected verified profile only; opt-out, reduced motion and missing-file fallback'
+ );
+ await reuse.close();
 } finally {
  await browser.close();
 }

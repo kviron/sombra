@@ -12,7 +12,8 @@ export function WallpaperSettings({
  fallbackLabel,
  fallbackControl,
  catalogAction,
- legacyAction
+ legacyAction,
+ signInScope
 }: {
  scope: string;
  group?: boolean;
@@ -21,6 +22,7 @@ export function WallpaperSettings({
  fallbackControl?: ReactNode;
  catalogAction?: ReactNode;
  legacyAction?: ReactNode;
+ signInScope?: string;
 }) {
  const heading = useId();
  const ref = useRef<HTMLInputElement>(null);
@@ -87,7 +89,7 @@ export function WallpaperSettings({
       onChange={event => {
        const f = event.currentTarget.files?.[0];
        event.currentTarget.value = '';
-       if (f) void run(() => importWallpaper(scope, f));
+       if (f) void run(() => importWallpaper(scope, f, false, signInScope));
       }}
      />
     )}
@@ -95,7 +97,9 @@ export function WallpaperSettings({
      type="button"
      size="sm"
      disabled={busy}
-     onClick={() => (native ? void run(() => importWallpaper(scope)) : ref.current?.click())}
+     onClick={() =>
+      native ? void run(() => importWallpaper(scope, undefined, false, signInScope)) : ref.current?.click()
+     }
     >
      <ImagePlus />
      {custom ? 'Заменить обои' : 'Выбрать файл'}
@@ -107,7 +111,7 @@ export function WallpaperSettings({
       size="sm"
       variant="ghost"
       disabled={busy}
-      onClick={() => void run(() => importWallpaper(scope, undefined, true))}
+      onClick={() => void run(() => importWallpaper(scope, undefined, true, signInScope))}
      >
       <FolderOpen />
       Импорт одного проекта
@@ -136,7 +140,7 @@ export function WallpaperSettings({
       disabled={busy}
       onClick={() => {
        if (custom && !window.confirm(group ? 'Вернуть общий фон группы?' : 'Сбросить выбранные обои?')) return;
-       void run(() => setWallpaper(scope));
+       void run(() => setWallpaper(scope, undefined, signInScope));
       }}
      >
       <Trash2 />

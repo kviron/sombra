@@ -1,4 +1,5 @@
-[data-app-background='mesh'] {
+[data-app-background='mesh'],
+[data-wallpaper-source='sign-in'] {
  /* The stock gradient doubles as the offline fallback for a future bundled poster. */
  background-image:
   var(--sombra-bundled-wallpaper, none),

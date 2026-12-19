@@ -1,20 +1,35 @@
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import {tauri} from '@/shared/api';
-import {assetLimit, cacheLimit, groupScope, parseSelection, sniff, type Asset, type Selection} from './selection';
+import {
+ appScope,
+ assetLimit,
+ cacheLimit,
+ groupScope,
+ parseSelection,
+ sniff,
+ type Asset,
+ type Selection
+} from './selection';
+import {allowedSignInWallpaper, desktopAppWallpaperId, signInWallpaperOwner} from './sign-in-selection';
 
 const prefix = 'sombra.wallpaper.v1.';
 const change = 'sombra:wallpaper-change';
 const staleAge = 86_400_000;
 const sharedRetention = staleAge * 7;
 const sharedPrefix = 'sombra.wallpaper.shared.v1.';
+const signInOwnerKey = 'sombra.sign-in-wallpaper.owner.v1';
+const signInHiddenKey = 'sombra.sign-in-wallpaper.hidden.v1.';
 const records = 'assets';
 type Cached = {blob: Blob; saved: number};
-function rawFor(scope: string | undefined) {
+function readLocal(key: string) {
  try {
-  return scope ? localStorage.getItem(prefix + scope) : null;
+  return localStorage.getItem(key);
  } catch {
   return null;
  }
+}
+function rawFor(scope?: string) {
+ return scope ? readLocal(prefix + scope) : null;
 }
 function listen(cb: () => void) {
  window.addEventListener(change, cb);
@@ -91,7 +106,7 @@ export async function pruneWallpapers() {
   };
  });
 }
-export async function setWallpaper(scope: string, value?: Selection) {
+export async function setWallpaper(scope: string, value?: Selection, signInScope?: string) {
  const previous = parseSelection(rawFor(scope));
  try {
   if (value) localStorage.setItem(prefix + scope, JSON.stringify(value));
@@ -99,6 +114,18 @@ export async function setWallpaper(scope: string, value?: Selection) {
  } catch (error) {
   if (value?.mode === 'custom') await remove(value.asset).catch(() => {});
   throw error;
+ }
+ if (scope === appScope && tauri.isTauri()) {
+  const assetId = desktopAppWallpaperId(rawFor(appScope));
+  // Retain a marker after resetting so an old or reassigned wallpaper is never adopted again.
+  try {
+   localStorage.setItem(
+    signInOwnerKey,
+    signInScope && assetId ? JSON.stringify({scope: signInScope, assetId}) : 'null'
+   );
+  } catch {
+   // A previous claim cannot authorize a different asset ID.
+  }
  }
  window.dispatchEvent(new Event(change));
  if (previous?.mode === 'custom') {
@@ -130,13 +157,13 @@ async function saveBrowser(file: File): Promise<Asset> {
  });
  return {id, mime, source: 'web'};
 }
-export async function importWallpaper(scope: string, file?: File, workshop = false) {
+export async function importWallpaper(scope: string, file?: File, workshop = false, signInScope?: string) {
  const asset = tauri.isTauri()
   ? await (workshop ? tauri.commands.wallpapers.importWorkshop() : tauri.commands.wallpapers.importFile())
   : file
     ? await saveBrowser(file)
     : undefined;
- if (asset) await setWallpaper(scope, {mode: 'custom', asset});
+ if (asset) await setWallpaper(scope, {mode: 'custom', asset}, signInScope);
 }
 async function read(asset: Asset) {
  if (asset.source === 'desktop') return new Blob([await tauri.commands.wallpapers.read(asset.id)], {type: asset.mime});
@@ -280,6 +307,10 @@ export function useWallpaper(scope?: string) {
   () => rawFor(scope),
   () => null
  );
+ return useResolvedWallpaper(raw);
+}
+
+function useResolvedWallpaper(raw: string | null) {
  const selection = parseSelection(raw);
  const [resolved, setResolved] = useState<{raw: string | null; url?: string}>({raw});
  // Invalidate before effect cleanup; a rapid A→B→A never exposes a revoked A URL.
@@ -327,13 +358,94 @@ function onServer(cb: () => void) {
   serverListeners.delete(cb);
  };
 }
-export function useGroupWallpaperScope(account?: string, group?: string) {
- const server = useSyncExternalStore(
-  onServer,
-  () => (tauri.isTauri() ? desktopServer : window.location.origin),
+const withoutServer = () => () => {};
+
+function useWallpaperServer(needed = true) {
+ return useSyncExternalStore(
+  needed ? onServer : withoutServer,
+  () => (needed ? (tauri.isTauri() ? desktopServer : window.location.origin) : undefined),
   () => undefined
  );
+}
+
+export function useGroupWallpaperScope(account?: string, group?: string) {
+ const server = useWallpaperServer();
  return server && account && group ? groupScope(server, account, group) : undefined;
+}
+
+export function useDesktopWallpaperScope(account?: string) {
+ const enabled = !!account && tauri.isTauri();
+ const server = useWallpaperServer(enabled);
+ return enabled && server ? JSON.stringify([server, account]) : undefined;
+}
+
+function readSignInSelection(scope?: string) {
+ return scope
+  ? allowedSignInWallpaper({
+     scope,
+     wallpaper: rawFor(appScope),
+     owner: readLocal(signInOwnerKey),
+     hidden: readLocal(signInHiddenKey + scope) === '1'
+    })
+  : null;
+}
+
+export function useSignInWallpaper(accountId: string) {
+ const scope = useDesktopWallpaperScope(accountId);
+ const raw = useSyncExternalStore(
+  listen,
+  () => readSignInSelection(scope),
+  () => null
+ );
+ return useResolvedWallpaper(raw);
+}
+
+// Only called after a successful sign-in with one known local account, never on a guest route.
+export function bindExistingSignInWallpaper(scope: string) {
+ if (readLocal(signInOwnerKey) !== null) return;
+ const assetId = desktopAppWallpaperId(rawFor(appScope));
+ if (!assetId) return;
+ try {
+  localStorage.setItem(signInOwnerKey, JSON.stringify({scope, assetId}));
+  window.dispatchEvent(new Event(change));
+ } catch {
+  // Without a persisted claim, pre-auth must keep the stock background.
+ }
+}
+
+export function useSignInWallpaperSettings(scope?: string) {
+ const wallpaper = useSyncExternalStore(
+  listen,
+  () => rawFor(appScope),
+  () => null
+ );
+ const owner = useSyncExternalStore(
+  listen,
+  () => readLocal(signInOwnerKey),
+  () => null
+ );
+ const approved = useSyncExternalStore(
+  listen,
+  () => readSignInSelection(scope),
+  () => null
+ );
+ const assetId = desktopAppWallpaperId(wallpaper);
+ const claim = signInWallpaperOwner(owner);
+ // An unclaimed legacy selection can be pinned explicitly to the verified profile.
+ const canEnable = !!(scope && assetId && (!claim || claim.scope === scope || claim.assetId !== assetId));
+
+ function setEnabled(enabled: boolean) {
+  if (!scope || !canEnable) return;
+  if (enabled && assetId) {
+   localStorage.setItem(signInOwnerKey, JSON.stringify({scope, assetId}));
+   localStorage.removeItem(signInHiddenKey + scope);
+  } else {
+   localStorage.setItem(signInHiddenKey + scope, '1');
+  }
+  window.dispatchEvent(new Event(change));
+ }
+
+ return {enabled: !!approved, canEnable, setEnabled};
 }
 
 type GroupWallpaperContext = {

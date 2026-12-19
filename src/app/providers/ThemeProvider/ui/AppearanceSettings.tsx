@@ -1,6 +1,6 @@
 import {SettingsField} from '@/shared/ui/settings-field';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {RotateCcw} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
@@ -19,6 +19,78 @@ const themes = [
  {value: 'dark', label: 'Тёмная'}
 ] as const;
 
+const GLASS_COLOR_PAUSE_MS = 180;
+
+function GlassColorField({color, onApply}: {color: string | null; onApply: (value: string | null) => void}) {
+ const [draft, setDraft] = useState<string | null>(null);
+ const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+ const pending = useRef<(() => void) | null>(null);
+ const displayedColor = draft ?? color;
+
+ useEffect(
+  () => () => {
+   // Closing settings or moving to another tab keeps the last edit.
+   clearTimeout(timer.current);
+   pending.current?.();
+   pending.current = null;
+  },
+  []
+ );
+
+ function change(next: string) {
+  clearTimeout(timer.current);
+  if (next === color) {
+   pending.current = null;
+   setDraft(null);
+   return;
+  }
+  setDraft(next);
+  pending.current = () => onApply(next);
+  timer.current = setTimeout(() => {
+   const apply = pending.current;
+   pending.current = null;
+   apply?.();
+   setDraft(null);
+  }, GLASS_COLOR_PAUSE_MS);
+ }
+
+ function reset() {
+  clearTimeout(timer.current);
+  pending.current = null;
+  setDraft(null);
+  onApply(null);
+ }
+
+ return (
+  <SettingsField
+   label={<Label htmlFor="glass-color">Цвет стекла</Label>}
+   description="Оттенок применяется после короткой паузы. Не меняет цвет текста или обоев."
+   control={
+    <div className="flex items-center gap-2">
+     <Input
+      id="glass-color"
+      type="color"
+      value={displayedColor ?? '#b7a5e8'}
+      onChange={event => change(event.currentTarget.value)}
+      className="size-8 cursor-pointer p-1"
+     />
+     <span className="text-muted-foreground text-xs">{displayedColor ?? 'Без оттенка'}</span>
+     <Button
+      type="button"
+      size="icon-sm"
+      variant="ghost"
+      aria-label="Сбросить цвет стекла"
+      disabled={displayedColor === null}
+      onClick={reset}
+     >
+      <RotateCcw />
+     </Button>
+    </div>
+   }
+  />
+ );
+}
+
 function readThemeAccent() {
  const color = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
  const canvas = document.createElement('canvas');
@@ -31,7 +103,7 @@ function readThemeAccent() {
  return '#' + [red, green, blue].map(channel => channel.toString(16).padStart(2, '0')).join('');
 }
 
-export function AppearanceSettings({steamScope}: {steamScope?: string}) {
+export function AppearanceSettings({steamScope, signInScope}: {steamScope?: string; signInScope?: string}) {
  const {
   theme,
   themeMode,
@@ -146,32 +218,7 @@ export function AppearanceSettings({steamScope}: {steamScope?: string}) {
         </div>
        }
       />
-      <SettingsField
-       label={<Label htmlFor="glass-color">Цвет стекла</Label>}
-       description="Лёгкий оттенок панелей. Не меняет цвет текста или обоев."
-       control={
-        <div className="flex items-center gap-2">
-         <Input
-          id="glass-color"
-          type="color"
-          value={glassColor ?? '#b7a5e8'}
-          onChange={event => setGlassColor(event.currentTarget.value)}
-          className="size-8 cursor-pointer p-1"
-         />
-         <span className="text-muted-foreground text-xs">{glassColor ?? 'Без оттенка'}</span>
-         <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Сбросить цвет стекла"
-          disabled={glassColor === null}
-          onClick={() => setGlassColor(null)}
-         >
-          <RotateCcw />
-         </Button>
-        </div>
-       }
-      />
+      <GlassColorField color={glassColor} onApply={setGlassColor} />
       <SettingsField
        label={<Label htmlFor="glass-blur">Размытие стекла</Label>}
        description="Общая сила размытия панелей. Сообщения и фон за модальным окном не меняются."
@@ -283,7 +330,7 @@ export function AppearanceSettings({steamScope}: {steamScope?: string}) {
      </div>
     </TabsContent>
     <TabsContent value="background" className="min-w-0">
-     <BackgroundSettings steamScope={steamScope} />
+     <BackgroundSettings steamScope={steamScope} signInScope={signInScope} />
     </TabsContent>
    </Tabs>
   </section>

@@ -1,11 +1,12 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
 import {Dialog} from 'radix-ui';
-import {FolderOpen, X} from 'lucide-react';
+import {ArrowUpRight, FolderOpen, RefreshCw, Undo2, X} from 'lucide-react';
 import {tauri} from '@/shared/api';
 import type {CatalogItem, WallpaperCatalog} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {setWallpaper} from '../model/wallpaper';
 
 const pageSize = 12;
@@ -90,7 +91,7 @@ function LibraryPreview({item}: {item: CatalogItem}) {
  );
 }
 
-export function WallpaperLibrary({scope}: {scope: string}) {
+export function WallpaperLibrary({scope, signInScope}: {scope: string; signInScope?: string}) {
  const native = tauri.isTauri();
  const [catalog, setCatalog] = useState<WallpaperCatalog | null>(null);
  const [query, setQuery] = useState('');
@@ -134,51 +135,82 @@ export function WallpaperLibrary({scope}: {scope: string}) {
    {text}
   </Button>
  );
+ const folderAction = (
+  label: string,
+  icon: ReactNode,
+  action: () => Promise<void>,
+  {
+   disabled = false,
+   tooltip = label,
+   variant = 'outline'
+  }: {
+   disabled?: boolean;
+   tooltip?: string;
+   variant?: 'outline' | 'ghost';
+  } = {}
+ ) => (
+  <Tooltip>
+   <TooltipTrigger
+    disabled={busy || disabled}
+    render={
+     <Button
+      type="button"
+      variant={variant}
+      size="icon"
+      aria-label={label}
+      disabled={busy || disabled}
+      onClick={() => void run(action)}
+     >
+      {icon}
+     </Button>
+    }
+   />
+   <TooltipContent side={variant === 'ghost' ? 'top' : 'bottom'}>{tooltip}</TooltipContent>
+  </Tooltip>
+ );
  return (
   <section aria-label="Мои обои" className="glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3">
-   <div>
+   <header className="flex items-center justify-between gap-2">
     <h3 className="text-sm font-semibold">Мои обои</h3>
-    <p className="text-muted-foreground text-xs">PNG, JPEG, WebP, MP4 и WebM до 32 МиБ. Steam не нужен.</p>
-   </div>
-   {catalog && (
-    <p title={catalog.folder} className="text-muted-foreground text-xs break-all">
-     {catalog.folder}
-    </p>
-   )}
-   <div className="flex flex-wrap gap-2">
-    <Button
-     type="button"
-     variant="outline"
-     size="sm"
-     disabled={busy}
-     onClick={() =>
-      void run(async () => {
-       const next = await tauri.commands.wallpapers.pickCatalog(true);
-       if (next) {
-        setCatalog(next);
-        setPage(0);
-       }
-      })
+    {folderAction(
+     'Вернуть стандартную папку',
+     <Undo2 aria-hidden="true" />,
+     async () => {
+      await tauri.commands.wallpapers.forgetCatalog(true);
+      await refresh();
+     },
+     {tooltip: 'Сбросить настройку', variant: 'ghost'}
+    )}
+   </header>
+   <div className="flex min-w-0 items-center gap-1.5">
+    <Input
+     readOnly
+     aria-label="Путь к папке с обоями"
+     value={catalog?.folder ?? ''}
+     title={catalog?.folder}
+     className="min-w-0 flex-1 truncate text-sm"
+    />
+    {folderAction('Выбрать папку с обоями', <FolderOpen aria-hidden="true" />, async () => {
+     const next = await tauri.commands.wallpapers.pickCatalog(true);
+     if (next) {
+      setCatalog(next);
+      setPage(0);
      }
-    >
-     <FolderOpen />
-     Выбрать папку с обоями
-    </Button>
-    {button('Открыть папку', async () => {
-     await tauri.commands.wallpapers.openLibrary();
     })}
-    {button('Обновить', refresh)}
-    {button('Вернуть стандартную папку', async () => {
-     await tauri.commands.wallpapers.forgetCatalog(true);
-     await refresh();
-    })}
+    {folderAction(
+     'Открыть папку',
+     <ArrowUpRight aria-hidden="true" />,
+     async () => {
+      await tauri.commands.wallpapers.openLibrary();
+     },
+     {disabled: !catalog}
+    )}
+    {folderAction('Обновить список обоев', <RefreshCw aria-hidden="true" />, refresh)}
    </div>
-   <p className="text-muted-foreground text-xs">
-    Смена папки не переносит файлы и не сбрасывает применённые обои. Подпапки не просматриваются.
-   </p>
+   <p className="text-muted-foreground text-xs">Смена папки не переносит файлы и не сбрасывает обои.</p>
    {busy && (
-    <p role="status" className="text-muted-foreground text-xs">
-     Открываю библиотеку…
+    <p role="status" className="sr-only">
+     Обновляю библиотеку…
     </p>
    )}
    {error && (
@@ -205,11 +237,7 @@ export function WallpaperLibrary({scope}: {scope: string}) {
     />
    )}
    {catalog?.limited && <p className="text-muted-foreground text-xs">Показана только часть файлов.</p>}
-   {catalog && !results.length && (
-    <p className="text-muted-foreground text-xs">
-     {query ? 'Нет совпадений.' : 'Нет поддерживаемых файлов. Добавьте их в папку и обновите список.'}
-    </p>
-   )}
+   {!!catalog?.items.length && !results.length && <p className="text-muted-foreground text-xs">Нет совпадений.</p>}
    {!!results.length && (
     <ul className="divide-border/60 divide-y">
      {results.slice(page * pageSize, (page + 1) * pageSize).map(item => (
@@ -223,7 +251,7 @@ export function WallpaperLibrary({scope}: {scope: string}) {
        <LibraryPreview item={item} />
        {button('Применить', async () => {
         const asset = await tauri.commands.wallpapers.importCatalog(item.id, true);
-        await setWallpaper(scope, {mode: 'custom', asset});
+        await setWallpaper(scope, {mode: 'custom', asset}, signInScope);
         setMessage('Установлены обои: ' + item.title + '.');
        })}
       </li>

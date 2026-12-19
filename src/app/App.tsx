@@ -2,6 +2,7 @@ import {ModalBackdrop, ModalSurface} from '@/shared/ui/dialog-surface';
 // App: раскладка из shared/layouts, данные и провайдеры остаются здесь.
 import {useEffect, useState} from 'react';
 import {DesktopAccountPicker, desktopAccountActions, useDesktopAccounts} from '@/features/desktop-accounts';
+import {bindExistingSignInWallpaper, useDesktopWallpaperScope} from '@/entities/wallpaper';
 import {checkForUpdates, UpdateNotice, UpdateSettings} from '@/features/updates';
 import {authService, userService} from '@/entities/user';
 import {toast} from 'sonner';
@@ -97,6 +98,17 @@ function AppContent() {
  const showDesktopLogin = inTauri && desktop.screen === 'login';
  const showDesktopPicker = inTauri && (desktop.screen === 'picker' || (!desktopChat && !showDesktopLogin));
  const showChatMenu = auth === 'ready' && !showDesktopLogin && !showDesktopPicker;
+ const verifiedProfileId = showChatMenu && inTauri ? desktop.activeId : undefined;
+ const signInScope = useDesktopWallpaperScope(verifiedProfileId);
+ const singleVerifiedProfile =
+  !!verifiedProfileId && desktop.accounts.length === 1 && desktop.accounts[0].id === verifiedProfileId;
+ const signInAccountId =
+  showDesktopLogin && desktop.accounts.some(account => account.id === desktop.loginAccount?.id)
+   ? desktop.loginAccount?.id
+   : undefined;
+ useEffect(() => {
+  if (signInScope && singleVerifiedProfile) bindExistingSignInWallpaper(signInScope);
+ }, [signInScope, singleVerifiedProfile]);
  useEffect(() => {
   const open = () => {
    if (!showChatMenu) setShowUpdates(true);
@@ -110,7 +122,9 @@ function AppContent() {
    auth={auth}
    route={inTauri ? '#chat' : route}
    onRetry={() => setAttempt(n => n + 1)}
-   appearanceSettings={<AppearanceSettings steamScope={desktop.activeId ?? undefined} />}
+   appearanceSettings={
+    showChatMenu ? <AppearanceSettings steamScope={desktop.activeId} signInScope={signInScope} /> : null
+   }
   />
  );
 
@@ -118,7 +132,7 @@ function AppContent() {
   <LegacyBackgroundProvider enabled={showChatMenu}>
    <MainLayout
     className={`${showChatMenu ? 'chat-window' : 'auth-window'}`}
-    ambient={<AppBackground builtInOnly={!showChatMenu} />}
+    ambient={<AppBackground builtInOnly={!showChatMenu} signInAccountId={signInAccountId} />}
     titleBar={
      <TitleBar
       inTauri={inTauri}

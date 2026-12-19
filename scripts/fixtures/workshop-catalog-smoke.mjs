@@ -106,7 +106,9 @@ try {
   ];
   const library = () => ({
    folder: localStorage.getItem('test-library') || 'wallpaper-library',
-   items: files,
+   items: sessionStorage.getItem('test-library-extra')
+    ? [...files, {...files[0], id: 'Лазурь.png', title: 'Лазурь.png'}]
+    : files,
    limited: false
   });
   window.__TAURI_INTERNALS__ = {
@@ -225,10 +227,28 @@ try {
   {inter, latin}
  );
  const library = page.getByRole('region', {name: 'Мои обои'});
- await library.getByText('wallpaper-library', {exact: true}).waitFor();
- await library.getByRole('button', {name: 'Выбрать папку с обоями'}).click();
- await library.getByText('Custom album', {exact: true}).waitFor();
- await library.getByRole('button', {name: 'Открыть папку'}).click();
+ const folderPath = library.getByRole('textbox', {name: 'Путь к папке с обоями'});
+ await page.waitForFunction(
+  () => document.querySelector('[aria-label="Путь к папке с обоями"]')?.value === 'wallpaper-library'
+ );
+ assert.equal(await folderPath.getAttribute('readonly'), '');
+ assert.equal(await library.getByText('Steam не нужен', {exact: false}).count(), 0);
+ const pickFolder = library.getByRole('button', {name: 'Выбрать папку с обоями'});
+ const openFolder = library.getByRole('button', {name: 'Открыть папку'});
+ const refreshFolder = library.getByRole('button', {name: 'Обновить список обоев'});
+ const resetFolder = library.getByRole('button', {name: 'Вернуть стандартную папку'});
+ for (const control of [pickFolder, openFolder, refreshFolder, resetFolder]) {
+  assert.equal((await control.innerText()).trim(), '');
+  assert.equal(await control.locator('svg').count(), 1);
+ }
+ await pickFolder.hover();
+ await page.getByRole('tooltip', {name: 'Выбрать папку с обоями'}).waitFor();
+ await pickFolder.click();
+ await page.waitForFunction(
+  () => document.querySelector('[aria-label="Путь к папке с обоями"]')?.value === 'Custom album'
+ );
+ assert.equal(await folderPath.getAttribute('title'), 'Custom album');
+ await openFolder.click();
  await page.waitForFunction(() => sessionStorage.getItem('test-library-open') === 'Custom album');
  await library.getByRole('button', {name: 'Посмотреть обои: Янтарь.png'}).click();
  const localPreview = page.getByRole('dialog', {name: 'Янтарь.png'});
@@ -236,8 +256,19 @@ try {
  await localPreview.getByRole('button', {name: 'Закрыть превью'}).click();
  await library.getByRole('button', {name: 'Применить'}).click();
  await library.getByText('Установлены обои: Янтарь.png.', {exact: true}).waitFor();
- await library.getByRole('button', {name: 'Вернуть стандартную папку'}).click();
- await library.getByText('wallpaper-library', {exact: true}).waitFor();
+ await page.evaluate(() => sessionStorage.setItem('test-library-extra', '1'));
+ assert.equal(await library.getByText('Лазурь.png', {exact: true}).count(), 0);
+ await refreshFolder.click();
+ await library.getByText('Лазурь.png', {exact: true}).waitFor();
+ await folderPath.focus();
+ await page.keyboard.press('Tab');
+ await page.getByRole('tooltip', {name: 'Выбрать папку с обоями'}).waitFor();
+ await resetFolder.hover();
+ await page.getByRole('tooltip', {name: 'Сбросить настройку'}).waitFor();
+ await resetFolder.click();
+ await page.waitForFunction(
+  () => document.querySelector('[aria-label="Путь к папке с обоями"]')?.value === 'wallpaper-library'
+ );
  assert.match(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), /image\/png/);
  const brightness = page.getByRole('slider', {name: 'Яркость фона'});
  const saturation = page.getByRole('slider', {name: 'Насыщенность фона'});
@@ -250,10 +281,13 @@ try {
    getComputedStyle(document.querySelector('[data-wallpaper-source="app"] img')).filter ===
    'brightness(1.5) saturate(0)'
  );
- assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('sombra.wallpaper.playback.v1'))), {
-  brightness: 150,
-  saturation: 0
- });
+ assert.deepEqual(
+  await page.evaluate(() => {
+   const {brightness, saturation} = JSON.parse(localStorage.getItem('sombra.wallpaper.playback.v1'));
+   return {brightness, saturation};
+  }),
+  {brightness: 150, saturation: 0}
+ );
  await page.getByRole('button', {name: 'Сбросить цвет обоев'}).click();
  await page.waitForFunction(
   () =>
@@ -261,6 +295,22 @@ try {
    'brightness(0.9) saturate(1)'
  );
  await page.screenshot({path: path.join(output, 'sombra-library-playback.png'), fullPage: true});
+ await page.setViewportSize({width: 350, height: 900});
+ await page.evaluate(() =>
+  localStorage.setItem('test-library', 'C:/Sombra Test/Wallpaper collections/A deliberately long source folder')
+ );
+ await refreshFolder.click();
+ await page.waitForFunction(() =>
+  document.querySelector('[aria-label="Путь к папке с обоями"]')?.value.includes('A deliberately long source folder')
+ );
+ const controlBoxes = await Promise.all(
+  [folderPath, pickFolder, openFolder, refreshFolder].map(control => control.boundingBox())
+ );
+ assert.ok(controlBoxes.every(box => box && box.y === controlBoxes[0].y));
+ assert.ok(controlBoxes.every(box => box && box.x >= 0 && box.x + box.width <= 350));
+ assert.ok((await resetFolder.boundingBox()).y < controlBoxes[0].y);
+ await library.screenshot({path: path.join(output, 'sombra-library-compact-narrow.png')});
+ await page.setViewportSize({width: 1280, height: 940});
  await page.getByRole('button', {name: 'Открыть каталог'}).click();
  await page.getByRole('button', {name: 'Выбрать папку Workshop или DSH'}).click();
  const first = page.getByText('Полярная ночь', {exact: true});

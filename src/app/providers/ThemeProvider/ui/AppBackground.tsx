@@ -1,6 +1,7 @@
 import {
  appScope,
  useActiveGroupWallpaper,
+ useSignInWallpaper,
  useWallpaper,
  useSharedWallpaper,
  WallpaperLayer
@@ -30,9 +31,42 @@ const palettes = {
 };
 const noColors: string[] = [];
 
-export function AppBackground({preview = false, builtInOnly = false}: {preview?: boolean; builtInOnly?: boolean}) {
- if (builtInOnly) return <PresetBackground background={DEFAULT_APP_BACKGROUND} />;
+export function AppBackground({
+ preview = false,
+ builtInOnly = false,
+ signInAccountId
+}: {
+ preview?: boolean;
+ builtInOnly?: boolean;
+ signInAccountId?: string;
+}) {
+ if (builtInOnly)
+  return signInAccountId ? (
+   <SignInBackground key={signInAccountId} accountId={signInAccountId} />
+  ) : (
+   <PresetBackground background={DEFAULT_APP_BACKGROUND} />
+  );
  return <SelectedBackground preview={preview} />;
+}
+
+function SignInBackground({accountId}: {accountId: string}) {
+ const {selection, url} = useSignInWallpaper(accountId);
+ const playback = useWallpaperPlayback();
+ const [failedUrl, setFailedUrl] = useState<string>();
+ if (!url || url === failedUrl || selection?.mode !== 'custom')
+  return <PresetBackground background={DEFAULT_APP_BACKGROUND} />;
+ return (
+  <WallpaperLayer
+   key={url}
+   url={url}
+   mime={selection.asset.mime}
+   source="sign-in"
+   filter={`brightness(${playback.brightness}%) saturate(${playback.saturation}%)`}
+   frameRate={playback.frameRate}
+   pauseWhenInactive={playback.pauseWhenInactive}
+   onError={() => setFailedUrl(url)}
+  />
+ );
 }
 
 function SelectedBackground({preview}: {preview: boolean}) {

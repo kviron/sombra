@@ -1,7 +1,11 @@
 export {appScope} from './model/selection';
 export {
+ bindExistingSignInWallpaper,
  enterGroupWallpaper,
  useActiveGroupWallpaper,
+ useDesktopWallpaperScope,
+ useSignInWallpaper,
+ useSignInWallpaperSettings,
  useGroupWallpaperScope,
  useSelection,
  useSharedWallpaper,
