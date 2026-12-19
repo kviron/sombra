@@ -57,7 +57,7 @@ export function WorkshopPackToolbar({
       type="search"
       aria-label="Поиск стикерпаков"
       placeholder="Поиск наборов"
-      className="bg-background h-full text-xs md:text-xs"
+      className="sticker-workshop-inset h-full rounded-lg text-xs md:text-xs"
       value={query}
       onChange={event => onQueryChange(event.target.value)}
      />

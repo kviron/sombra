@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import type {RefObject} from 'react';
 import {Dialog} from 'radix-ui';
 import {X} from 'lucide-react';
@@ -25,8 +26,8 @@ export function MessageReadersDialog({
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="readers-overlay" />
-    <Dialog.Content
+    <DialogBackdrop className="readers-overlay" />
+    <DialogSurface
      className="readers-dialog fixed top-1/2 left-1/2 z-[111] max-h-[80dvh] w-[min(400px,calc(100%_-_32px))] -translate-x-1/2 -translate-y-1/2 overflow-auto p-5"
      aria-describedby={undefined}
      onCloseAutoFocus={event => {
@@ -66,7 +67,7 @@ export function MessageReadersDialog({
      ) : (
       <p>Пока никто не посмотрел.</p>
      )}
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

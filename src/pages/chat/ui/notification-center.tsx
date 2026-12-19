@@ -68,7 +68,7 @@ export function NotificationCenter({
     <PopoverTrigger asChild>
      <Button
       type="button"
-      className="server relative h-10 min-h-10 w-10 rounded-xl"
+      className="server glass-paper-control relative h-10 min-h-10 w-10 rounded-xl"
       size="icon-lg"
       variant="ghost"
       aria-label={'Центр уведомлений' + (total ? ' · ' + total : '')}

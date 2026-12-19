@@ -85,10 +85,6 @@
  grid-template-rows: minmax(56px, auto) minmax(0, 1fr);
 }
 
-.sticker-pack-workspace[data-sticker-settings-dialog] {
- background-color: var(--background);
-}
-
 .sticker-pack-workspace:has(.sticker-workspace-ai[data-full-height][data-state='active']) {
  height: calc(100dvh - 40px);
 }
@@ -122,6 +118,99 @@
   border-right: 0;
   border-bottom-width: 1px;
  }
+}
+
+/* One backdrop per panel. Sticker previews and art stay unfiltered; tiles only pick up thematic pigments. */
+.sticker-workshop-layout .sticker-workshop-surface {
+ text-shadow: none;
+}
+
+.sticker-workshop-layout .sticker-workshop-divider::after {
+ width: 100%;
+}
+
+.sticker-workshop-layout
+ :is(
+  .sticker-workshop-inset,
+  .sticker-collection-tile,
+  [data-slot='input']:not([type='file']),
+  [data-slot='workshop-pack-card'],
+  [data-sticker-id][aria-pressed],
+  [data-slot='sticker-draft-card'],
+  [data-slot='sticker-agent-composer'],
+  [data-slot='sticker-agent-prompt'],
+  [data-slot='sticker-agent-empty'],
+  [role='tablist']
+ ) {
+ background-color: var(--glass-inset);
+ border-color: var(--glass-line);
+ color: var(--foreground);
+ border-radius: var(--radius-xl);
+}
+
+.sticker-workshop-layout :is(.sticker-workshop-art, .sticker-collection-art) {
+ background-color: color-mix(in oklab, var(--glass-inset) 62%, transparent);
+}
+
+.sticker-workshop-layout
+ :is(.sticker-collection-tile, [data-slot='workshop-pack-card'], [data-sticker-id][aria-pressed]):hover:not(
+  :disabled
+ ):not([aria-pressed='true']) {
+ background-color: var(--glass-inset-hover);
+}
+
+.sticker-workshop-layout
+ :is(
+  [data-slot='workshop-pack-card'][aria-pressed='true'],
+  .sticker-collection-tile[aria-pressed='true'],
+  [data-sticker-id][aria-pressed='true'],
+  [data-slot='sticker-draft-card'][data-selected],
+  .sticker-workshop-inset-active
+ ) {
+ background-color: var(--glass-inset-active);
+ border-color: var(--primary);
+}
+
+.sticker-workshop-layout
+ :is(
+  [data-slot='sticker-agent-assistant'] > p,
+  [data-slot='sticker-agent-composer'],
+  [data-slot='sticker-agent-prompt'],
+  [data-slot='sticker-agent-empty']
+ ) {
+ background-color: var(--glass-inset-readable);
+}
+
+.sticker-workshop-layout [data-slot='sticker-agent-assistant'] > p {
+ border: 1px solid var(--glass-line);
+ border-radius: var(--radius-xl);
+ padding: 8px 12px;
+}
+
+.sticker-workshop-layout [data-slot='sticker-agent-composer']:focus-within {
+ border-color: var(--ring);
+}
+
+.sticker-workshop-layout :is(input[data-slot='input'], [data-slot='sticker-agent-composer'] textarea)::placeholder {
+ color: var(--foreground);
+ opacity: 0.76;
+}
+
+.sticker-workshop-layout [role='tab'][data-state='active'] {
+ background-color: var(--glass-inset-active);
+ color: var(--foreground);
+}
+
+:root:not(.dark) .sticker-workshop-layout {
+ --muted-foreground: var(--glass-paper-muted);
+ --glass-inset: var(--glass-paper-fill);
+ --glass-inset-readable: var(--glass-paper-fill);
+ --glass-inset-hover: var(--glass-paper-hover);
+ --glass-inset-active: var(--glass-paper-active);
+}
+
+:root:not(.dark) .sticker-workshop-layout :is(.sticker-workshop-editor-content, .sticker-workshop-ai) {
+ color: var(--foreground);
 }
 
 .sticker-workshop-editor {

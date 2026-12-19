@@ -16,7 +16,7 @@ export function ThemeToggle({theme, onToggle}: ThemeToggleProps) {
    <Button
     variant="ghost"
     size="icon-sm"
-    className="text-muted-foreground hover:text-foreground"
+    className="glass-paper-control text-muted-foreground hover:text-foreground"
     aria-label={label}
     onClick={onToggle}
    >

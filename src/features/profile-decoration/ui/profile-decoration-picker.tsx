@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Input} from '@/shared/ui/input';
 import {useRef} from 'react';
 import {Dialog} from 'radix-ui';
@@ -174,8 +175,8 @@ export function ProfileDecorationPicker({
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="profile-effects-overlay" />
-    <Dialog.Content
+    <DialogBackdrop className="profile-effects-overlay" />
+    <DialogSurface
      className={cn(
       'profile-effects-dialog bg-background text-foreground border',
       'fixed inset-[50%_auto_auto_50%] z-[1401] w-[min(820px,calc(100vw_-_32px))] [transform:translate(-50%,-50%)] overflow-hidden rounded-[16px]'
@@ -449,7 +450,7 @@ export function ProfileDecorationPicker({
        )}
       </Tabs>
      </ScrollArea>
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

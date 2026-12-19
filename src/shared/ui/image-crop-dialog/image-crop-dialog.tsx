@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '../dialog-surface';
 import {Slider} from '@/shared/ui/slider';
 import {Dialog} from 'radix-ui';
 import Cropper from 'react-easy-crop';
@@ -41,8 +42,8 @@ export function ImageCropDialog({file, kind, onConfirm, onClose}: ImageCropDialo
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="image-crop-overlay fixed inset-0 z-[1500]" />
-    <Dialog.Content
+    <DialogBackdrop className="image-crop-overlay fixed inset-0 z-[1500]" />
+    <DialogSurface
      className={cn(
       'image-crop-dialog',
       'fixed top-1/2 left-1/2 z-[1501] box-border max-h-[calc(100dvh_-_32px)] w-[min(720px,calc(100vw_-_32px))]',
@@ -133,7 +134,7 @@ export function ImageCropDialog({file, kind, onConfirm, onClose}: ImageCropDialo
        {model.busy ? 'Сохранение…' : 'Применить'}
       </button>
      </footer>
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

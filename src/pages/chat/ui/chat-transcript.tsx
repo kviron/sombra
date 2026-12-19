@@ -207,7 +207,7 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
     >
      {!index && showDay && (
       <div className="chat-day text-muted-foreground mt-[10px] mb-[6px] flex justify-center text-[11px]">
-       <span className="rounded-[20px] px-[10px] py-1">{dayLabel(message.time)}</span>
+       <span className="glass-paper-control rounded-[20px] px-[10px] py-1">{dayLabel(message.time)}</span>
       </div>
      )}
      {search && (
@@ -272,7 +272,7 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
      )}
      {search && (
       <MessageScrollerItem>
-       <div className="text-muted-foreground text-xs" role="status">
+       <div className="glass-paper-label text-muted-foreground text-xs" role="status">
         {messages.searchHistory.status === 'loading' ? (
          'Поиск по истории…'
         ) : messages.searchHistory.status === 'error' ? (
@@ -290,7 +290,7 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
      )}
      {!visibleMessages.length && (!search || messages.searchHistory.status === 'done') && (
       <MessageScrollerItem>
-       <p className="text-muted-foreground py-3 text-sm">
+       <p className="chat-transcript-empty glass-paper-label text-muted-foreground py-3 text-sm">
         {search ? 'Сообщения не найдены' : conversationEmptyText(!!channel)}
        </p>
       </MessageScrollerItem>

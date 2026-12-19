@@ -1,4 +1,4 @@
-/* global document, localStorage, File, fetch, setTimeout */
+/* global document, localStorage, File, fetch, setTimeout, window */
 import {createElement as h} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ThemeProvider} from '@/app/providers/ThemeProvider/ui/ThemeProvider';
@@ -46,7 +46,11 @@ async function run() {
  localStorage.setItem('mines-theme', 'dark');
  render('first');
  await settled();
- assert(document.querySelectorAll('[data-slot="settings-field"]').length === 2, 'Two separate background fields');
+ assert(
+  document.querySelectorAll('button').length >= 2 && document.querySelector('section[aria-labelledby]'),
+  'Unified wallpaper card'
+ );
+ assert(!document.querySelector('[aria-label="Удалить свой фон"]'), 'No legacy action when there is no legacy image');
  assert(state.background === 'light-beams' && shown() === 'light-beams', 'Selected preset');
  const canvas = document.createElement('canvas');
  canvas.width = canvas.height = 256;
@@ -63,7 +67,10 @@ async function run() {
  render('restored');
  await settled();
  assert(shown() === 'custom' && state.background === 'light-beams', 'Image and preset survive remount');
+ const confirm = window.confirm;
+ window.confirm = () => true;
  document.querySelector('[aria-label="Удалить свой фон"]').click();
+ window.confirm = confirm;
  await settled();
  assert(shown() === 'light-beams' && !state.backgroundImage, 'Removal restores chosen preset');
  localStorage.setItem('sombra-background', 'custom');
@@ -75,7 +82,7 @@ async function run() {
   body: JSON.stringify({
    ok: true,
    checks: [
-    'two fields',
+    'unified wallpaper card',
     'image override',
     'preset preserved',
     'persistent image',

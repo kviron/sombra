@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {useRef, useState} from 'react';
 import {Dialog, Popover} from 'radix-ui';
 import {Smile, X} from 'lucide-react';
@@ -28,8 +29,8 @@ export function GroupDialogSettings({
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="modal-backdrop" style={{zIndex: 1010}} />
-    <Dialog.Content
+    <DialogBackdrop className="modal-backdrop" style={{zIndex: 1010}} />
+    <DialogSurface
      className="conversation-info-dialog bg-background fixed top-1/2 left-1/2 z-[1011] flex max-h-[calc(100dvh-32px)] w-[min(440px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden"
      aria-describedby={undefined}
      onCloseAutoFocus={event => {
@@ -134,7 +135,7 @@ export function GroupDialogSettings({
        {busy ? 'Сохранение…' : 'Сохранить'}
       </Button>
      </footer>
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

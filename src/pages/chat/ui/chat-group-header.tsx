@@ -37,7 +37,7 @@ export function ChatGroupHeader({
         type="button"
         variant="ghost"
         size="sm"
-        className="group mr-auto min-w-0 justify-start"
+        className="glass-paper-control group mr-auto min-w-0 justify-start"
         aria-label={`Меню группы «${group.name}»`}
        >
         <span className="truncate">{group.name}</span>
@@ -85,10 +85,17 @@ export function ChatGroupHeader({
      </DropdownMenuContent>
     </DropdownMenu>
    ) : (
-    <strong className="mr-auto truncate px-2">Ваши группы</strong>
+    <strong className="glass-paper-label mr-auto truncate px-2">Ваши группы</strong>
    )}
    {canInvite && (
-    <Button type="button" variant="ghost" size="icon-sm" aria-label="Пригласить участников" onClick={invite}>
+    <Button
+     type="button"
+     variant="ghost"
+     size="icon-sm"
+     className="glass-paper-control"
+     aria-label="Пригласить участников"
+     onClick={invite}
+    >
      <UserPlus />
     </Button>
    )}
@@ -97,6 +104,7 @@ export function ChatGroupHeader({
      type="button"
      variant="ghost"
      size="icon-sm"
+     className="glass-paper-control"
      aria-label="Новый диалог"
      onClick={() => panels.actions.openModal('dialog')}
     >

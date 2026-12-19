@@ -1,3 +1,6 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {useGroupWallpaperScope, WallpaperSettings, WorkshopCatalog} from '@/entities/wallpaper';
+import {publishGroupBackground} from '../model/publish-group-background';
 import {canDiscardRole} from '../model/group-roles';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {Button} from '@/shared/ui/button';
@@ -72,7 +75,10 @@ export function GroupSettingsDialog({
  const [backgroundBusy, setBackgroundBusy] = useState(false);
  const locked = busy || avatarEditing || backgroundBusy;
  const backgroundSupported = state.features?.groupBackground === true;
- const activeSection = section === 'background' && !backgroundSupported ? 'general' : section;
+ const personalScope = useGroupWallpaperScope(state.me.id, current.id);
+ const backgroundAvailable = backgroundSupported || !!personalScope;
+ const canShareBackground = backgroundSupported && canGroup(current, state.me.id, 'group.background');
+ const activeSection = section === 'background' && !backgroundAvailable ? 'general' : section;
  function leave(action: () => void) {
   if (isCloseBlocked() || avatarEditing || backgroundBusy) return;
   if ((nameChanged || avatarChanged) && !window.confirm('Отменить несохранённые изменения группы?')) return;
@@ -87,7 +93,7 @@ export function GroupSettingsDialog({
   {id: 'background', label: 'Фон', icon: Image, disabled: rolePending || locked},
   {id: 'roles', label: 'Роли и разрешения', icon: ShieldCheck, disabled: locked}
  ] as const;
- const visibleSections = sections.filter(item => item.id !== 'background' || backgroundSupported);
+ const visibleSections = sections.filter(item => item.id !== 'background' || backgroundAvailable);
  const title = visibleSections.find(item => item.id === activeSection)?.label;
 
  return (
@@ -98,8 +104,8 @@ export function GroupSettingsDialog({
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="modal-backdrop settings-backdrop group-preferences-backdrop">
-     <Dialog.Content
+    <DialogBackdrop className="modal-backdrop settings-backdrop group-preferences-backdrop">
+     <DialogSurface
       className="account-modal group-preferences bg-background text-foreground rounded-xl border text-sm"
       onEscapeKeyDown={event => {
        if (isCloseBlocked() || avatarEditing || backgroundBusy) event.preventDefault();
@@ -184,14 +190,35 @@ export function GroupSettingsDialog({
          <div className="account-panel-content">
           <section className="settings-form" aria-label="Фон группы">
            {member ? (
-            <GroupBackgroundSettings
-             key={state.me.id + ':' + current.id}
-             group={current}
-             account={state.me.id}
-             editable={canGroup(current, state.me.id, 'group.background')}
-             onBusyChange={setBackgroundBusy}
-             refresh={refresh}
-            />
+            <>
+             {personalScope && (
+              <div key={personalScope} className="grid gap-3">
+               <WallpaperSettings scope={personalScope} group onBusyChange={setBackgroundBusy} />
+               <WorkshopCatalog
+                scope={personalScope}
+                onBusyChange={setBackgroundBusy}
+                onShare={
+                 canShareBackground
+                  ? async (file, signal) => {
+                     await publishGroupBackground(current.id, file, () => !signal.aborted);
+                     if (!signal.aborted) await refresh();
+                    }
+                  : undefined
+                }
+               />
+              </div>
+             )}
+             {backgroundSupported && (
+              <GroupBackgroundSettings
+               key={state.me.id + ':' + current.id}
+               group={current}
+               account={state.me.id}
+               editable={canShareBackground}
+               onBusyChange={setBackgroundBusy}
+               refresh={refresh}
+              />
+             )}
+            </>
            ) : (
             <p className="text-muted-foreground text-sm" role="status">
              Группа недоступна.
@@ -298,8 +325,8 @@ export function GroupSettingsDialog({
         </>
        )}
       </article>
-     </Dialog.Content>
-    </Dialog.Overlay>
+     </DialogSurface>
+    </DialogBackdrop>
    </Dialog.Portal>
   </Dialog.Root>
  );

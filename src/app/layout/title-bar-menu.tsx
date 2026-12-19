@@ -9,12 +9,12 @@ const item =
 function TitleMenu({label, children}: {label: string; children: ReactNode}) {
  return (
   <Menu.Root>
-   <Menu.Trigger className="text-muted-foreground hover:bg-accent hover:text-foreground data-[popup-open]:bg-accent data-[popup-open]:text-foreground focus-visible:ring-ring h-6 shrink-0 rounded-sm px-2 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-1">
+   <Menu.Trigger className="glass-paper-control text-muted-foreground hover:bg-accent hover:text-foreground data-[popup-open]:bg-accent data-[popup-open]:text-foreground focus-visible:ring-ring h-6 shrink-0 rounded-sm px-2 text-xs font-medium whitespace-nowrap outline-none focus-visible:ring-1">
     {label}
    </Menu.Trigger>
    <Menu.Portal>
     <Menu.Positioner align="start" sideOffset={4} className="z-[1100]" data-no-drag>
-     <Menu.Popup className="bg-popover text-popover-foreground border-border min-w-36 rounded-md border p-0.5 text-xs shadow-md outline-none">
+     <Menu.Popup className="glass-raised glass-paper border-glass-line text-popover-foreground min-w-36 rounded-md border p-0.5 text-xs shadow-md outline-none">
       {children}
      </Menu.Popup>
     </Menu.Positioner>

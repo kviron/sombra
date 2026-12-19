@@ -36,7 +36,7 @@ export function AssistantComposer(props: AssistantComposerProps) {
     <ComposerPrimitive.Root
      onKeyDownCapture={handlers.keyDownCapture}
      data-slot="composer"
-     className="sombra-assistant-composer border-border/60 bg-background/65 relative flex w-full flex-col rounded-xl border px-2 backdrop-blur-md transition-colors"
+     className="sombra-assistant-composer glass-composer glass-paper border-glass-line relative flex w-full flex-col rounded-xl border px-2 transition-colors"
      onSubmit={props.onSubmit}
     >
      {props.attachments}

@@ -54,7 +54,12 @@ export const accountSections: readonly AccountMenuItem<AccountSection>[] = [
  },
  {id: 'shortcuts', label: 'Горячие клавиши', icon: Keyboard, keywords: 'сочетания быстрые команды клавиатура'},
  {id: 'overlay', keywords: 'игра окно', label: 'Оверлей', icon: Gamepad2},
- {id: 'appearance', keywords: 'тема фон обои цвет акцент оформление прозрачность', label: 'Внешний вид', icon: Palette},
+ {
+  id: 'appearance',
+  keywords: 'тема фон обои обоев цвет акцент оформление прозрачность steam workshop wallpaper каталог затемнение',
+  label: 'Внешний вид',
+  icon: Palette
+ },
  {id: 'ai-agent', keywords: 'модель бот инструменты', label: 'ИИ-агент', icon: Bot},
  {id: 'notifications', keywords: 'звук исключения упоминания чаты', label: 'Уведомления', icon: Bell},
  {id: 'storage', keywords: 'кэш кеш файлы вложения очистить загрузки', label: 'Данные и память', icon: HardDrive},

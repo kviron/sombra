@@ -7,6 +7,9 @@ use tauri::Manager;
 mod screenshot;
 mod updates;
 mod remote;
+mod wallpapers;
+mod wallpaper_catalog;
+mod wallpaper_steam;
 mod state_events;
 mod attachment_download;
 mod attachment_cache;
@@ -63,6 +66,12 @@ fn main() {
         }
     }
     let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            wallpaper_catalog::pick_wallpaper_catalog, wallpaper_catalog::read_wallpaper_catalog,
+            wallpaper_catalog::forget_wallpaper_catalog, wallpaper_catalog::preview_wallpaper_catalog,
+            wallpaper_catalog::import_wallpaper_catalog, wallpaper_catalog::open_steam_workshop_item,
+            wallpapers::cache_shared_wallpaper, wallpapers::import_wallpaper, wallpapers::import_workshop_wallpaper, wallpapers::read_wallpaper,
+            wallpapers::remove_wallpaper, wallpapers::prune_wallpapers, wallpapers::wallpaper_server_namespace,
+            wallpaper_steam::wallpaper_steam_sign_in, wallpaper_steam::wallpaper_steam_cancel,
             mcp::mcp_subscribe, mcp::mcp_unsubscribe, mcp::mcp_status, mcp::mcp_set_enabled,
             mcp::mcp_claim, mcp::mcp_reply,
             state_events::start_state_events, state_events::stop_state_events,

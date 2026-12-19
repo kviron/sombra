@@ -112,6 +112,7 @@ pub(super) fn may_change_state(op: &str) -> bool {
             | "diagnostics_report"
             | "avatar_file"
             | "group_background"
+            | "steam_workshop_search"
             | "profile_cover"
             | "profile_effect_file"
             | "list_profile_effects"

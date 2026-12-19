@@ -3,7 +3,7 @@ import {ChevronLeft, ChevronRight, X} from 'lucide-react';
 import {AlertDialog, Dialog} from 'radix-ui';
 import {Badge} from '@/shared/ui/badge';
 import {Button} from '@/shared/ui/button';
-import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {AlertBackdrop, AlertSurface, DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Input} from '@/shared/ui/input';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {Textarea} from '@/shared/ui/textarea';
@@ -251,8 +251,8 @@ function UserCard({
     }}
    >
     <AlertDialog.Portal>
-     <AlertDialog.Overlay className="fixed inset-0 z-[112] bg-black/60 backdrop-blur-sm" />
-     <AlertDialog.Content className="bg-popover text-popover-foreground fixed top-1/2 left-1/2 z-[113] grid max-h-[90dvh] w-[min(420px,90vw)] -translate-x-1/2 -translate-y-1/2 gap-3 overflow-auto rounded-xl border p-5 shadow-xl">
+     <AlertBackdrop className="z-[112]" />
+     <AlertSurface className="bg-popover text-popover-foreground fixed top-1/2 left-1/2 z-[113] grid max-h-[90dvh] w-[min(420px,90vw)] -translate-x-1/2 -translate-y-1/2 gap-3 overflow-auto rounded-xl border p-5 shadow-xl">
       <AlertDialog.Title className="font-semibold wrap-anywhere">
        {action} · {user.name}
       </AlertDialog.Title>
@@ -282,7 +282,7 @@ function UserCard({
         {action}
        </Button>
       </div>
-     </AlertDialog.Content>
+     </AlertSurface>
     </AlertDialog.Portal>
    </AlertDialog.Root>
    {error && !confirm && (

@@ -1,6 +1,7 @@
+import {enterGroupWallpaper, useGroupWallpaperScope} from '@/entities/wallpaper';
 import {QuickActions} from './quick-actions';
-import {ResizableHandle, ResizablePanel, ResizablePanelGroup} from '@/shared/ui/resizable';
-import {Activity, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {ResizablePanel, ResizablePanelGroup} from '@/shared/ui/resizable';
+import {Activity, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import {AttachmentDropZone} from '@/shared/ui/attachment-drop-zone';
 import {useDirectMessageNotifications, useNotificationActivation} from '@/features/notifications';
 import {useStickerAgentNotifications} from '@/features/sticker-agent';
@@ -9,7 +10,6 @@ import {useRoomMusic, useVoice, VoicePlayback} from '@/features/voice-room';
 import {useRoomVoiceDiagnostics, useVoiceDiagnostic, VoiceDiagnosticIndicator} from '@/features/account-diagnostics';
 import type {ForwardDestination} from '@/features/message-actions';
 import type {MaterialCategory} from '@/entities/message';
-import {GroupBackground} from '@/entities/group';
 import {ConversationAudioProvider, ConversationAudioBar} from '@/entities/message';
 import {useRenderStorm} from '@/shared/lib';
 import {UserActionsProvider} from '@/shared/lib/user-actions';
@@ -33,6 +33,8 @@ import {ChatWorkspace} from './chat-workspace';
 import {ChatOverlays} from './chat-overlays';
 import {ChatSettingsModal} from './chat-settings-modal';
 import {ChatGroupModal} from './chat-group-modal';
+import {railWidth} from '@/shared/ui/navigation-sidebar/geometry';
+import {NavigationSidebarHandle, NavigationSidebarPanel} from '@/shared/ui/navigation-sidebar';
 import {StickerWorkshop} from './sticker-workshop';
 import './chat.css';
 
@@ -224,6 +226,26 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
   requestAnimationFrame(() => forwardCommentRef.current?.focus());
  }
 
+ const account = chat.state?.me.id;
+ const activeGroup =
+  account &&
+  !nav.home &&
+  !nav.workshop &&
+  nav.group?.members.includes(account) &&
+  nav.group.channels.some(channel => channel.id === nav.channel?.id)
+   ? nav.group
+   : undefined;
+ const activeGroupId = activeGroup?.id;
+ const sharedHash = chat.state?.features?.groupBackground ? activeGroup?.backgroundHash : undefined;
+ const personalScope = useGroupWallpaperScope(account, activeGroupId);
+ useLayoutEffect(
+  () =>
+   enterGroupWallpaper(
+    account && activeGroupId ? {scope: personalScope, account, group: activeGroupId, sharedHash} : undefined
+   ),
+  [account, activeGroupId, personalScope, sharedHash]
+ );
+
  const sidebarFooter = (
   <ChatSidebarFooter
    stageActive={!nav.workshop && !!stageRoom && stageRoom === call.room}
@@ -259,14 +281,8 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
     <main
      className="chat-shell group/chat text-foreground relative isolate flex min-h-0 flex-1 bg-transparent [font-family:var(--font-sans),Arial,sans-serif] text-[14px] leading-[normal]"
      data-voice-expanded={expandedVoice || undefined}
+     style={{'--chat-rail-width': railWidth + 'px'} as CSSProperties}
     >
-     {chat.state?.features?.groupBackground &&
-      !nav.home &&
-      !nav.workshop &&
-      nav.group &&
-      nav.group.channels.some(channel => channel.id === nav.channel?.id) && (
-       <GroupBackground group={nav.group} account={chat.state.me.id} />
-      )}
      {/* Playback belongs to the joined session, never Home/DM/channel navigation. */}
      <VoicePlayback voice={call} volumeForUser={calls.volumeForUser} />
      {!panels.settings && <VoiceDiagnosticIndicator model={voiceDiagnostic} />}
@@ -282,31 +298,19 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
      </Activity>
      {!nav.workshop && (
       <ResizablePanelGroup orientation="horizontal" className="min-h-0 min-w-0 flex-1" style={{height: 'auto'}}>
-       <ResizablePanel
+       <NavigationSidebarPanel
         id="channels"
         data-voice-left=""
-        defaultSize="346px"
-        minSize="210px"
-        maxSize="552px"
-        groupResizeBehavior="preserve-pixel-size"
+        navigation={<ChatServerRail calls={calls} state={chat.state} nav={nav} panels={panels} />}
+        footer={sidebarFooter}
        >
-        <div className="bg-background/65 group-has-[[data-group-background]]/chat:bg-background/25 flex h-full min-h-0 flex-col overflow-hidden backdrop-blur-md group-has-[[data-group-background]]/chat:backdrop-blur-xs">
-         <div className="flex min-h-0 flex-1">
-          <ChatServerRail calls={calls} state={chat.state} nav={nav} panels={panels} />
-          <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
-         </div>
-         {sidebarFooter}
-        </div>
-       </ResizablePanel>
-       <ResizableHandle data-voice-left="" aria-label="Ширина списка каналов" />
+        <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
+       </NavigationSidebarPanel>
+       <NavigationSidebarHandle data-voice-left="" aria-label="Ширина списка каналов" />
        <ResizablePanel id="conversation" minSize="55%" className="flex min-h-0 flex-col" style={{overflow: 'hidden'}}>
         <AttachmentDropZone
          channel={nav.channel?.id}
-         className={
-          messages.voiceLayout
-           ? 'conversation bg-transparent'
-           : 'conversation bg-card/35 group-has-[[data-group-background]]/chat:bg-transparent'
-         }
+         className="conversation bg-transparent"
          details="До 10 файлов по 10 МиБ в одном сообщении"
          disabled={
           !!messages.forwardDraft ||

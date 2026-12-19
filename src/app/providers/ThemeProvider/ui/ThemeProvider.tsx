@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, type ReactNode} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {
  THEME_STORAGE_KEY,
  ThemeContext,
@@ -16,6 +16,7 @@ import {
  type AppearanceId
 } from '../lib/appearance';
 import {useAppBackground} from '../lib/use-app-background';
+import {GLASS_TINT_KEY, parseGlassTint} from '../lib/glass';
 
 type Props = {children: ReactNode};
 
@@ -30,9 +31,20 @@ export function ThemeProvider({children}: Props) {
  const [appearance, setAppearanceState] = useState<AppearanceId>(getStoredAppearance);
  const [accent, setAccentState] = useState(getStoredAccent);
  const appBackground = useAppBackground();
+ const [glassTint, setGlassTintState] = useState(() => {
+  try {
+   return parseGlassTint(localStorage.getItem(GLASS_TINT_KEY));
+  } catch {
+   return parseGlassTint(null);
+  }
+ });
  const accentTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
  const theme = themeMode === 'system' ? systemTheme : themeMode;
  const accentColor = getAccentColor(accent, theme);
+
+ useLayoutEffect(() => {
+  document.documentElement.style.setProperty('--glass-tint-strength', String(glassTint / 100));
+ }, [glassTint]);
 
  useEffect(() => {
   applyTheme(theme);
@@ -70,6 +82,16 @@ export function ThemeProvider({children}: Props) {
   setAppearanceState(next);
  }
 
+ function setGlassTint(next: number) {
+  const value = parseGlassTint(String(next));
+  setGlassTintState(value);
+  try {
+   localStorage.setItem(GLASS_TINT_KEY, String(value));
+  } catch {
+   // The live setting still works when storage is disabled.
+  }
+ }
+
  function setAccent(next: Accent) {
   clearTimeout(accentTimer.current);
   if (next === accent) return;
@@ -91,6 +113,8 @@ export function ThemeProvider({children}: Props) {
     appearance,
     appearances: APPEARANCES,
     setAppearance,
+    glassTint,
+    setGlassTint,
     accent,
     setAccent,
     ...appBackground

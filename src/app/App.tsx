@@ -1,3 +1,4 @@
+import {ModalBackdrop, ModalSurface} from '@/shared/ui/dialog-surface';
 // App: раскладка из shared/layouts, данные и провайдеры остаются здесь.
 import {useEffect, useState} from 'react';
 import {DesktopAccountPicker, desktopAccountActions, useDesktopAccounts} from '@/features/desktop-accounts';
@@ -103,7 +104,7 @@ function AppContent() {
    auth={auth}
    route={inTauri ? '#chat' : route}
    onRetry={() => setAttempt(n => n + 1)}
-   appearanceSettings={<AppearanceSettings />}
+   appearanceSettings={<AppearanceSettings steamScope={desktop.activeId ?? undefined} />}
   />
  );
 
@@ -111,7 +112,7 @@ function AppContent() {
   <>
    <MainLayout
     className={`${showChatMenu ? 'chat-window' : 'auth-window'}`}
-    ambient={<AppBackground />}
+    ambient={<AppBackground groupsEnabled={showChatMenu} />}
     titleBar={
      <TitleBar
       inTauri={inTauri}
@@ -184,14 +185,19 @@ function AppContent() {
    />
    <UpdateNotice />
    {showUpdates && !showChatMenu && (
-    <div className="update-guest-overlay">
-     <section className="update-guest-dialog" role="dialog" aria-modal="true" aria-label="РћР±РЅРѕРІР»РµРЅРёСЏ Sombra">
+    <ModalBackdrop className="update-guest-overlay">
+     <ModalSurface
+      className="update-guest-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-label="РћР±РЅРѕРІР»РµРЅРёСЏ Sombra"
+     >
       <button type="button" onClick={() => setShowUpdates(false)} aria-label="Р—Р°РєСЂС‹С‚СЊ РѕР±РЅРѕРІР»РµРЅРёСЏ">
        Р—Р°РєСЂС‹С‚СЊ
       </button>
       <UpdateSettings inCall={false} />
-     </section>
-    </div>
+     </ModalSurface>
+    </ModalBackdrop>
    )}
    <Toaster position="bottom-right" theme={theme} offset={{bottom: 60, right: 20}} />
   </>

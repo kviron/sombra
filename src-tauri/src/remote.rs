@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-const API: &str = match option_env!("SOMBRA_API_URL") {
+pub(crate) const API: &str = match option_env!("SOMBRA_API_URL") {
     Some(url) => url,
     None => "https://sombra.mi-nerva.ru/api",
 };

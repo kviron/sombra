@@ -1,3 +1,4 @@
+import type {WallpaperAsset, WallpaperCatalog} from '@/shared/types';
 import {invoke, Channel} from '@tauri-apps/api/core';
 import type {RemoteInput, DesktopPresentationSource, PresentationCaptureQuality} from '@/shared/types/presentation';
 
@@ -42,6 +43,23 @@ export type McpReply = {kind: 'success'; data: unknown} | {kind: 'failure'; code
  */
 export const commands = {
  gameOverlay,
+ wallpapers: {
+  pickCatalog: () => invoke<WallpaperCatalog | null>('pick_wallpaper_catalog'),
+  readCatalog: () => invoke<WallpaperCatalog | null>('read_wallpaper_catalog'),
+  forgetCatalog: () => invoke<void>('forget_wallpaper_catalog'),
+  previewCatalog: (id: string) => invoke<ArrayBuffer>('preview_wallpaper_catalog', {id}),
+  importCatalog: (id: string) => invoke<WallpaperAsset>('import_wallpaper_catalog', {id}),
+  namespace: () => invoke<string>('wallpaper_server_namespace'),
+  importFile: () => invoke<{id: string; mime: string; source: 'desktop'} | null>('import_wallpaper'),
+  cacheShared: (bytes: ArrayBuffer) => invoke<WallpaperAsset>('cache_shared_wallpaper', bytes),
+  importWorkshop: () => invoke<{id: string; mime: string; source: 'desktop'} | null>('import_workshop_wallpaper'),
+  prune: (keep: string[]) => invoke<number>('prune_wallpapers', {keep}),
+  read: (id: string) => invoke<ArrayBuffer>('read_wallpaper', {id}),
+  remove: (id: string) => invoke<void>('remove_wallpaper', {id}),
+  openSteamWorkshopItem: (id: string) => invoke<void>('open_steam_workshop_item', {id}),
+  steamSignIn: (attempt: string) => invoke<string>('wallpaper_steam_sign_in', {attempt}),
+  steamCancel: (attempt: string) => invoke<void>('wallpaper_steam_cancel', {attempt})
+ },
  desktopAccounts: {
   list: () => invoke<DesktopAccounts>('desktop_accounts'),
   select: (accountId: string) => invoke<DesktopAccounts>('desktop_select_account', {accountId})

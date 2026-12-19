@@ -91,6 +91,7 @@ export const api = {
   accept: method('friend_accept'),
   remove: method('friend_remove')
  },
+ wallpaper: {searchWorkshop: method('steam_workshop_search')},
  gif: {search: method('gif_search'), resolve: method('gif_resolve')},
  serverSettings: {
   integrations: method('admin_integrations'),

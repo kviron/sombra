@@ -9,12 +9,8 @@
  z-index: 110;
 }
 
-/* Токены и поверхность окна: непрозрачная тёмная плита, не matte-стекло.
-   Их же использует окно настроек группы (.group-settings-dialog). */
+/* Общий DialogSurface даёт материал; окно ролей определяет только типографику. */
 .group-roles-dialog {
- background: var(--background);
- color: var(--foreground);
- border: 1px solid var(--border);
  font:
   14px/1.5 system-ui,
   sans-serif;

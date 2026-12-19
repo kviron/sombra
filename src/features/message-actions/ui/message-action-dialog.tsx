@@ -1,3 +1,4 @@
+import {AlertBackdrop, AlertSurface, DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import type {RefObject} from 'react';
 import {AlertDialog, Dialog} from 'radix-ui';
 import {type ChatMessage} from '@/shared/types';
@@ -16,7 +17,7 @@ type Props = {
  onClose: () => void;
 };
 
-const overlayClass = 'sombra-modal-overlay fixed inset-0 z-[110] bg-black/60';
+const overlayClass = 'z-[110]';
 const contentClass =
  'fixed top-1/2 left-1/2 z-[111] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-popover p-5 text-popover-foreground shadow-xl';
 const titleClass = 'text-base font-semibold';
@@ -46,8 +47,8 @@ export function MessageActionDialog({
   return (
    <AlertDialog.Root open onOpenChange={model.actions.close}>
     <AlertDialog.Portal>
-     <AlertDialog.Overlay className={overlayClass} />
-     <AlertDialog.Content className={contentClass} onCloseAutoFocus={restoreFocus}>
+     <AlertBackdrop className={overlayClass} />
+     <AlertSurface className={contentClass} onCloseAutoFocus={restoreFocus}>
       <AlertDialog.Title className={titleClass}>Удалить сообщение?</AlertDialog.Title>
       <AlertDialog.Description className="text-muted-foreground mt-2 text-sm">
        {model.deleteDescription}
@@ -80,7 +81,7 @@ export function MessageActionDialog({
         </Button>
        </div>
       </form>
-     </AlertDialog.Content>
+     </AlertSurface>
     </AlertDialog.Portal>
    </AlertDialog.Root>
   );
@@ -88,8 +89,8 @@ export function MessageActionDialog({
  return (
   <Dialog.Root open onOpenChange={model.actions.close}>
    <Dialog.Portal>
-    <Dialog.Overlay className={overlayClass} />
-    <Dialog.Content className={contentClass} onCloseAutoFocus={restoreFocus} aria-describedby={undefined}>
+    <DialogBackdrop className={overlayClass} />
+    <DialogSurface className={contentClass} onCloseAutoFocus={restoreFocus} aria-describedby={undefined}>
      <Dialog.Title className={titleClass}>Редактировать сообщение</Dialog.Title>
      <form
       onSubmit={event => {
@@ -119,7 +120,7 @@ export function MessageActionDialog({
        </Button>
       </div>
      </form>
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

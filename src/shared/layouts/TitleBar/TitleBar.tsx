@@ -45,7 +45,7 @@ export function TitleBar({
 
  return (
   <header
-   className="border-border/70 bg-background relative z-20 flex h-[var(--title-bar-height)] shrink-0 items-center justify-between gap-3 border-b pl-3 select-none"
+   className="border-glass-line relative z-20 flex h-[var(--title-bar-height)] shrink-0 items-center justify-between gap-3 border-b bg-transparent pl-3 select-none"
    onMouseDown={handleMouseDown}
   >
    <div className="flex items-center gap-2">
@@ -55,7 +55,7 @@ export function TitleBar({
        type="button"
        variant="ghost"
        size="icon-xs"
-       className="text-muted-foreground"
+       className="glass-paper-control text-muted-foreground"
        aria-label="Назад"
        disabled={!canGoBack}
        onClick={onBack}
@@ -68,7 +68,7 @@ export function TitleBar({
        type="button"
        variant="ghost"
        size="icon-xs"
-       className="text-muted-foreground"
+       className="glass-paper-control text-muted-foreground"
        aria-label="Вперёд"
        disabled={!canGoForward}
        onClick={onForward}

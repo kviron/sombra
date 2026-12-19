@@ -1,8 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 import {ImagePlus, Trash2} from 'lucide-react';
-import {groupService, useGroupBackground} from '@/entities/group';
-import {backgroundFileAccept, prepareBackgroundImage} from '@/shared/lib/background-image';
-import {bytesDataUrl} from '@/shared/lib/image-crop';
+import {useGroupBackground} from '@/entities/group';
+import {backgroundFileAccept} from '@/shared/lib/background-image';
+import {publishGroupBackground} from '../model/publish-group-background';
 import type {Group} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
 import {SettingsField} from '@/shared/ui/settings-field';
@@ -42,10 +42,8 @@ export function GroupBackgroundSettings({
   setError('');
   onBusyChange(true);
   try {
-   const image = file ? await prepareBackgroundImage(file, 1600, 1024 * 1024) : undefined;
-   const data = image ? bytesDataUrl(new Uint8Array(await image.arrayBuffer()), image.type) : '';
    if (!active.current) return;
-   await groupService.setBackground(group.id, data);
+   await publishGroupBackground(group.id, file, () => active.current);
    if (active.current) await refresh();
   } catch (reason) {
    if (active.current) setError(reason instanceof Error ? reason.message : 'Не удалось изменить фон группы.');
@@ -59,7 +57,7 @@ export function GroupBackgroundSettings({
  return (
   <SettingsField
    label="Фон группы"
-   description="Отображается в каналах этой группы у всех участников."
+   description="Участники видят его после загрузки, если не выбрали личный фон. Для видео и сцен из каталога можно опубликовать только статичное превью."
    control={
     <div className="grid gap-3">
      {background?.image && (
@@ -75,6 +73,7 @@ export function GroupBackgroundSettings({
         ref={input}
         type="file"
         accept={backgroundFileAccept}
+        aria-label="Файл общего фона"
         hidden
         onChange={event => {
          const file = event.currentTarget.files?.[0];

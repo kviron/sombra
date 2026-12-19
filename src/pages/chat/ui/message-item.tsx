@@ -25,6 +25,8 @@ import {reactionEmojis} from '../model/message-item-rules';
 import type {MessageActionId} from '../model/message-item-rules';
 import './messages.css';
 
+const emojiOnly = /^(?:(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[#*0-9]\uFE0F?\u20E3)[\uFE0F\u200D\p{Emoji_Modifier}\p{White_Space}]*)+$/u;
+
 const menuIcons: Record<MessageActionId, typeof Reply> = {
  reply: Reply,
  forward: Forward,
@@ -93,7 +95,9 @@ export const MessageItem = memo(function MessageItem({
  const invitedChannel =
   invitation &&
   state.voiceChannels.find(channel => channel.group === invitation.group && channel.id === invitation.channel);
- const standaloneMedia = gif || (!album && !model.hasText && (model.soloImage || sticker));
+ const standaloneEmoji =
+  !attachments.length && !m.replyTo && !model.forwardedAuthor && emojiOnly.test(m.text?.trim() ?? '');
+ const standaloneMedia = gif || standaloneEmoji || (!album && !model.hasText && (model.soloImage || sticker));
  const bubbleVariant = standaloneMedia ? 'ghost' : author ? 'default' : 'muted';
  const inlineVoiceMeta = attachments.length === 1 && isVoiceMessage(attachments[0].name);
  const authorHeader = !grouped && (
@@ -237,7 +241,7 @@ export const MessageItem = memo(function MessageItem({
       {bubbleVariant === 'ghost' && header}
       <Bubble variant={bubbleVariant} className={captionedPhoto ? 'max-w-[min(100%,320px)]' : 'max-w-full'}>
        <BubbleContent
-        data-inline-meta={!!m.text && (!soloAttachment || captionedPhoto) && !sticker && !gif && !reactions.length}
+        data-inline-meta={!!m.text && (!soloAttachment || captionedPhoto) && !standaloneMedia && !reactions.length}
        >
         {bubbleVariant !== 'ghost' && header}
         {m.replyTo && <MessageQuote reply={m.replyTo} userName={userName} onJump={model.replyOpen} />}

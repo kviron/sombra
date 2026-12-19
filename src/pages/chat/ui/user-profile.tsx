@@ -1,3 +1,4 @@
+import {ModalBackdrop, ModalSurface} from '@/shared/ui/dialog-surface';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import type {RefObject} from 'react';
 import {ConversationMaterialRows, type ProfileConversationMaterials} from '@/features/conversation-details';
@@ -40,7 +41,7 @@ export function UserProfile({
  const {isSelf, status, statusText, lastSeen, friendNote, shared, effects, applying, feedback, actions} = model;
 
  return (
-  <div
+  <ModalBackdrop
    className="modal-backdrop"
    onMouseDown={event => {
     if (event.target === event.currentTarget) {
@@ -49,14 +50,14 @@ export function UserProfile({
     }
    }}
   >
-   <section
+   <ModalSurface
     role="dialog"
     aria-modal="true"
     aria-labelledby="user-profile-name"
     className={cn(
      'user-profile',
      'relative max-h-[calc(100vh_-_var(--title-bar-height,32px)_-_80px)] w-[min(760px,100%)] overflow-auto',
-     'border-border bg-background/80 text-foreground rounded-[18px] border backdrop-blur-md'
+     'glass-raised border-glass-line text-foreground rounded-[18px] border'
     )}
     data-avatar-fx-priority="profile"
     onMouseDown={event => event.stopPropagation()}
@@ -285,7 +286,7 @@ export function UserProfile({
       </section>
      )}
     </div>
-   </section>
-  </div>
+   </ModalSurface>
+  </ModalBackdrop>
  );
 }

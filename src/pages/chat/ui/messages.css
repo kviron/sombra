@@ -1,4 +1,4 @@
-/* Reference lock: retain original dark shell and compact panels; classic chat bubbles. */
+
 /* Раскладку карточки задаёт этот файл, а не утилиты: .chat-message и его слоты —
    общий компонент shared/ui/message, который переопределяют нелейерные правила
    chat-extras.css, а утилиты Tailwind лежат в слое и всегда им проигрывают. */
@@ -35,17 +35,46 @@
  padding: 6px 10px;
 }
 
+.chat-message {
+ text-shadow: none;
+}
+
 .chat-message [data-slot='bubble'][data-variant='default'] {
- --chat-bubble-fill: color-mix(in srgb, var(--sombra-bubble-accent, var(--primary)) 88%, transparent);
+ --chat-bubble-pigment: var(--glass-message-sent);
 }
 
 .chat-message [data-slot='bubble'][data-variant='muted'] {
- --chat-bubble-fill: color-mix(in oklab, var(--muted) 65%, transparent);
+ --chat-bubble-pigment: var(--glass-message-received);
+}
+
+.chat-message [data-slot='bubble']:is([data-variant='default'], [data-variant='muted']) {
+ --chat-bubble-fill: var(--chat-bubble-pigment);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+ .chat-message [data-slot='bubble']:is([data-variant='default'], [data-variant='muted']) {
+  --chat-bubble-fill: color-mix(in srgb, var(--chat-bubble-pigment) var(--glass-message-opacity), transparent);
+ }
 }
 
 .chat-message [data-slot='bubble']:is([data-variant='default'], [data-variant='muted']) > [data-slot='bubble-content'] {
+ border-color: color-mix(in oklab, var(--glass-message-ink) 16%, transparent);
  background-color: var(--chat-bubble-fill);
- backdrop-filter: blur(6px);
+ color: var(--glass-message-ink);
+ -webkit-backdrop-filter: var(--glass-message-filter);
+ backdrop-filter: var(--glass-message-filter);
+}
+
+/* One blur per bubble: nested cards use an inset tint, not another backdrop root. */
+.chat-message [data-slot='bubble-content'] :is(.message-text pre, .attachment-file-card) {
+ background: color-mix(in oklab, var(--glass-message-ink) 11%, transparent);
+ color: inherit;
+ -webkit-backdrop-filter: none;
+ backdrop-filter: none;
+}
+
+.chat-message [data-slot='bubble-content'] .attachment-file-card:hover {
+ background: color-mix(in oklab, var(--glass-message-ink) 17%, transparent);
 }
 
 .chat-message .message-content[data-album] {
@@ -99,7 +128,7 @@
  line-height: 17px;
 }
 
-.chat-message [data-variant='default'] .message-meta {
+.chat-message [data-slot='bubble-content'] .message-meta {
  color: inherit;
 }
 
@@ -168,7 +197,6 @@
  font-size: 11px;
  line-height: 1.2;
  white-space: nowrap;
- opacity: 0.75;
 }
 
 /* Keep delivery metadata at the right edge, sharing the last text line if it fits. */
@@ -257,4 +285,25 @@
  .chat-history-button {
   transition: none;
  }
+}
+
+/* A mask/paint containment on the scroller would hide the wallpaper from its bubbles. */
+.message-scroll {
+ mask-image: none;
+ contain: layout style;
+}
+
+/* Use the voice pane's own backing layer, not a filter on the message ancestor. */
+.voice-chat-glass {
+ position: relative;
+}
+
+.voice-chat-glass::before {
+ position: absolute;
+ inset: 0;
+ background-color: var(--glass-panel);
+ -webkit-backdrop-filter: var(--glass-filter);
+ backdrop-filter: var(--glass-filter);
+ pointer-events: none;
+ content: '';
 }

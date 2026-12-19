@@ -1,5 +1,13 @@
+import {
+ appScope,
+ useActiveGroupWallpaper,
+ useWallpaper,
+ useSharedWallpaper,
+ WallpaperLayer
+} from '@/entities/wallpaper';
+import {groupService} from '@/entities/group';
 import {MeshGradient} from '@paper-design/shaders-react';
-import {useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTheme} from '../lib/useTheme';
 import './app-background.css';
 
@@ -19,13 +27,43 @@ const palettes = {
 };
 const noColors: string[] = [];
 
-export function AppBackground() {
+export function AppBackground({preview = false, groupsEnabled = true}: {preview?: boolean; groupsEnabled?: boolean}) {
  const {background, backgroundImage} = useTheme();
- if (backgroundImage) {
+ const activeGroup = useActiveGroupWallpaper();
+ const group = !preview && groupsEnabled ? activeGroup : undefined;
+ const personal = useWallpaper(group?.scope);
+ const global = useWallpaper(appScope);
+ const groupId = group?.group;
+ const sharedHash = personal.selection?.mode !== 'none' ? group?.sharedHash : undefined;
+ const loadShared = useCallback(async () => {
+  if (!groupId || !sharedHash) return '';
+  return (await groupService.background(groupId, sharedHash)).image;
+ }, [groupId, sharedHash]);
+ const shared = useSharedWallpaper(group?.scope, sharedHash, loadShared);
+ const [failed, setFailed] = useState<string[]>([]);
+
+ function custom(wallpaper: typeof global, source: string) {
+  const {selection, url} = wallpaper;
+  if (selection?.mode !== 'custom' || !url || (preview && selection.asset.mime.startsWith('video/'))) return;
+  return {key: url, url, mime: selection.asset.mime, source};
+ }
+ const active = [
+  custom(personal, 'personal-group'),
+  shared && {key: shared, url: shared, mime: 'image/webp', source: 'shared-group'},
+  custom(global, 'app'),
+  backgroundImage && {key: backgroundImage, url: backgroundImage, mime: 'image/*', source: 'legacy'}
+ ].find(item => item && !failed.includes(item.key));
+
+ if (active) {
   return (
-   <div aria-hidden="true" data-app-background="custom" className="pointer-events-none absolute inset-0 -z-10">
-    <img className="size-full object-cover" src={backgroundImage} alt="" draggable={false} />
-   </div>
+   <WallpaperLayer
+    key={active.key}
+    url={active.url}
+    mime={active.mime}
+    source={active.source}
+    groupId={active.source.endsWith('-group') ? group?.group : undefined}
+    onError={() => setFailed(items => [...items.slice(-7), active.key])}
+   />
   );
  }
  return <PresetBackground background={background === 'light-beams' ? 'light-beams' : 'mesh'} />;

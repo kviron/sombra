@@ -7,3 +7,4 @@ export * from './sticker-agent';
 export * from './user';
 export * from './voice';
 export * from './cache';
+export * from './wallpaper';

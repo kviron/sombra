@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {Input} from '@/shared/ui/input';
 import {useRef, useState} from 'react';
@@ -163,8 +164,8 @@ export function ConversationInfoDialog({
    }}
   >
    <DialogPrimitive.Portal>
-    <DialogPrimitive.Overlay className="modal-backdrop conversation-info-backdrop" />
-    <DialogPrimitive.Content
+    <DialogBackdrop className="modal-backdrop conversation-info-backdrop" />
+    <DialogSurface
      className="conversation-info-dialog conversation-info-positioned fixed top-1/2 left-1/2 z-[1001] flex max-h-[calc(100dvh_-_40px)] w-[min(440px,calc(100vw_-_24px))] [transform:translate(-50%,-50%)] flex-col overflow-hidden"
      aria-describedby={undefined}
      onOpenAutoFocus={event => {
@@ -384,7 +385,7 @@ export function ConversationInfoDialog({
        restoreFocus={restoreFocus}
       />
      )}
-    </DialogPrimitive.Content>
+    </DialogSurface>
    </DialogPrimitive.Portal>
   </DialogPrimitive.Root>
  );

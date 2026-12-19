@@ -1,0 +1,255 @@
+/* global document, window, FontFace, getComputedStyle */
+/* Example: PLAYWRIGHT_PATH=/path/to/playwright CHROME_PATH=/path/to/chromium SOMBRA_URL=http://127.0.0.1:1420 node scripts/fixtures/workshop-catalog-smoke.mjs */
+import assert from 'node:assert/strict';
+import {mkdir, readFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import path from 'node:path';
+const loadModule = createRequire(import.meta.url);
+const {chromium} = loadModule(process.env.PLAYWRIGHT_PATH || 'playwright');
+const origin = process.env.SOMBRA_URL || 'http://127.0.0.1:1420';
+const output = process.env.WALLPAPER_SCREENSHOTS || '.';
+const fixture =
+ '<!doctype html><html class="dark" lang="ru"><head><meta charset="utf-8"><title>Sombra · Workshop</title></head><body style="color-scheme:dark"><div id="fixture"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script></body></html>';
+
+let executablePath = process.env.CHROME_PATH;
+let chromiumArgs = ['--no-sandbox'];
+if (process.env.SPARTICUZ_PATH) {
+ const mod = loadModule(process.env.SPARTICUZ_PATH);
+ const slim = mod.default ?? mod;
+ executablePath = await slim.executablePath();
+ chromiumArgs = slim.args;
+}
+const browser = await chromium.launch({executablePath, args: chromiumArgs, headless: true});
+try {
+ await mkdir(output, {recursive: true});
+ const page = await browser.newPage({viewport: {width: 1280, height: 940}});
+ page.setDefaultTimeout(7500);
+ await page.route('**/*', route => {
+  const url = new URL(route.request().url());
+  if (url.origin !== origin) return route.abort();
+  if (url.pathname === '/catalog-fixture') return route.fulfill({body: fixture, contentType: 'text/html'});
+  return route.continue();
+ });
+ await page.addInitScript(() => {
+  globalThis.isTauri = true;
+  const items = [
+   {
+    id: '2345678917',
+    title: 'Полярная ночь',
+    kind: 'video',
+    tags: ['Природа', 'Ночь'],
+    importKind: 'video',
+    previewMime: 'image/png'
+   },
+   {
+    id: '3456789128',
+    title: 'Медные дюны',
+    kind: 'scene',
+    tags: ['Природа', 'Закат'],
+    importKind: 'preview',
+    previewMime: 'image/png'
+   },
+   {
+    id: '4567891239',
+    title: 'Огни города',
+    kind: 'image',
+    tags: ['Город'],
+    importKind: 'image',
+    previewMime: 'image/png'
+   },
+   {
+    id: '5678912340',
+    title: 'Горный горизонт',
+    kind: 'video',
+    tags: ['Природа'],
+    importKind: 'video',
+    previewMime: 'image/png'
+   }
+  ];
+  const sample = id => {
+   const c = document.createElement('canvas');
+   c.width = 600;
+   c.height = 340;
+   const ctx = c.getContext('2d');
+   const colors =
+    id === '3456789128'
+     ? ['#3f1730', '#e18865']
+     : id === '4567891239'
+       ? ['#28264b', '#963852']
+       : id === '5678912340'
+         ? ['#203f4a', '#94b6ae']
+         : ['#101944', '#577d9c'];
+   const g = ctx.createLinearGradient(0, 0, c.width, c.height);
+   g.addColorStop(0, colors[0]);
+   g.addColorStop(1, colors[1]);
+   ctx.fillStyle = g;
+   ctx.fillRect(0, 0, c.width, c.height);
+   ctx.fillStyle = '#ffdeaa';
+   ctx.beginPath();
+   ctx.arc(435, 100, 46, 0, Math.PI * 2);
+   ctx.fill();
+   for (let layer = 0; layer < 5; layer++) {
+    ctx.beginPath();
+    ctx.moveTo(0, c.height);
+    for (let x = 0; x <= c.width; x += 3)
+     ctx.lineTo(x, 195 + layer * 23 + 31 * Math.cos(x / (65 + layer * 7) + layer) + 15 * Math.sin(x / 35 + layer));
+    ctx.lineTo(c.width, c.height);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(12,21,35,' + (0.35 + 0.1 * layer) + ')';
+    ctx.fill();
+   }
+   const bytes = new Uint8Array([...atob(c.toDataURL().split(',')[1])].map(char => char.charCodeAt(0)));
+   return bytes.buffer;
+  };
+  window.__TAURI_INTERNALS__ = {
+   invoke: async (cmd, args) => {
+    if (cmd === 'open_steam_workshop_item') {
+     sessionStorage.setItem('test-opened-steam-item', args.id);
+     return;
+    }
+    if (cmd === 'read_wallpaper_catalog') return null;
+    if (cmd === 'pick_wallpaper_catalog') return {folder: 'uploads', items, limited: false};
+    if (cmd === 'forget_wallpaper_catalog') return;
+    if (cmd === 'preview_wallpaper_catalog') return sample(args.id);
+    if (cmd === 'import_wallpaper_catalog') return {id: 'a'.repeat(32), mime: 'video/mp4', source: 'desktop'};
+    if (cmd === 'remote_api' && args.request.op === 'steam_workshop_search') {
+     if (args.request.status_only) return {configured: true, items: []};
+     return {
+      configured: true,
+      items: [
+       {id: '9007199254740993', title: 'Тестовая карточка Steam', tags: ['Природа'], previewUrl: null},
+       {id: '2345678917', title: 'Локальная карточка Steam', tags: ['Ночь'], previewUrl: null}
+      ]
+     };
+    }
+    throw new Error('Unexpected mocked command: ' + cmd);
+   }
+  };
+ });
+ await page.goto(origin + '/catalog-fixture');
+ const inter = (
+  await readFile(
+   new URL('../../node_modules/@fontsource-variable/inter/files/inter-cyrillic-wght-normal.woff2', import.meta.url)
+  )
+ ).toString('base64');
+ const latin = (
+  await readFile(
+   new URL('../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2', import.meta.url)
+  )
+ ).toString('base64');
+ await page.evaluate(
+  async ({inter, latin}) => {
+   for (const [data, unicodeRange] of [
+    [inter, 'U+0400-052F'],
+    [latin, 'U+0000-024F']
+   ]) {
+    const font = await new FontFace('Fixture Inter', 'url(data:font/woff2;base64,' + data + ')', {
+     unicodeRange,
+     weight: '100 900'
+    }).load();
+    document.fonts.add(font);
+   }
+   document.documentElement.style.setProperty('--app-font-sans', 'Fixture Inter, sans-serif');
+   const reactModule = await import('/node_modules/.vite/deps/react.js');
+   const React = reactModule.default ?? reactModule;
+   const reactDom = await import('/node_modules/.vite/deps/react-dom_client.js');
+   const {createRoot} = reactDom.default ?? reactDom;
+   const {WorkshopCatalog} = await import('/src/entities/wallpaper/ui/workshop-catalog.tsx');
+   const {TooltipProvider} = await import('/src/shared/ui/tooltip.tsx');
+   await import('/src/app/styles/index.css?import');
+   const h = React.createElement;
+   createRoot(document.getElementById('fixture')).render(
+    h(
+     TooltipProvider,
+     null,
+     h(
+      'main',
+      {
+       className: 'mx-auto mt-10 grid gap-4 rounded-xl border p-5',
+       style: {
+        width: 940,
+        maxWidth: '94vw',
+        margin: '40px auto',
+        padding: 20,
+        background: 'linear-gradient(142deg, #391e32, #142331 65%, #301f29)'
+       }
+      },
+      h('h1', {className: 'text-lg font-semibold'}, 'Внешний вид'),
+      h(WorkshopCatalog, {
+       scope: 'app',
+       onShare: file =>
+        Promise.resolve(sessionStorage.setItem('test-shared-wallpaper', JSON.stringify([file.name, file.type])))
+      })
+     )
+    )
+   );
+  },
+  {inter, latin}
+ );
+ await page.getByRole('button', {name: 'Открыть каталог'}).click();
+ await page.getByRole('button', {name: 'Выбрать папку с обоями'}).click();
+ const first = page.getByText('Полярная ночь', {exact: true});
+ await first.waitFor({state: 'attached'});
+ await first.waitFor();
+ await page.locator('li img').first().waitFor();
+ await page.waitForFunction(() =>
+  [...document.querySelectorAll('li img')].every(img => img.complete && img.naturalWidth === 600)
+ );
+ await page.screenshot({path: path.join(output, 'sombra-workshop-installed.png'), fullPage: true});
+ const preview = page.getByRole('button', {name: 'Посмотреть обои: Полярная ночь'});
+ await preview.click();
+ const previewDialog = page.getByRole('dialog', {name: 'Полярная ночь'});
+ await previewDialog.waitFor();
+ assert.match(
+  await page
+   .locator('.sombra-modal-overlay:visible')
+   .last()
+   .evaluate(el => getComputedStyle(el, '::before').backdropFilter),
+  /blur\(/,
+  'Wallpaper preview uses the shared backdrop'
+ );
+ await page.screenshot({path: path.join(output, 'sombra-workshop-preview.png')});
+ await previewDialog.getByRole('button', {name: 'Закрыть превью'}).click();
+ await previewDialog.waitFor({state: 'hidden'});
+ await page.waitForFunction(
+  () => document.activeElement?.getAttribute('aria-label') === 'Посмотреть обои: Полярная ночь'
+ );
+ const shareCard = page.getByRole('listitem').filter({hasText: 'Медные дюны'});
+ const sharePreview = shareCard.getByRole('button', {name: 'Установить превью для группы'});
+ page.once('dialog', dialog => void dialog.dismiss());
+ await sharePreview.click();
+ assert.equal(await page.evaluate(() => sessionStorage.getItem('test-shared-wallpaper')), null);
+ page.once('dialog', dialog => void dialog.accept());
+ await sharePreview.click();
+ await page.getByText('Общий фон группы обновлён.', {exact: true}).waitFor();
+ assert.deepEqual(JSON.parse(await page.evaluate(() => sessionStorage.getItem('test-shared-wallpaper'))), [
+  'Медные дюны',
+  'image/png'
+ ]);
+ await page.getByRole('searchbox', {name: 'Поиск обоев'}).fill('закат');
+ await page.getByText('Медные дюны', {exact: true}).waitFor();
+ assert.equal(await page.getByText('Полярная ночь', {exact: true}).count(), 0);
+ await page.getByRole('searchbox', {name: 'Поиск обоев'}).fill('');
+ await page.getByRole('button', {name: 'Избранное: Полярная ночь'}).click();
+ await page.getByRole('button', {name: 'Избранное', exact: true}).click();
+ assert.equal(await page.getByRole('listitem').count(), 1);
+ await page.getByRole('button', {name: 'Установить фон'}).click();
+ await page.getByText('Установлены обои: Полярная ночь.', {exact: true}).waitFor();
+ assert.match(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), /video\/mp4/);
+ await page.getByRole('tab', {name: 'Steam Workshop', exact: true}).click();
+ await page.getByRole('searchbox', {name: 'Поиск в Steam Workshop'}).fill('сияние');
+ await page.getByRole('button', {name: 'Найти', exact: true}).click();
+ const steam = page.getByRole('link', {name: 'Подписаться в Steam'});
+ await steam.waitFor();
+ assert.match(await steam.getAttribute('href'), /id=9007199254740993$/);
+ await steam.click();
+ assert.equal(await page.evaluate(() => sessionStorage.getItem('test-opened-steam-item')), '9007199254740993');
+ const localCard = page.getByRole('listitem').filter({hasText: 'Локальная карточка Steam'});
+ await localCard.getByRole('button', {name: 'Установить фон'}).click();
+ await page.getByText('Установлены обои: Полярная ночь.', {exact: true}).waitFor();
+ console.log(
+  'PASS gallery selection, previews, tag search, favorites, apply, and configured online search (mock IPC).'
+ );
+} finally {
+ await browser.close();
+}

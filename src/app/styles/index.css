@@ -22,6 +22,10 @@
  --color-sidebar-primary: var(--sidebar-primary);
  --color-sidebar-foreground: var(--sidebar-foreground);
  --color-sidebar: var(--sidebar);
+ --color-glass-panel: var(--glass-panel);
+ --color-glass-content: var(--glass-content);
+ --color-glass-raised: var(--glass-raised);
+ --color-glass-line: var(--glass-line);
  --color-chart-5: var(--chart-5);
  --color-chart-4: var(--chart-4);
  --color-chart-3: var(--chart-3);
@@ -92,6 +96,64 @@
  --sidebar-accent-foreground: oklch(0.205 0 0);
  --sidebar-border: oklch(0.922 0 0);
  --sidebar-ring: oklch(0.708 0 0);
+ /* Materials follow the active palette, independently from the wallpaper. */
+ --glass-tint-strength: 0.35;
+ /* A little palette chroma keeps the material from turning into a black plate. */
+ --glass-panel-pigment: color-mix(in oklab, var(--sidebar) 84%, var(--primary));
+ --glass-raised-pigment: color-mix(in oklab, var(--popover) 86%, var(--primary));
+ --glass-panel: color-mix(in oklab, var(--glass-panel-pigment) calc(var(--glass-tint-strength) * 50%), transparent);
+ --glass-content: color-mix(in oklab, var(--glass-raised-pigment) calc(var(--glass-tint-strength) * 38%), transparent);
+ --glass-raised: color-mix(
+  in oklab,
+  var(--glass-raised-pigment) calc(34% + var(--glass-tint-strength) * 48%),
+  transparent
+ );
+ --glass-dialog: color-mix(in oklab, var(--glass-raised-pigment) calc(var(--glass-tint-strength) * 70%), transparent);
+ --glass-composer: color-mix(in oklab, var(--glass-raised-pigment) calc(var(--glass-tint-strength) * 56%), transparent);
+ /* Insets sit inside glass shells. Do not start another backdrop filter on every card or field. */
+ --glass-inset: color-mix(
+  in oklab,
+  var(--glass-raised-pigment) calc(22% + var(--glass-tint-strength) * 34%),
+  transparent
+ );
+ --glass-inset-readable: color-mix(
+  in oklab,
+  var(--glass-raised-pigment) calc(65% + var(--glass-tint-strength) * 14%),
+  transparent
+ );
+ --glass-inset-hover: color-mix(in oklab, var(--glass-inset) 78%, var(--foreground) 22%);
+ --glass-inset-active: color-mix(in oklab, var(--glass-inset) 75%, var(--primary) 25%);
+ --glass-line: color-mix(in oklab, var(--foreground) 21%, transparent);
+ --glass-scrim: color-mix(in oklab, var(--background) calc(var(--glass-tint-strength) * 14%), transparent);
+ --glass-dimmer: color-mix(in oklab, var(--background) calc(var(--glass-tint-strength) * 19%), transparent);
+ /* Dark ink needs a light floor on text-bearing glass, even at zero wallpaper dimming. */
+ --glass-paper-pigment: color-mix(in oklab, var(--sidebar) 94%, var(--primary));
+ --glass-paper-fill: color-mix(
+  in srgb,
+  var(--glass-paper-pigment) calc(78% + var(--glass-tint-strength) * 15%),
+  transparent
+ );
+ /* Large panes tint the backdrop lightly; only their actual labels need the denser paper above. */
+ --glass-paper-pane-tint: color-mix(
+  in srgb,
+  var(--glass-paper-pigment) calc(10% + var(--glass-tint-strength) * 42%),
+  transparent
+ );
+ --glass-paper-muted: color-mix(in oklab, var(--foreground) 70%, var(--muted-foreground));
+ --glass-paper-hover: color-mix(in oklab, var(--sidebar) 95%, var(--foreground));
+ --glass-paper-active: color-mix(in oklab, var(--sidebar) 84%, var(--primary));
+ --glass-ink-shadow: color-mix(in oklab, var(--background) 90%, transparent);
+ --glass-blur: 14px;
+ --glass-detail-blur: 12px;
+ --glass-modal-backdrop-filter: blur(var(--glass-detail-blur));
+ --glass-filter: blur(var(--glass-blur)) saturate(1.3) brightness(1.04) contrast(1.01);
+ --glass-detail-filter: blur(var(--glass-detail-blur)) saturate(1.13);
+ /* Message ink stays palette-relative even with a custom sender accent or clear shell glass. */
+ --glass-message-received: color-mix(in oklab, var(--card) 94%, var(--primary));
+ --glass-message-sent: color-mix(in oklab, var(--card) 78%, var(--sombra-bubble-accent, var(--primary)));
+ --glass-message-ink: var(--card-foreground);
+ --glass-message-opacity: 80%;
+ --glass-message-filter: blur(13px);
  /* Высота полосы заголовка — геометрия окна Tauri, а не оформление. */
  --title-bar-height: 2.5rem;
  /* Шрифт по умолчанию: стоковый shadcn (Geist). Оформление может его заменить. */
@@ -157,30 +219,153 @@
   @apply bg-background text-foreground;
   min-height: 100svh;
  }
- /* Подложка рукописных оверлеев: стоковый shadcn гасит фон так же (bg-black/50). */
- :is(
-  .modal-backdrop,
-  .sombra-modal-overlay,
-  .profile-effects-overlay,
-  .image-crop-overlay,
-  .group-roles-overlay,
-  .attachment-viewer-overlay,
-  .readers-overlay,
-  .sticker-preview-overlay,
-  .sticker-collection-overlay,
-  .message-link-overlay,
-  .update-guest-overlay
- ) {
-  background-color: oklch(0 0 0 / 0.5);
- }
- :is(.modal-backdrop, .image-crop-overlay, .sombra-modal-overlay) {
-  backdrop-filter: blur(6px);
- }
  :where([role='dialog'], [role='alertdialog']) {
-  background-color: var(--background);
+  background-color: var(--glass-dialog);
+  color: var(--popover-foreground);
  }
  button:not(:disabled),
  [role='button']:not(:disabled) {
   cursor: pointer;
  }
+}
+
+@layer components {
+ /* A separate paint layer keeps the modal surface and its text out of the blur. */
+ .sombra-modal-overlay {
+  isolation: isolate;
+  background-color: transparent;
+ }
+ .sombra-modal-overlay::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--modal-backdrop-color, var(--glass-dimmer));
+  -webkit-backdrop-filter: var(--glass-modal-backdrop-filter);
+  backdrop-filter: var(--glass-modal-backdrop-filter);
+ }
+
+ .sombra-modal-overlay[data-sombra-backdrop='covered']::before {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+ }
+
+ .sombra-dialog-surface {
+  border-radius: var(--radius-2xl);
+  border-color: var(--glass-line);
+ }
+
+ .sombra-modal-overlay-media {
+  --modal-backdrop-color: color-mix(in oklab, var(--background) 78%, transparent);
+ }
+
+ .app-surface::before {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -9;
+  height: calc(var(--title-bar-height) * 2);
+  background: linear-gradient(var(--glass-scrim), transparent);
+  pointer-events: none;
+  content: '';
+ }
+ .glass-panel {
+  background-color: var(--glass-panel);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+ }
+ .glass-readable,
+ .glass-panel,
+ .glass-composer {
+  text-shadow:
+   0 1px 3px var(--glass-ink-shadow),
+   0 0 4px var(--glass-ink-shadow);
+ }
+ .glass-composer {
+  background-color: var(--glass-composer);
+  -webkit-backdrop-filter: var(--glass-detail-filter);
+  backdrop-filter: var(--glass-detail-filter);
+ }
+ .glass-raised {
+  background-color: var(--glass-raised);
+  -webkit-backdrop-filter: var(--glass-detail-filter);
+  backdrop-filter: var(--glass-detail-filter);
+ }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+ :is(.glass-panel, .glass-composer, .glass-raised) {
+  transition-property: none;
+ }
+ .sombra-modal-overlay-media {
+  --modal-backdrop-color: var(--background);
+ }
+ :root {
+  --glass-panel: var(--sidebar);
+  --glass-content: var(--card);
+  --glass-raised: var(--popover);
+  --glass-dialog: var(--popover);
+  --glass-composer: var(--popover);
+  --glass-inset: var(--muted);
+  --glass-inset-readable: var(--card);
+  --glass-inset-hover: var(--secondary);
+  --glass-inset-active: var(--accent);
+  --glass-dimmer: var(--background);
+  --glass-ink-shadow: transparent;
+  --glass-paper-fill: var(--sidebar);
+  --glass-paper-pane-tint: var(--sidebar);
+  --glass-scrim: var(--background);
+  --glass-filter: none;
+  --glass-detail-filter: none;
+  --glass-modal-backdrop-filter: none;
+  --glass-message-opacity: 100%;
+  --glass-message-filter: none;
+ }
+}
+
+/* Paper is local to readable surfaces. The wallpaper, title strip and conversation stay clear. */
+:root:not(.dark) .glass-paper-pane {
+ --muted-foreground: var(--glass-paper-muted);
+ background-color: var(--glass-paper-pane-tint);
+ text-shadow: none;
+}
+
+:root:not(.dark) :is(.glass-paper, .glass-paper-control, .glass-paper-label) {
+ --muted-foreground: var(--glass-paper-muted);
+ background-color: var(--glass-paper-fill);
+ color: var(--foreground);
+ text-shadow: none;
+}
+
+:root:not(.dark) :is(.glass-paper-control, .glass-paper-label) {
+ border-radius: var(--radius-md);
+}
+
+:root:not(.dark) .glass-paper-label {
+ width: fit-content;
+ max-width: 100%;
+ padding-inline: 8px;
+}
+
+:root:not(.dark) svg.glass-paper-control {
+ padding: 3px;
+}
+
+:root:not(.dark)
+ .glass-paper-control:is(button, [role='menuitem']):is(
+  :hover:not(:disabled),
+  [aria-pressed='true'],
+  [data-popup-open]
+ ) {
+ background-color: var(--glass-paper-hover);
+}
+
+:root:not(.dark) .glass-paper-control:is([aria-pressed='true'], [aria-current='page'], .active, .selected) {
+ background-color: var(--glass-paper-active);
+}
+
+:root:not(.dark) .glass-paper-tray {
+ border-radius: var(--radius-lg);
+ padding: 3px 6px;
 }

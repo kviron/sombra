@@ -32,7 +32,7 @@ export function ChatProfileWidget({
 }) {
  const microphoneOff = call.muted || call.deaf;
  return (
-  <div className="chat-profile-widget">
+  <div className="chat-profile-widget glass-composer glass-paper">
    {children}
    <div className="profile flex items-center">
     <EntityContextMenu

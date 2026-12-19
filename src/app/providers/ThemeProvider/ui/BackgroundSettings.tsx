@@ -1,11 +1,36 @@
+import {useId} from 'react';
+import {appScope, SteamWallpaperSettings, WallpaperSettings, WorkshopCatalog} from '@/entities/wallpaper';
 import {PresetBackgroundSettings} from './PresetBackgroundSettings';
 import {BackgroundImageSettings} from './BackgroundImageSettings';
+import {useTheme} from '../lib/useTheme';
 
-export function BackgroundSettings() {
+export function BackgroundSettings({steamScope}: {steamScope?: string}) {
+ const heading = useId();
+ const {background, backgroundImage} = useTheme();
+ const fallback = backgroundImage
+  ? 'Ранее сохранённая картинка'
+  : background === 'light-beams'
+    ? 'Световые лучи'
+    : 'Градиент группы';
+
  return (
-  <>
-   <PresetBackgroundSettings />
-   <BackgroundImageSettings />
-  </>
+  <section aria-labelledby={heading} className="grid min-w-0 gap-3">
+   <header>
+    <h2 data-settings-plain-heading id={heading} className="text-base font-semibold">
+     Обои
+    </h2>
+    <p className="text-muted-foreground mt-0.5 text-xs">
+     По умолчанию для приложения. Личные фоны групп настраиваются отдельно.
+    </p>
+   </header>
+   <WorkshopCatalog scope={appScope} initiallyOpen embedded />
+   <WallpaperSettings
+    scope={appScope}
+    fallbackLabel={fallback}
+    fallbackControl={<PresetBackgroundSettings />}
+    legacyAction={backgroundImage ? <BackgroundImageSettings /> : undefined}
+   />
+   <SteamWallpaperSettings key={steamScope} scope={steamScope} />
+  </section>
  );
 }

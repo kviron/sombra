@@ -1,0 +1,420 @@
+use std::{
+    collections::HashSet,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Component, Path, PathBuf},
+    sync::Mutex,
+    time::Duration,
+};
+use tauri::{ipc::{InvokeBody, Request, Response}, Manager};
+use tauri_plugin_dialog::DialogExt;
+
+pub(crate) const FILE_LIMIT: u64 = 32 * 1024 * 1024;
+const CACHE_LIMIT: u64 = 256 * 1024 * 1024;
+pub(crate) const MANIFEST_LIMIT: u64 = 256 * 1024;
+const STALE_AGE: Duration = Duration::from_secs(86_400);
+const UNAVAILABLE: &str = "Кэш обоев недоступен.";
+static CACHE: Mutex<()> = Mutex::new(());
+
+#[derive(serde::Serialize)]
+pub struct Asset {
+    id: String,
+    mime: &'static str,
+    source: &'static str,
+}
+
+fn path_in_cache(root: &Path, id: &str) -> Result<PathBuf, String> {
+    if id.len() != 32
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
+        return Err("Недопустимый идентификатор фона.".into());
+    }
+    Ok(root.join(format!("{id}.asset")))
+}
+
+pub(crate) fn media_type(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if head.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else if head.len() >= 12 && head.get(4..8) == Some(b"ftyp") {
+        Some("video/mp4")
+    } else if head.starts_with(b"\x1a\x45\xdf\xa3") {
+        Some("video/webm")
+    } else {
+        None
+    }
+}
+
+pub(crate) fn root(window: &tauri::WebviewWindow) -> Result<PathBuf, String> {
+    if window.label() != "main" {
+        return Err("Фоны доступны только в главном окне.".into());
+    }
+    let root = window
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| UNAVAILABLE)?
+        .join("wallpapers");
+    fs::create_dir_all(&root).map_err(|_| UNAVAILABLE)?;
+    if !fs::symlink_metadata(&root)
+        .map_err(|_| UNAVAILABLE)?
+        .file_type()
+        .is_dir()
+    {
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(root)
+}
+
+pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let metadata = fs::symlink_metadata(path).map_err(|_| UNAVAILABLE)?;
+    if !metadata.file_type().is_file() || metadata.len() > limit {
+        return Err("Выберите обычный файл не больше 32 МиБ.".into());
+    }
+    let file = File::open(path).map_err(|_| UNAVAILABLE)?;
+    if !file.metadata().map_err(|_| UNAVAILABLE)?.is_file() {
+        return Err(UNAVAILABLE.into());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| UNAVAILABLE)?;
+    if bytes.is_empty() || bytes.len() as u64 > limit {
+        return Err("Выберите файл не больше 32 МиБ.".into());
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn save(root: &Path, selected: &Path) -> Result<Asset, String> {
+    let bytes = read_bounded(selected, FILE_LIMIT)?;
+    save_bytes(root, &bytes)
+}
+
+fn save_bytes(root: &Path, bytes: &[u8]) -> Result<Asset, String> {
+    let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
+    if bytes.is_empty() || bytes.len() as u64 > FILE_LIMIT {
+        return Err("Выберите файл не больше 32 МиБ.".into());
+    }
+    let mime = media_type(bytes).ok_or("Поддерживаются PNG, JPEG, WebP, MP4 и WebM.")?;
+    let used = fs::read_dir(root)
+        .map_err(|_| UNAVAILABLE)?
+        .try_fold(0_u64, |sum, entry| {
+            let meta = fs::symlink_metadata(entry?.path())?;
+            Ok::<u64, std::io::Error>(sum.saturating_add(if meta.is_file() {
+                meta.len()
+            } else {
+                0
+            }))
+        })
+        .map_err(|_| UNAVAILABLE)?;
+    if used.saturating_add(bytes.len() as u64) > CACHE_LIMIT {
+        return Err(
+            "Кэш обоев заполнен. Удалите несколько настроенных фонов или очистите кэш.".into(),
+        );
+    }
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let ready = path_in_cache(root, &id)?;
+    let pending = root.join(format!("{id}.tmp"));
+    let written = (|| {
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&pending)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&pending, &ready)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(pending);
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(Asset {
+        id,
+        mime,
+        source: "desktop",
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct WorkshopProject {
+    #[serde(rename = "type")]
+    kind: String,
+    file: Option<String>,
+    preview: Option<String>,
+}
+
+pub(crate) fn direct_file(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!(parts.next(), Some(Component::Normal(_)))
+        && parts.next().is_none()
+        && !name.contains(['/', '\\', ':'])
+}
+
+fn read_project(dir: &Path) -> Result<PathBuf, String> {
+    let bad_project = "Выберите папку проекта Wallpaper Engine с файлом project.json.";
+    let dir = dir.canonicalize().map_err(|_| bad_project)?;
+    let manifest =
+        read_bounded(&dir.join("project.json"), MANIFEST_LIMIT).map_err(|_| bad_project)?;
+    let project: WorkshopProject = serde_json::from_slice(&manifest).map_err(|_| bad_project)?;
+    let family = match project.kind.to_ascii_lowercase().as_str() {
+        "video" => Some("video/"),
+        "image" | "picture" => Some("image/"),
+        _ => None,
+    };
+    for (name, family) in [
+        project.file.zip(family),
+        project.preview.zip(Some("image/")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !direct_file(&name) {
+            continue;
+        }
+        let path = dir.join(name);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.file_type().is_file() || meta.len() == 0 || meta.len() > FILE_LIMIT {
+            continue;
+        }
+        let Ok(file) = File::open(&path) else {
+            continue;
+        };
+        let mut head = Vec::new();
+        if file.take(16).read_to_end(&mut head).is_err() {
+            continue;
+        }
+        if media_type(&head).is_some_and(|mime| mime.starts_with(family)) {
+            return Ok(path);
+        }
+    }
+    Err("В проекте нет поддерживаемого видео или статичного превью до 32 МиБ. Сцены и веб-страницы не запускаются.".into())
+}
+
+#[tauri::command]
+pub async fn cache_shared_wallpaper(
+    window: tauri::WebviewWindow,
+    request: Request<'_>,
+) -> Result<Asset, String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err(UNAVAILABLE.into());
+    };
+    if bytes.len() > 1024 * 1024 || media_type(bytes) != Some("image/webp") {
+        return Err("Недопустимый формат общего фона.".into());
+    }
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || save_bytes(&root(&window)?, &bytes))
+        .await
+        .map_err(|_| UNAVAILABLE.into())
+        .and_then(|result| result)
+}
+
+#[tauri::command]
+pub async fn import_wallpaper(window: tauri::WebviewWindow) -> Result<Option<Asset>, String> {
+    let root = root(&window)?;
+    let picker = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Выберите фон")
+        .add_filter("Фоны", &["png", "jpg", "jpeg", "webp", "mp4", "webm"]);
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(selected) = picker.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let path = selected
+            .into_path()
+            .map_err(|_| "Выберите локальный файл.")?;
+        save(&root, &path).map(Some)
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
+}
+
+#[tauri::command]
+pub async fn import_workshop_wallpaper(
+    window: tauri::WebviewWindow,
+) -> Result<Option<Asset>, String> {
+    let root = root(&window)?;
+    let picker = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Выберите скачанный проект Wallpaper Engine");
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(selected) = picker.blocking_pick_folder() else {
+            return Ok(None);
+        };
+        let path = selected
+            .into_path()
+            .map_err(|_| "Выберите локальную папку.")?;
+        save(&root, &read_project(&path)?).map(Some)
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
+}
+
+#[tauri::command]
+pub async fn read_wallpaper(window: tauri::WebviewWindow, id: String) -> Result<Response, String> {
+    let path = path_in_cache(&root(&window)?, &id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
+        let bytes = read_bounded(&path, FILE_LIMIT)?;
+        if media_type(&bytes).is_none() {
+            return Err(UNAVAILABLE.into());
+        }
+        Ok(Response::new(bytes))
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
+}
+
+#[tauri::command]
+pub async fn remove_wallpaper(window: tauri::WebviewWindow, id: String) -> Result<(), String> {
+    let path = path_in_cache(&root(&window)?, &id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(UNAVAILABLE.into()),
+        }
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
+}
+
+#[tauri::command]
+pub async fn prune_wallpapers(
+    window: tauri::WebviewWindow,
+    keep: Vec<String>,
+) -> Result<usize, String> {
+    let root = root(&window)?;
+    if keep.len() > 8192 {
+        return Err(UNAVAILABLE.into());
+    }
+    let keep: HashSet<_> = keep.into_iter().collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
+        let mut removed = 0;
+        for entry in fs::read_dir(&root).map_err(|_| UNAVAILABLE)? {
+            let path = entry.map_err(|_| UNAVAILABLE)?.path();
+            let Some(("asset" | "tmp", id)) = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .zip(path.file_stem().and_then(|id| id.to_str()))
+            else {
+                continue;
+            };
+            if keep.contains(id) || path_in_cache(&root, id).is_err() {
+                continue;
+            }
+            let meta = fs::symlink_metadata(&path).map_err(|_| UNAVAILABLE)?;
+            if meta.file_type().is_file()
+                && meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age >= STALE_AGE)
+            {
+                fs::remove_file(path).map_err(|_| UNAVAILABLE)?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
+}
+
+#[tauri::command]
+pub fn wallpaper_server_namespace(window: tauri::WebviewWindow) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err(UNAVAILABLE.into());
+    }
+    let url = reqwest::Url::parse(crate::remote::API).map_err(|_| UNAVAILABLE)?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(format!(
+        "{}{}",
+        url.origin().ascii_serialization(),
+        url.path().trim_end_matches('/')
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_direct_paths_and_uuid_cache_names() {
+        for name in [
+            "../bad.mp4",
+            "/bad.mp4",
+            "C:\\bad.mp4",
+            "foo/bar.mp4",
+            "..",
+            "abc:def.webp",
+        ] {
+            assert!(!direct_file(name), "{name}");
+        }
+        assert!(direct_file("Night Sky.mp4"));
+        assert!(path_in_cache(Path::new("cached"), "../bad").is_err());
+        assert!(path_in_cache(Path::new("cached"), "c53aac7b4cb94fba848977d6c82300af").is_ok());
+    }
+    #[test]
+    fn dispatches_only_known_nonactive_media() {
+        assert_eq!(media_type(b"\x89PNG\r\n\x1a\n"), Some("image/png"));
+        assert_eq!(media_type(b"\0\0\x00\x18ftypisom"), Some("video/mp4"));
+        assert_eq!(media_type(b"<script>alert(1)</script>"), None);
+    }
+}
+
+#[cfg(test)]
+mod workshop_files {
+    use super::*;
+    #[test]
+    fn imports_video_or_image_preview_but_does_not_run_scene_files() {
+        let dir = std::env::temp_dir().join(format!("sombra-workshop-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let png = b"\x89PNG\r\n\x1a\n";
+        let mp4 = b"\0\0\0\x18ftypisom";
+        fs::write(dir.join("cover.png"), png).unwrap();
+        fs::write(dir.join("file.mp4"), mp4).unwrap();
+        let manifest = dir.join("project.json");
+        fs::write(
+            &manifest,
+            br#"{"type":"video","file":"file.mp4","preview":"cover.png"}"#,
+        )
+        .unwrap();
+        let candidate = read_project(&dir).unwrap();
+        assert_eq!(candidate.file_name().unwrap(), "file.mp4");
+        let cache = dir.join("cache");
+        fs::create_dir(&cache).unwrap();
+        let asset = save(&cache, &candidate).unwrap();
+        let path = path_in_cache(&cache, &asset.id).unwrap();
+        assert_eq!(fs::read(path).unwrap(), mp4);
+        fs::write(
+            &manifest,
+            br#"{"type":"scene","file":"file.mp4","preview":"cover.png"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            read_project(&dir).unwrap().file_name().unwrap(),
+            "cover.png"
+        );
+        fs::write(
+            &manifest,
+            br#"{"type":"video","file":"../file.mp4","preview":"file.mp4"}"#,
+        )
+        .unwrap();
+        assert!(read_project(&dir).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

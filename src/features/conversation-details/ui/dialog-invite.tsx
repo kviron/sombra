@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Dialog as Modal} from 'radix-ui';
 import {X} from 'lucide-react';
 import type {ChatState, Dialog} from '@/shared/types';
@@ -28,8 +29,8 @@ export function DialogInvite({
    }}
   >
    <Modal.Portal>
-    <Modal.Overlay className="modal-backdrop" style={{zIndex: 1010}} />
-    <Modal.Content
+    <DialogBackdrop className="modal-backdrop" style={{zIndex: 1010}} />
+    <DialogSurface
      aria-describedby={undefined}
      onCloseAutoFocus={event => {
       event.preventDefault();
@@ -84,7 +85,7 @@ export function DialogInvite({
        {model.busy ? 'Приглашаем…' : 'Пригласить'}
       </Button>
      </footer>
-    </Modal.Content>
+    </DialogSurface>
    </Modal.Portal>
   </Modal.Root>
  );
