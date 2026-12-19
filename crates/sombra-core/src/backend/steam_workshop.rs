@@ -149,7 +149,13 @@ fn catalog(data: Value) -> Option<Vec<Value>> {
                     .filter_map(|tag| tag["tag"].as_str().or_else(|| tag.as_str()))
                     .find_map(wallpaper_kind);
                 let preview = row["preview_url"].as_str().and_then(preview);
-                Some(json!({"id": id, "title": title, "tags": tags, "previewUrl": preview, "kind": kind}))
+                let mut item = json!({"id": id, "title": title, "tags": tags, "previewUrl": preview, "kind": kind});
+                // Steam reports the primary published file, not its preview, actual network
+                // transfer or total library usage (which can include child items).
+                if let Some(bytes) = unsigned(&row["file_size"]).filter(|n| (1..=9_007_199_254_740_991).contains(n)) {
+                    item["publishedFileBytes"] = json!(bytes);
+                }
+                Some(item)
             })
             .collect(),
     )
@@ -228,10 +234,10 @@ mod tests {
     #[test]
     fn only_returns_sanitized_wallpaper_metadata() {
         let data = json!({"response":{"publishedfiledetails":[
-            {"publishedfileid":"9007199254740993","title":"Nebula","consumer_appid":431960,"preview_url":"https://images.steamusercontent.com/example","file_url":"private"},
+            {"publishedfileid":"9007199254740993","title":"Nebula","consumer_appid":431960,"preview_url":"https://images.steamusercontent.com/example","file_size":"208377344","preview_file_size":"514076","file_url":"private"},
             {"publishedfileid":"2","title":"Wrong app","consumer_appid":570},
             {"publishedfileid":"3","title":"Undesired","consumer_appid":431960,"tags":[{"tag":"Mature"}]},
-            {"publishedfileid":"4","title":"Bad preview","consumer_appid":431960,"preview_url":"https://images.steamusercontent.com.evil.example/a"},
+            {"publishedfileid":"4","title":"Bad preview","consumer_appid":431960,"file_size":"0","preview_file_size":"514076","preview_url":"https://images.steamusercontent.com.evil.example/a"},
             {"publishedfileid":"5","title":"Hidden","consumer_appid":431960,"visibility":1},
             {"publishedfileid":"6","title":"Unknown app"},
             {"publishedfileid":"7","title":"Malformed app","consumer_appid":"unknown"},
@@ -242,6 +248,8 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!(list[0]["id"], "9007199254740993");
         assert!(list[0].get("file_url").is_none());
+        assert_eq!(list[0]["publishedFileBytes"], 208377344);
+        assert!(list[1].get("publishedFileBytes").is_none());
         assert_eq!(list[1]["previewUrl"], Value::Null);
         assert_eq!(catalog(json!({"response":{"total":0}})), Some(vec![]));
         assert_eq!(request_body("&appid=1", &Value::Null)["appid"], WALLPAPER_ENGINE);

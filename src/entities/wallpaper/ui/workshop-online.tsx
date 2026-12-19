@@ -6,7 +6,7 @@ import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {OptionsSelect} from '@/shared/ui/select';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
-import {workshopBrowse, workshopItem, workshopKind, workshopKinds} from '../model/catalog';
+import {workshopDownloadTip, workshopBrowse, workshopItem, workshopKind, workshopKinds} from '../model/catalog';
 import {workshopService} from '../model/workshop-service';
 import {watchWorkshopDownload} from '../model/pending-workshop-download';
 import {WorkshopCard, WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
@@ -334,7 +334,7 @@ export function WorkshopOnline({
         ) : job ? null : downloader === 'ready' ? (
          <WorkshopCardAction
           label={'Скачать: ' + item.title}
-          tip="Скачать в Sombra"
+          tip={workshopDownloadTip('Скачать в Sombra', item.publishedFileBytes)}
           download
           disabled={activeTransfer}
           onClick={() => void startWorkshopTransfer(item)}
@@ -344,7 +344,7 @@ export function WorkshopOnline({
         ) : downloader === 'unsupported' ? (
          <WorkshopCardAction
           label="Скачать через Steam"
-          tip="Скачать через Steam: откроется страница подписки"
+          tip={workshopDownloadTip('Скачать через Steam: откроется страница подписки', item.publishedFileBytes)}
           download
           href={{url: workshopItem(item.id), onClick: event => openItem(event, item.id)}}
          >

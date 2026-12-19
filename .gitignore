@@ -35,3 +35,4 @@ Thumbs.db
 /src-tauri/resources/workshop-helper/DepotDownloader.exe
 /src-tauri/resources/workshop-helper/LICENSE
 /src-tauri/resources/workshop-helper/build-stamp.json
+/tools/workshop-helper/.build-stamp.json

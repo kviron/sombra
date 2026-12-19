@@ -19,7 +19,7 @@ From the checkout on Windows x64, with Git and the .NET 10 LTS SDK installed:
     & .\tools\workshop-helper\build.ps1
     npm run tauri:dev
 
-Run those commands in the same PowerShell window. Run build.ps1 once per new PowerShell window; it reuses locally verified output unless the recipe, patch, tests or artifact has changed. Use -Force for a fresh helper build. Start the native Sombra build in that same window so
+For local development run build.ps1 once, or again after a pull that changes the helper recipe. npm run tauri:dev recognizes the verified helper across PowerShell restarts. It neither downloads nor rebuilds an executable on its own. Use -Force for a clean helper build. For a non-dev build, start the native Sombra build in the same PowerShell window as build.ps1 so
 Rust embeds the measured SHA-256. A build without this validated optional resource
 keeps the existing Steam handoff. Sombra rejects a bundled helper that does not
 match its compile-time digest. Do not copy the stock upstream executable here.

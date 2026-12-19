@@ -1,5 +1,24 @@
 import type {CatalogItem, WorkshopKind} from '@/shared/types';
 
+const formatSize = new Intl.NumberFormat('ru', {maximumFractionDigits: 2});
+
+export function workshopSize(bytes?: number) {
+ if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes <= 0) return undefined;
+ const units = ['Б', 'КиБ', 'МиБ', 'ГиБ', 'ТиБ'];
+ let size = bytes;
+ let unit = 0;
+ while (size >= 1024 && unit < units.length - 1) {
+  size /= 1024;
+  unit += 1;
+ }
+ return formatSize.format(size) + ' ' + units[unit];
+}
+
+export function workshopDownloadTip(action: string, publishedFileBytes?: number) {
+ const size = workshopSize(publishedFileBytes);
+ return size ? action + ' · файл Workshop ' + size : action;
+}
+
 export const FAVORITES = 'sombra.wallpaper.catalog.favorites.v1';
 export const PAGE_SIZE = 8;
 export const workshopKinds = [

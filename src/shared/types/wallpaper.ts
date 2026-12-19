@@ -15,6 +15,7 @@ export type SteamWorkshopItem = {
  title: string;
  tags: string[];
  previewUrl: string | null;
+ publishedFileBytes?: number;
  kind?: WorkshopKind | null;
 };
 export type WorkshopKind = 'video' | 'image' | 'web' | 'scene';
