@@ -34,3 +34,4 @@ Thumbs.db
 # Optional locally built Workshop companion binary
 /src-tauri/resources/workshop-helper/DepotDownloader.exe
 /src-tauri/resources/workshop-helper/LICENSE
+/src-tauri/resources/workshop-helper/build-stamp.json

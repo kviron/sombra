@@ -8,7 +8,7 @@ meet the license's corresponding-source requirements.
 
 The Sombra-only mode accepts a single Wallpaper Engine published-file ID, legitimate
 Steam Mobile QR authorization, and a fresh staging directory. It only uses the current
-account’s allowed access and cannot request a new entitlement. Its login store is in-memory. For Workshop content it only writes a bounded selection of direct media
+account’s allowed access and cannot request a new entitlement. On Windows it remembers only the refresh credential issued to its own Steam Mobile QR login. Windows DPAPI encrypts it for the current Windows user in this Sombra profile. The helper does not read Steam or other applications' credentials, or send its own credential to Sombra's server. If Steam rejects the remembered sign-in, the helper clears it and asks for a fresh QR in the same download. For Workshop content it only writes a bounded selection of direct media
 files plus project.json; it does not execute or unpack wallpapers. It validates file
 names, destination paths and chunk ranges before the standard download writer. Direct
 HTTPS media uses an explicit Steam CDN allowlist, no redirects, and capped streaming.
@@ -17,8 +17,9 @@ This is application-level input validation, not a Windows OS sandbox.
 From the checkout on Windows x64, with Git and the .NET 10 LTS SDK installed:
 
     & .\tools\workshop-helper\build.ps1
+    npm run tauri:dev
 
-Then run the normal native Windows Sombra build from that same PowerShell session so
+Run those commands in the same PowerShell window. Run build.ps1 once per new PowerShell window; it reuses locally verified output unless the recipe, patch, tests or artifact has changed. Use -Force for a fresh helper build. Start the native Sombra build in that same window so
 Rust embeds the measured SHA-256. A build without this validated optional resource
 keeps the existing Steam handoff. Sombra rejects a bundled helper that does not
 match its compile-time digest. Do not copy the stock upstream executable here.

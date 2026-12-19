@@ -1,5 +1,5 @@
 diff --git a/DepotDownloader/AccountSettingsStore.cs b/DepotDownloader/AccountSettingsStore.cs
-index 7f2bbfe..cb4d812 100644
+index 7f2bbfefc63f442ffd58a3278f908104a8b85eb5..cb4d812efadc77964449dbf0439f19564ec0c6d7 100644
 --- a/DepotDownloader/AccountSettingsStore.cs
 +++ b/DepotDownloader/AccountSettingsStore.cs
 @@ -1 +1 @@
@@ -22,7 +22,7 @@ index 7f2bbfe..cb4d812 100644
 +            if (Instance.FileName == null)
 +                return; // A transient Workshop login cannot read or write account.config.
 diff --git a/DepotDownloader/ContentDownloader.cs b/DepotDownloader/ContentDownloader.cs
-index 967cc49..0e77127 100644
+index 967cc4991fb079b72666074339eee7a60e943e0f..0e77127b0086c853e7ef75b7b2d333ec62b5d93a 100644
 --- a/DepotDownloader/ContentDownloader.cs
 +++ b/DepotDownloader/ContentDownloader.cs
 @@ -1 +1 @@
@@ -181,37 +181,41 @@ index 967cc49..0e77127 100644
 -                var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
 +                var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
 diff --git a/DepotDownloader/DepotDownloader.csproj b/DepotDownloader/DepotDownloader.csproj
-index e07acec..9f0127c 100644
+index e07aceca2ac6912086fbcf162b94e65dbb3c0dba..1a2a6721524b08bd5fd01f2e2edc025988e03f5c 100644
 --- a/DepotDownloader/DepotDownloader.csproj
 +++ b/DepotDownloader/DepotDownloader.csproj
+@@ -1 +1 @@
+-﻿<Project Sdk="Microsoft.NET.Sdk">
++<Project Sdk="Microsoft.NET.Sdk">
 @@ -4 +4,2 @@
 -    <TargetFramework>net9.0</TargetFramework>
 +    <TargetFramework>net10.0</TargetFramework>
 +    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+@@ -31,0 +33 @@
++  <ItemGroup><PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" /></ItemGroup>
 diff --git a/DepotDownloader/DownloadConfig.cs b/DepotDownloader/DownloadConfig.cs
-index 144853b..78ec3cb 100644
+index 144853bf7efb11010aa3b01fa4146aefffe52789..78ec3cb3439ec404aaeb91d52cfc0613236a755b 100644
 --- a/DepotDownloader/DownloadConfig.cs
 +++ b/DepotDownloader/DownloadConfig.cs
 @@ -33,0 +34 @@ namespace DepotDownloader
 +        public bool WorkshopSafe { get; set; }
 diff --git a/DepotDownloader/Program.cs b/DepotDownloader/Program.cs
-index 26b7f16..037896b 100644
+index 26b7f16f7f1fbb91f0bc9c95048b75ce2c650a31..4f3b522953038ab8b880ec16b84de0a2457abf62 100644
 --- a/DepotDownloader/Program.cs
 +++ b/DepotDownloader/Program.cs
-@@ -1 +1 @@
--// This file is subject to the terms and conditions defined
-+﻿// This file is subject to the terms and conditions defined
-@@ -41 +41,32 @@ namespace DepotDownloader
+@@ -19,0 +20 @@ namespace DepotDownloader
++        internal static WorkshopSessionStore WorkshopSession { get; private set; }
+@@ -41 +42,34 @@ namespace DepotDownloader
 -            AccountSettingsStore.LoadFromFile("account.config");
 +            if (Array.Exists(args, arg => arg.Equals("-workshop-safe", StringComparison.OrdinalIgnoreCase)))
 +            {
 +                // In this mode only the host's fixed, credential-free command line is accepted.
 +                // Perform this before touching DepotDownloader's normal account storage.
-+                if (args.Length != 10 || args[0] != "-workshop-safe" || args[1] != "-app" ||
++                if (args.Length != 12 || args[0] != "-workshop-safe" || args[1] != "-app" ||
 +                    args[2] != "431960" || args[3] != "-pubfile" ||
 +                    !ulong.TryParse(args[4], System.Globalization.NumberStyles.None,
 +                        System.Globalization.CultureInfo.InvariantCulture, out var item) || item == 0 ||
-+                    args[5] != "-qr" || args[6] != "-dir" || args[8] != "-max-downloads" || args[9] != "4")
++                    args[5] != "-qr" || args[6] != "-dir" || args[8] != "-max-downloads" || args[9] != "4" || args[10] != "-session-dir" || !Path.IsPathFullyQualified(args[11]))
 +                {
 +                    Console.WriteLine("Invalid bounded Workshop request.");
 +                    return 1;
@@ -227,7 +231,9 @@ index 26b7f16..037896b 100644
 +                    Console.WriteLine("Workshop staging is unavailable.");
 +                    return 1;
 +                }
-+                args = args[1..];
++                // Keep the new directory flag private to the Sombra mode.
++                WorkshopSession = new WorkshopSessionStore(args[11]);
++                args = args[1..10];
 +                Console.OutputEncoding = System.Text.Encoding.UTF8;
 +                AccountSettingsStore.LoadTransient();
 +            }
@@ -235,9 +241,100 @@ index 26b7f16..037896b 100644
 +            {
 +                AccountSettingsStore.LoadFromFile("account.config");
 +            }
+@@ -69 +103 @@ namespace DepotDownloader
+-            ContentDownloader.Config.RememberPassword = HasParameter(args, "-remember-password");
++            ContentDownloader.Config.RememberPassword = ContentDownloader.Config.WorkshopSafe || HasParameter(args, "-remember-password");
+diff --git a/DepotDownloader/Steam3Session.cs b/DepotDownloader/Steam3Session.cs
+index 9104f332f09e4d5530a7a08cc13386eae0e8ee5c..4dc3a96762f645a1b2787cb7b7bc83627e9f7eb4 100644
+--- a/DepotDownloader/Steam3Session.cs
++++ b/DepotDownloader/Steam3Session.cs
+@@ -58,0 +59,2 @@ namespace DepotDownloader
++        private bool cachedWorkshopLogin;
++        private bool workshopQrAuthorized;
+@@ -62,0 +65,6 @@ namespace DepotDownloader
++            if (Program.WorkshopSession?.Load() is { } cached)
++            {
++                logonDetails.Username = cached.AccountName;
++                logonDetails.AccessToken = cached.RefreshToken;
++                cachedWorkshopLogin = true;
++            }
+@@ -433 +441 @@ namespace DepotDownloader
+-                if (logonDetails.Username != null)
++                if (logonDetails.Username != null && !ContentDownloader.Config.WorkshopSafe)
+@@ -461 +469 @@ namespace DepotDownloader
+-                            Console.Error.WriteLine("Failed to authenticate with Steam: " + ex.Message);
++                            Console.Error.WriteLine(ContentDownloader.Config.WorkshopSafe ? "Steam authentication failed." : "Failed to authenticate with Steam: " + ex.Message);
+@@ -474 +482 @@ namespace DepotDownloader
+-                                DeviceFriendlyName = nameof(DepotDownloader),
++                                DeviceFriendlyName = ContentDownloader.Config.WorkshopSafe ? "Sombra Workshop" : nameof(DepotDownloader),
+@@ -498 +506 @@ namespace DepotDownloader
+-                            Console.Error.WriteLine("Failed to authenticate with Steam: " + ex.Message);
++                            Console.Error.WriteLine(ContentDownloader.Config.WorkshopSafe ? "Steam authentication failed." : "Failed to authenticate with Steam: " + ex.Message);
+@@ -515 +523,3 @@ namespace DepotDownloader
+-                        if (result.NewGuardData != null)
++                        if (ContentDownloader.Config.WorkshopSafe)
++                            workshopQrAuthorized = true;
++                        else
+@@ -517 +527,3 @@ namespace DepotDownloader
+-                            AccountSettingsStore.Instance.GuardData[result.AccountName] = result.NewGuardData;
++                            if (result.NewGuardData != null)
++                            {
++                                AccountSettingsStore.Instance.GuardData[result.AccountName] = result.NewGuardData;
+@@ -519 +531,6 @@ namespace DepotDownloader
+-                            if (ContentDownloader.Config.UseQrCode)
++                                if (ContentDownloader.Config.UseQrCode)
++                                {
++                                    Console.WriteLine($"Success! Next time you can login with -username {result.AccountName} -remember-password instead of -qr.");
++                                }
++                            }
++                            else
+@@ -521 +538 @@ namespace DepotDownloader
+-                                Console.WriteLine($"Success! Next time you can login with -username {result.AccountName} -remember-password instead of -qr.");
++                                AccountSettingsStore.Instance.GuardData.Remove(result.AccountName);
+@@ -523,5 +539,0 @@ namespace DepotDownloader
+-                        }
+-                        else
+-                        {
+-                            AccountSettingsStore.Instance.GuardData.Remove(result.AccountName);
+-                        }
+@@ -529,2 +541,3 @@ namespace DepotDownloader
+-                        AccountSettingsStore.Instance.LoginTokens[result.AccountName] = result.RefreshToken;
+-                        AccountSettingsStore.Save();
++                            AccountSettingsStore.Instance.LoginTokens[result.AccountName] = result.RefreshToken;
++                            AccountSettingsStore.Save();
++                        }
+@@ -538 +551 @@ namespace DepotDownloader
+-                        Console.Error.WriteLine("Failed to authenticate with Steam: " + ex.Message);
++                        Console.Error.WriteLine(ContentDownloader.Config.WorkshopSafe ? "Steam authentication failed." : "Failed to authenticate with Steam: " + ex.Message);
+@@ -600,0 +614,19 @@ namespace DepotDownloader
++            if (ContentDownloader.Config.WorkshopSafe && (isSteamGuard || is2FA || isAccessToken))
++            {
++                // In Sombra only QR is supported. A revoked remembered credential
++                // gets one fresh QR in this request, not a password or Guard prompt.
++                if (cachedWorkshopLogin)
++                {
++                    Program.WorkshopSession?.Clear();
++                    cachedWorkshopLogin = false;
++                    logonDetails.Username = null;
++                    logonDetails.AccessToken = null;
++                    Reconnect();
++                }
++                else
++                {
++                    Abort(false);
++                }
++                return;
++            }
++
+@@ -672,0 +705,5 @@ namespace DepotDownloader
++            if (workshopQrAuthorized && logonDetails.Username is { } name && logonDetails.AccessToken is { } token)
++            {
++                workshopQrAuthorized = false;
++                Program.WorkshopSession?.Save(new WorkshopSessionStore.Credential(name, token));
++            }
 diff --git a/DepotDownloader/WorkshopPathPolicy.cs b/DepotDownloader/WorkshopPathPolicy.cs
 new file mode 100644
-index 0000000..b07b6bb
+index 0000000000000000000000000000000000000000..b07b6bbc52ace1fad278d1a9006433b691f403f8
 --- /dev/null
 +++ b/DepotDownloader/WorkshopPathPolicy.cs
 @@ -0,0 +1,140 @@
@@ -381,8 +478,133 @@ index 0000000..b07b6bb
 +        }
 +    }
 +}
+diff --git a/DepotDownloader/WorkshopSessionStore.cs b/DepotDownloader/WorkshopSessionStore.cs
+new file mode 100644
+index 0000000000000000000000000000000000000000..42f1b118cca6578b406cd6dba20f2a3868663728
+--- /dev/null
++++ b/DepotDownloader/WorkshopSessionStore.cs
+@@ -0,0 +1,119 @@
++// This file is subject to the terms and conditions defined
++// in file 'LICENSE', which is part of this source code package.
++#nullable enable
++using System;
++using System.IO;
++using System.Security.Cryptography;
++using System.Text;
++using System.Text.Json;
++
++namespace DepotDownloader;
++
++// Only Sombra's own QR-authorized refresh credential. Never read Steam or
++// DepotDownloader account.config; never persist passwords or Steam Guard data.
++internal sealed class WorkshopSessionStore(string directory)
++{
++    internal sealed record Credential(string AccountName, string RefreshToken);
++    private const int MaxBlob = 32 * 1024;
++    private const string FileName = ".steam-workshop-session.dpapi";
++    private static readonly byte[] Purpose = Encoding.UTF8.GetBytes("Sombra.Workshop.QR.Session.v1");
++
++    private string? PathIfAvailable()
++    {
++        if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(directory))
++            return null;
++        var attributes = File.GetAttributes(directory);
++        const FileAttributes Mask = FileAttributes.Directory | FileAttributes.ReparsePoint;
++        if ((attributes & Mask) != FileAttributes.Directory)
++            return null;
++        // The host supplies its app-owned wallpaper root, never a renderer path.
++        return Path.Combine(directory, FileName);
++    }
++
++    private static bool Valid(Credential? value) =>
++        value?.AccountName is { Length: > 0 and <= 256 } &&
++        value.RefreshToken is { Length: > 0 and <= 16000 };
++
++    private static bool Retryable(Exception e) => e is IOException or UnauthorizedAccessException
++        or CryptographicException or JsonException or ArgumentException or NotSupportedException;
++
++    private static void RejectSpecialFile(string path)
++    {
++        try
++        {
++            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
++                throw new IOException("Invalid Workshop session entry");
++        }
++        catch (FileNotFoundException) { }
++    }
++
++    internal Credential? Load()
++    {
++        if (!OperatingSystem.IsWindows())
++            return null;
++        byte[]? clear = null;
++        try
++        {
++            if (PathIfAvailable() is not { } path)
++                return null;
++            RejectSpecialFile(path);
++            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
++            if (input.Length is <= 0 or > MaxBlob)
++                return null;
++            var blob = new byte[(int)input.Length];
++            input.ReadExactly(blob);
++            clear = ProtectedData.Unprotect(blob, Purpose, DataProtectionScope.CurrentUser);
++            var value = JsonSerializer.Deserialize<Credential>(clear);
++            return Valid(value) ? value : null;
++        }
++        catch (Exception e) when (Retryable(e)) { return null; }
++        finally { if (clear is not null) CryptographicOperations.ZeroMemory(clear); }
++    }
++
++    internal bool Save(Credential value)
++    {
++        if (!OperatingSystem.IsWindows() || !Valid(value))
++            return false;
++        string? pending = null;
++        byte[]? clear = null;
++        try
++        {
++            if (PathIfAvailable() is not { } path)
++                return false;
++            RejectSpecialFile(path);
++            clear = JsonSerializer.SerializeToUtf8Bytes(value);
++            var blob = ProtectedData.Protect(clear, Purpose, DataProtectionScope.CurrentUser);
++            if (blob.Length > MaxBlob)
++                return false;
++            pending = Path.Combine(directory, $".steam-workshop-session-{Guid.NewGuid():N}.tmp");
++            using (var output = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.None))
++            {
++                output.Write(blob);
++                output.Flush(true);
++            }
++            File.Move(pending, path, true);
++            return true;
++        }
++        catch (Exception e) when (Retryable(e)) { return false; }
++        finally
++        {
++            if (clear is not null) CryptographicOperations.ZeroMemory(clear);
++            if (pending is not null)
++                try { File.Delete(pending); }
++                catch (Exception e) when (Retryable(e)) { }
++        }
++    }
++
++    internal void Clear()
++    {
++        try
++        {
++            if (PathIfAvailable() is { } path)
++            {
++                RejectSpecialFile(path);
++                File.Delete(path);
++            }
++        }
++        catch (Exception e) when (Retryable(e)) { }
++    }
++}
 diff --git a/global.json b/global.json
-index 2bc13e8..1e7fdfa 100644
+index 2bc13e80ad8321b2e095a8535e2c8ca6b9c9ad67..1e7fdfa95fd6615c9270c5c82a23b734d4cc8c59 100644
 --- a/global.json
 +++ b/global.json
 @@ -3 +3 @@

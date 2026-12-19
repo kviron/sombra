@@ -305,7 +305,7 @@ mod win {
         updates.send(Event::Preparing).map_err(|_| CANCELED)?;
         let mut command = silent(&exe);
         let mut child = command.args(["-workshop-safe", "-app", "431960", "-pubfile", id, "-qr", "-dir"])
-            .arg(&folder).args(["-max-downloads", "4"])
+            .arg(&folder).args(["-max-downloads", "4", "-session-dir"]).arg(root)
             .current_dir(&stage.0).stdout(Stdio::piped()).spawn().map_err(|_| UNAVAILABLE)?;
         let mut out = child.stdout.take().ok_or(UNAVAILABLE)?;
         let transfer = async {
