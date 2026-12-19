@@ -52,7 +52,11 @@ export function TitleBar({
 
  function handleMouseDown(event: MouseEvent<HTMLElement>) {
   if (!inTauri || event.button !== 0) return;
-  if ((event.target as Element).closest('button, a, input, [data-no-drag]')) {
+  const target = event.target;
+  // React portals bubble through the titlebar owner's React tree even outside its DOM.
+  // Never start native drag or resize from a dialog, menu or other portalled surface.
+  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
+  if (target.closest('button, a, input, [data-no-drag]')) {
    return;
   }
 

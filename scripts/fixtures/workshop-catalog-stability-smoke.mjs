@@ -5,7 +5,7 @@ import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const origin = process.env.SOMBRA_URL || 'http://127.0.0.1:1487';
 const fixture =
- '<!doctype html><html lang="ru"><body><div id="fixture" style="padding-top:48px"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script></body></html>';
+ '<!doctype html><html lang="ru"><body><div id="fixture"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script></body></html>';
 const endpoint = process.env.WEBVIEW2_FIXTURE_CDP_URL;
 const browser = endpoint
  ? await chromium.connectOverCDP(endpoint)
@@ -37,8 +37,10 @@ try {
    let rejectTransfer;
    const pending = args => new Promise((resolve, reject) => calls.push({args, resolve, reject}));
    globalThis.catalogCalls = calls;
+   globalThis.titlebarCommands = [];
    globalThis.isTauri = true;
    window.__TAURI_INTERNALS__ = {
+    metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main', windowLabel: 'main'}},
     transformCallback(callback) {
      const id = ++callbackId;
      callbacks.set(id, callback);
@@ -48,6 +50,10 @@ try {
      callbacks.delete(id);
     },
     invoke(command, args) {
+     if (command.startsWith('plugin:window|')) {
+      globalThis.titlebarCommands.push(command);
+      return Promise.resolve();
+     }
      if (command === 'read_wallpaper_catalog') return pending({local: true});
      if (command === 'workshop_downloader_status') return Promise.resolve(fallback ? 'missing' : 'ready');
      if (command === 'open_steam_workshop_item' && fallback) {
@@ -79,27 +85,21 @@ try {
    const dom = await import('/node_modules/.vite/deps/react-dom_client.js');
    const {createRoot} = dom.default ?? dom;
    const {WallpaperCatalogPicker} = await import('/src/entities/wallpaper/ui/wallpaper-catalog-picker.tsx');
-   document.documentElement.style.setProperty('--sombra-titlebar-bottom', '40px');
+   const {TitleBar} = await import('/src/shared/layouts/TitleBar/TitleBar.tsx');
+   const h = react.createElement;
    createRoot(document.querySelector('#fixture')).render(
-    react.createElement(
-     react.Fragment,
-     null,
-     react.createElement(
-      'header',
-      {className: 'fixed top-0 z-[200] h-10 w-full', style: {pointerEvents: 'auto'}, 'data-native-title-bar': true},
-      react.createElement(
-       'button',
-       {
-        className: 'absolute top-0 right-0 size-10',
-        onClick: () => {
-         globalThis.titleClicks = (globalThis.titleClicks ?? 0) + 1;
-        }
-       },
-       'Окно'
-      )
-     ),
-     react.createElement(WallpaperCatalogPicker, {scope: 'app', group: false, disabled: false})
-    )
+    h(TitleBar, {
+     inTauri: true,
+     isMaximized: true,
+     canGoBack: false,
+     canGoForward: false,
+     onBack: () => {},
+     onForward: () => {},
+     theme: 'dark',
+     onToggleTheme: () => {},
+     glass: true,
+     wallpaperCatalog: h(WallpaperCatalogPicker, {scope: 'app', group: false, disabled: false, iconOnly: true})
+    })
    );
   });
   const call = (index, handle) =>
@@ -120,8 +120,12 @@ try {
   const absence = catalog.getByRole('heading', {name: 'Нет установленных фонов'});
   const closeTo = (actual, expected) =>
    assert(Math.abs(actual - expected) < 1, JSON.stringify({actual, expected, viewport}));
+  const titlebar = page.locator('[data-native-title-bar]');
+  const commandLog = () => page.evaluate(() => globalThis.titlebarCommands);
+  const titleRect = await titlebar.boundingBox();
+
   const coords = await (async () => {
-   await page.getByRole('button', {name: 'Выбрать фон'}).click();
+   await page.getByRole('button', {name: 'Открыть каталог обоев'}).click();
    await catalog.waitFor();
    return catalog.boundingBox();
   })();
@@ -129,7 +133,7 @@ try {
    const rect = await catalog.boundingBox();
    closeTo(rect.height, coords.height);
    closeTo(rect.y, coords.y);
-   assert(rect.y >= 40 && rect.y + rect.height <= viewport.height);
+   assert(rect.y >= titleRect.y + titleRect.height && rect.y + rect.height <= viewport.height);
   }
 
   await waitCall(0);
@@ -138,6 +142,8 @@ try {
   await call(0, {folder: 'synthetic', items: [], limited: false, external: false});
   await absence.waitFor();
   await stable();
+  await catalog.locator('header').dblclick({position: {x: 97, y: 8}});
+  assert.deepEqual(await commandLog(), [], 'catalog portal must never start titlebar drag or restore the window');
   await catalog.getByRole('button', {name: 'Перейти в каталог'}).press('Enter');
   assert.equal(await workshop.getAttribute('aria-selected'), 'true');
   assert(await workshop.evaluate(tab => document.activeElement === tab));
@@ -216,6 +222,7 @@ try {
   await filter.click();
   await page.getByRole('menuitemradio', {name: 'Сцены', exact: true}).click();
   assert.equal(await filter.innerText(), 'Сцены');
+  assert.deepEqual(await commandLog(), [], 'option clicks must not reach native drag');
   assert(await firstCard.isVisible());
   assert.equal(await skeleton.count(), 0);
   await waitCall(4);
@@ -278,8 +285,8 @@ try {
   const qr = page.getByRole('dialog', {name: 'Вход в Steam для загрузки'});
   await qr.waitFor();
   const qrRect = await qr.boundingBox();
-  assert(qrRect.y >= 40 && qrRect.y + qrRect.height <= viewport.height);
-  await page.mouse.click(viewport.width - 18, 15);
+  assert(qrRect.y >= titleRect.y + titleRect.height && qrRect.y + qrRect.height <= viewport.height);
+  await page.mouse.click(Math.round(titleRect.width / 2), 14);
   assert(await qr.isVisible(), 'titlebar click must not close QR');
   await qr.getByRole('button', {name: 'Скрыть QR'}).click();
   await stableCard();
@@ -301,9 +308,14 @@ try {
   assert.equal(await progress.count(), 0);
   await stableCard();
   await stable();
-  await page.mouse.click(viewport.width - 18, 15);
+  await page.mouse.click(Math.round(titleRect.width / 2), 14);
   await stable();
-  assert((await page.evaluate(() => globalThis.titleClicks)) >= 1);
+  const nativeDragCount = (await commandLog()).filter(command => command.endsWith('|start_dragging')).length;
+  assert(nativeDragCount >= 1, 'real titlebar must remain draggable');
+  const before = (await commandLog()).filter(command => command.endsWith('|toggle_maximize')).length;
+  await titlebar.dblclick({position: {x: titleRect.width / 2, y: 14}});
+  assert.equal((await commandLog()).filter(command => command.endsWith('|toggle_maximize')).length, before + 1);
+  await stable();
 
   await card.getByRole('button', {name: 'Повторить загрузку: Проверка QR'}).click();
   await progress.waitFor();
