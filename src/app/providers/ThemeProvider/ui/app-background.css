@@ -1,15 +1,18 @@
 [data-app-background='mesh'],
+[data-app-background='bundled'],
 [data-wallpaper-source='sign-in'] {
- /* The stock gradient doubles as the offline fallback for a future bundled poster. */
- background-image:
-  var(--sombra-bundled-wallpaper, none),
-  radial-gradient(ellipse at bottom, color-mix(in srgb, var(--primary) 22%, var(--background)), var(--background) 75%);
+ background-image: radial-gradient(
+  ellipse at bottom,
+  color-mix(in srgb, var(--primary) 22%, var(--background)),
+  var(--background) 75%
+ );
  background-position: center;
  background-size: cover;
  background-repeat: no-repeat;
 }
 
-[data-app-background='custom']::after {
+[data-app-background='custom']:not([data-wallpaper-source='bundled-loop'])::after,
+[data-app-background='bundled']::after {
  position: absolute;
  inset: 0;
  background: var(--glass-scrim);

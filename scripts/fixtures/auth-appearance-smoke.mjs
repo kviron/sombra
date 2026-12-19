@@ -4,6 +4,7 @@
  * CHROME_PATH=/path/to/chromium PLAYWRIGHT_PATH=/path/to/playwright \
  * SOMBRA_URL=http://127.0.0.1:1420 node scripts/fixtures/auth-appearance-smoke.mjs
  * Set AUTH_SCREENSHOTS to an existing directory to save synthetic captures.
+ * With a separately built synthetic poster/loop, set SOMBRA_VERIFY_BUNDLED=1 to cover packaged defaults.
  */
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
@@ -31,10 +32,13 @@ const browser = await chromium.launch({
  args: ['--no-sandbox'],
  headless: true
 });
-const builtIn = '[data-app-background="mesh"]';
-const custom = '[data-app-background="custom"]';
+const checkBundled = process.env.SOMBRA_VERIFY_BUNDLED === '1';
+const builtIn = checkBundled ? '[data-app-background="bundled"]' : '[data-app-background="mesh"]';
+const custom = '[data-app-background="custom"]:not([data-wallpaper-source="bundled-loop"])';
+const bundledPoster = '[data-bundled-wallpaper-poster]';
+const bundledVideo = '[data-wallpaper-source="bundled-loop"] video';
 
-async function configure(page) {
+async function configure(page, {authenticated = false} = {}) {
  await page.routeWebSocket('**/*', socket => socket.close());
  await page.route('**/*', route => {
   const request = route.request();
@@ -45,7 +49,7 @@ async function configure(page) {
  });
  page.setDefaultTimeout(7500);
 
- let loggedIn = false;
+ let loggedIn = authenticated;
  function api(route, op) {
   switch (op) {
    case 'mail_auth_status':
@@ -91,6 +95,31 @@ async function assertGuest(page, name, theme, reduced) {
  }
 }
 
+async function assertBundled(page, reduced) {
+ const poster = page.locator(bundledPoster);
+ await poster.waitFor();
+ await poster.evaluate(image => image.decode());
+ const posterUrl = new URL(await poster.evaluate(image => image.currentSrc));
+ assert.equal(posterUrl.origin, origin);
+ assert.match(posterUrl.pathname, /\/assets\/poster-[^/]+\.webp$/);
+ if (reduced) {
+  await page.locator(bundledVideo).waitFor({state: 'detached'});
+ } else {
+  await page.waitForFunction(selector => {
+   const video = document.querySelector(selector);
+   return video && !video.paused && video.readyState >= 2 && video.currentTime > 0;
+  }, bundledVideo);
+  const {url, muted, loop} = await page
+   .locator(bundledVideo)
+   .evaluate(video => ({url: video.currentSrc, muted: video.muted, loop: video.loop}));
+  const loopUrl = new URL(url);
+  assert.equal(loopUrl.origin, origin);
+  assert.match(loopUrl.pathname, /\/assets\/loop-[^/]+\.webm$/);
+  assert.equal(muted, true);
+  assert.equal(loop, true);
+ }
+}
+
 async function takeShot(page, name) {
  if (screenshotDir) await page.screenshot({path: path.join(screenshotDir, name + '.png')});
 }
@@ -116,14 +145,58 @@ try {
    await configure(page);
    await page.goto(origin + '/#login');
    await assertGuest(page, 'Вход в аккаунт', theme, reduced);
+   if (checkBundled) await assertBundled(page, reduced);
    await takeShot(page, `login-${theme}-${reduced ? 'reduced' : 'glass'}`);
    await page.getByRole('link', {name: 'Создать аккаунт'}).click();
    await assertGuest(page, 'Создать аккаунт', theme, reduced);
+   if (checkBundled) await assertBundled(page, reduced);
    await takeShot(page, `register-${theme}-${reduced ? 'reduced' : 'glass'}`);
    await page.close();
   }
  }
  console.log('PASS: shared view, light/dark, reduced motion/transparency and narrow screen');
+
+ if (checkBundled) {
+  const freshChat = await browser.newPage({reducedMotion: 'no-preference'});
+  await configure(freshChat, {authenticated: true});
+  await freshChat.goto(origin);
+  await freshChat.getByRole('button', {name: 'Настройки пользователя'}).waitFor();
+  await assertBundled(freshChat, false);
+  assert.equal(await freshChat.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), null);
+  await freshChat.emulateMedia({reducedMotion: 'reduce'});
+  await assertBundled(freshChat, true);
+  await freshChat.close();
+
+  const noVideo = await browser.newPage({reducedMotion: 'no-preference', colorScheme: 'light'});
+  await configure(noVideo);
+  let requests = 0;
+  await noVideo.route('**/assets/loop-*.webm', route => {
+   requests++;
+   return route.abort();
+  });
+  const videoRequest = noVideo.waitForRequest('**/assets/loop-*.webm');
+  await noVideo.goto(origin + '/#login');
+  await videoRequest;
+  await assertGuest(noVideo, 'Вход в аккаунт', 'light', false);
+  await noVideo.waitForFunction(selector => {
+   const poster = document.querySelector(selector);
+   return poster?.complete && poster.naturalWidth > 0;
+  }, bundledPoster);
+  await noVideo.locator(bundledVideo).waitFor({state: 'detached'});
+  assert.equal(requests, 1);
+  await noVideo.close();
+
+  const noPoster = await browser.newPage({reducedMotion: 'no-preference'});
+  await configure(noPoster);
+  await noPoster.route('**/assets/poster-*.webp', route => route.abort());
+  await noPoster.goto(origin + '/#login');
+  await noPoster.locator('[data-app-background="mesh"]').waitFor();
+  assert.equal(await noPoster.locator(bundledVideo).count(), 0);
+  await noPoster.close();
+  console.log(
+   'PASS: build-packaged same-origin wallpaper before sign-in and in fresh chat, no personal preference written, static accessibility and missing-file fallbacks'
+  );
+ }
 
  const page = await browser.newPage({colorScheme: 'dark', reducedMotion: 'reduce'});
  await configure(page);

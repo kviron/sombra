@@ -13,6 +13,8 @@ import {useTheme} from '../lib/useTheme';
 import {useLegacyBackground} from '../lib/legacy-background-context';
 import {DEFAULT_APP_BACKGROUND} from '../lib/theme-context';
 import {useWallpaperPlayback} from '../lib/wallpaper-playback';
+import {bundledWallpaper} from '../lib/bundled-wallpaper';
+import {BundledBackground} from './BundledBackground';
 import './app-background.css';
 
 const palettes = {
@@ -44,7 +46,7 @@ export function AppBackground({
   return signInAccountId ? (
    <SignInBackground key={signInAccountId} accountId={signInAccountId} />
   ) : (
-   <PresetBackground background={DEFAULT_APP_BACKGROUND} />
+   <StandardBackground background={DEFAULT_APP_BACKGROUND} />
   );
  return <SelectedBackground preview={preview} />;
 }
@@ -54,7 +56,7 @@ function SignInBackground({accountId}: {accountId: string}) {
  const playback = useWallpaperPlayback();
  const [failedUrl, setFailedUrl] = useState<string>();
  if (!url || url === failedUrl || selection?.mode !== 'custom')
-  return <PresetBackground background={DEFAULT_APP_BACKGROUND} />;
+  return <StandardBackground background={DEFAULT_APP_BACKGROUND} />;
  return (
   <WallpaperLayer
    key={url}
@@ -113,7 +115,13 @@ function SelectedBackground({preview}: {preview: boolean}) {
    />
   );
  }
- return <PresetBackground background={background} />;
+ return <StandardBackground background={background} preview={preview} />;
+}
+
+function StandardBackground({background, preview = false}: {background: keyof typeof palettes; preview?: boolean}) {
+ const fallback = <PresetBackground background={background} />;
+ if (background !== DEFAULT_APP_BACKGROUND || !bundledWallpaper) return fallback;
+ return <BundledBackground {...bundledWallpaper} preview={preview} fallback={fallback} />;
 }
 
 function PresetBackground({background}: {background: keyof typeof palettes}) {
