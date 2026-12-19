@@ -1,5 +1,5 @@
 [data-app-background='mesh'],
-[data-app-background='bundled'],
+[data-wallpaper-source='bundled'],
 [data-wallpaper-source='sign-in'] {
  background-image: radial-gradient(
   ellipse at bottom,
@@ -11,8 +11,7 @@
  background-repeat: no-repeat;
 }
 
-[data-app-background='custom']:not([data-wallpaper-source='bundled-loop'])::after,
-[data-app-background='bundled']::after {
+[data-app-background='custom']::after {
  position: absolute;
  inset: 0;
  background: var(--glass-scrim);

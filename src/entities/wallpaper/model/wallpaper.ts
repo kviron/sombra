@@ -10,7 +10,7 @@ import {
  type Asset,
  type Selection
 } from './selection';
-import {allowedSignInWallpaper, desktopAppWallpaperId, signInWallpaperOwner} from './sign-in-selection';
+import {allowedSignInWallpaper, desktopAppWallpaperId} from './sign-in-selection';
 
 const prefix = 'sombra.wallpaper.v1.';
 const change = 'sombra:wallpaper-change';
@@ -18,7 +18,6 @@ const staleAge = 86_400_000;
 const sharedRetention = staleAge * 7;
 const sharedPrefix = 'sombra.wallpaper.shared.v1.';
 const signInOwnerKey = 'sombra.sign-in-wallpaper.owner.v1';
-const signInHiddenKey = 'sombra.sign-in-wallpaper.hidden.v1.';
 const records = 'assets';
 type Cached = {blob: Blob; saved: number};
 function readLocal(key: string) {
@@ -384,8 +383,7 @@ function readSignInSelection(scope?: string) {
   ? allowedSignInWallpaper({
      scope,
      wallpaper: rawFor(appScope),
-     owner: readLocal(signInOwnerKey),
-     hidden: readLocal(signInHiddenKey + scope) === '1'
+     owner: readLocal(signInOwnerKey)
     })
   : null;
 }
@@ -413,39 +411,29 @@ export function bindExistingSignInWallpaper(scope: string) {
  }
 }
 
-export function useSignInWallpaperSettings(scope?: string) {
- const wallpaper = useSyncExternalStore(
-  listen,
-  () => rawFor(appScope),
-  () => null
- );
- const owner = useSyncExternalStore(
-  listen,
-  () => readLocal(signInOwnerKey),
-  () => null
- );
- const approved = useSyncExternalStore(
-  listen,
-  () => readSignInSelection(scope),
-  () => null
- );
- const assetId = desktopAppWallpaperId(wallpaper);
- const claim = signInWallpaperOwner(owner);
- // An unclaimed legacy selection can be pinned explicitly to the verified profile.
- const canEnable = !!(scope && assetId && (!claim || claim.scope === scope || claim.assetId !== assetId));
-
- function setEnabled(enabled: boolean) {
-  if (!scope || !canEnable) return;
-  if (enabled && assetId) {
-   localStorage.setItem(signInOwnerKey, JSON.stringify({scope, assetId}));
-   localStorage.removeItem(signInHiddenKey + scope);
-  } else {
-   localStorage.setItem(signInHiddenKey + scope, '1');
-  }
-  window.dispatchEvent(new Event(change));
- }
-
- return {enabled: !!approved, canEnable, setEnabled};
+/** Reads the installed app resource, not the user wallpaper cache or any remote URL. */
+export function useBundledWallpaper(still: boolean) {
+ const [asset, setAsset] = useState<{url: string; mime: string; still: boolean}>();
+ useEffect(() => {
+  if (!tauri.isTauri()) return;
+  let active = true;
+  let url: string | undefined;
+  void tauri.commands.wallpapers
+   .readBundled(still)
+   .then(bytes => {
+    if (!active) return;
+    const mime = sniff(new Uint8Array(bytes, 0, Math.min(16, bytes.byteLength)));
+    if (!mime || bytes.byteLength > assetLimit || (still && mime.startsWith('video/'))) return;
+    url = URL.createObjectURL(new Blob([bytes], {type: mime}));
+    setAsset({url, mime, still});
+   })
+   .catch(() => {});
+  return () => {
+   active = false;
+   if (url) URL.revokeObjectURL(url);
+  };
+ }, [still]);
+ return asset?.still === still ? asset : undefined;
 }
 
 type GroupWallpaperContext = {

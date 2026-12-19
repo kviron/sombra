@@ -4,7 +4,6 @@
  * CHROME_PATH=/path/to/chromium PLAYWRIGHT_PATH=/path/to/playwright \
  * SOMBRA_URL=http://127.0.0.1:1420 node scripts/fixtures/auth-appearance-smoke.mjs
  * Set AUTH_SCREENSHOTS to an existing directory to save synthetic captures.
- * With a separately built synthetic poster/loop, set SOMBRA_VERIFY_BUNDLED=1 to cover packaged defaults.
  */
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
@@ -32,13 +31,11 @@ const browser = await chromium.launch({
  args: ['--no-sandbox'],
  headless: true
 });
-const checkBundled = process.env.SOMBRA_VERIFY_BUNDLED === '1';
-const builtIn = checkBundled ? '[data-app-background="bundled"]' : '[data-app-background="mesh"]';
-const custom = '[data-app-background="custom"]:not([data-wallpaper-source="bundled-loop"])';
-const bundledPoster = '[data-bundled-wallpaper-poster]';
-const bundledVideo = '[data-wallpaper-source="bundled-loop"] video';
+const builtIn = '[data-app-background="mesh"]';
+const installedDefault = '[data-wallpaper-source="bundled"]';
+const custom = '[data-app-background="custom"]:not([data-wallpaper-source="bundled"])';
 
-async function configure(page, {authenticated = false} = {}) {
+async function configure(page) {
  await page.routeWebSocket('**/*', socket => socket.close());
  await page.route('**/*', route => {
   const request = route.request();
@@ -49,7 +46,7 @@ async function configure(page, {authenticated = false} = {}) {
  });
  page.setDefaultTimeout(7500);
 
- let loggedIn = authenticated;
+ let loggedIn = false;
  function api(route, op) {
   switch (op) {
    case 'mail_auth_status':
@@ -69,11 +66,12 @@ async function configure(page, {authenticated = false} = {}) {
  }
 }
 
-async function assertGuest(page, name, theme, reduced) {
+async function assertGuest(page, name, theme, reduced, background = builtIn) {
  const panel = page.getByRole('region', {name, exact: true});
  await panel.waitFor();
+ await page.locator(background).waitFor();
  assert.equal(await panel.evaluate(el => el.matches('.glass-raised.auth-surface')), true);
- assert.equal(await page.locator(builtIn).count(), 1);
+ assert.equal(await page.locator(background).count(), 1);
  assert.equal(await page.locator(custom).count(), 0);
  assert.equal(await page.locator('html').evaluate(el => el.classList.contains('dark')), theme === 'dark');
  const appearance = await panel.evaluate(el => {
@@ -88,35 +86,10 @@ async function assertGuest(page, name, theme, reduced) {
  if (reduced) {
   assert.equal(appearance.alpha, 255);
   assert.equal(appearance.backdropFilter, 'none');
-  assert.equal(await page.locator(builtIn + ' canvas').count(), 0);
+  assert.equal(await page.locator(background + ' canvas').count(), 0);
  } else {
   assert.ok(appearance.alpha >= 80 && appearance.alpha < 255, 'panel must be translucent, not invisible or opaque');
   assert.match(appearance.backdropFilter, /blur/);
- }
-}
-
-async function assertBundled(page, reduced) {
- const poster = page.locator(bundledPoster);
- await poster.waitFor();
- await poster.evaluate(image => image.decode());
- const posterUrl = new URL(await poster.evaluate(image => image.currentSrc));
- assert.equal(posterUrl.origin, origin);
- assert.match(posterUrl.pathname, /\/assets\/poster-[^/]+\.webp$/);
- if (reduced) {
-  await page.locator(bundledVideo).waitFor({state: 'detached'});
- } else {
-  await page.waitForFunction(selector => {
-   const video = document.querySelector(selector);
-   return video && !video.paused && video.readyState >= 2 && video.currentTime > 0;
-  }, bundledVideo);
-  const {url, muted, loop} = await page
-   .locator(bundledVideo)
-   .evaluate(video => ({url: video.currentSrc, muted: video.muted, loop: video.loop}));
-  const loopUrl = new URL(url);
-  assert.equal(loopUrl.origin, origin);
-  assert.match(loopUrl.pathname, /\/assets\/loop-[^/]+\.webm$/);
-  assert.equal(muted, true);
-  assert.equal(loop, true);
  }
 }
 
@@ -145,69 +118,14 @@ try {
    await configure(page);
    await page.goto(origin + '/#login');
    await assertGuest(page, 'Вход в аккаунт', theme, reduced);
-   if (checkBundled) await assertBundled(page, reduced);
    await takeShot(page, `login-${theme}-${reduced ? 'reduced' : 'glass'}`);
    await page.getByRole('link', {name: 'Создать аккаунт'}).click();
    await assertGuest(page, 'Создать аккаунт', theme, reduced);
-   if (checkBundled) await assertBundled(page, reduced);
    await takeShot(page, `register-${theme}-${reduced ? 'reduced' : 'glass'}`);
    await page.close();
   }
  }
  console.log('PASS: shared view, light/dark, reduced motion/transparency and narrow screen');
-
- if (checkBundled) {
-  const freshChat = await browser.newPage({reducedMotion: 'no-preference'});
-  await configure(freshChat, {authenticated: true});
-  await freshChat.goto(origin);
-  await freshChat.getByRole('button', {name: 'Настройки пользователя'}).waitFor();
-  await assertBundled(freshChat, false);
-  assert.equal(await freshChat.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), null);
-  await freshChat.evaluate(() => {
-   Object.defineProperty(document, 'hidden', {configurable: true, value: true});
-   document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await freshChat.waitForFunction(selector => document.querySelector(selector)?.paused, bundledVideo);
-  await freshChat.evaluate(() => {
-   const key = 'sombra.wallpaper.playback.v1';
-   localStorage.setItem(key, JSON.stringify({pauseWhenHidden: false}));
-   window.dispatchEvent(new window.StorageEvent('storage', {key}));
-  });
-  await freshChat.waitForFunction(selector => !document.querySelector(selector)?.paused, bundledVideo);
-  await freshChat.emulateMedia({reducedMotion: 'reduce'});
-  await assertBundled(freshChat, true);
-  await freshChat.close();
-
-  const noVideo = await browser.newPage({reducedMotion: 'no-preference', colorScheme: 'light'});
-  await configure(noVideo);
-  let requests = 0;
-  await noVideo.route('**/assets/loop-*.webm', route => {
-   requests++;
-   return route.abort();
-  });
-  const videoRequest = noVideo.waitForRequest('**/assets/loop-*.webm');
-  await noVideo.goto(origin + '/#login');
-  await videoRequest;
-  await assertGuest(noVideo, 'Вход в аккаунт', 'light', false);
-  await noVideo.waitForFunction(selector => {
-   const poster = document.querySelector(selector);
-   return poster?.complete && poster.naturalWidth > 0;
-  }, bundledPoster);
-  await noVideo.locator(bundledVideo).waitFor({state: 'detached'});
-  assert.equal(requests, 1);
-  await noVideo.close();
-
-  const noPoster = await browser.newPage({reducedMotion: 'no-preference'});
-  await configure(noPoster);
-  await noPoster.route('**/assets/poster-*.webp', route => route.abort());
-  await noPoster.goto(origin + '/#login');
-  await noPoster.locator('[data-app-background="mesh"]').waitFor();
-  assert.equal(await noPoster.locator(bundledVideo).count(), 0);
-  await noPoster.close();
-  console.log(
-   'PASS: build-packaged same-origin wallpaper before sign-in and in fresh chat, no personal preference written, static accessibility and missing-file fallbacks'
-  );
- }
 
  const page = await browser.newPage({colorScheme: 'dark', reducedMotion: 'reduce'});
  await configure(page);
@@ -330,10 +248,101 @@ try {
  console.log('PASS: desktop picker, desktop auth routing and no private wallpaper read before authentication');
  await desktop.close();
 
+ const videoBytes = [...(await readFile(new URL('./wallpaper-test-fixture.webm', import.meta.url)))];
+ const installation = await browser.newPage({colorScheme: 'dark', reducedMotion: 'no-preference'});
+ await configure(installation);
+ await installation.addInitScript(videoBytes => {
+  const account = {id: 'factory-profile', username: 'owner', name: 'Чистая установка', bio: ''};
+  let signedIn = false;
+  let callbackId = 0;
+  globalThis.resourceReads = [];
+  globalThis.privateReads = [];
+  window.isTauri = true;
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener() {}};
+  window.__TAURI_INTERNALS__ = {
+   metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main'}},
+   transformCallback: () => ++callbackId,
+   unregisterCallback() {},
+   async invoke(command, args) {
+    if (command === 'desktop_accounts')
+     return {accounts: signedIn ? [account] : [], activeId: signedIn ? account.id : null};
+    if (command === 'wallpaper_server_namespace') return 'https://local-fixture.example.test/api';
+    if (command === 'read_bundled_wallpaper') {
+     globalThis.resourceReads.push(args.still);
+     if (sessionStorage.getItem('mock-broken-package') && !args.still) {
+      return new Uint8Array([26, 69, 223, 163, 1, 2, 3]).buffer;
+     }
+     if (args.still) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      return (await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))).arrayBuffer();
+     }
+     return new Uint8Array(videoBytes).buffer;
+    }
+    if (command === 'read_wallpaper') {
+     globalThis.privateReads.push(args.id);
+     throw new Error('No personal files on clean install');
+    }
+    if (command === 'remote_api') {
+     const {op} = args.request;
+     if (op === 'login') {
+      signedIn = true;
+      return {user: account};
+     }
+     if (op === 'me') return signedIn ? {user: account} : {};
+     if (op === 'state')
+      return {
+       me: account,
+       users: [account],
+       groups: [],
+       dialogs: [],
+       messages: [],
+       friends: [],
+       stickers: [],
+       bots: [],
+       features: {}
+      };
+     if (op === 'mail_auth_status') return {enabled: false};
+     if (op === 'sessions') return [];
+     return {};
+    }
+    if (command === 'plugin:app|version') return '0.1.64';
+    return null;
+   }
+  };
+ }, videoBytes);
+ await installation.goto(origin);
+ await assertGuest(installation, 'Вход в аккаунт', 'dark', false, installedDefault);
+ const installedVideo = installation.locator(installedDefault + ' video');
+ await installedVideo.waitFor();
+ await installation.waitForFunction(selector => {
+  const video = document.querySelector(selector);
+  return video && !video.paused && video.readyState >= 2 && video.currentTime > 0;
+ }, installedDefault + ' video');
+ assert.equal(await installedVideo.evaluate(video => video.muted), true);
+ await installation.getByRole('link', {name: 'Создать аккаунт'}).click();
+ await assertGuest(installation, 'Создать аккаунт', 'dark', false, installedDefault);
+ await installation.getByRole('link', {name: 'Войти', exact: true}).click();
+ await assertGuest(installation, 'Вход в аккаунт', 'dark', false, installedDefault);
+ await installation.getByLabel('Электронная почта', {exact: true}).fill('owner@example.test');
+ await installation.getByLabel('Пароль', {exact: true}).fill('mock-password-1');
+ await installation.getByRole('button', {name: 'Войти', exact: true}).click();
+ await installation.getByRole('button', {name: 'Настройки пользователя'}).waitFor();
+ await installedVideo.waitFor();
+ assert.equal(await installation.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), null);
+ assert.deepEqual(await installation.evaluate(() => globalThis.privateReads), []);
+ await installation.evaluate(() => sessionStorage.setItem('mock-broken-package', '1'));
+ await installation.reload();
+ await installation.locator(installedDefault + ' img').evaluate(image => image.decode());
+ assert.deepEqual(await installation.evaluate(() => [...new Set(globalThis.resourceReads)]), [false, true]);
+ await installation.close();
+ console.log(
+  'PASS: desktop resource wallpaper on a clean login, registration and after sign-in; shared player and image fallback'
+ );
+
  const reuse = await browser.newPage({colorScheme: 'dark', reducedMotion: 'reduce'});
  reuse.on('pageerror', error => console.error('Desktop mock error:', error.message));
  await configure(reuse);
- const videoBytes = [...(await readFile(new URL('./wallpaper-test-fixture.webm', import.meta.url)))];
  await reuse.addInitScript(videoBytes => {
   const account = {
    id: 'wallpaper-owner',
@@ -486,24 +495,16 @@ try {
  const catalogDialog = reuse.getByRole('dialog', {name: 'Каталог обоев'});
  await catalogDialog.getByRole('tab', {name: 'Установленные', exact: true}).waitFor();
  assert.equal(await catalogDialog.getByRole('button', {name: 'Открыть каталог', exact: true}).count(), 0);
+ assert.equal(await catalogDialog.getByText('Войти в Steam в браузере', {exact: true}).count(), 0);
+ assert.equal(await catalogDialog.getByText('Подписка и скачивание выполняются в Steam.', {exact: false}).count(), 0);
  await catalogDialog.getByRole('button', {name: 'Установить фон', exact: true}).click();
  await catalogDialog.waitFor({state: 'hidden'});
  assert.equal(await reuse.evaluate(() => sessionStorage.getItem('mock-imported-wallpaper')), '1234567890');
  await reuse.waitForFunction(element => element === document.activeElement, await catalogTrigger.elementHandle());
- const showOnLogin = reuse.getByRole('switch', {name: 'Показывать обои на экране входа'});
- assert.equal(await showOnLogin.isChecked(), true);
- await showOnLogin.click();
- assert.equal(await showOnLogin.isChecked(), false);
- await reuse.reload();
- await picker.waitFor();
- await pickOwner();
- await ownerLogin.waitFor();
- assert.equal(await reuse.locator(builtIn).count(), 1);
- assert.deepEqual(await reuse.evaluate(() => globalThis.wallpaperReads), []);
-
+ assert.equal(await reuse.getByRole('switch', {name: 'Показывать обои на экране входа'}).count(), 0);
  await reuse.evaluate(() => {
   const scope = JSON.stringify(['https://local-fixture.example.test/api', 'wallpaper-owner']);
-  localStorage.removeItem('sombra.sign-in-wallpaper.hidden.v1.' + scope);
+  localStorage.setItem('sombra.sign-in-wallpaper.hidden.v1.' + scope, '1');
   sessionStorage.setItem('mock-multi-profile', '1');
  });
  await reuse.reload();
@@ -545,7 +546,7 @@ try {
  assert.equal(await reuse.locator(builtIn).count(), 1);
  assert.equal(await loginVideo.count(), 0);
  console.log(
-  'PASS: cached sign-in video for selected verified profile only; opt-out, reduced motion and missing-file fallback'
+  'PASS: cached sign-in video for selected verified profile only; obsolete opt-out ignored, reduced motion and missing-file fallback'
  );
  await reuse.close();
 } finally {

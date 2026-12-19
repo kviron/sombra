@@ -3,11 +3,11 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
-use tauri::{ipc::Response, WebviewWindow};
+use tauri::{ipc::Response, path::BaseDirectory, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::wallpapers::{
-    direct_file, media_type, read_bounded, root, save, save_bytes, Asset, FILE_LIMIT, MANIFEST_LIMIT,
+    direct_file, media_type, read_bounded, root, save_bytes, Asset, FILE_LIMIT, MANIFEST_LIMIT,
 };
 
 const LINK: &str = ".catalog-directory.json";
@@ -179,6 +179,10 @@ fn project(base: &Path, id: &str) -> Option<Project> {
     if !directory(&dir) || dir.canonicalize().ok()?.parent() != Some(base) {
         return None;
     }
+    read_project(&dir, id)
+}
+
+fn read_project(dir: &Path, id: &str) -> Option<Project> {
     let raw = read_bounded(&dir.join("project.json"), MANIFEST_LIMIT).ok()?;
     let data: serde_json::Value = serde_json::from_slice(&raw).ok()?;
     let field = |key: &str| data.get(key).and_then(|v| v.as_str());
@@ -206,17 +210,17 @@ fn project(base: &Path, id: &str) -> Option<Project> {
     };
     let actual = family
         .zip(field("file"))
-        .and_then(|(family, name)| probe(&dir, name, FILE_LIMIT, family));
+        .and_then(|(family, name)| probe(dir, name, FILE_LIMIT, family));
     let image = field("preview")
-        .and_then(|name| probe(&dir, name, PREVIEW_LIMIT, "image/"))
+        .and_then(|name| probe(dir, name, PREVIEW_LIMIT, "image/"))
         .or_else(|| {
             if family != Some("image/") {
                 return None;
             }
-            field("file").and_then(|name| probe(&dir, name, PREVIEW_LIMIT, "image/"))
+            field("file").and_then(|name| probe(dir, name, PREVIEW_LIMIT, "image/"))
         });
     let gif = if image.is_none() {
-        field("preview").and_then(|name| gif_preview(&dir, name))
+        field("preview").and_then(|name| gif_preview(dir, name))
     } else {
         None
     };
@@ -364,6 +368,24 @@ fn catalog_project(cache: &Path, id: &str, library: bool) -> Result<Project, Str
     }
 }
 
+fn bundled_project(dir: &Path) -> Option<Project> {
+    if !directory(dir) {
+        return None;
+    }
+    let dir = dir.canonicalize().ok()?;
+    match fs::symlink_metadata(dir.join("project.json")) {
+        Ok(_) => read_project(&dir, "default"),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let catalog = scan_library(&dir).ok()?;
+            if catalog.limited || catalog.items.len() != 1 {
+                return None;
+            }
+            library_project(&dir, &catalog.items.first()?.id)
+        }
+        Err(_) => None,
+    }
+}
+
 #[tauri::command]
 pub async fn open_wallpaper_library(window: WebviewWindow) -> Result<(), String> {
     let cache = root(&window)?;
@@ -440,6 +462,52 @@ fn live_preview(entry: Project) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn project_preview(entry: &Project, library: bool) -> Result<Vec<u8>, String> {
+    let preview = entry.preview.as_ref().ok_or(BAD_ITEM)?;
+    let bytes = if entry.gif_preview {
+        static_gif_poster(preview)?
+    } else {
+        read_bounded(preview, if library { FILE_LIMIT } else { PREVIEW_LIMIT })?
+    };
+    if !media_type(&bytes).is_some_and(|mime| Some(mime) == entry.item.preview_mime) {
+        return Err(BAD_ITEM.into());
+    }
+    Ok(bytes)
+}
+
+fn project_media(entry: &Project) -> Result<Vec<u8>, String> {
+    let media = entry.media.as_ref().ok_or(BAD_ITEM)?;
+    if entry.gif_preview && entry.item.import_kind == Some("preview") {
+        static_gif_poster(media)
+    } else {
+        read_bounded(media, FILE_LIMIT)
+    }
+}
+
+fn bundled_media(dir: &Path, still: bool) -> Result<Vec<u8>, String> {
+    let entry = bundled_project(dir).ok_or(BAD_ITEM)?;
+    let bytes = if still && entry.item.import_kind == Some("video") {
+        project_preview(&entry, false)?
+    } else {
+        project_media(&entry)?
+    };
+    if !media_type(&bytes).is_some_and(|mime| !still || mime.starts_with("image/")) {
+        return Err(BAD_ITEM.into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn read_bundled_wallpaper(window: WebviewWindow, still: bool) -> Result<Response, String> {
+    if window.label() != "main" {
+        return Err(BAD_ITEM.into());
+    }
+    let dir = window.path().resolve("wallpapers/default", BaseDirectory::Resource).map_err(|_| BAD_ITEM)?;
+    tauri::async_runtime::spawn_blocking(move || bundled_media(&dir, still).map(Response::new))
+        .await
+        .map_err(|_| BAD_ITEM)?
+}
+
 #[tauri::command]
 pub async fn preview_wallpaper_catalog(
     window: WebviewWindow,
@@ -457,16 +525,7 @@ pub async fn preview_wallpaper_catalog(
             }
             return live_preview(entry).map(Response::new);
         }
-        let preview = entry.preview.ok_or(BAD_ITEM)?;
-        let bytes = if entry.gif_preview {
-            static_gif_poster(&preview)?
-        } else {
-            read_bounded(&preview, if library { FILE_LIMIT } else { PREVIEW_LIMIT })?
-        };
-        if !media_type(&bytes).is_some_and(|mime| Some(mime) == entry.item.preview_mime) {
-            return Err(BAD_ITEM.into());
-        }
-        Ok(Response::new(bytes))
+        project_preview(&entry, library).map(Response::new)
     })
     .await
     .map_err(|_| BAD_ITEM)?
@@ -477,12 +536,7 @@ pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library
     let cache = root(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let entry = catalog_project(&cache, &id, library.unwrap_or(false))?;
-        let media = entry.media.ok_or(BAD_ITEM)?;
-        if entry.gif_preview && entry.item.import_kind == Some("preview") {
-            save_bytes(&cache, &static_gif_poster(&media)?)
-        } else {
-            save(&cache, &media)
-        }
+        save_bytes(&cache, &project_media(&entry)?)
     })
     .await
     .map_err(|_| BAD_ITEM)?
@@ -538,6 +592,37 @@ mod tests {
         for id in ["0", "01", "1/2", "1?x=y", "18446744073709551616"] {
             assert!(open_workshop_item(id, |_| panic!("invalid ID reached opener")).is_err());
         }
+    }
+
+    #[test]
+    fn bundled_wallpaper_reuses_the_normal_project_and_loose_library() {
+        let tmp = std::env::temp_dir().join(format!("sombra-bundled-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join("default")).unwrap();
+        fs::create_dir_all(tmp.join("12345")).unwrap();
+        let base = tmp.canonicalize().unwrap();
+        let dir = base.join("default");
+        let video = b"\x1a\x45\xdf\xa3fixture";
+        let poster = b"\xff\xd8\xfftest";
+        for name in ["default", "12345"] {
+            let dest = base.join(name);
+            fs::write(dest.join("Clouds over Sombra.webm"), video).unwrap();
+            fs::write(dest.join("cover original.jpg"), poster).unwrap();
+            fs::write(dest.join("project.json"), br#"{"type":"video","file":"Clouds over Sombra.webm","preview":"cover original.jpg"}"#).unwrap();
+        }
+        let imported = project(&base, "12345").unwrap();
+        assert_eq!(bundled_media(&dir, false).unwrap(), project_media(&imported).unwrap());
+        assert_eq!(bundled_media(&dir, true).unwrap(), project_preview(&imported, false).unwrap());
+        fs::write(dir.join("project.json"), br#"{"type":"web","file":"index.html","preview":"cover original.jpg"}"#).unwrap();
+        fs::write(dir.join("index.html"), b"<html>not executed</html>").unwrap();
+        assert_eq!(bundled_media(&dir, false).unwrap().as_slice(), &poster[..]);
+        fs::write(dir.join("project.json"), br#"{"type":"video","file":"../12345/Clouds over Sombra.webm"}"#).unwrap();
+        assert!(bundled_media(&dir, false).is_err());
+        fs::remove_file(dir.join("project.json")).unwrap();
+        assert!(bundled_media(&dir, false).is_err(), "two loose files are ambiguous");
+        fs::remove_file(dir.join("cover original.jpg")).unwrap();
+        assert_eq!(bundled_media(&dir, false).unwrap().as_slice(), &video[..]);
+        assert!(bundled_media(&dir, true).is_err(), "a plain video has no image preview");
+        fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]

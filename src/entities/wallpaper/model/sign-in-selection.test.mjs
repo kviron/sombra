@@ -9,14 +9,13 @@ const otherServer = JSON.stringify(['https://second.example.test/api', 'me']);
 const media = {id, mime: 'video/webm', source: 'desktop'};
 const wallpaper = JSON.stringify({mode: 'custom', asset: media});
 const owner = JSON.stringify({scope: known, assetId: id});
-const approved = {scope: known, wallpaper, owner, hidden: false};
+const approved = {scope: known, wallpaper, owner};
 
 test('a sign-in wallpaper is tied to both a server and selected profile', () => {
  assert.equal(allowedSignInWallpaper(approved), wallpaper);
  for (const scope of [undefined, unknown, otherServer]) {
   assert.equal(allowedSignInWallpaper({...approved, scope}), null);
  }
- assert.equal(allowedSignInWallpaper({...approved, hidden: true}), null);
 });
 
 test('replacement, reset or invalid cache references cannot inherit an old claim', () => {

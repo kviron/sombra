@@ -1,6 +1,7 @@
 import {
  appScope,
  useActiveGroupWallpaper,
+ useBundledWallpaper,
  useSignInWallpaper,
  useWallpaper,
  useSharedWallpaper,
@@ -13,8 +14,6 @@ import {useTheme} from '../lib/useTheme';
 import {useLegacyBackground} from '../lib/legacy-background-context';
 import {DEFAULT_APP_BACKGROUND} from '../lib/theme-context';
 import {useWallpaperPlayback} from '../lib/wallpaper-playback';
-import {bundledWallpaper} from '../lib/bundled-wallpaper';
-import {BundledBackground} from './BundledBackground';
 import './app-background.css';
 
 const palettes = {
@@ -122,8 +121,29 @@ function SelectedBackground({preview}: {preview: boolean}) {
 
 function StandardBackground({background, preview = false}: {background: keyof typeof palettes; preview?: boolean}) {
  const fallback = <PresetBackground background={background} />;
- if (background !== DEFAULT_APP_BACKGROUND || !bundledWallpaper) return fallback;
- return <BundledBackground {...bundledWallpaper} preview={preview} fallback={fallback} />;
+ if (background !== DEFAULT_APP_BACKGROUND) return fallback;
+ return <InstalledDefault preview={preview} />;
+}
+
+function InstalledDefault({preview}: {preview: boolean}) {
+ const [failed, setFailed] = useState<'media' | 'still'>();
+ const still = preview || failed === 'media';
+ const asset = useBundledWallpaper(still);
+ const playback = useWallpaperPlayback();
+ if (!asset || failed === 'still') return <PresetBackground background={DEFAULT_APP_BACKGROUND} />;
+ return (
+  <WallpaperLayer
+   key={asset.url}
+   url={asset.url}
+   mime={asset.mime}
+   source="bundled"
+   filter={`brightness(${playback.brightness}%) saturate(${playback.saturation}%)`}
+   frameRate={playback.frameRate}
+   pauseWhenInactive={playback.pauseWhenInactive}
+   pauseWhenHidden={playback.pauseWhenHidden}
+   onError={() => setFailed(still ? 'still' : 'media')}
+  />
+ );
 }
 
 function PresetBackground({background}: {background: keyof typeof palettes}) {

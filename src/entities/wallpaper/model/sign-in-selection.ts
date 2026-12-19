@@ -21,15 +21,13 @@ export function desktopAppWallpaperId(raw: string | null) {
 export function allowedSignInWallpaper({
  scope,
  wallpaper,
- owner,
- hidden
+ owner
 }: {
  scope?: string;
  wallpaper: string | null;
  owner: string | null;
- hidden: boolean;
 }) {
- if (!scope || hidden) return null;
+ if (!scope) return null;
  const claim = signInWallpaperOwner(owner);
  if (!claim || claim.scope !== scope || claim.assetId !== desktopAppWallpaperId(wallpaper)) return null;
  return wallpaper;

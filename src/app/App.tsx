@@ -122,9 +122,7 @@ function AppContent() {
    auth={auth}
    route={inTauri ? '#chat' : route}
    onRetry={() => setAttempt(n => n + 1)}
-   appearanceSettings={
-    showChatMenu ? <AppearanceSettings steamScope={desktop.activeId} signInScope={signInScope} /> : null
-   }
+   appearanceSettings={showChatMenu ? <AppearanceSettings signInScope={signInScope} /> : null}
   />
  );
 

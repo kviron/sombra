@@ -47,6 +47,7 @@ export const commands = {
   pickCatalog: (library = false) => invoke<WallpaperCatalog | null>('pick_wallpaper_catalog', {library}),
   openLibrary: () => invoke<void>('open_wallpaper_library'),
   readCatalog: (library = false) => invoke<WallpaperCatalog | null>('read_wallpaper_catalog', {library}),
+  readBundled: (still: boolean) => invoke<ArrayBuffer>('read_bundled_wallpaper', {still}),
   forgetCatalog: (library = false) => invoke<void>('forget_wallpaper_catalog', {library}),
   previewCatalog: (id: string, library = false, live = false) =>
    invoke<ArrayBuffer>('preview_wallpaper_catalog', {id, library, live}),

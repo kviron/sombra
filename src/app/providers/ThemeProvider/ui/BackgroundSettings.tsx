@@ -1,17 +1,7 @@
 import {useId, useState} from 'react';
 import {Images, X} from 'lucide-react';
 import {Dialog} from 'radix-ui';
-import {
- appScope,
- SteamWallpaperSettings,
- useSignInWallpaperSettings,
- WallpaperLibrary,
- WallpaperSettings,
- WorkshopCatalog
-} from '@/entities/wallpaper';
-import {Label} from '@/shared/ui/label';
-import {SettingsField} from '@/shared/ui/settings-field';
-import {Switch} from '@/shared/ui/switch';
+import {appScope, WallpaperLibrary, WallpaperSettings, WorkshopCatalog} from '@/entities/wallpaper';
 import {Button} from '@/shared/ui/button';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {PresetBackgroundSettings} from './PresetBackgroundSettings';
@@ -20,7 +10,7 @@ import {WallpaperPlaybackSettings} from './WallpaperPlaybackSettings';
 import {useTheme} from '../lib/useTheme';
 import {useLegacyBackground} from '../lib/legacy-background-context';
 
-export function BackgroundSettings({steamScope, signInScope}: {steamScope?: string; signInScope?: string}) {
+export function BackgroundSettings({signInScope}: {signInScope?: string}) {
  const heading = useId();
  const [catalogOpen, setCatalogOpen] = useState(false);
  const {background} = useTheme();
@@ -58,7 +48,6 @@ export function BackgroundSettings({steamScope, signInScope}: {steamScope?: stri
      )}
      legacyAction={backgroundImage ? <BackgroundImageSettings /> : undefined}
     />
-    {signInScope && <SignInWallpaperSetting key={signInScope} scope={signInScope} />}
     <WallpaperPlaybackSettings />
    </section>
    <Dialog.Portal>
@@ -83,48 +72,9 @@ export function BackgroundSettings({steamScope, signInScope}: {steamScope?: stri
        initiallyOpen
        onApplied={() => setCatalogOpen(false)}
       />
-      <SteamWallpaperSettings key={steamScope} scope={steamScope} />
      </div>
     </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
- );
-}
-
-function SignInWallpaperSetting({scope}: {scope: string}) {
- const id = useId();
- const {enabled, canEnable, setEnabled} = useSignInWallpaperSettings(scope);
- const [error, setError] = useState(false);
- return (
-  <SettingsField
-   label={<Label htmlFor={id}>Показывать обои на экране входа</Label>}
-   description={
-    canEnable
-     ? 'После выбора этого профиля Sombra покажет сохранённые на устройстве обои. На экране выбора аккаунта останется встроенный фон.'
-     : 'Сначала примени локальные обои в этом профиле.'
-   }
-   control={
-    <Switch
-     id={id}
-     checked={enabled}
-     disabled={!canEnable}
-     onCheckedChange={value => {
-      try {
-       setEnabled(value);
-       setError(false);
-      } catch {
-       setError(true);
-      }
-     }}
-    />
-   }
-   footer={
-    error && (
-     <p role="alert" className="text-destructive text-xs">
-      Не удалось сохранить настройку экрана входа.
-     </p>
-    )
-   }
-  />
  );
 }

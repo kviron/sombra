@@ -103,7 +103,7 @@ function readThemeAccent() {
  return '#' + [red, green, blue].map(channel => channel.toString(16).padStart(2, '0')).join('');
 }
 
-export function AppearanceSettings({steamScope, signInScope}: {steamScope?: string; signInScope?: string}) {
+export function AppearanceSettings({signInScope}: {signInScope?: string}) {
  const {
   theme,
   themeMode,
@@ -330,7 +330,7 @@ export function AppearanceSettings({steamScope, signInScope}: {steamScope?: stri
      </div>
     </TabsContent>
     <TabsContent value="background" className="min-w-0">
-     <BackgroundSettings steamScope={steamScope} signInScope={signInScope} />
+     <BackgroundSettings signInScope={signInScope} />
     </TabsContent>
    </Tabs>
   </section>

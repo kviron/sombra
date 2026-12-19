@@ -68,6 +68,7 @@ fn main() {
     let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
             wallpaper_catalog::open_wallpaper_library, wallpaper_catalog::pick_wallpaper_catalog, wallpaper_catalog::read_wallpaper_catalog,
             wallpaper_catalog::forget_wallpaper_catalog, wallpaper_catalog::preview_wallpaper_catalog,
+            wallpaper_catalog::read_bundled_wallpaper,
             wallpaper_catalog::import_wallpaper_catalog, wallpaper_catalog::open_steam_workshop_item,
             wallpapers::cache_shared_wallpaper, wallpapers::import_wallpaper, wallpapers::import_workshop_wallpaper, wallpapers::read_wallpaper,
             wallpapers::remove_wallpaper, wallpapers::prune_wallpapers, wallpapers::wallpaper_server_namespace,

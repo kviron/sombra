@@ -5,7 +5,7 @@ export {
  useActiveGroupWallpaper,
  useDesktopWallpaperScope,
  useSignInWallpaper,
- useSignInWallpaperSettings,
+ useBundledWallpaper,
  useGroupWallpaperScope,
  useSelection,
  useSharedWallpaper,
