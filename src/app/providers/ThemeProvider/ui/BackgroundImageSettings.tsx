@@ -1,10 +1,10 @@
 import {useState} from 'react';
 import {Button} from '@/shared/ui/button';
-import {useTheme} from '../lib/useTheme';
+import {useLegacyBackground} from '../lib/legacy-background-context';
 
 /** Existing installations can retain or remove their legacy image; the unified chooser handles new files. */
 export function BackgroundImageSettings() {
- const {backgroundImage, backgroundBusy, removeBackground} = useTheme();
+ const {backgroundImage, backgroundBusy, removeBackground} = useLegacyBackground();
  const [error, setError] = useState('');
  if (!backgroundImage) return null;
  return (

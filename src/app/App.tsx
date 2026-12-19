@@ -14,7 +14,13 @@ import {Toaster} from '@/shared/ui';
 import {Button} from '@/shared/ui/button';
 import {MainLayout, TitleBar, WindowResizeHandles} from '@/shared/layouts';
 import {AppRouter, type AuthState} from '@/app/providers/router';
-import {AppBackground, AppearanceSettings, useTheme, withTheme} from '@/app/providers/ThemeProvider';
+import {
+ AppBackground,
+ AppearanceSettings,
+ LegacyBackgroundProvider,
+ useTheme,
+ withTheme
+} from '@/app/providers/ThemeProvider';
 import {useWindowMaximized} from '@/app/lib/use-window-maximized';
 import {TitleBarMenu} from '@/app/layout/title-bar-menu';
 
@@ -109,10 +115,10 @@ function AppContent() {
  );
 
  return (
-  <>
+  <LegacyBackgroundProvider enabled={showChatMenu}>
    <MainLayout
     className={`${showChatMenu ? 'chat-window' : 'auth-window'}`}
-    ambient={<AppBackground groupsEnabled={showChatMenu} />}
+    ambient={<AppBackground builtInOnly={!showChatMenu} />}
     titleBar={
      <TitleBar
       inTauri={inTauri}
@@ -200,7 +206,7 @@ function AppContent() {
     </ModalBackdrop>
    )}
    <Toaster position="bottom-right" theme={theme} offset={{bottom: 60, right: 20}} />
-  </>
+  </LegacyBackgroundProvider>
  );
 }
 

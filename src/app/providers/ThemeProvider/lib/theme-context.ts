@@ -24,15 +24,12 @@ export type ThemeContextValue = {
  accent: Accent;
  setAccent: (accent: Accent) => void;
  background: AppBackgroundId;
- backgroundImage?: string;
- backgroundBusy: boolean;
  setBackground: (background: AppBackgroundId) => void;
- uploadBackground: (file: File) => Promise<void>;
- removeBackground: () => Promise<void>;
 };
 
 export const THEME_STORAGE_KEY = 'mines-theme';
 export const BACKGROUND_STORAGE_KEY = 'sombra-background';
+export const DEFAULT_APP_BACKGROUND: AppBackgroundId = 'mesh';
 
 export const ThemeContext = createContext<ThemeContextValue | null>(null);
 

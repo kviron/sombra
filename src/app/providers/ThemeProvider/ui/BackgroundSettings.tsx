@@ -10,15 +10,17 @@ import {PresetBackgroundSettings} from './PresetBackgroundSettings';
 import {BackgroundImageSettings} from './BackgroundImageSettings';
 import {WallpaperPlaybackSettings} from './WallpaperPlaybackSettings';
 import {useTheme} from '../lib/useTheme';
+import {useLegacyBackground} from '../lib/legacy-background-context';
 
 export function BackgroundSettings({steamScope}: {steamScope?: string}) {
  const heading = useId();
- const {background, backgroundImage} = useTheme();
+ const {background} = useTheme();
+ const {backgroundImage} = useLegacyBackground();
  const fallback = backgroundImage
   ? 'Ранее сохранённая картинка'
   : background === 'light-beams'
     ? 'Световые лучи'
-    : 'Градиент группы';
+    : 'Встроенный фон Sombra';
 
  return (
   <section aria-labelledby={heading} className="grid min-w-0 gap-3">

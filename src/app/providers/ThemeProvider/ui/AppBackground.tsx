@@ -9,6 +9,8 @@ import {groupService} from '@/entities/group';
 import {MeshGradient} from '@paper-design/shaders-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {useTheme} from '../lib/useTheme';
+import {useLegacyBackground} from '../lib/legacy-background-context';
+import {DEFAULT_APP_BACKGROUND} from '../lib/theme-context';
 import {useWallpaperPlayback} from '../lib/wallpaper-playback';
 import './app-background.css';
 
@@ -28,11 +30,17 @@ const palettes = {
 };
 const noColors: string[] = [];
 
-export function AppBackground({preview = false, groupsEnabled = true}: {preview?: boolean; groupsEnabled?: boolean}) {
- const {background, backgroundImage} = useTheme();
+export function AppBackground({preview = false, builtInOnly = false}: {preview?: boolean; builtInOnly?: boolean}) {
+ if (builtInOnly) return <PresetBackground background={DEFAULT_APP_BACKGROUND} />;
+ return <SelectedBackground preview={preview} />;
+}
+
+function SelectedBackground({preview}: {preview: boolean}) {
+ const {background} = useTheme();
+ const {backgroundImage} = useLegacyBackground();
  const playback = useWallpaperPlayback();
  const activeGroup = useActiveGroupWallpaper();
- const group = !preview && groupsEnabled ? activeGroup : undefined;
+ const group = preview ? undefined : activeGroup;
  const personal = useWallpaper(group?.scope);
  const global = useWallpaper(appScope);
  const groupId = group?.group;
@@ -71,7 +79,7 @@ export function AppBackground({preview = false, groupsEnabled = true}: {preview?
    />
   );
  }
- return <PresetBackground background={background === 'light-beams' ? 'light-beams' : 'mesh'} />;
+ return <PresetBackground background={background} />;
 }
 
 function PresetBackground({background}: {background: keyof typeof palettes}) {
