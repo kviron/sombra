@@ -174,7 +174,7 @@ try {
      sessionStorage.setItem('test-library-open', library().folder);
      return;
     }
-    if (cmd === 'preview_wallpaper_catalog') return sample(args.id);
+    if (cmd === 'preview_wallpaper_catalog') return args.live ? capture() : sample(args.id);
     if (cmd === 'import_wallpaper_catalog')
      return {id: 'a'.repeat(32), mime: args.library ? 'image/png' : 'video/mp4', source: 'desktop'};
     if (cmd === 'remote_api' && args.request.op === 'steam_workshop_search') {
@@ -466,7 +466,7 @@ try {
  await page.getByRole('button', {name: 'Выбрать папку Workshop или DSH'}).click();
  const first = page.getByText('Полярная ночь', {exact: true});
  await first.waitFor({state: 'attached'});
- await first.waitFor();
+ await first.scrollIntoViewIfNeeded();
  await page.locator('li img').first().waitFor();
  await page.waitForFunction(() =>
   [...document.querySelectorAll('li img')].every(img => img.complete && img.naturalWidth === 600)
@@ -476,6 +476,7 @@ try {
  await preview.click();
  const previewDialog = page.getByRole('dialog', {name: 'Полярная ночь'});
  await previewDialog.waitFor();
+ await previewDialog.locator('[data-workshop-video-preview]').waitFor();
  assert.match(
   await page
    .locator('.sombra-modal-overlay:visible')

@@ -12,7 +12,7 @@ import {setWallpaper} from '../model/wallpaper';
 
 import {WorkshopCard} from './workshop-card';
 import {WorkshopOnline} from './workshop-online';
-import {WorkshopPreview} from './workshop-preview';
+import {LocalWorkshopPreview} from './workshop-preview';
 
 function CatalogAction({
  label,
@@ -41,28 +41,6 @@ function CatalogAction({
    <TooltipContent>{label}</TooltipContent>
   </Tooltip>
  );
-}
-
-function CatalogPreview({item}: {item: CatalogItem}) {
- const [src, setSrc] = useState<string>();
- useEffect(() => {
-  if (!item.previewMime) return;
-  let active = true;
-  let url: string | undefined;
-  void tauri.commands.wallpapers
-   .previewCatalog(item.id)
-   .then(bytes => {
-    if (!active) return;
-    url = URL.createObjectURL(new Blob([bytes], {type: item.previewMime ?? undefined}));
-    setSrc(url);
-   })
-   .catch(() => {});
-  return () => {
-   active = false;
-   if (url) URL.revokeObjectURL(url);
-  };
- }, [item.id, item.previewMime]);
- return <WorkshopPreview src={src} title={item.title} />;
 }
 
 export function WorkshopCatalog({
@@ -203,7 +181,7 @@ export function WorkshopCatalog({
    key={generation + ':' + item.id}
    title={item.title}
    kind={workshopKind(item.kind, item.tags, item.importKind)}
-   preview={<CatalogPreview item={item} />}
+   preview={<LocalWorkshopPreview item={item} />}
    extra={
     <CatalogAction
      label={'Избранное: ' + item.title}

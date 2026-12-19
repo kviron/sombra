@@ -48,7 +48,8 @@ export const commands = {
   openLibrary: () => invoke<void>('open_wallpaper_library'),
   readCatalog: (library = false) => invoke<WallpaperCatalog | null>('read_wallpaper_catalog', {library}),
   forgetCatalog: (library = false) => invoke<void>('forget_wallpaper_catalog', {library}),
-  previewCatalog: (id: string, library = false) => invoke<ArrayBuffer>('preview_wallpaper_catalog', {id, library}),
+  previewCatalog: (id: string, library = false, live = false) =>
+   invoke<ArrayBuffer>('preview_wallpaper_catalog', {id, library, live}),
   importCatalog: (id: string, library = false) => invoke<WallpaperAsset>('import_wallpaper_catalog', {id, library}),
   namespace: () => invoke<string>('wallpaper_server_namespace'),
   importFile: () => invoke<{id: string; mime: string; source: 'desktop'} | null>('import_wallpaper'),

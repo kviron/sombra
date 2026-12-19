@@ -14,6 +14,7 @@ const LINK: &str = ".catalog-directory.json";
 const LIBRARY_LINK: &str = ".library-directory.json";
 const PREVIEW_LIMIT: u64 = 1024 * 1024;
 static GIF_DECODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static LIVE_VIDEO_READ: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const MAX_ENTRIES: usize = 1200;
 const MAX_ITEMS: usize = 400;
 const BAD_FOLDER: &str = "Папка обоев недоступна. Выберите папку Workshop или DSH заново.";
@@ -427,16 +428,35 @@ pub async fn forget_wallpaper_catalog(window: WebviewWindow, library: Option<boo
     }
 }
 
+fn live_preview(entry: Project) -> Result<Vec<u8>, String> {
+    if entry.item.kind != "video" || entry.item.import_kind != Some("video") {
+        return Err(BAD_ITEM.into());
+    }
+    let _operation = LIVE_VIDEO_READ.try_lock().map_err(|_| BAD_ITEM)?;
+    let bytes = read_bounded(&entry.media.ok_or(BAD_ITEM)?, FILE_LIMIT)?;
+    if !matches!(media_type(&bytes), Some("video/mp4" | "video/webm")) {
+        return Err(BAD_ITEM.into());
+    }
+    Ok(bytes)
+}
+
 #[tauri::command]
 pub async fn preview_wallpaper_catalog(
     window: WebviewWindow,
     id: String,
     library: Option<bool>,
+    live: Option<bool>,
 ) -> Result<Response, String> {
     let cache = root(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let library = library.unwrap_or(false);
         let entry = catalog_project(&cache, &id, library)?;
+        if live.unwrap_or(false) {
+            if library {
+                return Err(BAD_ITEM.into());
+            }
+            return live_preview(entry).map(Response::new);
+        }
         let preview = entry.preview.ok_or(BAD_ITEM)?;
         let bytes = if entry.gif_preview {
             static_gif_poster(&preview)?
@@ -547,6 +567,33 @@ mod tests {
         assert_eq!(library_path(&cache).unwrap(), default);
         assert!(default.join("Dunes.jpg").is_file());
         assert!(ensure_library_path(&cache, &cache.canonicalize().unwrap()).is_err());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn workshop_live_preview_reads_only_local_bounded_video_without_importing() {
+        let tmp = std::env::temp_dir().join(format!("sombra-live-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(tmp.join("1")).unwrap();
+        fs::create_dir_all(tmp.join("2")).unwrap();
+        let base = tmp.canonicalize().unwrap();
+        let video = b"\x1a\x45\xdf\xa3fixture";
+        let source = base.join("1/source.webm");
+        fs::write(&source, video).unwrap();
+        fs::write(base.join("1/project.json"), br#"{"type":"video","file":"source.webm"}"#).unwrap();
+        fs::write(base.join("2/source.webm"), video).unwrap();
+        fs::write(base.join("2/poster.jpg"), b"\xff\xd8\xfftest").unwrap();
+        fs::write(base.join("2/project.json"), br#"{"type":"scene","file":"source.webm","preview":"poster.jpg"}"#).unwrap();
+        assert_eq!(live_preview(project(&base, "1").unwrap()).unwrap().as_slice(), video);
+        assert!(live_preview(project(&base, "2").unwrap()).is_err());
+        assert!(project(&base, "../1").is_none());
+        let entry = project(&base, "1").unwrap();
+        fs::write(&source, b"\xff\xd8\xfftest").unwrap();
+        assert!(live_preview(entry).is_err());
+        fs::write(&source, video).unwrap();
+        let entry = project(&base, "1").unwrap();
+        File::options().write(true).open(&source).unwrap().set_len(FILE_LIMIT + 1).unwrap();
+        assert!(live_preview(entry).is_err());
+        assert_eq!(fs::read_dir(base.join("1")).unwrap().count(), 2);
         fs::remove_dir_all(&tmp).unwrap();
     }
 

@@ -9,7 +9,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {workshopBrowse, workshopItem, workshopKind, workshopKinds} from '../model/catalog';
 import {workshopService} from '../model/workshop-service';
 import {WorkshopCard} from './workshop-card';
-import {WorkshopPreview} from './workshop-preview';
+import {LocalWorkshopPreview, WorkshopPreview} from './workshop-preview';
 
 const sorts = [
  {value: 'relevance', label: 'По умолчанию'},
@@ -92,7 +92,8 @@ export function WorkshopOnline({
        return {
         key: queryKey,
         items: [...distinct.values()].slice(0, MAX_RESULTS),
-        cursor: distinct.size < MAX_RESULTS && result.nextCursor !== cursor ? result.nextCursor ?? undefined : undefined
+        cursor:
+         distinct.size < MAX_RESULTS && result.nextCursor !== cursor ? (result.nextCursor ?? undefined) : undefined
        };
       });
      })
@@ -212,7 +213,13 @@ export function WorkshopOnline({
         key={item.id}
         title={item.title}
         kind={workshopKind(match?.kind ?? item.kind ?? undefined, item.tags, match?.importKind)}
-        preview={<WorkshopPreview src={item.previewUrl} title={item.title} />}
+        preview={
+         match ? (
+          <LocalWorkshopPreview key={match.id} item={match} fallback={item.previewUrl} />
+         ) : (
+          <WorkshopPreview src={item.previewUrl} title={item.title} />
+         )
+        }
        >
         {match ? (
          <Button type="button" size="sm" variant="outline" disabled={busyApplying} onClick={() => onApply(match)}>
