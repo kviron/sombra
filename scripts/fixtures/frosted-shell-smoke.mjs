@@ -611,7 +611,7 @@ async function main() {
   await page.reload();
   await ensureFonts(page);
   await openAppearance(page);
-  assert.equal(await slider.inputValue(), '0', 'zero glass tint survives reload');
+  assert.equal(await slider.getAttribute('aria-valuenow'), '0', 'zero glass tint survives reload');
   await backgroundTab.click();
   await button(page, 'Удалить свой фон').waitFor();
   page.once('dialog', dialog => void dialog.accept());

@@ -6,6 +6,8 @@ import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {OptionsSelect} from '@/shared/ui/select';
 import {Label} from '@/shared/ui/label';
+import {Slider} from '@/shared/ui/slider';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {getAccentColor, normalizeAccentColor} from '../lib/accent';
 import {isAppearance} from '../lib/appearance';
 import {DEFAULT_GLASS_BLUR, DEFAULT_GLASS_TINT, MAX_GLASS_BLUR} from '../lib/glass';
@@ -20,6 +22,191 @@ const themes = [
 ] as const;
 
 const GLASS_COLOR_PAUSE_MS = 180;
+const GLASS_SWATCH = '#b7a5e8';
+
+function ResetAppearanceValue({
+ label,
+ tip = label,
+ disabled,
+ onClick
+}: {
+ label: string;
+ tip?: string;
+ disabled: boolean;
+ onClick: () => void;
+}) {
+ return (
+  <Tooltip>
+   <TooltipTrigger
+    disabled={disabled}
+    render={
+     <Button type="button" variant="ghost" size="icon" aria-label={label} disabled={disabled} onClick={onClick} />
+    }
+   >
+    <RotateCcw aria-hidden />
+   </TooltipTrigger>
+   <TooltipContent>{tip}</TooltipContent>
+  </Tooltip>
+ );
+}
+
+function AppearanceColorField({
+ id,
+ label,
+ hexLabel,
+ value,
+ placeholder,
+ description,
+ defaultSwatch,
+ readDefaultColor,
+ resetLabel,
+ canReset,
+ onColorChange,
+ onReset
+}: {
+ id: string;
+ label: string;
+ hexLabel: string;
+ value: string | null;
+ placeholder: string;
+ description?: string;
+ defaultSwatch?: string;
+ readDefaultColor?: () => string;
+ resetLabel: string;
+ canReset: boolean;
+ onColorChange: (value: `#${string}`) => void;
+ onReset: () => void;
+}) {
+ const [hexDraft, setHexDraft] = useState<string | null>(null);
+ const [hexInvalid, setHexInvalid] = useState(false);
+
+ function clearHex() {
+  setHexDraft(null);
+  setHexInvalid(false);
+ }
+
+ return (
+  <SettingsField
+   label={label}
+   htmlFor={id}
+   description={description}
+   control={
+    <div data-appearance-color-picker className="flex flex-wrap items-center gap-2">
+     <div className="border-input focus-within:ring-ring/50 relative grid size-8 shrink-0 place-items-center rounded-lg border focus-within:ring-3">
+      <span aria-hidden className="bg-primary size-6 rounded-sm" style={{backgroundColor: value ?? defaultSwatch}} />
+      <Input
+       id={id}
+       type="color"
+       className="absolute inset-0 size-full cursor-pointer opacity-0"
+       value={value ?? defaultSwatch ?? '#000000'}
+       onClick={event => {
+        if (!value && readDefaultColor) event.currentTarget.value = readDefaultColor();
+       }}
+       onChange={event => {
+        const color = normalizeAccentColor(event.currentTarget.value);
+        if (color) onColorChange(color);
+        clearHex();
+       }}
+      />
+     </div>
+     <Input
+      aria-label={hexLabel}
+      aria-invalid={hexInvalid || undefined}
+      aria-describedby={hexInvalid ? id + '-error' : undefined}
+      className="min-w-0 flex-1"
+      placeholder={placeholder}
+      spellCheck={false}
+      maxLength={7}
+      value={hexDraft ?? value?.toUpperCase() ?? ''}
+      onChange={event => {
+       const next = event.target.value;
+       const color = normalizeAccentColor(next);
+       setHexDraft(next);
+       setHexInvalid(false);
+       if (color) onColorChange(color);
+      }}
+      onBlur={() => {
+       if (hexDraft && !normalizeAccentColor(hexDraft)) setHexInvalid(true);
+       else setHexDraft(null);
+      }}
+      onKeyDown={event => {
+       if (event.key === 'Enter') event.currentTarget.blur();
+      }}
+     />
+     <ResetAppearanceValue
+      label={resetLabel}
+      disabled={!canReset && hexDraft === null}
+      onClick={() => {
+       clearHex();
+       onReset();
+      }}
+     />
+    </div>
+   }
+   footer={
+    hexInvalid && (
+     <p id={id + '-error'} className="text-destructive text-sm">
+      Введите HEX, например #58C7A5.
+     </p>
+    )
+   }
+  />
+ );
+}
+
+function GlassSliderField({
+ id,
+ label,
+ description,
+ value,
+ valueText,
+ ariaValueText,
+ max,
+ defaultValue,
+ resetLabel,
+ onChange
+}: {
+ id: string;
+ label: string;
+ description: string;
+ value: number;
+ valueText: string;
+ ariaValueText?: string;
+ max: number;
+ defaultValue: number;
+ resetLabel: string;
+ onChange: (value: number) => void;
+}) {
+ return (
+  <SettingsField
+   label={label}
+   description={description}
+   control={
+    <div className="flex min-w-0 items-center gap-2">
+     <Slider
+      id={id}
+      className="h-6 min-w-0 flex-1"
+      aria-label={label}
+      aria-valuetext={ariaValueText ?? valueText}
+      min={0}
+      max={max}
+      step={1}
+      value={[value]}
+      onValueChange={([next]) => onChange(next)}
+     />
+     <output aria-hidden className="text-muted-foreground w-11 shrink-0 text-right text-xs tabular-nums">
+      {valueText}
+     </output>
+     <ResetAppearanceValue
+      label={resetLabel}
+      disabled={value === defaultValue}
+      onClick={() => onChange(defaultValue)}
+     />
+    </div>
+   }
+  />
+ );
+}
 
 function GlassColorField({color, onApply}: {color: string | null; onApply: (value: string | null) => void}) {
  const [draft, setDraft] = useState<string | null>(null);
@@ -62,31 +249,18 @@ function GlassColorField({color, onApply}: {color: string | null; onApply: (valu
  }
 
  return (
-  <SettingsField
-   label={<Label htmlFor="glass-color">Цвет стекла</Label>}
+  <AppearanceColorField
+   id="glass-color"
+   label="Цвет стекла"
+   hexLabel="HEX цвета стекла"
    description="Оттенок применяется после короткой паузы. Не меняет цвет текста или обоев."
-   control={
-    <div className="flex items-center gap-2">
-     <Input
-      id="glass-color"
-      type="color"
-      value={displayedColor ?? '#b7a5e8'}
-      onChange={event => change(event.currentTarget.value)}
-      className="size-8 cursor-pointer p-1"
-     />
-     <span className="text-muted-foreground text-xs">{displayedColor ?? 'Без оттенка'}</span>
-     <Button
-      type="button"
-      size="icon-sm"
-      variant="ghost"
-      aria-label="Сбросить цвет стекла"
-      disabled={displayedColor === null}
-      onClick={reset}
-     >
-      <RotateCcw />
-     </Button>
-    </div>
-   }
+   value={displayedColor}
+   defaultSwatch={GLASS_SWATCH}
+   placeholder="Без оттенка"
+   resetLabel="Сбросить цвет стекла"
+   canReset={displayedColor !== null}
+   onColorChange={change}
+   onReset={reset}
   />
  );
 }
@@ -122,15 +296,8 @@ export function AppearanceSettings({signInScope}: {signInScope?: string}) {
  } = useTheme();
  const accentColor = getAccentColor(accent, theme);
  const [activeTab, setActiveTab] = useState('theme');
- const [hexDraft, setHexDraft] = useState<string | null>(null);
- const [hexInvalid, setHexInvalid] = useState(false);
  const [previewColor, setPreviewColor] = useState<string | null>(null);
  const currentColor = previewColor ?? accentColor;
-
- function previewAccent(color: `#${string}`) {
-  setPreviewColor(color);
-  setAccent(color);
- }
 
  return (
   <section aria-label="Оформление приложения" className="grid gap-3">
@@ -186,146 +353,47 @@ export function AppearanceSettings({signInScope}: {signInScope?: string}) {
         />
        }
       />
-      <SettingsField
-       label={<Label htmlFor="glass-tint">Затемнение стекла</Label>}
+      <GlassSliderField
+       id="glass-tint"
+       label="Затемнение стекла"
        description="0% убирает общее затемнение. Размытие и локальные подложки под текстом остаются."
-       control={
-        <div className="flex items-center gap-2">
-         <input
-          id="glass-tint"
-          type="range"
-          min={0}
-          max={100}
-          step={1}
-          value={glassTint}
-          onChange={event => setGlassTint(event.currentTarget.valueAsNumber)}
-          className="accent-primary min-w-0 flex-1"
-          aria-valuetext={glassTint + '%'}
-         />
-         <output htmlFor="glass-tint" className="text-muted-foreground w-9 shrink-0 text-right text-xs tabular-nums">
-          {glassTint}%
-         </output>
-         <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Сбросить затемнение стекла"
-          disabled={glassTint === DEFAULT_GLASS_TINT}
-          onClick={() => setGlassTint(DEFAULT_GLASS_TINT)}
-         >
-          <RotateCcw />
-         </Button>
-        </div>
-       }
+       value={glassTint}
+       valueText={glassTint + '%'}
+       max={100}
+       defaultValue={DEFAULT_GLASS_TINT}
+       resetLabel="Сбросить затемнение стекла"
+       onChange={setGlassTint}
+      />
+      <GlassSliderField
+       id="glass-blur"
+       label="Размытие стекла"
+       description="Общая сила размытия панелей. Сообщения и фон за модальным окном не меняются."
+       value={glassBlur}
+       valueText={glassBlur + ' px'}
+       ariaValueText={glassBlur + ' пикс.'}
+       max={MAX_GLASS_BLUR}
+       defaultValue={DEFAULT_GLASS_BLUR}
+       resetLabel="Сбросить размытие стекла"
+       onChange={setGlassBlur}
       />
       <GlassColorField color={glassColor} onApply={setGlassColor} />
-      <SettingsField
-       label={<Label htmlFor="glass-blur">Размытие стекла</Label>}
-       description="Общая сила размытия панелей. Сообщения и фон за модальным окном не меняются."
-       control={
-        <div className="flex items-center gap-2">
-         <input
-          id="glass-blur"
-          type="range"
-          min={0}
-          max={MAX_GLASS_BLUR}
-          step={1}
-          value={glassBlur}
-          onChange={event => setGlassBlur(event.currentTarget.valueAsNumber)}
-          className="accent-primary min-w-0 flex-1"
-          aria-valuetext={glassBlur + ' пикс.'}
-         />
-         <output htmlFor="glass-blur" className="text-muted-foreground w-12 shrink-0 text-right text-xs tabular-nums">
-          {glassBlur} px
-         </output>
-         <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          aria-label="Сбросить размытие стекла"
-          disabled={glassBlur === DEFAULT_GLASS_BLUR}
-          onClick={() => setGlassBlur(DEFAULT_GLASS_BLUR)}
-         >
-          <RotateCcw />
-         </Button>
-        </div>
-       }
-      />
-      <SettingsField
-       label={<Label htmlFor="appearance-accent">Акцентный цвет</Label>}
-       control={
-        <div className="flex flex-wrap items-center gap-2">
-         <div className="border-input focus-within:ring-ring/50 relative grid size-8 place-items-center rounded-lg border focus-within:ring-3">
-          <span
-           aria-hidden="true"
-           className="bg-primary size-6 rounded-sm"
-           style={{backgroundColor: currentColor ?? undefined}}
-          />
-          <Input
-           id="appearance-accent"
-           type="color"
-           className="absolute inset-0 size-full cursor-pointer opacity-0"
-           value={currentColor ?? '#000000'}
-           onClick={event => {
-            if (!currentColor) event.currentTarget.value = readThemeAccent();
-           }}
-           onChange={event => {
-            const color = normalizeAccentColor(event.target.value);
-            if (color) previewAccent(color);
-            setHexDraft(null);
-            setHexInvalid(false);
-           }}
-          />
-         </div>
-         <Input
-          aria-label="HEX акцентного цвета"
-          aria-invalid={hexInvalid || undefined}
-          aria-describedby={hexInvalid ? 'appearance-accent-error' : undefined}
-          className="min-w-0 flex-1"
-          placeholder="Из оформления"
-          spellCheck={false}
-          maxLength={7}
-          value={hexDraft ?? currentColor?.toUpperCase() ?? ''}
-          onChange={event => {
-           const value = event.target.value;
-           const color = normalizeAccentColor(value);
-           setHexDraft(value);
-           setHexInvalid(false);
-           if (color) previewAccent(color);
-          }}
-          onBlur={() => {
-           if (hexDraft && !normalizeAccentColor(hexDraft)) setHexInvalid(true);
-           else setHexDraft(null);
-          }}
-          onKeyDown={event => {
-           if (event.key === 'Enter') event.currentTarget.blur();
-          }}
-         />
-         <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label="Сбросить акцент к цвету оформления"
-          title="Из оформления"
-          disabled={accent === 'default' && previewColor === null && hexDraft === null}
-          onClick={() => {
-           setAccent('default');
-           setPreviewColor(null);
-           setHexDraft(null);
-           setHexInvalid(false);
-          }}
-         >
-          <RotateCcw />
-         </Button>
-        </div>
-       }
-       footer={
-        hexInvalid && (
-         <p id="appearance-accent-error" className="text-destructive text-sm">
-          Введите HEX, например #58C7A5.
-         </p>
-        )
-       }
+      <AppearanceColorField
+       id="appearance-accent"
+       label="Акцентный цвет"
+       hexLabel="HEX акцентного цвета"
+       placeholder="Из оформления"
+       value={currentColor}
+       readDefaultColor={readThemeAccent}
+       resetLabel="Сбросить акцент к цвету оформления"
+       canReset={accent !== 'default' || previewColor !== null}
+       onColorChange={color => {
+        setPreviewColor(color);
+        setAccent(color);
+       }}
+       onReset={() => {
+        setPreviewColor(null);
+        setAccent('default');
+       }}
       />
      </div>
     </TabsContent>

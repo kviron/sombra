@@ -18,8 +18,13 @@
  min-width: 0;
  width: 340px;
  max-width: 100%;
- border-left: 1px solid var(--border);
+ border-left: 1px solid var(--glass-line);
  overflow: hidden;
+}
+
+/* Контраст вторичного текста от общей светлой темы, без отдельной заливки панели. */
+:root:not(.dark) .conversation-materials {
+ --muted-foreground: var(--glass-paper-muted);
 }
 
 /* Шапка: кнопки внутри. */
@@ -180,6 +185,5 @@
 @media (max-width: 860px) {
  .conversation-materials {
   width: 100%;
-  background: var(--background);
  }
 }
