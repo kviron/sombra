@@ -3,6 +3,7 @@ import {Images, X} from 'lucide-react';
 import {Dialog} from 'radix-ui';
 import {Button} from '@/shared/ui/button';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {WorkshopCatalog} from './workshop-catalog';
 
 export type WallpaperCatalogState = {open: boolean; onOpenChange: (open: boolean) => void};
@@ -12,6 +13,7 @@ export function WallpaperCatalogPicker({
  signInScope,
  group,
  disabled,
+ iconOnly = false,
  beforeCatalog,
  state,
  onBusyChange,
@@ -21,6 +23,7 @@ export function WallpaperCatalogPicker({
  signInScope?: string;
  group: boolean;
  disabled: boolean;
+ iconOnly?: boolean;
  beforeCatalog?: ReactNode;
  state?: WallpaperCatalogState;
  onBusyChange?: (busy: boolean) => void;
@@ -41,12 +44,29 @@ export function WallpaperCatalogPicker({
 
  return (
   <Dialog.Root open={open} onOpenChange={value => !busy && setOpen(value)}>
-   <Dialog.Trigger asChild>
-    <Button type="button" size="sm" disabled={disabled}>
-     <Images aria-hidden="true" />
-     Выбрать фон
-    </Button>
-   </Dialog.Trigger>
+   {iconOnly ? (
+    <Tooltip>
+     <Dialog.Trigger asChild>
+      <TooltipTrigger
+       render={
+        <Button type="button" size="icon-sm" variant="ghost" className="glass-paper-control text-muted-foreground" />
+       }
+       aria-label="Открыть каталог обоев"
+       disabled={disabled}
+      >
+       <Images aria-hidden="true" />
+      </TooltipTrigger>
+     </Dialog.Trigger>
+     <TooltipContent>Каталог обоев</TooltipContent>
+    </Tooltip>
+   ) : (
+    <Dialog.Trigger asChild>
+     <Button type="button" size="sm" disabled={disabled}>
+      <Images aria-hidden="true" />
+      Выбрать фон
+     </Button>
+    </Dialog.Trigger>
+   )}
    <Dialog.Portal>
     <DialogBackdrop className="z-[150]" />
     <DialogSurface

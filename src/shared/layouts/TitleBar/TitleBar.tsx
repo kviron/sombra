@@ -3,6 +3,7 @@ import type {MouseEvent, ReactNode} from 'react';
 import {ArrowLeft, ArrowRight} from 'lucide-react';
 import {tauri} from '@/shared/api';
 import {Button} from '@/shared/ui/button';
+import {cn} from '@/shared/lib';
 import {ThemeToggle} from './ThemeToggle';
 import {WindowControls} from './WindowControls';
 
@@ -15,6 +16,8 @@ type TitleBarProps = {
  onForward: () => void;
  theme: 'light' | 'dark';
  onToggleTheme: () => void;
+ glass?: boolean;
+ wallpaperCatalog?: ReactNode;
  menu?: ReactNode;
 };
 
@@ -27,6 +30,8 @@ export function TitleBar({
  onForward,
  theme,
  onToggleTheme,
+ glass = false,
+ wallpaperCatalog,
  menu
 }: TitleBarProps) {
  function handleMouseDown(event: MouseEvent<HTMLElement>) {
@@ -45,7 +50,11 @@ export function TitleBar({
 
  return (
   <header
-   className="border-glass-line relative z-20 flex h-[var(--title-bar-height)] shrink-0 items-center justify-between gap-3 border-b bg-transparent pl-3 select-none"
+   data-slot="title-bar"
+   className={cn(
+    'border-glass-line relative z-20 flex h-[var(--title-bar-height)] shrink-0 items-center justify-between gap-3 border-b pl-3 select-none',
+    glass ? 'glass-panel glass-paper-pane' : 'bg-transparent'
+   )}
    onMouseDown={handleMouseDown}
   >
    <div className="flex items-center gap-2">
@@ -82,6 +91,7 @@ export function TitleBar({
 
    <div className="flex h-full items-center gap-1 pr-1" data-no-drag>
     <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+    {wallpaperCatalog}
     <WindowControls inTauri={inTauri} isMaximized={isMaximized} />
    </div>
   </header>

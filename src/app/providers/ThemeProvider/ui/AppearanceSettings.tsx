@@ -7,6 +7,7 @@ import {Input} from '@/shared/ui/input';
 import {OptionsSelect} from '@/shared/ui/select';
 import {Label} from '@/shared/ui/label';
 import {Slider} from '@/shared/ui/slider';
+import {Switch} from '@/shared/ui/switch';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {getAccentColor, normalizeAccentColor} from '../lib/accent';
 import {isAppearance} from '../lib/appearance';
@@ -291,6 +292,8 @@ export function AppearanceSettings({signInScope}: {signInScope?: string}) {
   setGlassColor,
   glassBlur,
   setGlassBlur,
+  titleBarGlass,
+  setTitleBarGlass,
   accent,
   setAccent
  } = useTheme();
@@ -375,6 +378,11 @@ export function AppearanceSettings({signInScope}: {signInScope?: string}) {
        defaultValue={DEFAULT_GLASS_BLUR}
        resetLabel="Сбросить размытие стекла"
        onChange={setGlassBlur}
+      />
+      <SettingsField
+       label="Размытие заголовка окна"
+       htmlFor="glass-title-bar"
+       control={<Switch id="glass-title-bar" checked={titleBarGlass} onCheckedChange={setTitleBarGlass} />}
       />
       <GlassColorField color={glassColor} onApply={setGlassColor} />
       <AppearanceColorField

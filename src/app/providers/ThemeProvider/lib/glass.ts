@@ -9,6 +9,7 @@ export function parseGlassTint(raw: string | null): number {
 
 export const GLASS_COLOR_KEY = 'sombra-glass-color';
 export const GLASS_BLUR_KEY = 'sombra-glass-blur';
+export const GLASS_TITLE_BAR_KEY = 'sombra-glass-title-bar';
 export const DEFAULT_GLASS_BLUR = 14;
 export const MAX_GLASS_BLUR = 28;
 

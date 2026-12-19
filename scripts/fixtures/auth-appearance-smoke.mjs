@@ -380,6 +380,7 @@ try {
   globalThis.mockWindowReady = () =>
    [...nativeListeners.values()].some(listener => listener.event === 'tauri://resize');
   globalThis.wallpaperReads = [];
+  globalThis.titleBarWindowCalls = [];
   localStorage.setItem(
    'sombra.wallpaper.v1.app',
    JSON.stringify({
@@ -405,6 +406,12 @@ try {
     callbacks.delete(id);
    },
    async invoke(command, args) {
+    if (
+     ['start_dragging', 'toggle_maximize', 'minimize', 'close'].some(action => command === 'plugin:window|' + action)
+    ) {
+     globalThis.titleBarWindowCalls.push(command);
+     return;
+    }
     if (command === 'desktop_accounts') {
      return {accounts: sessionStorage.getItem('mock-multi-profile') ? [account, sibling] : [account], activeId};
     }
@@ -436,7 +443,8 @@ try {
         };
     if (command === 'import_wallpaper_catalog') {
      sessionStorage.setItem('mock-imported-wallpaper', args.id);
-     return {id: 'a'.repeat(32), mime: 'video/webm', source: 'desktop'};
+     const suffix = sessionStorage.getItem('mock-title-asset') || 'a';
+     return {id: suffix.repeat(32), mime: 'video/webm', source: 'desktop'};
     }
     if (command === 'read_wallpaper') {
      globalThis.wallpaperReads.push(args.id);
@@ -461,7 +469,16 @@ try {
        me: user,
        email: account.email,
        users: [user],
-       groups: [],
+       groups: [
+        {
+         id: 'titlebar-test-group',
+         name: 'Группа для проверки каталога',
+         owner: user.id,
+         invite: 'titlebar-test-invite',
+         members: [user.id],
+         channels: [{id: 'titlebar-test-text', name: 'Общий', kind: 'text'}]
+        }
+       ],
        dialogs: [],
        messages: [],
        friends: [],
@@ -491,9 +508,13 @@ try {
  const cancel = () => reuse.getByRole('button', {name: 'Отмена', exact: true}).click();
  const loginVideo = reuse.locator('[data-wallpaper-source="sign-in"] video');
  await picker.waitFor();
+ const titleBar = reuse.locator('[data-slot="title-bar"]');
+ const quickCatalog = titleBar.getByRole('button', {name: 'Открыть каталог обоев', exact: true});
+ assert.equal(await quickCatalog.count(), 0, 'account selection does not have a wallpaper command');
  assert.deepEqual(await reuse.evaluate(() => globalThis.wallpaperReads), []);
  await pickOwner();
  await ownerLogin.waitFor();
+ assert.equal(await quickCatalog.count(), 0, 'sign-in does not have a wallpaper command');
  await reuse.getByLabel('Пароль', {exact: true}).fill('mock-password-1');
  await reuse.getByRole('button', {name: 'Войти', exact: true}).click();
  await reuse.locator('[data-wallpaper-source="app"] video').waitFor();
@@ -555,6 +576,55 @@ try {
  await reuse.waitForFunction(element => element === document.activeElement, await catalogTrigger.elementHandle());
  assert.equal(await reuse.getByRole('switch', {name: 'Показывать обои на экране входа'}).count(), 0);
  await steamSettings.getByText('SteamID: 76561198000000000.', {exact: true}).waitFor();
+ await reuse.getByRole('tab', {name: 'Тема', exact: true}).click();
+ await reuse.getByRole('switch', {name: 'Размытие заголовка окна', exact: true}).press('Space');
+ await reuse.getByRole('button', {name: 'Закрыть настройки', exact: true}).click();
+ await reuse.getByRole('button', {name: 'Группа для проверки каталога', exact: true}).click();
+ assert.match(await titleBar.evaluate(el => globalThis.getComputedStyle(el).backdropFilter), /blur\(20px\)/);
+ await titleBar.dispatchEvent('mousedown', {button: 0, detail: 1});
+ await titleBar.dispatchEvent('mousedown', {button: 0, detail: 2});
+ assert.deepEqual(await reuse.evaluate(() => globalThis.titleBarWindowCalls), [
+  'plugin:window|start_dragging',
+  'plugin:window|toggle_maximize'
+ ]);
+ const savedWallpaperKeys = () =>
+  reuse.evaluate(() =>
+   Object.keys(localStorage).filter(key => key.startsWith('sombra.wallpaper.v1.') && key !== 'sombra.wallpaper.v1.app')
+  );
+ const before = await savedWallpaperKeys();
+ await quickCatalog.click();
+ await catalogDialog.getByRole('tab', {name: 'Установленные', exact: true}).waitFor();
+ assert.equal(await banner.count(), 0, 'title bar catalog reuses the already confirmed Steam identity');
+ assert.equal(await reuse.evaluate(() => globalThis.titleBarWindowCalls.length), 2, 'catalog is not a drag target');
+ await reuse.evaluate(() => sessionStorage.setItem('mock-title-asset', 'f'));
+ await installTestWallpaper.press('Enter');
+ await catalogDialog.waitFor({state: 'hidden'});
+ await reuse.waitForFunction(
+  () => JSON.parse(localStorage.getItem('sombra.wallpaper.v1.app'))?.asset.id === 'f'.repeat(32)
+ );
+ assert.deepEqual(
+  await savedWallpaperKeys(),
+  before,
+  'quick apply inside a group only changes the application wallpaper'
+ );
+ await reuse.waitForFunction(element => element === document.activeElement, await quickCatalog.elementHandle());
+ await quickCatalog.press('Enter');
+ await catalogDialog.getByRole('tab', {name: 'Установленные', exact: true}).waitFor();
+ await reuse.evaluate(() => sessionStorage.removeItem('mock-title-asset'));
+ await installTestWallpaper.press('Enter');
+ await catalogDialog.waitFor({state: 'hidden'});
+ await reuse.waitForFunction(
+  () => JSON.parse(localStorage.getItem('sombra.wallpaper.v1.app'))?.asset.id === 'a'.repeat(32)
+ );
+ await reuse.getByRole('button', {name: 'Настройки пользователя'}).click();
+ if (await accountNavigation.getByText('Внешний вид', {exact: true}).isVisible()) {
+  await accountNavigation.getByText('Внешний вид', {exact: true}).click();
+ } else {
+  await reuse.getByRole('combobox', {name: 'Выбрать раздел настроек'}).click();
+  await reuse.getByRole('option', {name: 'Внешний вид', exact: true}).click();
+ }
+ await reuse.getByRole('tab', {name: 'Фон', exact: true}).click();
+ await steamSettings.getByText('SteamID: 76561198000000000.', {exact: true}).waitFor();
  await steamSettings.getByRole('button', {name: 'Сбросить подтверждение', exact: true}).click();
  await catalogTrigger.click();
  await banner.getByRole('button', signInSteam).waitFor();
@@ -570,6 +640,8 @@ try {
  });
  await reuse.reload();
  await picker.waitFor();
+ assert.equal(await quickCatalog.count(), 0);
+ assert.equal(await titleBar.evaluate(el => globalThis.getComputedStyle(el).backdropFilter), 'none');
  assert.equal(await loginVideo.count(), 0);
  await reuse.getByRole('button', {name: /Другой профиль/}).click();
  await reuse.getByRole('heading', {name: 'Вход в аккаунт «Другой профиль»'}).waitFor();

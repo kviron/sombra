@@ -21,6 +21,8 @@ export type ThemeContextValue = {
  glassBlur: number;
  setGlassBlur: (blur: number) => void;
  setGlassTint: (level: number) => void;
+ titleBarGlass: boolean;
+ setTitleBarGlass: (enabled: boolean) => void;
  accent: Accent;
  setAccent: (accent: Accent) => void;
  background: AppBackgroundId;

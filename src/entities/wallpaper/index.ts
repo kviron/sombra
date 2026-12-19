@@ -13,7 +13,7 @@ export {
 } from './model/wallpaper';
 export {WallpaperLayer} from './ui/wallpaper-layer';
 export {WallpaperAction, WallpaperSettings} from './ui/wallpaper-settings';
-export type {WallpaperCatalogState} from './ui/wallpaper-catalog-picker';
+export {WallpaperCatalogPicker, type WallpaperCatalogState} from './ui/wallpaper-catalog-picker';
 export {SteamWallpaperSettings, WorkshopSteamIdentityBanner} from './ui/steam-settings';
 export {useSteamWallpaperIdentity} from './model/use-steam-wallpaper-identity';
 export {WorkshopCatalog} from './ui/workshop-catalog';

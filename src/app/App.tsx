@@ -24,6 +24,7 @@ import {
 } from '@/app/providers/ThemeProvider';
 import {useWindowMaximized} from '@/app/lib/use-window-maximized';
 import {TitleBarMenu} from '@/app/layout/title-bar-menu';
+import {TitleBarWallpaperCatalog} from '@/app/layout/title-bar-wallpaper-catalog';
 
 import './styles/settings.css';
 import './styles/chat-extras.css';
@@ -92,7 +93,7 @@ function AppContent() {
    window.removeEventListener('authchange', changed);
   };
  }, [inTauri, desktopChat, checkRoute, attempt]);
- const {theme, toggleTheme} = useTheme();
+ const {theme, toggleTheme, titleBarGlass} = useTheme();
  const isMaximized = useWindowMaximized(inTauri);
  const history = useChatRouteHistory();
  const showDesktopLogin = inTauri && desktop.screen === 'login';
@@ -141,6 +142,8 @@ function AppContent() {
       onForward={history.forward}
       theme={theme}
       onToggleTheme={toggleTheme}
+      glass={showChatMenu && titleBarGlass}
+      wallpaperCatalog={showChatMenu ? <TitleBarWallpaperCatalog signInScope={signInScope} /> : undefined}
       menu={
        <TitleBarMenu
         version={version}

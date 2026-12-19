@@ -20,6 +20,7 @@ import {
  GLASS_BLUR_KEY,
  GLASS_COLOR_KEY,
  GLASS_TINT_KEY,
+ GLASS_TITLE_BAR_KEY,
  parseGlassBlur,
  parseGlassColor,
  parseGlassTint
@@ -64,6 +65,7 @@ export function ThemeProvider({children}: Props) {
  });
  const [glassColor, setGlassColorState] = useState(() => parseGlassColor(readLocal(GLASS_COLOR_KEY)));
  const [glassBlur, setGlassBlurState] = useState(() => parseGlassBlur(readLocal(GLASS_BLUR_KEY)));
+ const [titleBarGlass, setTitleBarGlassState] = useState(() => readLocal(GLASS_TITLE_BAR_KEY) === 'true');
  const accentTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
  const theme = themeMode === 'system' ? systemTheme : themeMode;
  const accentColor = getAccentColor(accent, theme);
@@ -142,6 +144,11 @@ export function ThemeProvider({children}: Props) {
   writeLocal(GLASS_BLUR_KEY, String(value));
  }
 
+ function setTitleBarGlass(enabled: boolean) {
+  setTitleBarGlassState(enabled);
+  writeLocal(GLASS_TITLE_BAR_KEY, enabled ? 'true' : null);
+ }
+
  function setAccent(next: Accent) {
   clearTimeout(accentTimer.current);
   if (next === accent) return;
@@ -169,6 +176,8 @@ export function ThemeProvider({children}: Props) {
     glassBlur,
     setGlassBlur,
     setGlassTint,
+    titleBarGlass,
+    setTitleBarGlass,
     accent,
     setAccent,
     ...appBackground
