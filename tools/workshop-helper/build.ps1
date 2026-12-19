@@ -15,6 +15,7 @@ $stamp = Join-Path $PSScriptRoot '.build-stamp.json'
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('sombra-helper-build-' + [Guid]::NewGuid().ToString('N'))
 $checkout = Join-Path $scratch 'source'
 $artifact = Join-Path $scratch 'publish'
+$normalizedPatch = Join-Path $scratch 'upstream.patch'
 $dotnet = (Get-Command dotnet.exe -CommandType Application | Select-Object -First 1).Source
 $git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
 function Invoke-Checked {
@@ -46,8 +47,13 @@ Invoke-Checked $git @('-C', $checkout, 'fetch', '--quiet', '--depth=1', $source,
 $actual = & $git -C $checkout rev-parse FETCH_HEAD
 if ($LASTEXITCODE -ne 0 -or $actual -ne $pin) { throw 'Unexpected helper source revision.' }
 Invoke-Checked $git @('-C', $checkout, 'checkout', '--quiet', '--detach', $pin)
-Invoke-Checked $git @('-C', $checkout, 'apply', '--unidiff-zero', '--check', $patch)
-Invoke-Checked $git @('-C', $checkout, 'apply', '--unidiff-zero', $patch)
+# Old Windows worktrees and exported copies may still carry a CRLF patch.
+# Normalize only line endings in scratch; both Git steps use the same bytes.
+$utf8 = [System.Text.UTF8Encoding]::new($false, $true)
+$patchText = [System.IO.File]::ReadAllText($patch, $utf8)
+[System.IO.File]::WriteAllText($normalizedPatch, $patchText.Replace("`r`n", "`n"), $utf8)
+Invoke-Checked $git @('-C', $checkout, 'apply', '--unidiff-zero', '--check', $normalizedPatch)
+Invoke-Checked $git @('-C', $checkout, 'apply', '--unidiff-zero', $normalizedPatch)
 $checks = Join-Path $checkout 'PolicyChecks'
 $session = Join-Path $checkout 'SessionChecks'
 $fixture = Join-Path $scratch 'session-fixture'
