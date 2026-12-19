@@ -16,6 +16,7 @@ import {Input} from '@/shared/ui/input';
 import {UserAvatar} from '@/shared/ui/user-avatar';
 import type {User} from '@/shared/types';
 import type {AccountMenuItem} from '../model/sections';
+import './account-sidebar.css';
 
 /** Меню окна настроек: показывает разделы, которые ему передали, и фильтрует их поиском. */
 export function AccountSidebar<T extends string>({
@@ -96,7 +97,7 @@ export function AccountSidebar<T extends string>({
     />
    </div>
    <SidebarContent>
-    <nav aria-label="Настройки учётной записи">
+    <nav className="settings-section-navigation" aria-label="Настройки учётной записи">
      {!filtered.length && (
       <p className="settings-search-empty" role="status">
        Ничего не найдено
