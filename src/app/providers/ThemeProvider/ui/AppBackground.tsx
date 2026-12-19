@@ -66,6 +66,7 @@ function SignInBackground({accountId}: {accountId: string}) {
    filter={`brightness(${playback.brightness}%) saturate(${playback.saturation}%)`}
    frameRate={playback.frameRate}
    pauseWhenInactive={playback.pauseWhenInactive}
+   pauseWhenHidden={playback.pauseWhenHidden}
    onError={() => setFailedUrl(url)}
   />
  );
@@ -109,6 +110,7 @@ function SelectedBackground({preview}: {preview: boolean}) {
     filter={`brightness(${playback.brightness}%) saturate(${playback.saturation}%)`}
     frameRate={playback.frameRate}
     pauseWhenInactive={playback.pauseWhenInactive}
+    pauseWhenHidden={playback.pauseWhenHidden}
     source={active.source}
     groupId={active.source.endsWith('-group') ? group?.group : undefined}
     onError={() => setFailed(items => [...items.slice(-7), active.key])}

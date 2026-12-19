@@ -163,6 +163,17 @@ try {
   await freshChat.getByRole('button', {name: 'Настройки пользователя'}).waitFor();
   await assertBundled(freshChat, false);
   assert.equal(await freshChat.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), null);
+  await freshChat.evaluate(() => {
+   Object.defineProperty(document, 'hidden', {configurable: true, value: true});
+   document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await freshChat.waitForFunction(selector => document.querySelector(selector)?.paused, bundledVideo);
+  await freshChat.evaluate(() => {
+   const key = 'sombra.wallpaper.playback.v1';
+   localStorage.setItem(key, JSON.stringify({pauseWhenHidden: false}));
+   window.dispatchEvent(new window.StorageEvent('storage', {key}));
+  });
+  await freshChat.waitForFunction(selector => !document.querySelector(selector)?.paused, bundledVideo);
   await freshChat.emulateMedia({reducedMotion: 'reduce'});
   await assertBundled(freshChat, true);
   await freshChat.close();
@@ -336,6 +347,21 @@ try {
   let activeId = null;
   let callbackId = 0;
   let listenerId = 0;
+  let minimized = false;
+  const callbacks = new Map();
+  const nativeListeners = new Map();
+  const emit = (event, payload) => {
+   for (const [id, listener] of nativeListeners) {
+    if (listener.event === event) callbacks.get(listener.handler)?.({event, id, payload});
+   }
+  };
+  globalThis.setMockMinimized = value => {
+   minimized = value;
+   emit('tauri://resize', {width: 1280, height: 900});
+  };
+  globalThis.emitMockWindowFocus = value => emit(value ? 'tauri://focus' : 'tauri://blur');
+  globalThis.mockWindowReady = () =>
+   [...nativeListeners.values()].some(listener => listener.event === 'tauri://resize');
   globalThis.wallpaperReads = [];
   localStorage.setItem(
    'sombra.wallpaper.v1.app',
@@ -347,11 +373,20 @@ try {
   localStorage.setItem('sombra.wallpaper.playback.v1', JSON.stringify({brightness: 73, saturation: 61, frameRate: 15}));
   localStorage.setItem('sombra-glass-blur', '20');
   window.isTauri = true;
-  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener() {}};
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+   unregisterListener(_event, id) {
+    nativeListeners.delete(id);
+   }
+  };
   window.__TAURI_INTERNALS__ = {
    metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main'}},
-   transformCallback: () => ++callbackId,
-   unregisterCallback() {},
+   transformCallback: callback => {
+    callbacks.set(++callbackId, callback);
+    return callbackId;
+   },
+   unregisterCallback(id) {
+    callbacks.delete(id);
+   },
    async invoke(command, args) {
     if (command === 'desktop_accounts') {
      return {accounts: sessionStorage.getItem('mock-multi-profile') ? [account, sibling] : [account], activeId};
@@ -407,7 +442,11 @@ try {
      return {};
     }
     if (command === 'plugin:app|version') return '0.1.64';
-    if (command === 'plugin:event|listen') return ++listenerId;
+    if (command === 'plugin:event|listen') {
+     nativeListeners.set(++listenerId, args);
+     return listenerId;
+    }
+    if (command === 'plugin:window|is_minimized') return minimized;
     if (command === 'plugin:window|is_maximized') return false;
     return null;
    }
@@ -488,6 +527,16 @@ try {
  await reuse.emulateMedia({reducedMotion: 'no-preference'});
  await reuse.waitForFunction(() => !document.querySelector('[data-wallpaper-source="sign-in"] video').paused);
  await takeShot(reuse, 'desktop-selected-profile-local-video');
+ await reuse.waitForFunction(() => globalThis.mockWindowReady());
+ await reuse.evaluate(() => {
+  Object.defineProperty(document, 'hidden', {configurable: true, value: false});
+  globalThis.emitMockWindowFocus(false);
+  globalThis.setMockMinimized(true);
+ });
+ await reuse.waitForFunction(() => document.querySelector('[data-wallpaper-source="sign-in"] video')?.paused);
+ await reuse.evaluate(() => globalThis.setMockMinimized(false));
+ await reuse.waitForFunction(() => !document.querySelector('[data-wallpaper-source="sign-in"] video')?.paused);
+ console.log('PASS: native mocked minimize/restore pauses selected-profile wallpaper independently of focus');
  await cancel();
  assert.equal(await loginVideo.count(), 0);
  await reuse.evaluate(() => sessionStorage.setItem('mock-missing-wallpaper', '1'));

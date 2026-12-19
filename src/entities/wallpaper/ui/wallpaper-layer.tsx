@@ -1,4 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
+import {tauri} from '@/shared/api';
+import {shouldPauseWallpaper} from '../model/playback-policy';
 import {nextWallpaperFrameTime, wallpaperCanvasSize} from '../model/video-frame-pacing';
 
 export function WallpaperLayer({
@@ -9,6 +11,7 @@ export function WallpaperLayer({
  filter,
  frameRate = 0,
  pauseWhenInactive = false,
+ pauseWhenHidden = true,
  onError
 }: {
  url: string;
@@ -18,6 +21,7 @@ export function WallpaperLayer({
  filter?: string;
  frameRate?: number;
  pauseWhenInactive?: boolean;
+ pauseWhenHidden?: boolean;
  onError: () => void;
 }) {
  const ref = useRef<HTMLVideoElement>(null);
@@ -29,27 +33,78 @@ export function WallpaperLayer({
   const media = ref.current;
   if (!media) return;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const native = tauri.isTauri();
+  let focused = document.hasFocus();
+  let minimized = false;
+  let disposed = false;
+  let readingMinimized = false;
+  let refreshQueued = false;
+  let detach: (() => void) | undefined;
   const sync = () => {
-   if (document.hidden || motion.matches || (pauseWhenInactive && !document.hasFocus())) media.pause();
-   else void media.play().catch(() => {});
+   if (disposed) return;
+   if (
+    shouldPauseWallpaper(
+     {pauseWhenInactive, pauseWhenHidden},
+     {focused, hidden: document.hidden || minimized, reducedMotion: motion.matches}
+    )
+   )
+    media.pause();
+   else if (media.paused) void media.play().catch(() => {});
   };
+  async function refreshMinimized() {
+   if (disposed || !native || !pauseWhenHidden) return;
+   if (readingMinimized) {
+    refreshQueued = true;
+    return;
+   }
+   readingMinimized = true;
+   do {
+    refreshQueued = false;
+    const next = await tauri.window.isMinimized();
+    if (!disposed && next !== undefined && next !== minimized) {
+     minimized = next;
+     sync();
+    }
+   } while (!disposed && refreshQueued);
+   readingMinimized = false;
+  }
+  const onVisibility = () => {
+   sync();
+   void refreshMinimized();
+  };
+  const onBrowserFocus = () => {
+   focused = document.hasFocus();
+   onVisibility();
+  };
+  if (native && (pauseWhenHidden || pauseWhenInactive)) {
+   void tauri.window
+    .onActivityChanged(value => {
+     if (value !== undefined) focused = value;
+     onVisibility();
+    }, pauseWhenHidden)
+    .then(unlisten => {
+     if (disposed) unlisten();
+     else detach = unlisten;
+    });
+   void refreshMinimized();
+  }
   sync();
-  document.addEventListener('visibilitychange', sync);
+  document.addEventListener('visibilitychange', onVisibility);
   motion.addEventListener('change', sync);
-  if (pauseWhenInactive) {
-   window.addEventListener('focus', sync);
-   window.addEventListener('blur', sync);
+  if (pauseWhenInactive || (native && pauseWhenHidden)) {
+   window.addEventListener('focus', onBrowserFocus);
+   window.addEventListener('blur', onBrowserFocus);
   }
   return () => {
+   disposed = true;
    media.pause();
-   document.removeEventListener('visibilitychange', sync);
+   detach?.();
+   document.removeEventListener('visibilitychange', onVisibility);
    motion.removeEventListener('change', sync);
-   if (pauseWhenInactive) {
-    window.removeEventListener('focus', sync);
-    window.removeEventListener('blur', sync);
-   }
+   window.removeEventListener('focus', onBrowserFocus);
+   window.removeEventListener('blur', onBrowserFocus);
   };
- }, [url, pauseWhenInactive]);
+ }, [url, pauseWhenInactive, pauseWhenHidden]);
 
  useEffect(() => {
   const media = ref.current;

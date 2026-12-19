@@ -415,9 +415,22 @@ try {
  const limit = fps.getByRole('button', {name: '15 кадров/с'});
  assert.equal(await auto.getAttribute('aria-pressed'), 'true');
  await limit.press('Space');
- const pause = playbackCard.getByRole('switch', {name: 'Пауза в неактивном окне'});
+ const pause = playbackCard.getByRole('switch', {name: 'Пауза, когда окно не в фокусе'});
+ const pauseHidden = playbackCard.getByRole('switch', {name: 'Пауза, когда окно свёрнуто'});
+ assert.equal(await pause.getAttribute('aria-checked'), 'false');
+ assert.equal(await pauseHidden.getAttribute('aria-checked'), 'true');
+ for (const control of [pause, pauseHidden]) {
+  assert.equal(await control.evaluate(el => !!el.closest('[data-slot="settings-field-control"]')), true);
+  assert.equal(
+   await control.evaluate(el => !!el.closest('[data-slot="settings-field"]')?.querySelector('[aria-describedby]')),
+   true
+  );
+ }
  await pause.press('Space');
+ await pauseHidden.press('Space');
  assert.equal(await pause.getAttribute('aria-checked'), 'true');
+ assert.equal(await pauseHidden.getAttribute('aria-checked'), 'false');
+ await pauseHidden.press('Space');
  assert.equal(await limit.getAttribute('aria-pressed'), 'true');
  assert.equal(await brightness.getAttribute('data-slot'), 'slider-thumb');
  assert.equal(await saturation.getAttribute('data-slot'), 'slider-thumb');

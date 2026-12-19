@@ -3,6 +3,7 @@ import {Info, Undo2} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
 import {Slider} from '@/shared/ui/slider';
 import {Switch} from '@/shared/ui/switch';
+import {SettingsField} from '@/shared/ui/settings-field';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {defaultWallpaperPlayback, setWallpaperPlayback, useWallpaperPlayback} from '../lib/wallpaper-playback';
 
@@ -20,7 +21,8 @@ export function WallpaperPlaybackSettings() {
  const colorHeading = useId();
  const playbackHeading = useId();
  const frameRateId = useId();
- const pauseId = useId();
+ const pauseFocusId = useId();
+ const pauseHiddenId = useId();
  const atDefault = fields.every(([key]) => playback[key] === defaultWallpaperPlayback[key]);
 
  return (
@@ -114,14 +116,32 @@ export function WallpaperPlaybackSettings() {
       ))}
      </div>
     </div>
-    <div className="flex items-center justify-between gap-2 text-xs">
-     <label htmlFor={pauseId}>Пауза в неактивном окне</label>
-     <Switch
-      id={pauseId}
-      size="sm"
-      className="justify-self-end"
-      checked={playback.pauseWhenInactive}
-      onCheckedChange={pauseWhenInactive => setWallpaperPlayback({...playback, pauseWhenInactive})}
+    <div className="divide-y">
+     <SettingsField
+      className="py-2"
+      label="Пауза, когда окно не в фокусе"
+      description="Останавливает видео, даже если Sombra видна на другом мониторе."
+      htmlFor={pauseFocusId}
+      control={
+       <Switch
+        id={pauseFocusId}
+        checked={playback.pauseWhenInactive}
+        onCheckedChange={pauseWhenInactive => setWallpaperPlayback({...playback, pauseWhenInactive})}
+       />
+      }
+     />
+     <SettingsField
+      className="py-2"
+      label="Пауза, когда окно свёрнуто"
+      description="В браузере также останавливает видео, когда вкладка Sombra скрыта."
+      htmlFor={pauseHiddenId}
+      control={
+       <Switch
+        id={pauseHiddenId}
+        checked={playback.pauseWhenHidden}
+        onCheckedChange={pauseWhenHidden => setWallpaperPlayback({...playback, pauseWhenHidden})}
+       />
+      }
      />
     </div>
    </section>

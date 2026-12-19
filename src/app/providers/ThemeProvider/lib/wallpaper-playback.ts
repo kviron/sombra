@@ -1,17 +1,17 @@
 import {useSyncExternalStore} from 'react';
+import {normalizeWallpaperPause, type WallpaperPausePreferences} from '@/entities/wallpaper';
 
 const key = 'sombra.wallpaper.playback.v1';
-type Playback = {
+type Playback = WallpaperPausePreferences & {
  brightness: number;
  saturation: number;
  frameRate: 0 | 15 | 30 | 60;
- pauseWhenInactive: boolean;
 };
 export const defaultWallpaperPlayback: Playback = {
  brightness: 65,
  saturation: 100,
  frameRate: 0,
- pauseWhenInactive: false
+ ...normalizeWallpaperPause()
 };
 const listeners = new Set<() => void>();
 function normalizePercent(value: unknown, fallback: number): number {
@@ -23,7 +23,7 @@ function normalize(value?: Partial<Playback>): Playback {
   brightness: normalizePercent(value?.brightness, defaultWallpaperPlayback.brightness),
   saturation: normalizePercent(value?.saturation, defaultWallpaperPlayback.saturation),
   frameRate: frameRate === 15 || frameRate === 30 || frameRate === 60 ? frameRate : 0,
-  pauseWhenInactive: value?.pauseWhenInactive === true
+  ...normalizeWallpaperPause(value)
  };
 }
 function restore(): Playback {

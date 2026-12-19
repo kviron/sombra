@@ -17,3 +17,5 @@ export {SteamWallpaperSettings} from './ui/steam-settings';
 export {WorkshopCatalog} from './ui/workshop-catalog';
 
 export {WallpaperLibrary} from './ui/wallpaper-library';
+
+export {normalizeWallpaperPause, type WallpaperPausePreferences} from './model/playback-policy';

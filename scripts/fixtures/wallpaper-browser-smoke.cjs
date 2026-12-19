@@ -170,7 +170,8 @@ async function openDirect(page) {
 }
 async function testVideoPlaybackControls(page, video) {
  const rate = label => page.getByRole('group', exact('Частота обновления')).getByRole('button', exact(label));
- const pause = () => page.getByRole('switch', exact('Пауза в неактивном окне'));
+ const pause = () => page.getByRole('switch', exact('Пауза, когда окно не в фокусе'));
+ const pauseHidden = () => page.getByRole('switch', exact('Пауза, когда окно свёрнуто'));
 
  const canvas = () => page.locator('[data-wallpaper-sampled="true"]');
  await openAppearance(page);
@@ -230,10 +231,46 @@ async function testVideoPlaybackControls(page, video) {
  await openAppearance(page);
  assert.equal(await rate('15 кадров/с').getAttribute('aria-pressed'), 'true');
  assert.equal(await pause().getAttribute('aria-checked'), 'true');
+ assert.equal(await pauseHidden().getAttribute('aria-checked'), 'true');
  await rate('Авто, как в файле').click();
  assert.equal(await canvas().count(), 0);
  console.log(
   `PASS: native auto, 15fps output (${frames} canvas frames/1.2s), unchanged speed, blur/hidden pause and persistence`
+ );
+ await closeDialog(page);
+ const setWindow = (focused, hidden) =>
+  page.evaluate(
+   ({focused, hidden}) => {
+    Object.defineProperty(document, 'hasFocus', {configurable: true, value: () => focused});
+    Object.defineProperty(document, 'hidden', {configurable: true, value: hidden});
+    globalThis.dispatchEvent(new Event(focused ? 'focus' : 'blur'));
+    document.dispatchEvent(new Event('visibilitychange'));
+   },
+   {focused, hidden}
+  );
+ const expectPaused = paused =>
+  page.waitForFunction(paused => {
+   const video = document.querySelector('[data-app-background="custom"] video');
+   return video && video.paused === paused;
+  }, paused);
+ for (const focusChoice of [false, true]) {
+  for (const hiddenChoice of [false, true]) {
+   await setWindow(true, false);
+   await openAppearance(page);
+   if ((await pause().isChecked()) !== focusChoice) await pause().click();
+   if ((await pauseHidden().isChecked()) !== hiddenChoice) await pauseHidden().click();
+   await closeDialog(page);
+   await expectPaused(false);
+   await setWindow(false, false);
+   await expectPaused(focusChoice);
+   await setWindow(true, true);
+   await expectPaused(hiddenChoice);
+   await setWindow(true, false);
+   await expectPaused(false);
+  }
+ }
+ console.log(
+  'PASS: all four independent focus/hidden preferences on actual playback; visible on second monitor only pauses by opt-in'
  );
 }
 

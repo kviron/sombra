@@ -52,6 +52,7 @@ export function BundledBackground({
       filter={filter}
       frameRate={playback.frameRate}
       pauseWhenInactive={playback.pauseWhenInactive}
+      pauseWhenHidden={playback.pauseWhenHidden}
       onError={() => setVideoFailed(true)}
      />
     </div>

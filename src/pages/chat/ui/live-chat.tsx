@@ -304,7 +304,14 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
         navigation={<ChatServerRail calls={calls} state={chat.state} nav={nav} panels={panels} />}
         footer={sidebarFooter}
        >
-        <ChatSidebar state={chat.state} nav={nav} panels={panels} calls={calls} call={call} />
+        <ChatSidebar
+         state={chat.state}
+         loading={!chat.state && !chat.error}
+         nav={nav}
+         panels={panels}
+         calls={calls}
+         call={call}
+        />
        </NavigationSidebarPanel>
        <NavigationSidebarHandle data-voice-left="" aria-label="Ширина списка каналов" />
        <ResizablePanel id="conversation" minSize="55%" className="flex min-h-0 flex-col" style={{overflow: 'hidden'}}>
