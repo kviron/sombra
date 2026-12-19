@@ -308,7 +308,13 @@ async function main() {
   await page.waitForFunction(
    () => document.querySelector('[data-settings-background-tab]')?.getAttribute('aria-selected') === 'true'
   );
-  await page.getByRole('region', {name: 'Каталог обоев Wallpaper Engine'}).waitFor();
+  const openCatalog = button(page, 'Выбрать фон');
+  await openCatalog.click();
+  const catalog = page.getByRole('dialog', {name: 'Каталог обоев'});
+  await catalog.getByRole('region', {name: 'Каталог обоев Wallpaper Engine'}).waitFor();
+  await page.keyboard.press('Escape');
+  await catalog.waitFor({state: 'hidden'});
+  assert(await openCatalog.evaluate(el => el === document.activeElement), 'catalog returns focus to trigger');
   assert.equal(await slider.count(), 0, 'theme controls are hidden on Background');
   await pick(page, 'Выбрать файл', 'nightfall.png', 'image/png', blue);
   await button(page, 'Заменить обои').waitFor();

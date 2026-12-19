@@ -118,7 +118,7 @@ async function rendered(page, rgb) {
   return [...document.querySelectorAll('[data-app-background="custom"] img, [data-group-background] img')].some(
    image => {
     if (!image.complete || !image.naturalWidth || !image.checkVisibility()) return false;
-    if (globalThis.getComputedStyle(image).filter !== 'brightness(0.9) saturate(1)') return false;
+    if (globalThis.getComputedStyle(image).filter !== 'brightness(0.65) saturate(1)') return false;
     const c = document.createElement('canvas');
     c.width = c.height = 1;
     const ctx = c.getContext('2d');
@@ -169,14 +169,15 @@ async function openDirect(page) {
  await dialog.click();
 }
 async function testVideoPlaybackControls(page, video) {
- const range = () => page.getByRole('combobox', exact('Частота обновления'));
- const pause = () => page.getByRole('checkbox', exact('Пауза в неактивном окне'));
+ const rate = label => page.getByRole('group', exact('Частота обновления')).getByRole('button', exact(label));
+ const pause = () => page.getByRole('switch', exact('Пауза в неактивном окне'));
+
  const canvas = () => page.locator('[data-wallpaper-sampled="true"]');
  await openAppearance(page);
- assert.equal(await range().inputValue(), '0', 'default uses the source video');
+ assert.equal(await rate('Авто, как в файле').getAttribute('aria-pressed'), 'true', 'default uses the source video');
  assert.equal(await canvas().count(), 0, 'auto must not copy video frames through canvas');
- await range().selectOption('15');
- await pause().check();
+ await rate('15 кадров/с').click();
+ await pause().press('Space');
  await page.evaluate(() => {
   const drawImage = CanvasRenderingContext2D.prototype.drawImage;
   globalThis.wallpaperDraws = 0;
@@ -227,9 +228,9 @@ async function testVideoPlaybackControls(page, video) {
  await page.reload();
  await navigate(page, groupB);
  await openAppearance(page);
- assert.equal(await range().inputValue(), '15');
- assert.equal(await pause().isChecked(), true);
- await range().selectOption('0');
+ assert.equal(await rate('15 кадров/с').getAttribute('aria-pressed'), 'true');
+ assert.equal(await pause().getAttribute('aria-checked'), 'true');
+ await rate('Авто, как в файле').click();
  assert.equal(await canvas().count(), 0);
  console.log(
   `PASS: native auto, 15fps output (${frames} canvas frames/1.2s), unchanged speed, blur/hidden pause and persistence`
@@ -342,7 +343,7 @@ async function main() {
      v.paused &&
      v.muted &&
      v.loop &&
-     globalThis.getComputedStyle(v.parentElement).filter === 'brightness(0.9) saturate(1)'
+     globalThis.getComputedStyle(v.parentElement).filter === 'brightness(0.65) saturate(1)'
     );
    });
    await navigate(page, groupA);

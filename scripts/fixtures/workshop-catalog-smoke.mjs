@@ -1,4 +1,4 @@
-/* global document, window, FontFace, getComputedStyle */
+/* global document, window, FontFace, getComputedStyle, MediaRecorder, HTMLMediaElement */
 /* Example: PLAYWRIGHT_PATH=/path/to/playwright CHROME_PATH=/path/to/chromium SOMBRA_URL=http://127.0.0.1:1420 node scripts/fixtures/workshop-catalog-smoke.mjs */
 import assert from 'node:assert/strict';
 import {mkdir, readFile} from 'node:fs/promises';
@@ -104,6 +104,32 @@ try {
   const files = [
    {id: 'Янтарь.png', title: 'Янтарь.png', kind: 'image', tags: [], importKind: 'image', previewMime: 'image/png'}
   ];
+  const capture = async () => {
+   const canvas = document.createElement('canvas');
+   canvas.width = 320;
+   canvas.height = 180;
+   const ctx = canvas.getContext('2d');
+   const stream = canvas.captureStream(12);
+   const recorder = new MediaRecorder(stream, {mimeType: 'video/webm;codecs=vp8'});
+   const chunks = [];
+   const finished = new Promise((resolve, reject) => {
+    recorder.ondataavailable = event => chunks.push(event.data);
+    recorder.onerror = reject;
+    recorder.onstop = () => resolve(new Blob(chunks, {type: 'video/webm'}).arrayBuffer());
+   });
+   recorder.start();
+   ctx.fillStyle = '#22bc87';
+   ctx.fillRect(0, 0, canvas.width, canvas.height);
+   await new Promise(resolve => setTimeout(resolve, 220));
+   recorder.stop();
+   stream.getTracks().forEach(track => track.stop());
+   return finished;
+  };
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (...args) {
+   sessionStorage.setItem('test-media-play', 'yes');
+   return play.apply(this, args);
+  };
   const library = () => ({
    folder: localStorage.getItem('test-library') || 'wallpaper-library',
    items: sessionStorage.getItem('test-library-extra')
@@ -124,6 +150,10 @@ try {
     if (cmd === 'import_workshop_wallpaper') {
      if (!sessionStorage.getItem('test-project-ok')) throw new Error('Тест: не удалось открыть проект');
      return {id: 'c'.repeat(32), mime: 'image/png', source: 'desktop'};
+    }
+    if (cmd === 'read_wallpaper') {
+     if (args.id === 'b'.repeat(32)) return await capture();
+     return sample(args.id);
     }
     if (cmd === 'remove_wallpaper') return;
     if (cmd === 'prune_wallpapers') {
@@ -256,6 +286,16 @@ try {
  assert(await project.isDisabled(), 'other actions are held during import');
  await device.getByText('Видео', {exact: true}).waitFor();
  await replaceFile.waitFor();
+ const thumb = device.locator('img');
+ await thumb.waitFor();
+ await page.waitForFunction(() => {
+  const section = [...document.querySelectorAll('section')].find(
+   el => el.querySelector('h3')?.textContent === 'Обои на этом устройстве'
+  );
+  return section?.querySelector('img')?.naturalWidth === 160;
+ });
+ assert.equal(await device.locator('video').count(), 0, 'only a still frame is shown');
+ assert.equal(await page.evaluate(() => sessionStorage.getItem('test-media-play')), null);
  assert.equal(await reset.innerText(), '');
  await page.setViewportSize({width: 350, height: 900});
  const deviceFits = await device.evaluate(el => el.scrollWidth <= el.clientWidth + 1);
@@ -268,9 +308,12 @@ try {
  await project.click();
  await device.getByRole('alert').getByText('Тест: не удалось открыть проект').waitFor();
  await device.getByText('Видео', {exact: true}).waitFor();
+ const videoThumb = await thumb.getAttribute('src');
  await page.evaluate(() => sessionStorage.setItem('test-project-ok', 'yes'));
  await project.click();
  await device.getByText('Изображение', {exact: true}).waitFor();
+ await thumb.waitFor();
+ assert.notEqual(await thumb.getAttribute('src'), videoThumb, 'replacement thumbnail uses the new image');
  assert.equal(await device.getByRole('alert').count(), 0);
  await page.mouse.move(0, 0);
  await replaceFile.focus();
@@ -344,8 +387,31 @@ try {
   () => document.querySelector('[aria-label="Путь к папке с обоями"]')?.value === 'wallpaper-library'
  );
  assert.match(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), /image\/png/);
- const brightness = page.getByRole('slider', {name: 'Яркость фона'});
- const saturation = page.getByRole('slider', {name: 'Насыщенность фона'});
+ const colorCard = page.getByRole('region', {name: 'Цвет обоев'});
+ const playbackCard = page.getByRole('region', {name: 'Воспроизведение видеообоев'});
+ assert(await colorCard.isVisible());
+ assert(await playbackCard.isVisible());
+ const brightness = colorCard.getByRole('slider', {name: 'Яркость фона'});
+ const saturation = colorCard.getByRole('slider', {name: 'Насыщенность фона'});
+ assert.equal(await brightness.getAttribute('aria-valuetext'), '65%');
+ assert.equal(await saturation.getAttribute('aria-valuetext'), '100%');
+ await page.evaluate(() => {
+  const key = 'sombra.wallpaper.playback.v1';
+  localStorage.setItem(key, JSON.stringify({brightness: 90}));
+  window.dispatchEvent(new StorageEvent('storage', {key}));
+ });
+ await page.getByRole('slider', {name: 'Яркость фона'}).and(page.locator('[aria-valuetext="90%"]')).waitFor();
+ const fps = playbackCard.getByRole('group', {name: 'Частота обновления'});
+ const auto = fps.getByRole('button', {name: 'Авто, как в файле'});
+ const limit = fps.getByRole('button', {name: '15 кадров/с'});
+ assert.equal(await auto.getAttribute('aria-pressed'), 'true');
+ await limit.press('Space');
+ const pause = playbackCard.getByRole('switch', {name: 'Пауза в неактивном окне'});
+ await pause.press('Space');
+ assert.equal(await pause.getAttribute('aria-checked'), 'true');
+ assert.equal(await limit.getAttribute('aria-pressed'), 'true');
+ assert.equal(await brightness.getAttribute('data-slot'), 'slider-thumb');
+ assert.equal(await saturation.getAttribute('data-slot'), 'slider-thumb');
  await brightness.focus();
  await brightness.press('End');
  await saturation.focus();
@@ -363,10 +429,12 @@ try {
   {brightness: 150, saturation: 0}
  );
  await page.getByRole('button', {name: 'Сбросить цвет обоев'}).click();
+ assert.equal(await limit.getAttribute('aria-pressed'), 'true', 'color reset preserves playback');
+ assert.equal(await pause.getAttribute('aria-checked'), 'true', 'color reset preserves pause');
  await page.waitForFunction(
   () =>
    getComputedStyle(document.querySelector('[data-wallpaper-source="app"] img')).filter ===
-   'brightness(0.9) saturate(1)'
+   'brightness(0.65) saturate(1)'
  );
  await page.screenshot({path: path.join(output, 'sombra-library-playback.png'), fullPage: true});
  await page.setViewportSize({width: 350, height: 900});

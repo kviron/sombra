@@ -8,7 +8,7 @@ type Playback = {
  pauseWhenInactive: boolean;
 };
 export const defaultWallpaperPlayback: Playback = {
- brightness: 90,
+ brightness: 65,
  saturation: 100,
  frameRate: 0,
  pauseWhenInactive: false

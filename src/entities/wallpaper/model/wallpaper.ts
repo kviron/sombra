@@ -165,7 +165,7 @@ export async function importWallpaper(scope: string, file?: File, workshop = fal
     : undefined;
  if (asset) await setWallpaper(scope, {mode: 'custom', asset}, signInScope);
 }
-async function read(asset: Asset) {
+export async function readWallpaperAsset(asset: Asset) {
  if (asset.source === 'desktop') return new Blob([await tauri.commands.wallpapers.read(asset.id)], {type: asset.mime});
  const cached = await cache<Cached | undefined>('readonly', (store, result) => {
   const req = store.get(asset.id);
@@ -232,7 +232,7 @@ export function useSharedWallpaper(
    try {
     if (cached) {
      try {
-      const blob = await read(cached);
+      const blob = await readWallpaperAsset(cached);
       if (!active) return;
       if (blob?.size) decoded = await readyImage(blob);
      } catch {
@@ -320,7 +320,7 @@ function useResolvedWallpaper(raw: string | null) {
   if (item?.mode !== 'custom') return;
   let active = true;
   let url: string | undefined;
-  void read(item.asset)
+  void readWallpaperAsset(item.asset)
    .then(blob => {
     if (active && blob?.size) {
      url = URL.createObjectURL(blob);

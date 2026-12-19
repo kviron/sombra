@@ -1,0 +1,87 @@
+import {useEffect, useState} from 'react';
+import type {Asset} from './selection';
+import {readWallpaperAsset} from './wallpaper';
+
+const previews = new Map<string, Promise<string | undefined>>();
+const previewLimit = 12;
+const maxEdge = 160;
+
+function snapshot(source: CanvasImageSource, width: number, height: number) {
+ if (width < 1 || height < 1) return;
+ const scale = Math.min(maxEdge / Math.max(width, height), 1);
+ const canvas = document.createElement('canvas');
+ canvas.width = Math.max(1, Math.round(width * scale));
+ canvas.height = Math.max(1, Math.round(height * scale));
+ const context = canvas.getContext('2d');
+ if (!context) return;
+ context.drawImage(source, 0, 0, canvas.width, canvas.height);
+ return canvas.toDataURL('image/webp', 0.8);
+}
+
+async function makePreview(asset: Asset) {
+ const blob = await readWallpaperAsset(asset);
+ if (!blob?.size) return;
+ const url = URL.createObjectURL(blob);
+ const video = asset.mime.startsWith('video/') ? document.createElement('video') : undefined;
+ try {
+  if (!video) {
+   const image = new Image();
+   image.src = url;
+   await image.decode();
+   return snapshot(image, image.naturalWidth, image.naturalHeight);
+  }
+  video.preload = 'auto';
+  video.muted = true;
+  video.playsInline = true;
+  await new Promise<void>((resolve, reject) => {
+   const timer = setTimeout(() => finish(false), 3500);
+   const loaded = () => finish(true);
+   const failed = () => finish(false);
+   function finish(ok: boolean) {
+    clearTimeout(timer);
+    video?.removeEventListener('loadeddata', loaded);
+    video?.removeEventListener('error', failed);
+    if (ok) resolve();
+    else reject(new Error('Wallpaper preview unavailable'));
+   }
+   video.addEventListener('loadeddata', loaded);
+   video.addEventListener('error', failed);
+   video.src = url;
+  });
+  return snapshot(video, video.videoWidth, video.videoHeight);
+ } finally {
+  if (video) {
+   video.removeAttribute('src');
+   video.load();
+  }
+  URL.revokeObjectURL(url);
+ }
+}
+
+export function useWallpaperThumbnail(asset?: Asset) {
+ const id = asset?.id;
+ const source = asset?.source;
+ const mime = asset?.mime;
+ const key = id && source && mime ? [source, id, mime].join(':') : undefined;
+ const [result, setResult] = useState<{key: string; url: string}>();
+ useEffect(() => {
+  if (!key || !id || !source || !mime) return;
+  let active = true;
+  let pending = previews.get(key);
+  if (!pending) {
+   pending = makePreview({id, source, mime}).catch(() => undefined);
+   if (previews.size >= previewLimit) {
+    const oldest = previews.keys().next().value;
+    if (oldest) previews.delete(oldest);
+   }
+   previews.set(key, pending);
+  }
+  void pending.then(url => {
+   if (active && url) setResult({key, url});
+  });
+  return () => {
+   active = false;
+  };
+ }, [id, source, mime, key]);
+ return result?.key === key ? result?.url : undefined;
+}

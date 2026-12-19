@@ -1,10 +1,11 @@
 import {useId, useRef, useState, type ReactNode} from 'react';
-import {Film, FolderOpen, ImagePlus, Image as WallpaperIcon, Trash2, Undo2} from 'lucide-react';
+import {Film, FolderOpen, ImagePlus, Image as WallpaperIcon, LoaderCircle, Trash2, Undo2} from 'lucide-react';
 import {tauri} from '@/shared/api';
 import {Button} from '@/shared/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {accept} from '../model/selection';
 import {importWallpaper, pruneWallpapers, setWallpaper, useSelection} from '../model/wallpaper';
+import {useWallpaperThumbnail} from '../model/wallpaper-thumbnail';
 
 function WallpaperAction({
  label,
@@ -57,7 +58,7 @@ export function WallpaperSettings({
  onBusyChange?: (busy: boolean) => void;
  fallbackLabel?: string;
  fallbackControl?: ReactNode;
- catalogAction?: ReactNode;
+ catalogAction?: (busy: boolean) => ReactNode;
  legacyAction?: ReactNode;
  signInScope?: string;
 }) {
@@ -69,8 +70,12 @@ export function WallpaperSettings({
  const [message, setMessage] = useState('');
  const current = useSelection(scope);
  const native = tauri.isTauri();
+ const thumbnail = useWallpaperThumbnail(!group && current?.mode === 'custom' ? current.asset : undefined);
  const custom = current?.mode === 'custom';
  const video = current?.mode === 'custom' && current.asset.mime.startsWith('video/');
+ const chooseFileLabel = custom ? 'Заменить обои' : 'Выбрать файл';
+ const pickFile = () =>
+  native ? void run(() => importWallpaper(scope, undefined, false, signInScope)) : ref.current?.click();
  const selection = custom
   ? video
     ? 'Видео'
@@ -100,17 +105,22 @@ export function WallpaperSettings({
  }
 
  return (
-  <section
-   aria-labelledby={heading}
-   className="bg-glass-content border-glass-line grid min-w-0 gap-2 rounded-xl border p-3"
-  >
+  <section aria-labelledby={heading} className="glass-panel border-glass-line grid min-w-0 gap-2 rounded-xl border p-3">
    <div className="flex flex-wrap items-center justify-between gap-2">
     <header className="flex min-w-0 items-center gap-2.5">
      <span
-      className="bg-muted/40 border-glass-line text-foreground grid size-8 shrink-0 place-items-center rounded-lg border"
+      className="bg-muted/40 border-glass-line text-foreground grid h-8 w-12 shrink-0 place-items-center overflow-hidden rounded-md border"
       aria-hidden="true"
      >
-      {video ? <Film className="size-4" /> : <WallpaperIcon className="size-4" />}
+      {busy && catalogAction ? (
+       <LoaderCircle className="size-4 motion-safe:animate-spin" />
+      ) : thumbnail ? (
+       <img alt="" src={thumbnail} className="size-full object-cover" />
+      ) : video ? (
+       <Film className="size-4" />
+      ) : (
+       <WallpaperIcon className="size-4" />
+      )}
      </span>
      <div className="min-w-0">
       <h3 id={heading} className="text-sm font-semibold">
@@ -136,18 +146,17 @@ export function WallpaperSettings({
        }}
       />
      )}
-     <Button
-      type="button"
-      size="sm"
-      isLoading={busy}
-      onClick={() =>
-       native ? void run(() => importWallpaper(scope, undefined, false, signInScope)) : ref.current?.click()
-      }
-     >
-      <ImagePlus aria-hidden="true" />
-      {custom ? 'Заменить обои' : 'Выбрать файл'}
-     </Button>
-     {catalogAction}
+     {catalogAction?.(busy)}
+     {catalogAction ? (
+      <WallpaperAction label={chooseFileLabel} compact disabled={busy} onClick={pickFile}>
+       <ImagePlus aria-hidden="true" />
+      </WallpaperAction>
+     ) : (
+      <Button type="button" size="sm" isLoading={busy} onClick={pickFile}>
+       <ImagePlus aria-hidden="true" />
+       {chooseFileLabel}
+      </Button>
+     )}
      {native && (
       <WallpaperAction
        label="Импорт одного проекта"
