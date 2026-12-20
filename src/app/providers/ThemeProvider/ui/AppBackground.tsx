@@ -6,6 +6,7 @@ import {
  useBundledWallpaper,
  useSignInWallpaper,
  useWallpaper,
+ useWallpaperRotation,
  useSharedWallpaper,
  WallpaperLayer
 } from '@/entities/wallpaper';
@@ -38,11 +39,13 @@ const noColors: string[] = [];
 export function AppBackground({
  preview = false,
  builtInOnly = false,
- signInAccountId
+ signInAccountId,
+ rotationProfile
 }: {
  preview?: boolean;
  builtInOnly?: boolean;
  signInAccountId?: string;
+ rotationProfile?: string;
 }) {
  if (builtInOnly)
   return signInAccountId ? (
@@ -50,7 +53,7 @@ export function AppBackground({
   ) : (
    <StandardBackground background={DEFAULT_APP_BACKGROUND} />
   );
- return <SelectedBackground preview={preview} />;
+ return <SelectedBackground preview={preview} rotationProfile={rotationProfile} />;
 }
 
 function SignInBackground({accountId}: {accountId: string}) {
@@ -74,7 +77,7 @@ function SignInBackground({accountId}: {accountId: string}) {
  );
 }
 
-function SelectedBackground({preview}: {preview: boolean}) {
+function SelectedBackground({preview, rotationProfile}: {preview: boolean; rotationProfile?: string}) {
  const {background} = useTheme();
  const {backgroundImage} = useLegacyBackground();
  const playback = useWallpaperPlayback();
@@ -84,6 +87,7 @@ function SelectedBackground({preview}: {preview: boolean}) {
  const global = useWallpaper(appScope);
  const groupId = group?.group;
  const sharedHash = personal.selection?.mode !== 'none' ? group?.sharedHash : undefined;
+ useWallpaperRotation(rotationProfile, preview || !!(sharedHash || personal.selection?.mode === 'custom'), playback);
  const loadShared = useCallback(async () => {
   if (!groupId || !sharedHash) return '';
   return (await groupService.background(groupId, sharedHash)).image;

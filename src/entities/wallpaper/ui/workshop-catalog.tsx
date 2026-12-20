@@ -19,7 +19,7 @@ import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
 import {FilterOptionsMenu} from '@/shared/ui/dropdown-menu/options-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {FAVORITES, filterCatalog, INSTALLED_PAGE_SIZE, PAGE_SIZE, readFavorites, sortInstalledByAdded, workshopKind, workshopKinds} from '../model/catalog';
-import {beginWallpaperSelection, currentWallpaperIntent, currentWallpaperSelection, setWallpaper, stageWallpaperApply, suspendWallpaperForRemoval} from '../model/wallpaper';
+import {beginWallpaperSelection, finishWallpaperSelection, currentWallpaperIntent, currentWallpaperSelection, setWallpaper, stageWallpaperApply, suspendWallpaperForRemoval} from '../model/wallpaper';
 import {sceneMime} from '../model/scene-format';
 import {workshopApplyFailureDetail} from '../model/workshop-apply-errors';
 
@@ -294,6 +294,7 @@ function WorkshopCatalogContent({
      toast.error('Не удалось установить фон', {id: applyToastId, description: workshopApplyFailureDetail(reason)});
     }
    } finally {
+    finishWallpaperSelection(scope, intent);
     if (applyRequest.current === request) applyRequest.current = null;
    }
   });

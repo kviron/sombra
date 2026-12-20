@@ -156,12 +156,15 @@ pub(crate) struct VideoIdentity {
 }
 
 pub(crate) fn video_identity(path: &Path) -> Result<VideoIdentity, String> {
-    let file = open(path)?;
+    video_identity_for_open(&open(path)?, path)
+}
+
+pub(crate) fn video_identity_for_open(file: &File, path: &Path) -> Result<VideoIdentity, String> {
     let metadata = file.metadata().map_err(|_| UNAVAILABLE)?;
     let modified = metadata.modified().ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .and_then(|time| time.as_nanos().try_into().ok());
-    Ok(VideoIdentity { file: value_from_handle(&file, path)?, bytes: metadata.len(), modified })
+    Ok(VideoIdentity { file: value_from_handle(file, path)?, bytes: metadata.len(), modified })
 }
 
 /// Directory identity persists across the staged publish rename, but not a copy.

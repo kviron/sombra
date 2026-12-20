@@ -8,6 +8,7 @@ export type CatalogItem = {
  previewMime: 'image/png' | 'image/jpeg' | 'image/webp' | null;
  /** Unix milliseconds for a locally present copy, not its remote publication. */
  addedAt?: number;
+ rotationKey?: string;
  managed?: boolean;
  legacy?: boolean;
  retryDownload?: boolean;

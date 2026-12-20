@@ -249,6 +249,14 @@ pub(crate) fn save_scene(
     Ok(Asset {id, mime: crate::workshop_scene::MIME, source:"desktop", stream:None, workshop_id:None})
 }
 
+pub(crate) fn discard_unpublished_scene(root: &Path, asset: &Asset) {
+    if asset.mime == crate::workshop_scene::MIME {
+        if let Ok(path) = path_in_cache(root, &asset.id) {
+            let _ = fs::remove_file(path.with_extension("scene"));
+        }
+    }
+}
+
 pub(crate) fn save_web(root: &Path, bytes: &[u8]) -> Result<Asset, String> {
     if !crate::wallpaper_web::has_package_header(bytes) {
         return Err(UNAVAILABLE.into());

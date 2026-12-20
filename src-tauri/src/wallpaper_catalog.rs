@@ -33,6 +33,8 @@ pub struct CatalogItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     added_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    rotation_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     managed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     legacy: Option<bool>,
@@ -200,6 +202,31 @@ fn local_added_at(path: &Path) -> Option<u64> {
     u64::try_from(metadata.created().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
 }
 
+// Stable opaque source binding. Rotation stores no folder path and cannot
+// silently select another project's files when the same Workshop ID is reused.
+fn rotation_key(path: &Path, kind: Option<&str>) -> Option<String> {
+    let kind = kind.filter(|kind| matches!(*kind, "image" | "video" | "scene"))?;
+    rotation_key_for_open(path, kind, &crate::workshop_file::open(path).ok()?)
+}
+
+fn rotation_key_for_open(path: &Path, kind: &str, file: &File) -> Option<String> {
+    // The existing held-file helper is format-agnostic: it binds physical
+    // file identity, length and mtime, and rejects links and reparse points.
+    let identity = crate::workshop_file::video_identity_for_open(file, path).ok()?;
+    let identity = serde_json::to_vec(&identity).ok()?;
+    let mut stamp = ring::digest::Context::new(&ring::digest::SHA256);
+    stamp.update(path.as_os_str().as_encoded_bytes());
+    stamp.update(&[0]);
+    stamp.update(kind.as_bytes());
+    stamp.update(&identity);
+    if let Some((directory, id)) = path.parent().and_then(|dir| dir.file_name()?.to_str().map(|id| (dir, id))) {
+        if let Ok(Some(generation)) = crate::workshop_ownership::current_generation(directory, id) {
+            stamp.update(generation.as_bytes());
+        }
+    }
+    Some(stamp.finish().as_ref().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 fn project(base: &Path, id: &str) -> Option<Project> {
     project_at(base, id, FILE_LIMIT)
 }
@@ -302,6 +329,7 @@ fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
             import_kind,
             preview_mime,
             added_at: local_added_at(dir),
+            rotation_key: media.as_deref().and_then(|path| rotation_key(path, import_kind)),
             managed: None,
             legacy: None,
             retry_download: None,
@@ -399,6 +427,7 @@ fn library_project(base: &Path, name: &str) -> Option<Project> {
             import_kind: Some(if image { "image" } else { "video" }),
             preview_mime: Some(mime),
             added_at: local_added_at(&path),
+            rotation_key: None,
             managed: None,
             legacy: None,
             retry_download: None,
@@ -576,7 +605,7 @@ fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
         return has_direct_file.then(|| Project {
             item: CatalogItem {
                 id: id.into(), title: id.into(), kind: "unknown".into(),
-                tags: Vec::new(), import_kind: None, preview_mime: None, added_at: local_added_at(&dir), managed: None, legacy: None, retry_download: None, video_issue: None,
+                tags: Vec::new(), import_kind: None, preview_mime: None, added_at: local_added_at(&dir), rotation_key: None, managed: None, legacy: None, retry_download: None, video_issue: None,
             },
             media: None, preview: None, gif_preview: false,
         });
@@ -585,7 +614,7 @@ fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
     Some(Project {
         item: CatalogItem {
             id: id.into(), title: tidy(&name, 120), kind: kind.into(), tags: Vec::new(),
-            import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime), added_at: local_added_at(&dir), managed: None, legacy: None, retry_download: None, video_issue: None,
+            import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime), added_at: local_added_at(&dir), rotation_key: rotation_key(&path, Some(kind)), managed: None, legacy: None, retry_download: None, video_issue: None,
         },
         media: Some(path), preview, gif_preview: false,
     })
@@ -633,6 +662,8 @@ pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str, ret
     let marked = receipt.is_ok();
     fs::rename(stage, &target).map_err(|_| "Не удалось сохранить загруженные обои.")?;
     item.managed = marked.then_some(true);
+    item.rotation_key = entry.media.as_deref().and_then(Path::file_name)
+        .and_then(|name| rotation_key(&target.join(name), item.import_kind));
     if marked {
         item.added_at = local_added_at(&target.join(crate::workshop_ownership::MARKER)).or(item.added_at);
     }
@@ -873,21 +904,42 @@ pub async fn preview_wallpaper_catalog(
     .map_err(|_| BAD_ITEM)?
 }
 
+fn rotation_input(entry: &Project, expected: &str) -> Result<File, String> {
+    let path = entry.media.as_deref().ok_or(BAD_ITEM)?;
+    let kind = entry.item.import_kind
+        .filter(|kind| matches!(*kind, "image" | "video" | "scene")).ok_or(BAD_ITEM)?;
+    let file = crate::workshop_file::open(path)?;
+    if rotation_key_for_open(path, kind, &file).as_deref() != Some(expected) {
+        return Err(BAD_ITEM.into());
+    }
+    Ok(file)
+}
+
 #[tauri::command]
-pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library: Option<bool>, scene_copy_request: Option<String>, poster: Option<bool>) -> Result<Asset, String> {
+pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library: Option<bool>, scene_copy_request: Option<String>, poster: Option<bool>, expected_rotation_key: Option<String>) -> Result<Asset, String> {
     let cache = root(&window)?;
     let control = scene_copy_request.map(crate::workshop_scene_copy::SceneCopy::register).transpose()?;
     tauri::async_runtime::spawn_blocking(move || {
         let library = library.unwrap_or(false);
         let operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
         let entry = catalog_project(&cache, &id, library)?;
+        let mut pinned = if let Some(expected) = &expected_rotation_key {
+            if library || poster.unwrap_or(false) { return Err(BAD_ITEM.into()); }
+            Some(rotation_input(&entry, expected)?)
+        } else {
+            None
+        };
         let managed = entry.item.managed == Some(true);
         let replacement = managed && crate::workshop_retry::is_replacement_media(&cache, &id, entry.media.as_deref().or(entry.preview.as_deref()));
         if !poster.unwrap_or(false) && !library {
             if let Some((path, mime)) = stream_for_project(&cache, &id, &entry) {
                 // Stream registration rechecks the chosen managed source under its own gate.
                 drop(operation);
-                return crate::wallpapers::save_stream_reference(&cache, &id, mime, &path);
+                let result = crate::wallpapers::save_stream_reference(&cache, &id, mime, &path);
+                // On Windows a checked read handle prevents either replacement
+                // or writes until stream reference identity has been registered.
+                drop(pinned);
+                return result;
             }
         }
         let asset = if poster.unwrap_or(false) {
@@ -897,13 +949,25 @@ pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library
             crate::wallpapers::save_web(&cache, &crate::wallpaper_web::bundle(path)?)?
         } else if entry.item.import_kind == Some("scene") {
             let path = entry.media.as_deref().ok_or(BAD_ITEM)?;
-            let scene = crate::workshop_scene::DiskScene::open(path)?;
+            let scene = match pinned.take() {
+                Some(file) => crate::workshop_scene::DiskScene::from_handle(file)?,
+                None => crate::workshop_scene::DiskScene::open(path)?,
+            };
             // A large local copy only needs its pinned input. Do not hold the managed
             // catalog gate during disk I/O. Managed identity is checked again on return.
             drop(operation);
             let asset = crate::wallpapers::save_scene(&cache, scene, control.as_ref())?;
-            if !managed { return Ok(asset); }
+            if !managed && expected_rotation_key.is_none() { return Ok(asset); }
             let _operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
+            if let Some(expected) = &expected_rotation_key {
+                if !catalog_project(&cache, &id, library).ok().is_some_and(|active| {
+                    active.item.rotation_key.as_ref() == Some(expected)
+                }) {
+                    crate::wallpapers::discard_unpublished_scene(&cache, &asset);
+                    return Err(BAD_ITEM.into());
+                }
+            }
+            if !managed { return Ok(asset); }
             if catalog_project(&cache, &id, library).ok().is_some_and(|current| {
                 current.item.managed == Some(true) && current.media.as_deref() == Some(path)
             }) {
@@ -913,7 +977,20 @@ pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library
             // a replacement folder/item that we didn't open.
             return Ok(asset);
         } else {
-            save_bytes(&cache, &project_media(&entry)?)?
+            let bytes = match pinned.take() {
+                Some(file) => {
+                    let path = entry.media.as_deref().ok_or(BAD_ITEM)?;
+                    let kind = entry.item.import_kind.ok_or(BAD_ITEM)?;
+                    let mut bytes = Vec::new();
+                    (&file).take(FILE_LIMIT + 1).read_to_end(&mut bytes).map_err(|_| BAD_ITEM)?;
+                    if bytes.len() as u64 > FILE_LIMIT
+                        || rotation_key_for_open(path, kind, &file).as_ref() != expected_rotation_key.as_ref()
+                    { return Err(BAD_ITEM.into()); }
+                    bytes
+                }
+                None => project_media(&entry)?,
+            };
+            save_bytes(&cache, &bytes)?
         };
         if managed {
             return crate::wallpapers::track_workshop_copy(&cache, asset, &id, replacement);
@@ -949,6 +1026,41 @@ pub fn open_steam_workshop_item(window: WebviewWindow, id: String) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_keys_bind_playable_copies_not_a_shared_workshop_id() {
+        let root = std::env::temp_dir().join(format!("sombra-rotation-{}", uuid::Uuid::new_v4()));
+        let original = root.join("first/42");
+        let later = root.join("next/42");
+        fs::create_dir_all(&original).unwrap();
+        fs::create_dir_all(&later).unwrap();
+        let a = original.canonicalize().unwrap().join("asset.jpg");
+        let b = later.canonicalize().unwrap().join("asset.jpg");
+        fs::write(&a, b"\xff\xd8\xffactive").unwrap();
+        fs::write(&b, b"\xff\xd8\xffactive").unwrap();
+        fs::write(original.join("project.json"), br#"{"type":"image","file":"asset.jpg"}"#).unwrap();
+        let entry = read_project(a.parent().unwrap(), "42", FILE_LIMIT).unwrap();
+        let stamp = rotation_key(&a, Some("image")).unwrap();
+        assert_eq!(rotation_key(&a, Some("image")).as_deref(), Some(stamp.as_str()));
+        assert_ne!(rotation_key(&b, Some("image")).as_deref(), Some(stamp.as_str()));
+        assert!(rotation_key(&a, Some("preview")).is_none());
+        assert!(rotation_key(&a, Some("web")).is_none());
+        let held = rotation_input(&entry, &stamp).unwrap();
+        #[cfg(windows)]
+        assert!(fs::rename(&a, original.join("not-while-held.jpg")).is_err());
+        let mut bytes = Vec::new();
+        (&held).read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"\xff\xd8\xffactive");
+        drop(held);
+        let modified = fs::metadata(&a).unwrap().modified().unwrap();
+        fs::rename(&a, original.join("previous.jpg")).unwrap();
+        fs::write(&a, b"\xff\xd8\xffother!").unwrap();
+        File::options().write(true).open(&a).unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified)).unwrap();
+        assert_ne!(rotation_key(&a, Some("image")).as_deref(), Some(stamp.as_str()));
+        assert!(rotation_input(&entry, &stamp).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn recognizes_local_web_as_a_project_not_its_poster() {

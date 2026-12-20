@@ -68,7 +68,7 @@ impl DiskScene {
         Self::from_handle(crate::workshop_file::open(path)?)
     }
 
-    fn from_handle(handle: File) -> Result<Self, String> {
+    pub(crate) fn from_handle(handle: File) -> Result<Self, String> {
         let len = handle.metadata().map_err(|_| INVALID)?.len();
         let mut file = BufReader::new(handle);
         let (entries, len) = check_layout(&mut file, len).ok_or(INVALID)?;

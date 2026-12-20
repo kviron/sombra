@@ -131,7 +131,7 @@ function AppContent() {
   <LegacyBackgroundProvider enabled={showChatMenu}>
    <MainLayout
     className={`${showChatMenu ? 'chat-window' : 'auth-window'}`}
-    ambient={<AppBackground builtInOnly={!showChatMenu} signInAccountId={signInAccountId} />}
+    ambient={<AppBackground builtInOnly={!showChatMenu} signInAccountId={signInAccountId} rotationProfile={signInScope} />}
     titleBar={
      <TitleBar
       inTauri={inTauri}

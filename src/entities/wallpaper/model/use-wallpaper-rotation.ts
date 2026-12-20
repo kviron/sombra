@@ -1,0 +1,153 @@
+import {useEffect, useRef, useState} from 'react';
+import {tauri} from '@/shared/api';
+import {shouldPauseWallpaper, type WallpaperPausePreferences} from './playback-policy';
+import {appScope, parseSelection} from './selection';
+import {eligibleRotation, nextRotation, parseRotation, startRotationTimer} from './rotation-policy';
+import {currentRotationConfig, setRotationStatus, useRotationConfig} from './rotation-store';
+import {getLocalCatalogRevision, localCatalogIsChanging} from './workshop-catalog-cache';
+import {
+ currentWallpaperIntent, currentWallpaperSelection, hasPendingWallpaperSelection, lastManualWallpaperChoice,
+ setWallpaper, stageWallpaperApply
+} from './wallpaper';
+
+function useRotationPaused(active: boolean, {pauseWhenInactive, pauseWhenHidden}: WallpaperPausePreferences) {
+ const [paused, setPaused] = useState(false);
+ useEffect(() => {
+  if (!active) return;
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  let stopped = false;
+  let minimized = false;
+  let focused = document.hasFocus();
+  let unlisten: (() => void) | undefined;
+  let request = 0;
+  const sync = () => {
+   if (!stopped) setPaused(shouldPauseWallpaper(
+    {pauseWhenInactive, pauseWhenHidden},
+    {focused, hidden: document.hidden || minimized, reducedMotion: motion.matches}
+   ));
+  };
+  const refresh = async () => {
+   if (!pauseWhenHidden) return;
+   const version = ++request;
+   const value = await tauri.window.isMinimized();
+   if (!stopped && version === request && value !== undefined) {
+    minimized = value;
+    sync();
+   }
+  };
+  const onFocus = () => { focused = document.hasFocus(); sync(); };
+  const onVisibility = () => { sync(); void refresh().catch(() => {}); };
+  void tauri.window.onActivityChanged(value => {
+   if (value !== undefined) focused = value;
+   onVisibility();
+  }, pauseWhenHidden).then(fn => {
+   if (stopped) fn();
+   else unlisten = fn;
+  }).catch(() => {});
+  window.addEventListener('focus', onFocus);
+  window.addEventListener('blur', onFocus);
+  document.addEventListener('visibilitychange', onVisibility);
+  motion.addEventListener('change', sync);
+  onVisibility();
+  return () => {
+   stopped = true;
+   unlisten?.();
+   window.removeEventListener('focus', onFocus);
+   window.removeEventListener('blur', onFocus);
+   document.removeEventListener('visibilitychange', onVisibility);
+   motion.removeEventListener('change', sync);
+  };
+ }, [active, pauseWhenHidden, pauseWhenInactive]);
+ return paused;
+}
+
+/** One private Desktop profile rotates only the main app fallback, never a group's choice. */
+export function useWallpaperRotation(profile: string | undefined, blocked: boolean, pause: WallpaperPausePreferences) {
+ const {raw, config: preferences} = useRotationConfig(profile);
+ const [authVersion, setAuthVersion] = useState(0);
+ const cursor = useRef<{profile: string; raw: string | null; item?: string; displayed?: string; selection?: string | null} | null>(null);
+ const enabled = !!profile && tauri.isTauri() && !blocked && preferences.enabled && preferences.entries.length > 1;
+ const paused = useRotationPaused(enabled, pause);
+ useEffect(() => {
+  if (!enabled || paused || !profile) return;
+  const config = parseRotation(raw);
+  if (!config.enabled || config.entries.length < 2) return;
+  const interval = config.interval * 60_000;
+  let timeout: number | undefined;
+  if (cursor.current?.profile !== profile || cursor.current.raw !== raw) cursor.current = {profile, raw};
+  const state = cursor.current;
+  const stop = startRotationTimer(interval, {
+   set: (callback, delay) => { timeout = window.setTimeout(callback, delay); },
+   clear: () => { window.clearTimeout(timeout); }
+  }, async signal => {
+   const before = currentWallpaperSelection(appScope);
+   const intent = currentWallpaperIntent(appScope);
+   const revision = getLocalCatalogRevision();
+   const stillCurrent = () => !signal.aborted && raw === currentRotationConfig(profile) &&
+    before === currentWallpaperSelection(appScope) && intent === currentWallpaperIntent(appScope) &&
+    revision === getLocalCatalogRevision() && !localCatalogIsChanging();
+   if (hasPendingWallpaperSelection(appScope) || performance.now() - lastManualWallpaperChoice(appScope) < interval ||
+       !stillCurrent()) return;
+   if (state.selection !== before) {
+    state.item = undefined;
+    state.displayed = undefined;
+   }
+   state.selection = before;
+   let asset: Awaited<ReturnType<typeof tauri.commands.wallpapers.importCatalog>> | undefined;
+   let stage: ReturnType<typeof stageWallpaperApply> | undefined;
+   let committed = false;
+   try {
+    const snapshot = await tauri.commands.wallpapers.readCatalog();
+    if (!stillCurrent() || hasPendingWallpaperSelection(appScope)) return;
+    const eligible = eligibleRotation(config.entries, snapshot?.items ?? []);
+    const selection = parseSelection(before);
+    const currentItem = selection?.mode === 'custom' ? selection.asset.workshopId ?? state.displayed : undefined;
+    const next = nextRotation(eligible, config.mode, state.item, currentItem);
+    if (!next?.rotationKey) { setRotationStatus(profile, 'unavailable'); return; }
+    state.item = next.id;
+    const copyRequest = next.importKind === 'scene' ? crypto.randomUUID().replaceAll('-', '') : undefined;
+    const cancelCopy = () => {
+     if (copyRequest) void tauri.commands.wallpapers.cancelSceneCopy(copyRequest).catch(() => {});
+    };
+    signal.addEventListener('abort', cancelCopy, {once: true});
+    try {
+     asset = await tauri.commands.wallpapers.importCatalog(next.id, false, {
+      expectedRotationKey: next.rotationKey, sceneCopyRequest: copyRequest
+     });
+    } finally { signal.removeEventListener('abort', cancelCopy); }
+    if (!stillCurrent() || hasPendingWallpaperSelection(appScope)) return;
+    const snapshotAfter = await tauri.commands.wallpapers.readCatalog();
+    if (!stillCurrent() || hasPendingWallpaperSelection(appScope) ||
+        !eligibleRotation([{id: next.id, key: next.rotationKey}], snapshotAfter?.items ?? []).length) return;
+    const candidate = {mode: 'custom', asset} as const;
+    stage = stageWallpaperApply(appScope, candidate, signal);
+    await stage.ready;
+    if (!stillCurrent()) return;
+    const commit = setWallpaper(appScope, candidate, profile, true);
+    if (currentWallpaperSelection(appScope) === JSON.stringify(candidate)) {
+     committed = true;
+     stage.settle(true);
+     state.displayed = next.id;
+     state.selection = currentWallpaperSelection(appScope);
+     setRotationStatus(profile, undefined);
+    }
+    await commit;
+   } catch {
+    if (stillCurrent()) setRotationStatus(profile, 'failed');
+   } finally {
+    stage?.settle(committed);
+    if (asset && !committed) await tauri.commands.wallpapers.remove(asset.id).catch(() => {});
+   }
+  });
+  const authChanged = () => {
+   stop();
+   setRotationStatus(profile, undefined);
+   setAuthVersion(value => value + 1);
+  };
+  window.addEventListener('authchange', authChanged);
+  return () => {
+   stop();
+   window.removeEventListener('authchange', authChanged);
+  };
+ }, [authVersion, enabled, paused, profile, raw]);
+}

@@ -58,7 +58,7 @@ export const commands = {
   forgetCatalog: (library = false) => invoke<void>('forget_wallpaper_catalog', {library}),
   previewCatalog: (id: string, library = false, live = false) =>
    invoke<ArrayBuffer>('preview_wallpaper_catalog', {id, library, live}),
-  importCatalog: (id: string, library = false, options?: {sceneCopyRequest?: string; poster?: boolean}) =>
+  importCatalog: (id: string, library = false, options?: {sceneCopyRequest?: string; poster?: boolean; expectedRotationKey?: string}) =>
    invoke<WallpaperAsset>('import_wallpaper_catalog', {id, library, ...options}),
   cancelSceneCopy: (request: string) => invoke<void>('cancel_wallpaper_scene_copy', {request}),
   namespace: () => invoke<string>('wallpaper_server_namespace'),

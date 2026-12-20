@@ -24,6 +24,8 @@ const records = 'assets';
 type Cached = {blob: Blob; saved: number};
 const retiringLayers = new Map<string, {selection: string}>();
 const selectionIntents = new Map<string, symbol>();
+const pendingSelections = new Map<string, symbol>();
+const manualChoices = new Map<string, number>();
 function readLocal(key: string) {
  try {
   return localStorage.getItem(key);
@@ -121,11 +123,26 @@ export function currentWallpaperSelection(scope: string) {
 export function beginWallpaperSelection(scope: string) {
  const intent = Symbol();
  selectionIntents.set(scope, intent);
+ pendingSelections.set(scope, intent);
+ manualChoices.set(scope, performance.now());
+ stagedWallpaper(scope)?.fail();
  return intent;
 }
 
 export function currentWallpaperIntent(scope: string) {
  return selectionIntents.get(scope);
+}
+
+export function finishWallpaperSelection(scope: string, intent: symbol) {
+ if (pendingSelections.get(scope) === intent) pendingSelections.delete(scope);
+}
+
+export function lastManualWallpaperChoice(scope: string) {
+ return manualChoices.get(scope) ?? Number.NEGATIVE_INFINITY;
+}
+
+export function hasPendingWallpaperSelection(scope: string) {
+ return pendingSelections.has(scope) || retiringLayers.has(scope) || !!stagedWallpaper(scope);
 }
 
 /** Hide only the selected layer while a prepared removal releases its media handles.
@@ -148,7 +165,7 @@ export function suspendWallpaperForRemoval(scope: string, selection: string, ass
  };
 }
 
-export async function setWallpaper(scope: string, value?: Selection, signInScope?: string) {
+export async function setWallpaper(scope: string, value?: Selection, signInScope?: string, automatic = false) {
  const previous = parseSelection(rawFor(scope));
  const raw = value ? JSON.stringify(value) : null;
  try {
@@ -159,7 +176,9 @@ export async function setWallpaper(scope: string, value?: Selection, signInScope
   throw error;
  }
  retiringLayers.delete(scope);
- beginWallpaperSelection(scope);
+ selectionIntents.set(scope, Symbol());
+ if (!automatic) manualChoices.set(scope, performance.now());
+ pendingSelections.delete(scope);
  const pending = stagedWallpaper(scope);
  if (pending && pending.raw !== raw) pending.fail();
  if (scope === appScope && tauri.isTauri()) {
@@ -215,12 +234,16 @@ export async function commitImportedWallpaper(scope: string, intent: symbol, ass
 
 export async function importWallpaper(scope: string, file?: File, workshop = false, signInScope?: string) {
  const intent = beginWallpaperSelection(scope);
- const asset = tauri.isTauri()
-  ? await (workshop ? tauri.commands.wallpapers.importWorkshop() : tauri.commands.wallpapers.importFile())
-  : file
-    ? await saveBrowser(file)
-    : undefined;
- if (asset) await commitImportedWallpaper(scope, intent, asset, signInScope);
+ try {
+  const asset = tauri.isTauri()
+   ? await (workshop ? tauri.commands.wallpapers.importWorkshop() : tauri.commands.wallpapers.importFile())
+   : file
+     ? await saveBrowser(file)
+     : undefined;
+  if (asset) await commitImportedWallpaper(scope, intent, asset, signInScope);
+ } finally {
+  finishWallpaperSelection(scope, intent);
+ }
 }
 export async function readWallpaperAsset(asset: Asset) {
  if (asset.source === 'desktop') return new Blob([await tauri.commands.wallpapers.read(asset.id)], {type: asset.mime});

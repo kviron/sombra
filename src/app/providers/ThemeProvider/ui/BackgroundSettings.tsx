@@ -4,6 +4,7 @@ import {
  SteamWallpaperSettings,
  useSteamWallpaperIdentity,
  WallpaperLibrary,
+ WallpaperRotationSettings,
  WallpaperSettings,
  WorkshopSteamIdentityBanner
 } from '@/entities/wallpaper';
@@ -44,6 +45,7 @@ export function BackgroundSettings({signInScope}: {signInScope?: string}) {
     beforeCatalog={<WorkshopSteamIdentityBanner identity={steamIdentity} />}
     legacyAction={backgroundImage ? <BackgroundImageSettings /> : undefined}
    />
+   <WallpaperRotationSettings profile={signInScope} />
    <WallpaperPlaybackSettings />
    <SteamWallpaperSettings identity={steamIdentity} />
   </section>

@@ -1,0 +1,185 @@
+/* global document, window */
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
+const origin = process.env.SOMBRA_URL || 'http://127.0.0.1:1497';
+const fixture = '<!doctype html><meta charset="utf-8"><div id="fixture"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script>';
+const browser = await chromium.launch({executablePath: process.env.CHROME_PATH, headless: true, args: ['--no-sandbox']});
+try {
+ const page = await browser.newPage({viewport: {width: 720, height: 680}, reducedMotion: 'no-preference'});
+ await page.route('**/*', route => {
+  const url = new URL(route.request().url());
+  if (url.origin !== origin) return route.abort();
+  if (url.pathname === '/rotation-fixture') return route.fulfill({body: fixture, contentType: 'text/html'});
+  return route.continue();
+ });
+ await page.addInitScript(() => {
+  const timers = new Map();
+  let nextTimer = 0;
+  let delayOffset = 0;
+  const time = performance.now.bind(performance);
+  performance.now = () => time() + delayOffset;
+  const set = window.setTimeout.bind(window);
+  const clear = window.clearTimeout.bind(window);
+  window.setTimeout = (fn, delay, ...args) => {
+   if (![300_000, 600_000, 1_800_000].includes(delay)) return set(fn, delay, ...args);
+   const id = --nextTimer;
+   timers.set(id, {fn, delay, args});
+   return id;
+  };
+  window.clearTimeout = id => { if (!timers.delete(id)) clear(id); };
+  globalThis.rotationDelays = () => [...timers.values()].map(({delay}) => delay);
+  globalThis.tickRotation = () => {
+   const [id, timer] = timers.entries().next().value ?? [];
+   if (!timer) return false;
+   timers.delete(id);
+   delayOffset += timer.delay;
+   timer.fn(...timer.args);
+   return true;
+  };
+  const entry = (id, title) => ({id, title, kind: 'image', importKind: 'image', rotationKey: id.repeat(64), tags: []});
+  globalThis.rotationRows = [entry('1', 'Первый'), entry('2', 'Второй'), entry('3', 'Третий'), {
+   id: '4', title: 'Только превью', kind: 'scene', importKind: 'preview', tags: []
+  }];
+  globalThis.rotationCalls = [];
+  globalThis.isTauri = true;
+  let nextCallback = 0;
+  let idSerial = 0;
+  const image = () => {
+   const canvas = document.createElement('canvas');
+   const context = canvas.getContext('2d');
+   context.fillStyle = '#164779';
+   context.fillRect(0, 0, canvas.width, canvas.height);
+   return Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), c => c.charCodeAt(0)).buffer;
+  };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {unregisterListener() {}};
+  window.__TAURI_INTERNALS__ = {
+   transformCallback: () => ++nextCallback,
+   unregisterCallback: () => {},
+   metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main', windowLabel: 'main'}},
+   async invoke(name, args) {
+    globalThis.rotationCalls.push([name, args]);
+    if (name === 'read_wallpaper_catalog') return {folder: 'synthetic', items: globalThis.rotationRows};
+    if (['read_wallpaper', 'read_bundled_wallpaper'].includes(name)) return image();
+    if (name === 'plugin:window|is_minimized') return false;
+    if (name === 'plugin:event|listen') return ++nextCallback;
+    if (name.startsWith('plugin:') || name === 'remove_wallpaper') return;
+    if (name === 'import_wallpaper_catalog') {
+     const next = globalThis.rotationRows.find(item => item.id === args.id);
+     if (!next?.rotationKey || next.rotationKey !== args.expectedRotationKey || args.poster)
+      throw new Error('Unbound source or a poster was requested');
+     const asset = {id: (args.id + (++idSerial).toString(16)).padEnd(32, '0'), mime: 'image/png',
+      source: 'desktop', workshopId: args.id};
+     if (globalThis.deferNextRotation) {
+      globalThis.deferNextRotation = false;
+      return new Promise(resolve => {
+       globalThis.releaseImport = () => { resolve(asset); return asset.id; };
+      });
+     }
+     if (globalThis.failNextRotation) {
+      globalThis.failNextRotation = false;
+      throw new Error('Synthetic corrupt source');
+     }
+     return asset;
+    }
+    throw new Error('Unexpected mocked IPC: ' + name);
+   }
+  };
+ });
+ const boot = async (profile = 'profile-A') => {
+  await page.goto(origin + '/rotation-fixture');
+  await page.evaluate(async profile => {
+   await import('/src/app/styles/index.css');
+   const r = await import('/node_modules/.vite/deps/react.js');
+   const {createElement: h} = r.default ?? r;
+   const dom = await import('/node_modules/.vite/deps/react-dom_client.js');
+   const {createRoot} = dom.default ?? dom;
+   const {AppBackground} = await import('/src/app/providers/ThemeProvider/ui/AppBackground.tsx');
+   const {ThemeProvider} = await import('/src/app/providers/ThemeProvider/ui/ThemeProvider.tsx');
+   const {LegacyBackgroundContext} = await import('/src/app/providers/ThemeProvider/lib/legacy-background-context.ts');
+   const {WallpaperRotationSettings, enterGroupWallpaper} = await import('/src/entities/wallpaper/index.ts');
+   const {setWallpaper} = await import('/src/entities/wallpaper/model/wallpaper.ts');
+   const root = createRoot(document.querySelector('#fixture'));
+   globalThis.rotationManual = () => setWallpaper('app', {mode: 'custom', asset: {
+    id: 'e'.repeat(32), mime: 'image/png', source: 'desktop', workshopId: '9'
+   }}, profile);
+   globalThis.rotationGroup = async enabled => {
+    if (!enabled) { enterGroupWallpaper(); return; }
+    await setWallpaper('group-fixture', {mode: 'custom', asset: {id: 'f'.repeat(32), mime: 'image/png', source: 'desktop'}});
+    enterGroupWallpaper({group: 'fixture', account: profile, scope: 'group-fixture'});
+   };
+   root.render(h(ThemeProvider, null, h(LegacyBackgroundContext.Provider, {
+    value: {backgroundBusy: false, removeBackground: async () => {}}
+   }, h(AppBackground, {rotationProfile: profile}), h(WallpaperRotationSettings, {profile}))));
+  }, profile);
+ };
+ const check = title => page.getByRole('checkbox', {name: title, exact: true});
+ const enabled = page.getByRole('switch', {name: 'Менять обои автоматически'});
+ const awaitTimer = async delay => page.waitForFunction(delay => globalThis.rotationDelays().join() === String(delay), delay);
+ const picked = id => page.waitForFunction(id => JSON.parse(localStorage.getItem('sombra.wallpaper.v1.app'))?.asset?.workshopId === id, id);
+ const tick = async () => assert(await page.evaluate(() => globalThis.tickRotation()));
+ await boot();
+ await check('Первый').waitFor();
+ assert.equal(await check('Только превью').count(), 0);
+ assert(await enabled.isDisabled());
+ await check('Первый').press('Space');
+ await check('Второй').click();
+ await check('Третий').click();
+ await page.getByRole('button', {name: 'Выше: Второй'}).click();
+ await page.getByRole('button', {name: '5 мин', exact: true}).click();
+ await enabled.click();
+ await awaitTimer(300_000);
+ assert.equal(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), null);
+ await tick();
+ await picked('2');
+ await awaitTimer(300_000);
+ await tick();
+ await picked('1');
+ await awaitTimer(300_000);
+ await page.evaluate(() => {globalThis.failNextRotation = true;});
+ await tick();
+ await page.getByText('Этот фон не открылся. Текущий фон оставлен.').waitFor();
+ await picked('1');
+ await awaitTimer(300_000);
+ await page.evaluate(() => {globalThis.deferNextRotation = true;});
+ await tick();
+ await page.waitForFunction(() => !!globalThis.releaseImport);
+ await page.evaluate(() => globalThis.rotationManual());
+ await picked('9');
+ const temp = await page.evaluate(() => globalThis.releaseImport());
+ await page.waitForFunction(id => globalThis.rotationCalls.some(([name, args]) =>
+  name === 'remove_wallpaper' && args.id === id), temp);
+ await picked('9');
+ await page.evaluate(() => globalThis.rotationGroup(true));
+ await page.waitForFunction(() => globalThis.rotationDelays().length === 0);
+ await page.evaluate(() => globalThis.rotationGroup(false));
+ await awaitTimer(300_000);
+ await page.emulateMedia({reducedMotion: 'reduce'});
+ await page.waitForFunction(() => globalThis.rotationDelays().length === 0);
+ await page.emulateMedia({reducedMotion: 'no-preference'});
+ await awaitTimer(300_000);
+ await page.evaluate(() => {
+  globalThis.rotationRows = globalThis.rotationRows.filter(item => item.id !== '1');
+  globalThis.rotationRows.find(item => item.id === '2').rotationKey = '9'.repeat(64);
+ });
+ const calls = await page.evaluate(() => globalThis.rotationCalls.length);
+ await tick();
+ await awaitTimer(300_000);
+ assert.equal(await page.evaluate(calls => globalThis.rotationCalls.slice(calls).filter(([name]) =>
+  name === 'import_wallpaper_catalog').length, calls), 0);
+ await page.getByRole('button', {name: 'Случайно'}).click();
+ await page.getByRole('button', {name: '30 мин', exact: true}).click();
+ await boot();
+ await check('Второй').waitFor();
+ assert.equal(await check('Второй').getAttribute('aria-checked'), 'true');
+ assert.equal(await page.getByRole('button', {name: 'Случайно'}).getAttribute('aria-pressed'), 'true');
+ await awaitTimer(1_800_000);
+ await boot('profile-B');
+ await check('Второй').waitFor();
+ assert.equal(await check('Второй').getAttribute('aria-checked'), 'false');
+ assert.equal(await enabled.getAttribute('aria-checked'), 'false');
+ assert.deepEqual(await page.evaluate(() => globalThis.rotationDelays()), []);
+ console.log('PASS desktop rotation UI, 5/30 minute schedule, order/reload, staged apply, failure/manual/group guards and no replaced copy or other profile action');
+} finally {
+ await browser.close();
+}
