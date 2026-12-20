@@ -284,7 +284,7 @@ mod win {
                     ("tauri",Some("localhost"),None)|("http",Some("127.0.0.1"),Some(1420)))
         })
     }
-    pub(super) async fn start_wgc(window:tauri::WebviewWindow,id:String)->Result<Option<String>,String>{
+    pub(super) async fn start_wgc(window:tauri::WebviewWindow,id:String,prefer_high_cadence:bool)->Result<Option<String>,String>{
         if !cfg!(debug_assertions) || std::env::var("SOMBRA_DEV_WGC_WEB").ok().as_deref()==Some("0") ||
             !trusted_host(&window){return Ok(None);}
         let mut active=raw_slot().await.lock().await;
@@ -306,7 +306,7 @@ mod win {
             Ok::<_,std::io::Error>(record)
         }).await.map_err(|_|FRAME_TIMEOUT)?.map_err(|_|FRAME_FAILED)?;
         if !document_matches(doc)||!trusted_host(&window){return Err(UNAVAILABLE.into());}
-        let capture=tauri::async_runtime::spawn_blocking(move||wgc::Capture::open(&record,size.width,size.height))
+        let capture=tauri::async_runtime::spawn_blocking(move||wgc::Capture::open(&record,size.width,size.height,prefer_high_cadence))
             .await.map_err(|_|UNAVAILABLE)??;
         if !document_matches(doc)||!trusted_host(&window){return Err(UNAVAILABLE.into());}
         let token=uuid::Uuid::new_v4().simple().to_string();
@@ -545,9 +545,9 @@ pub async fn stop_web_wallpaper_runtime(window: tauri::WebviewWindow, token: Str
 
 
 #[tauri::command]
-pub async fn start_web_wallpaper_wgc(window:tauri::WebviewWindow,id:String)->Result<Option<String>,String>{
-    #[cfg(all(windows,target_arch="x86_64"))] {return win::start_wgc(window,id).await;}
-    #[cfg(not(all(windows,target_arch="x86_64")))] {let _=(window,id);Ok(None)}
+pub async fn start_web_wallpaper_wgc(window:tauri::WebviewWindow,id:String,frame_rate:Option<u32>)->Result<Option<String>,String>{
+    #[cfg(all(windows,target_arch="x86_64"))] {return win::start_wgc(window,id,frame_rate==Some(60)).await;}
+    #[cfg(not(all(windows,target_arch="x86_64")))] {let _=(window,id,frame_rate);Ok(None)}
 }
 #[tauri::command]
 pub async fn read_web_wallpaper_wgc(window:tauri::WebviewWindow,token:String,seq:u32,pointer:Option<WebPointer>,measure:Option<bool>)->Result<Option<WgcStageTiming>,String>{

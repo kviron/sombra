@@ -81,19 +81,32 @@ impl Drop for Capture {
 }
 
 impl Capture {
-    pub(super) fn open(record:&[u8;20],width:u32,height:u32)->Result<Self,String>{
+    pub(super) fn open(record:&[u8;20],width:u32,height:u32,prefer_high_cadence:bool)->Result<Self,String>{
         let width=i32::try_from(width).map_err(|_|"WGC width")?;
         let height=i32::try_from(height).map_err(|_|"WGC height")?;
         let bytes=usize::try_from(i64::from(width)*i64::from(height)*4).map_err(|_|"WGC size")?;
         if bytes==0 || bytes>64*1024*1024 {return Err("WGC surface outside experimental buffer budget".into());}
         let identity=Identity::from_record(record).ok_or("invalid helper record")?;
         let source=Arc::new(VerifiedWindow::new(identity,width,height).ok_or("source identity or extent unverified")?);
-        let queue=Queue::default();
         let measurement = Arc::new(AtomicU64::new(0));
-        let control=Sink::start_free_threaded(Settings::new(Window::from_raw_hwnd(source.raw_hwnd()),
-            CursorCaptureSettings::WithoutCursor,DrawBorderSettings::Default,SecondaryWindowSettings::Exclude,
-            MinimumUpdateIntervalSettings::Default,DirtyRegionSettings::Default,ColorFormat::Rgba8,
-            (queue.clone(),source.clone(),width,height,bytes,measurement.clone()))).map_err(|e|e.to_string())?;
+        let start = |interval| {
+            let queue = Queue::default();
+            let control = Sink::start_free_threaded(Settings::new(Window::from_raw_hwnd(source.raw_hwnd()),
+                CursorCaptureSettings::WithoutCursor,DrawBorderSettings::Default,SecondaryWindowSettings::Exclude,
+                interval,DirtyRegionSettings::Default,ColorFormat::Rgba8,
+                (queue.clone(),source.clone(),width,height,bytes,measurement.clone()))).map_err(|e|e.to_string())?;
+            Ok::<_, String>((control, queue))
+        };
+        // At 144 Hz the Windows 16 ms default admits every third refresh (~48 FPS).
+        // The capture crate checks feature support on its own initialized Windows thread.
+        let (control, queue) = if prefer_high_cadence {
+            start(MinimumUpdateIntervalSettings::Custom(Duration::from_millis(11))).or_else(|_| {
+                if !source.is_current(width,height) { return Err("WGC identity changed".into()); }
+                start(MinimumUpdateIntervalSettings::Default)
+            })?
+        } else {
+            start(MinimumUpdateIntervalSettings::Default)?
+        };
         Ok(Self{control:Some(control),queue,source,width,height,measurement})
     }
     /// The low bit enables clocks; a new epoch prevents a pending pre-toggle frame from being reported.

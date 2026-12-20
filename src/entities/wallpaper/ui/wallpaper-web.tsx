@@ -35,6 +35,10 @@ export function WallpaperWeb({
  const notify = useRef({onReady, onError});
  const currentFrame = useRef<HTMLIFrameElement>(null);
  const paused = useRef(false);
+ const captureFrameRate = useRef(frameRate);
+ useEffect(() => {
+  captureFrameRate.current = frameRate;
+ }, [frameRate]);
  function syncFrame(frame = currentFrame.current) {
   frame?.contentWindow?.postMessage({type: 'sombra-web-playback', paused: paused.current}, '*');
  }
@@ -118,7 +122,9 @@ export function WallpaperWeb({
    );
   const start = async (tryRaw: boolean) => {
    if (!assetId) return;
-   const raw = tryRaw ? await tauri.commands.wallpapers.startWebWgc(assetId).catch(() => null) : null;
+   const raw = tryRaw
+    ? await tauri.commands.wallpapers.startWebWgc(assetId, captureFrameRate.current).catch(() => null)
+    : null;
    if (controller.signal.aborted) {
     if (raw) await stop({token: raw, raw: true});
     return;
@@ -144,7 +150,7 @@ export function WallpaperWeb({
     if (!assetId || !canRetry || controller.signal.aborted || !owned || owned.raw || paused.current) return;
     canRetry = false; // One WGC attempt for this resize, never a fallback loop.
     disarmRetry();
-    const token = await tauri.commands.wallpapers.startWebWgc(assetId).catch(() => null);
+    const token = await tauri.commands.wallpapers.startWebWgc(assetId, captureFrameRate.current).catch(() => null);
     if (!token) return;
     if (controller.signal.aborted || !owned || owned.raw || retry) {
      void stop({token, raw: true});

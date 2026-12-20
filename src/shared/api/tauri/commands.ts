@@ -70,7 +70,7 @@ export const commands = {
   importWorkshop: () => invoke<{id: string; mime: string; source: 'desktop'} | null>('import_workshop_wallpaper'),
   prune: (keep: string[]) => invoke<number>('prune_wallpapers', {keep}),
   read: (id: string) => invoke<ArrayBuffer>('read_wallpaper', {id}),
-  startWebWgc: (id: string) => invoke<string | null>('start_web_wallpaper_wgc', {id}),
+  startWebWgc: (id: string, frameRate?: number) => invoke<string | null>('start_web_wallpaper_wgc', {id, frameRate}),
   readWebWgc: (token: string, seq: number, pointer?: {x: number; y: number; click?: boolean}, measure = false) =>
    invoke<{
     pointerUs: number;
