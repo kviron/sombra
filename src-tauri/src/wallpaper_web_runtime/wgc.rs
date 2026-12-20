@@ -1,15 +1,15 @@
 //! Experimental WGC data path. Not an authority for choosing a window.
-use std::{sync::{Arc,Condvar,Mutex},time::Duration};
+use std::{sync::Arc,time::Duration};
 use windows_capture::{capture::{CaptureControl,Context,GraphicsCaptureApiHandler},
     frame::Frame,graphics_capture_api::InternalCaptureControl,
     settings::{ColorFormat,CursorCaptureSettings,DirtyRegionSettings,DrawBorderSettings,
         MinimumUpdateIntervalSettings,SecondaryWindowSettings,Settings},window::Window};
 
+mod frame_slot;
 mod identity;
+use frame_slot::{FrameLease, FrameSlot};
 use identity::{Identity,VerifiedWindow};
-#[derive(Default)]
-struct Slot { data:Option<Vec<u8>>, closed:bool }
-type Queue=Arc<(Mutex<Slot>,Condvar)>;
+type Queue=Arc<FrameSlot>;
 struct Sink { queue:Queue, source:Arc<VerifiedWindow>, scratch:Vec<u8>, width:i32, height:i32, bytes:usize }
 impl GraphicsCaptureApiHandler for Sink {
     type Flags=(Queue,Arc<VerifiedWindow>,i32,i32,usize);
@@ -20,34 +20,26 @@ impl GraphicsCaptureApiHandler for Sink {
     fn on_frame_arrived(&mut self,frame:&mut Frame,control:InternalCaptureControl)->Result<(),String>{
         if !self.source.is_current(self.width,self.height) ||
             frame.width()!=self.width as u32 || frame.height()!=self.height as u32 {
-            self.close();control.stop();return Err("unexpected source identity or extent".into());
+            self.queue.close();control.stop();return Err("unexpected source identity or extent".into());
         }
         let buffer=frame.buffer().map_err(|e|e.to_string())?;
         let pixels=buffer.as_nopadding_buffer(&mut self.scratch);
-        if pixels.len()!=self.bytes {self.close();control.stop();return Err("unexpected source bytes".into());}
-        let mut slot=self.queue.0.lock().map_err(|_|"frame lock")?;
-        if slot.closed {control.stop();return Ok(());}
-        let data=slot.data.get_or_insert_with(||Vec::with_capacity(self.bytes));
-        data.clear();data.extend_from_slice(pixels);
-        self.queue.1.notify_one();Ok(())
+        if pixels.len()!=self.bytes {self.queue.close();control.stop();return Err("unexpected source bytes".into());}
+        if !self.queue.publish(pixels)? {control.stop();}
+        Ok(())
     }
-    fn on_closed(&mut self)->Result<(),String>{self.close();Ok(())}
-}
-impl Sink {
-    fn close(&self){if let Ok(mut slot)=self.queue.0.lock(){slot.closed=true;slot.data=None;self.queue.1.notify_all();}}
+    fn on_closed(&mut self)->Result<(),String>{self.queue.close();Ok(())}
 }
 pub(super) struct Capture {
     control:Option<CaptureControl<Sink,String>>,
     queue:Queue, source:Arc<VerifiedWindow>, width:i32, height:i32,
 }
 impl Capture {
-    pub(super) fn next(&self)->Result<Vec<u8>,String>{
+    pub(super) fn next(&self)->Result<FrameLease,String>{
         if !self.source.is_current(self.width,self.height){return Err("WGC identity changed".into());}
-        let slot=self.queue.0.lock().map_err(|_|"frame lock")?;
-        let(mut slot,_)=self.queue.1.wait_timeout_while(slot,Duration::from_secs(3),|s|!s.closed&&s.data.is_none())
-            .map_err(|_|"frame wait")?;
-        if slot.closed || !self.source.is_current(self.width,self.height){return Err("WGC source stopped".into());}
-        slot.data.take().ok_or_else(||"WGC first-frame timeout".into())
+        let frame=self.queue.take(Duration::from_secs(3))?;
+        if !self.source.is_current(self.width,self.height){return Err("WGC source stopped".into());}
+        Ok(frame)
     }
 }
 impl Drop for Capture {
@@ -71,7 +63,7 @@ impl Capture {
     }
     pub(super) fn current(&self)->bool {self.source.is_current(self.width,self.height)}
     pub(super) fn discard(&self) {
-        if let Ok(mut slot)=self.queue.0.lock(){slot.data=None;}
+        self.queue.discard();
     }
 }
 
@@ -107,10 +99,10 @@ where F:FnOnce(tauri::webview::PlatformWebview)->Result<(),String>+Send+'static{
         .map_err(|_|"WGC host closed")?
 }
 pub(super) async fn post(window:tauri::WebviewWindow,doc:u64,token:String,seq:u32,width:u32,height:u32,
-    data:Vec<u8>,active:tokio_util::sync::CancellationToken)->Result<(),String>{
+    data:FrameLease,active:tokio_util::sync::CancellationToken)->Result<(),String>{
     let count=u64::from(width).checked_mul(u64::from(height)).and_then(|n|n.checked_mul(4)).ok_or("WGC size")?;
     let bytes=usize::try_from(count).map_err(|_|"WGC size")?;
-    if bytes!=data.len() || active.is_cancelled() || data.chunks_exact(4).any(|p|p[3]!=255){
+    if bytes!=data.pixels().len() || active.is_cancelled() || data.pixels().chunks_exact(4).any(|p|p[3]!=255){
         return Err("unsupported WGC extent or opacity".into());
     }
     in_host(window,doc,move|platform|BUFFER.with_borrow_mut(|current|{
@@ -130,7 +122,7 @@ pub(super) async fn post(window:tauri::WebviewWindow,doc:u64,token:String,seq:u3
             frame.buffer.Size(&mut size)?;
             frame.buffer.Buffer(&mut ptr)?;
             if size!=bytes as u64 || ptr.is_null(){return Ok(false);}
-            std::slice::from_raw_parts_mut(ptr,bytes).copy_from_slice(&data);
+            std::slice::from_raw_parts_mut(ptr,bytes).copy_from_slice(data.pixels());
             let meta=serde_json::json!({"kind":"sombra-wallpaper-rgba","token":token,"sequence":seq,"width":width,"height":height});
             let wide:Vec<u16>=format!("{meta}\0").encode_utf16().collect();
             core.cast::<ICoreWebView2_17>()?.PostSharedBufferToScript(&frame.buffer,
