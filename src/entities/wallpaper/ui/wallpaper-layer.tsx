@@ -1,5 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 import {tauri} from '@/shared/api';
+import {sceneMime} from '../model/scene-format';
+import {WallpaperScene} from './wallpaper-scene';
 import {shouldPauseWallpaper} from '../model/playback-policy';
 import {nextWallpaperFrameTime, wallpaperCanvasSize} from '../model/video-frame-pacing';
 
@@ -12,6 +14,7 @@ export function WallpaperLayer({
  frameRate = 0,
  pauseWhenInactive = false,
  pauseWhenHidden = true,
+ onReady,
  onError
 }: {
  url: string;
@@ -22,6 +25,7 @@ export function WallpaperLayer({
  frameRate?: number;
  pauseWhenInactive?: boolean;
  pauseWhenHidden?: boolean;
+ onReady?: () => void;
  onError: () => void;
 }) {
  const ref = useRef<HTMLVideoElement>(null);
@@ -176,7 +180,18 @@ export function WallpaperLayer({
    data-wallpaper-group={groupId}
    className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"
   >
-   {video ? (
+   {mime === sceneMime ? (
+    <div style={{filter}} className="size-full">
+     <WallpaperScene
+      url={url}
+      frameRate={frameRate}
+      pauseWhenInactive={pauseWhenInactive}
+      pauseWhenHidden={pauseWhenHidden}
+      onReady={onReady}
+      onError={onError}
+     />
+    </div>
+   ) : video ? (
     <div style={{filter}} className="relative size-full">
      <video
       crossOrigin="anonymous"
@@ -188,7 +203,10 @@ export function WallpaperLayer({
       preload="auto"
       className={ready ? 'size-full object-cover' : 'invisible size-full object-cover'}
       onError={onError}
-      onLoadedData={() => setReady(true)}
+      onLoadedData={() => {
+       setReady(true);
+       onReady?.();
+      }}
      />
      {!!frameRate && (
       <canvas
@@ -201,7 +219,15 @@ export function WallpaperLayer({
      )}
     </div>
    ) : (
-    <img alt="" src={url} style={{filter}} draggable={false} className="size-full object-cover" onError={onError} />
+    <img
+     alt=""
+     src={url}
+     style={{filter}}
+     draggable={false}
+     className="size-full object-cover"
+     onLoad={onReady}
+     onError={onError}
+    />
    )}
   </div>
  );

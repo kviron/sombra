@@ -1,5 +1,6 @@
 import {useEffect, useState} from 'react';
 import type {Asset} from './selection';
+import {sceneMime} from './scene-format';
 import {acquireWallpaperSource} from './wallpaper-media';
 import {readWallpaperAsset} from './wallpaper';
 
@@ -68,7 +69,7 @@ export function useWallpaperThumbnail(asset?: Asset) {
  const key = id && source && mime ? [source, id, mime, !!stream].join(':') : undefined;
  const [result, setResult] = useState<{key: string; url: string}>();
  useEffect(() => {
-  if (!key || !id || !source || !mime) return;
+  if (!key || !id || !source || !mime || mime === sceneMime) return;
   let active = true;
   let pending = previews.get(key);
   if (!pending) {

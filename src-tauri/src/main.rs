@@ -11,6 +11,8 @@ mod wallpapers;
 mod wallpaper_catalog;
 mod wallpaper_steam;
 mod workshop_download;
+mod workshop_file;
+mod workshop_scene;
 mod workshop_video;
 mod workshop_removal;
 mod workshop_ownership;

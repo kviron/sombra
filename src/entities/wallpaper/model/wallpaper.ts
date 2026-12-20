@@ -1,4 +1,5 @@
 import {acquireWallpaperSource, type MediaLease} from './wallpaper-media';
+import {beginWallpaperStage, stagedWallpaper} from './wallpaper-staged';
 import {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import {tauri} from '@/shared/api';
 import {
@@ -106,15 +107,26 @@ export async function pruneWallpapers() {
   };
  });
 }
+export function stageWallpaperApply(scope: string, value: Selection, signal: AbortSignal) {
+ return beginWallpaperStage(scope, value, signal, () => window.dispatchEvent(new Event(change)));
+}
+
+export function currentWallpaperSelection(scope: string) {
+ return rawFor(scope);
+}
+
 export async function setWallpaper(scope: string, value?: Selection, signInScope?: string) {
  const previous = parseSelection(rawFor(scope));
+ const raw = value ? JSON.stringify(value) : null;
  try {
-  if (value) localStorage.setItem(prefix + scope, JSON.stringify(value));
+  if (raw) localStorage.setItem(prefix + scope, raw);
   else localStorage.removeItem(prefix + scope);
  } catch (error) {
   if (value?.mode === 'custom') await remove(value.asset).catch(() => {});
   throw error;
  }
+ const pending = stagedWallpaper(scope);
+ if (pending && pending.raw !== raw) pending.fail();
  if (scope === appScope && tauri.isTauri()) {
   const assetId = desktopAppWallpaperId(rawFor(appScope));
   // Retain a marker after resetting so an old or reassigned wallpaper is never adopted again.
@@ -302,18 +314,23 @@ export function useSelection(scope?: string) {
  );
 }
 export function useWallpaper(scope?: string) {
- const raw = useSyncExternalStore(
+ const current = useSyncExternalStore(
   listen,
-  () => rawFor(scope),
+  () => {
+   const stage = stagedWallpaper(scope);
+   return stage || rawFor(scope);
+  },
   () => null
  );
- return useResolvedWallpaper(raw);
+ const stage = typeof current === 'object' && current ? current : undefined;
+ const resolved = useResolvedWallpaper(typeof current === 'string' ? current : stage?.raw ?? null);
+ return {...resolved, stage};
 }
 
 function useResolvedWallpaper(raw: string | null) {
  const acquisition = useMemo(() => ({raw}), [raw]);
  const selection = parseSelection(raw);
- const [resolved, setResolved] = useState<{acquisition: typeof acquisition; url: string}>();
+ const [resolved, setResolved] = useState<{acquisition: typeof acquisition; lease: MediaLease}>();
  useEffect(() => {
   const item = parseSelection(acquisition.raw);
   if (item?.mode !== 'custom') return;
@@ -326,7 +343,7 @@ function useResolvedWallpaper(raw: string | null) {
      return;
     }
     lease = source;
-    if (lease) setResolved({acquisition, url: lease.url});
+    if (lease) setResolved({acquisition, lease});
    })
    .catch(() => {});
   return () => {
@@ -334,7 +351,8 @@ function useResolvedWallpaper(raw: string | null) {
    lease?.dispose();
   };
  }, [acquisition]);
- return {selection, url: resolved?.acquisition === acquisition ? resolved.url : undefined};
+ const current = resolved?.acquisition === acquisition ? resolved.lease : undefined;
+ return {selection, url: current?.url, retain: current?.retain};
 }
 
 const serverListeners = new Set<() => void>();

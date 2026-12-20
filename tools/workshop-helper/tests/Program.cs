@@ -9,9 +9,9 @@ static void Reject(Action action, string description)
     try { action(); } catch (IOException) { return; }
     throw new Exception(description);
 }
-foreach (var name in new[] {"project.json", "Ночное море.webm", "playback.mp4", "cover.GIF"})
+foreach (var name in new[] {"project.json", "scene.pkg", "Ночное море.webm", "playback.mp4", "cover.GIF"})
     Require(WorkshopPathPolicy.IsMedia(name), "Expected normal media " + name);
-foreach (var name in new[] {"nested/cover.png", ".hidden.jpg", "aux.jpg", "readme.txt", "script.js", "dir:cover.png", "a.png "})
+foreach (var name in new[] {"nested/cover.png", "nested/scene.pkg", "other.pkg", ".hidden.jpg", "aux.jpg", "readme.txt", "script.js", "dir:cover.png", "a.png "})
     Require(!WorkshopPathPolicy.IsMedia(name), "Refuse non-media or disallowed name");
 Require(WorkshopPathPolicy.Fits(0, WorkshopPathPolicy.DownloadLimit), "Limits include the exact boundary");
 Require(!WorkshopPathPolicy.Fits(1, WorkshopPathPolicy.DownloadLimit), "Refuse total excess");

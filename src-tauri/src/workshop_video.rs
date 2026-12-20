@@ -11,7 +11,7 @@ use axum::{
 use futures_util::stream;
 use std::{
     collections::HashMap,
-    fs::{self, File, OpenOptions},
+    fs::File,
     io::{self, Read, Seek, SeekFrom},
     net::SocketAddr,
     path::Path,
@@ -41,48 +41,8 @@ struct OpenVideo {
 impl OpenVideo {
     fn new(path: &Path) -> Result<Self, String> {
         let expected = path.to_path_buf();
-        if path.canonicalize().ok().as_deref() != Some(path) {
-            return Err(UNAVAILABLE.into());
-        }
-        let path_metadata = fs::symlink_metadata(path).map_err(|_| UNAVAILABLE)?;
-        if !path_metadata.file_type().is_file() {
-            return Err(UNAVAILABLE.into());
-        }
-        let mut options = OpenOptions::new();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            // Do not follow a reparse point or share replace/write access while in use.
-            options.custom_flags(0x0020_0000).share_mode(0x0000_0001);
-        }
-        let mut file = options.open(path).map_err(|_| UNAVAILABLE)?;
+        let mut file = crate::workshop_file::open(path)?;
         let metadata = file.metadata().map_err(|_| UNAVAILABLE)?;
-        #[cfg(windows)]
-        {
-            use std::os::windows::{ffi::OsStringExt, fs::MetadataExt, io::AsRawHandle};
-            use windows::Win32::{Foundation::HANDLE, Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle, GetFinalPathNameByHandleW, VOLUME_NAME_DOS}};
-            let mut information = BY_HANDLE_FILE_INFORMATION::default();
-            let handle = HANDLE(file.as_raw_handle());
-            unsafe { GetFileInformationByHandle(handle, &mut information) }.map_err(|_| UNAVAILABLE)?;
-            if information.nNumberOfLinks != 1 { return Err(UNAVAILABLE.into()); }
-            let mut final_name = vec![0_u16; 32768];
-            // The caller authorized a canonical managed video path. Verify the opened
-            // object, not just the pathname inspected before the open.
-            let written = unsafe {
-                GetFinalPathNameByHandleW(handle, &mut final_name, VOLUME_NAME_DOS)
-            } as usize;
-            if written == 0 || written >= final_name.len()
-                || Path::new(&std::ffi::OsString::from_wide(&final_name[..written])) != expected
-            {
-                return Err(UNAVAILABLE.into());
-            }
-            if metadata.file_attributes() & 0x400 != 0 {
-                return Err(UNAVAILABLE.into());
-            }
-        }
-        #[cfg(not(windows))]
-        if path.canonicalize().ok().as_deref() != Some(&expected) { return Err(UNAVAILABLE.into()); }
         let bytes = metadata.len();
         if !metadata.is_file() || bytes < 12 || bytes > MAX_WORKSHOP_VIDEO {
             return Err(UNAVAILABLE.into());
@@ -274,6 +234,7 @@ async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::{self, OpenOptions};
     #[test]
     fn conventional_byte_ranges() {
         assert_eq!(select_range("bytes=2-4", 10), Range::Part { first: 2, last: 4 });

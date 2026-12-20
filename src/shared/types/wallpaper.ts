@@ -4,7 +4,7 @@ export type CatalogItem = {
  title: string;
  kind: string;
  tags: string[];
- importKind: 'video' | 'image' | 'preview' | null;
+ importKind: 'video' | 'image' | 'preview' | 'scene' | null;
  previewMime: 'image/png' | 'image/jpeg' | 'image/webp' | null;
  managed?: boolean;
  videoIssue?: {reason: 'tooLarge'; bytes: number; limit: number} | {reason: 'missing' | 'unsupported'};

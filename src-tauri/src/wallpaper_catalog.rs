@@ -244,6 +244,7 @@ fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
     let actual = family
         .zip(field("file"))
         .and_then(|(family, name)| probe(dir, name, limit, family));
+    let scene = (kind == "scene").then(|| crate::workshop_scene::probe(dir, field("file")?)).flatten();
     let video_issue = (kind == "video" && actual.is_none()).then(|| video_issue(dir, field("file"), limit));
     let image = field("preview")
         .and_then(|name| probe(dir, name, PREVIEW_LIMIT, "image/"))
@@ -267,11 +268,12 @@ fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
                 "image"
             }
         })
+        .or_else(|| scene.as_ref().map(|_| "scene"))
         .or_else(|| (image.is_some() || gif.is_some()).then_some("preview"));
     let preview_mime = image.as_ref().map(|(_, mime)| *mime).or_else(|| gif.as_ref().map(|_| "image/jpeg"));
     let gif_preview = gif.is_some();
     let preview = image.map(|(path, _)| path).or(gif);
-    let media = actual.map(|(path, _)| path).or_else(|| preview.clone());
+    let media = actual.map(|(path, _)| path).or(scene).or_else(|| preview.clone());
     Some(Project {
         item: CatalogItem {
             id: id.to_owned(),
@@ -542,7 +544,7 @@ pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str) -> 
 
 fn availability_rank(item: &CatalogItem) -> u8 {
     match item.import_kind {
-        Some("video" | "image") => 2,
+        Some("video" | "image" | "scene") => 2,
         Some("preview") => 1,
         _ => 0,
     }
@@ -774,6 +776,10 @@ pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library
             if let Some((_, mime)) = stream_for_project(&cache, &id, &entry) {
                 return crate::wallpapers::save_stream_reference(&cache, &id, mime);
             }
+        }
+        if entry.item.import_kind == Some("scene") {
+            let bytes = crate::workshop_scene::read(entry.media.as_deref().ok_or(BAD_ITEM)?)?;
+            return crate::wallpapers::save_scene(&cache, &bytes);
         }
         save_bytes(&cache, &project_media(&entry)?)
     })

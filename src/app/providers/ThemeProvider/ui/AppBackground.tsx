@@ -1,5 +1,6 @@
 import {
  appScope,
+ sceneMime,
  useActiveGroupWallpaper,
  useBundledWallpaper,
  useSignInWallpaper,
@@ -14,6 +15,7 @@ import {useTheme} from '../lib/useTheme';
 import {useLegacyBackground} from '../lib/legacy-background-context';
 import {DEFAULT_APP_BACKGROUND} from '../lib/theme-context';
 import {useWallpaperPlayback} from '../lib/wallpaper-playback';
+import {WallpaperCrossfade} from './WallpaperCrossfade';
 import './app-background.css';
 
 const palettes = {
@@ -90,33 +92,37 @@ function SelectedBackground({preview}: {preview: boolean}) {
 
  function custom(wallpaper: typeof global, source: string) {
   const {selection, url} = wallpaper;
-  if (selection?.mode !== 'custom' || !url || (preview && selection.asset.mime.startsWith('video/'))) return;
-  return {key: url, url, mime: selection.asset.mime, source};
+  if (selection?.mode !== 'custom' || !url || (preview && (selection.asset.mime.startsWith('video/') || selection.asset.mime === sceneMime))) return;
+  return {key: url, url, mime: selection.asset.mime, source, retain: wallpaper.retain,
+   confirm: wallpaper.stage?.firstFrame, reject: wallpaper.stage?.fail};
  }
+ const app = custom(global, 'app');
  const active = [
   custom(personal, 'personal-group'),
   shared && {key: shared, url: shared, mime: 'image/webp', source: 'shared-group'},
-  custom(global, 'app'),
+  app,
   backgroundImage && {key: backgroundImage, url: backgroundImage, mime: 'image/*', source: 'legacy'}
  ].find(item => item && !failed.includes(item.key));
 
- if (active) {
-  return (
-   <WallpaperLayer
-    key={active.key}
-    url={active.url}
-    mime={active.mime}
-    filter={`brightness(${playback.brightness}%) saturate(${playback.saturation}%)`}
-    frameRate={playback.frameRate}
-    pauseWhenInactive={playback.pauseWhenInactive}
-    pauseWhenHidden={playback.pauseWhenHidden}
-    source={active.source}
-    groupId={active.source.endsWith('-group') ? group?.group : undefined}
-    onError={() => setFailed(items => [...items.slice(-7), active.key])}
-   />
-  );
- }
- return <StandardBackground background={background} preview={preview} />;
+ const pending = (personal.selection?.mode === 'custom' && !personal.url)
+  || (!personal.url && !shared && global.selection?.mode === 'custom' && !global.url);
+ const media = active && !pending ? {...active, groupId: active.source.endsWith('-group') ? groupId : undefined} : undefined;
+ // Keep the group's priority while a deliberately selected app wallpaper proves its first frame.
+ const standby = app?.confirm && active && active.key !== app.key && active.source.endsWith('-group') ? app : undefined;
+ return (
+  <WallpaperCrossfade
+   key={group?.scope ?? 'app'}
+   candidate={media || undefined}
+   standby={standby}
+   keepWhilePending={!!pending || !!failed.length && (personal.selection?.mode === 'custom' || global.selection?.mode === 'custom')}
+   fallback={<StandardBackground background={background} preview={preview} />}
+   filter={`brightness(${playback.brightness}%) saturate(${playback.saturation}%)`}
+   frameRate={playback.frameRate}
+   pauseWhenInactive={playback.pauseWhenInactive}
+   pauseWhenHidden={playback.pauseWhenHidden}
+   onError={key => setFailed(items => [...items.slice(-7), key])}
+  />
+ );
 }
 
 function StandardBackground({background, preview = false}: {background: keyof typeof palettes; preview?: boolean}) {

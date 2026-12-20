@@ -380,7 +380,7 @@ index 0000000000000000000000000000000000000000..b07b6bbc52ace1fad278d1a9006433b6
 +    }
 +
 +    internal static bool IsMedia(string name) =>
-+        IsPlainFile(name) && (name.Equals("project.json", StringComparison.OrdinalIgnoreCase) ||
++        IsPlainFile(name) && (name.Equals("project.json", StringComparison.OrdinalIgnoreCase) || name.Equals("scene.pkg", StringComparison.OrdinalIgnoreCase) ||
 +        Path.GetExtension(name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".mp4" or ".webm");
 +
 +    internal static string RequireEmptyRoot(string root)

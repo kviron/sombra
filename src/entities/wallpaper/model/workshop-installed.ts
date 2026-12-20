@@ -1,6 +1,6 @@
 import type {CatalogItem, WallpaperCatalog} from '@/shared/types';
 
-const rank = (item: CatalogItem) => item.importKind === 'image' || item.importKind === 'video'
+const rank = (item: CatalogItem) => item.importKind === 'image' || item.importKind === 'video' || item.importKind === 'scene'
  ? 2 : item.importKind === 'preview' ? 1 : 0;
 
 export function mergeCompletedWorkshopItem(catalog: WallpaperCatalog | null, item?: CatalogItem) {

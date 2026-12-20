@@ -1,24 +1,40 @@
 import {tauri} from '@/shared/api';
 import type {Asset} from './selection';
 
-export type MediaLease = {url: string; dispose: () => void};
+export type MediaLease = {url: string; dispose: () => void; retain: () => (() => void) | undefined};
+
+export function retainableWallpaperSource(url: string, close: () => void): MediaLease {
+ let owners = 1;
+ function releaseOwner() {
+  let released = false;
+  return () => {
+   if (released) return;
+   released = true;
+   if (--owners === 0) close();
+  };
+ }
+ return {
+  url,
+  dispose: releaseOwner(),
+  retain: () => {
+   if (owners === 0) return;
+   owners += 1;
+   return releaseOwner();
+  }
+ };
+}
 
 export function blobWallpaperSource(blob?: Blob): MediaLease | undefined {
  if (!blob?.size) return;
  const url = URL.createObjectURL(blob);
- return {url, dispose: () => URL.revokeObjectURL(url)};
+ return retainableWallpaperSource(url, () => URL.revokeObjectURL(url));
 }
 
 function leaseFromTicket(ticket: {url: string; token: string}): MediaLease {
- let released = false;
- return {
-  url: ticket.url,
-  dispose: () => {
-   if (released) return;
-   released = true;
-   void tauri.commands.wallpapers.releaseVideo(ticket.token).catch(() => {});
-  }
- };
+ return retainableWallpaperSource(
+  ticket.url,
+  () => void tauri.commands.wallpapers.releaseVideo(ticket.token).catch(() => {})
+ );
 }
 
 export async function acquireWallpaperSource(asset: Asset, read: () => Promise<Blob | undefined>) {

@@ -1,0 +1,350 @@
+/* global document, window, HTMLCanvasElement */
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+
+const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
+const origin = process.env.SOMBRA_URL || 'http://127.0.0.1:1492';
+const fixture =
+ '<!doctype html><html lang="ru"><body><div id="fixture"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script></body></html>';
+const mime = 'application/x-sombra-workshop-scene';
+
+function sceneFixture() {
+ const data = [
+  [
+   'scene.json',
+   {
+    general: {clearcolor: '0 0 0', orthogonalprojection: {width: 320, height: 180}},
+    objects: [
+     {
+      id: 1,
+      name: 'Sombra particles',
+      origin: '160 90 0',
+      angles: '0 0 0',
+      scale: '1 1 1',
+      particle: 'particles/evidence.json',
+      visible: true
+     }
+    ]
+   }
+  ],
+  [
+   'particles/evidence.json',
+   {
+    blending: 'additive',
+    maxcount: 18,
+    starttime: 1,
+    emitter: [{name: 'boxrandom', distancemax: '90 48 0', rate: 11}],
+    initializer: [
+     {name: 'lifetimerandom', min: 2, max: 4},
+     {name: 'sizerandom', min: 9, max: 17},
+     {name: 'velocityrandom', min: '8 -6 0', max: '20 11 0'},
+     {name: 'colorrandom', min: '96 120 225', max: '190 225 255'}
+    ],
+    operator: [{name: 'movement', drag: 0}],
+    renderer: [{name: 'sprite'}]
+   }
+  ]
+ ];
+ const word = n => {
+  const bytes = Buffer.alloc(4);
+  bytes.writeUInt32LE(n);
+  return bytes;
+ };
+ let offset = 0;
+ const encoded = data.map(([name, value]) => {
+  const nameBytes = Buffer.from(name);
+  const bytes = Buffer.from(JSON.stringify(value));
+  const entry = [word(nameBytes.length), nameBytes, word(offset), word(bytes.length)];
+  offset += bytes.length;
+  return {entry, bytes};
+ });
+ return [
+  ...Buffer.concat([
+   word(8),
+   Buffer.from('PKGV0012'),
+   word(encoded.length),
+   ...encoded.flatMap(row => row.entry),
+   ...encoded.map(row => row.bytes)
+  ])
+ ];
+}
+
+const browser = await chromium.launch({
+ executablePath: process.env.CHROME_PATH,
+ headless: true,
+ args: ['--no-sandbox', '--enable-webgl', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+});
+try {
+ const page = await browser.newPage({viewport: {width: 940, height: 560}});
+ const outside = [];
+ const consoleErrors = [];
+ page.on('console', message => {
+  if (message.type() === 'error') consoleErrors.push(message.text());
+ });
+ page.on('pageerror', error => consoleErrors.push(String(error)));
+ await page.route('**/*', route => {
+  const url = new URL(route.request().url());
+  if (url.origin !== origin) {
+   outside.push(url.origin);
+   return route.abort();
+  }
+  if (url.pathname === '/scene-apply-fixture') return route.fulfill({body: fixture, contentType: 'text/html'});
+  return route.continue();
+ });
+ await page.addInitScript(
+  ({bytes, mime}) => {
+   // Retain buffers only for pixel checks in the supervised synthetic fixture.
+   const realGetContext = HTMLCanvasElement.prototype.getContext;
+   HTMLCanvasElement.prototype.getContext = function (type, config) {
+    return realGetContext.call(this, type, type === 'webgl2' ? {...config, preserveDrawingBuffer: true} : config);
+   };
+   if (window !== window.top) return;
+   const items = [
+    {id: '8001', title: 'Живая сцена', kind: 'scene', importKind: 'scene', tags: []},
+    {id: '8002', title: 'Невалидная сцена', kind: 'scene', importKind: 'scene', tags: []},
+    {id: '8003', title: 'Медленная сцена', kind: 'scene', importKind: 'scene', tags: []},
+    {id: '8004', title: 'Сцена без движения', kind: 'scene', importKind: 'scene', tags: []},
+    {id: '8005', title: 'Другая сцена', kind: 'scene', importKind: 'scene', tags: []}
+   ];
+   const good = 'c'.repeat(32);
+   const bad = 'd'.repeat(32);
+   const slow = 'e'.repeat(32);
+   const reduced = 'f'.repeat(32);
+   const another = 'a'.repeat(32);
+   globalThis.isTauri = true;
+   globalThis.sceneCalls = [];
+   window.__TAURI_INTERNALS__ = {
+    async invoke(command, args) {
+     globalThis.sceneCalls.push({command, id: args?.id});
+     if (command === 'read_wallpaper_catalog') return {folder: 'synthetic', items, limited: false, external: false};
+     if (command === 'import_wallpaper_catalog')
+      return {
+       id: [good, bad, slow, reduced, another][items.findIndex(item => item.id === args.id)],
+       mime,
+       source: 'desktop'
+      };
+     if (command === 'read_wallpaper') {
+      if (args.id === '1'.repeat(32) || args.id === '2'.repeat(32)) {
+       const canvas = document.createElement('canvas');
+       canvas.width = canvas.height = 16;
+       const context = canvas.getContext('2d');
+       context.fillStyle = '#283b72';
+       context.fillRect(0, 0, 16, 16);
+       const base64 = canvas.toDataURL(args.id[0] === '2' ? 'image/webp' : 'image/png').split(',')[1];
+       return Uint8Array.from(atob(base64), character => character.charCodeAt(0)).buffer;
+      }
+      if (args.id === slow)
+       await new Promise(resolve => {
+        globalThis.releaseSlowScene = resolve;
+       });
+      return new Uint8Array(args.id === bad ? [0, 1, 2, 3] : bytes).buffer;
+     }
+     if (command === 'remove_wallpaper') return undefined;
+     throw new Error('Unexpected mocked command: ' + command);
+    }
+   };
+  },
+  {bytes: sceneFixture(), mime}
+ );
+
+ await page.goto(origin + '/scene-apply-fixture');
+ await page.evaluate(async () => {
+  await import('/src/app/styles/index.css');
+  const loaded = await import('/node_modules/.vite/deps/react.js');
+  const react = loaded.default ?? loaded;
+  const dom = await import('/node_modules/.vite/deps/react-dom_client.js');
+  const {createRoot} = dom.default ?? dom;
+  const {WallpaperCatalogPicker} = await import('/src/entities/wallpaper/ui/wallpaper-catalog-picker.tsx');
+  const {enterGroupWallpaper} = await import('/src/entities/wallpaper/index.ts');
+  const {setWallpaper} = await import('/src/entities/wallpaper/model/wallpaper.ts');
+  const {AppBackground} = await import('/src/app/providers/ThemeProvider/ui/AppBackground.tsx');
+  const {ThemeProvider} = await import('/src/app/providers/ThemeProvider/ui/ThemeProvider.tsx');
+  const {LegacyBackgroundContext} = await import('/src/app/providers/ThemeProvider/lib/legacy-background-context.ts');
+  const h = react.createElement;
+  const root = createRoot(document.querySelector('#fixture'));
+  globalThis.fixtureSelectNone = () => setWallpaper('app', {mode: 'none'});
+  globalThis.fixtureSetGroup = async kind => {
+   if (!kind) {
+    enterGroupWallpaper();
+    return;
+   }
+   const scope = 'synthetic-group';
+   const sharedHash = 'synthetic-version';
+   const asset = id => ({id: id.repeat(32), mime: id === '1' ? 'image/png' : 'image/webp', source: 'desktop'});
+   if (kind === 'personal') await setWallpaper(scope, {mode: 'custom', asset: asset('1')});
+   else {
+    await setWallpaper(scope);
+    localStorage.setItem('sombra.wallpaper.shared.v1.' + scope, JSON.stringify({
+     hash: sharedHash, seen: Date.now(), selection: {mode: 'custom', asset: asset('2')}
+    }));
+   }
+   enterGroupWallpaper({group: 'test-group', account: 'fixture', scope, sharedHash: kind === 'shared' ? sharedHash : undefined});
+  };
+  globalThis.showSceneCatalog = (opened = true) =>
+   root.render(h(ThemeProvider, null, h(LegacyBackgroundContext.Provider, {
+    value: {backgroundBusy: false, removeBackground: async () => {}}
+   }, h(AppBackground), opened ? h(WallpaperCatalogPicker, {scope: 'app', group: false, disabled: false}) : null)));
+  globalThis.showSceneCatalog();
+ });
+
+ const dialog = page.getByRole('dialog', {name: 'Каталог обоев'});
+ const picker = page.getByRole('button', {name: 'Выбрать фон'});
+ const frame = page.locator('[data-wallpaper-transition=presented] [data-workshop-scene-layer] iframe');
+ await picker.click();
+ await dialog.getByRole('button', {name: 'Установить: Живая сцена'}).click();
+ try {
+  await frame.waitFor({timeout: 18000});
+ } catch (error) {
+  console.error(
+   JSON.stringify({
+    consoleErrors,
+    text: await dialog.innerText(),
+    calls: await page.evaluate(() => globalThis.sceneCalls),
+    outside
+   })
+  );
+  throw error;
+ }
+ assert(await dialog.isVisible(), 'applying must not close the catalog');
+ await frame.waitFor();
+ assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts');
+ const canvas = frame.contentFrame().locator('canvas');
+ await canvas.waitFor();
+ async function sample() {
+  return canvas.evaluate(canvas => {
+   const sample = document.createElement('canvas');
+   sample.width = 160;
+   sample.height = 90;
+   const ctx = sample.getContext('2d', {willReadFrequently: true});
+   ctx.drawImage(canvas, 0, 0, 160, 90);
+   const pixels = ctx.getImageData(0, 0, 160, 90).data;
+   let hash = 0,
+    lit = 0;
+   for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i] || pixels[i + 1] || pixels[i + 2]) ++lit;
+    hash = (Math.imul(hash, 31) + pixels[i] + pixels[i + 1] * 7 + pixels[i + 2] * 19) >>> 0;
+   }
+   return {hash, lit};
+  });
+ }
+ let first = await sample();
+ for (let tries = 0; first.lit < 20 && tries < 20; tries++) {
+  await new Promise(resolve => setTimeout(resolve, 100));
+  first = await sample();
+ }
+ await new Promise(resolve => setTimeout(resolve, 600));
+ const second = await sample();
+ assert(first.lit > 20 && second.lit > 20 && first.hash !== second.hash);
+ assert.equal(
+  await canvas.evaluate(async () => {
+   try {
+    void window.parent.document.body;
+    return false;
+   } catch {
+    /* The opaque frame must not be able to read the application. */
+   }
+   try {
+    await fetch('https://outside.invalid/sombra');
+    return false;
+   } catch {
+    return true;
+   }
+  }),
+  true
+ );
+ assert.deepEqual(outside, []);
+ const selection = () => page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app'));
+ const good = await selection();
+ assert.equal(JSON.parse(good).asset.mime, mime);
+ await dialog.getByRole('button', {name: 'Установить: Невалидная сцена'}).click();
+ await dialog.getByRole('alert').waitFor({timeout: 18000});
+ assert.equal(await selection(), good, 'invalid scene must not overwrite the animated background');
+ assert.equal(await frame.count(), 1);
+ assert(
+  await page.evaluate(() =>
+   globalThis.sceneCalls.some(call => call.command === 'remove_wallpaper' && call.id === 'd'.repeat(32))
+  )
+ );
+ await dialog.getByRole('button', {name: 'Установить: Медленная сцена'}).click();
+ await page.waitForFunction(() => !!globalThis.releaseSlowScene);
+ await page.evaluate(() => {
+  globalThis.showSceneCatalog(false);
+ });
+ await dialog.waitFor({state: 'hidden'});
+ await page.evaluate(() => globalThis.releaseSlowScene());
+ await page.waitForFunction(() =>
+  globalThis.sceneCalls.some(call => call.command === 'remove_wallpaper' && call.id === 'e'.repeat(32))
+ );
+ assert.equal(await selection(), good, 'a dismissed selection cannot replace the current scene');
+ await page.evaluate(() => {
+  globalThis.releaseSlowScene = undefined;
+  globalThis.showSceneCatalog();
+ });
+ await picker.click();
+ await dialog.getByRole('button', {name: 'Установить: Медленная сцена'}).click();
+ await page.waitForFunction(() => !!globalThis.releaseSlowScene);
+ await page.evaluate(async () => {
+  await globalThis.fixtureSelectNone();
+  globalThis.releaseSlowScene();
+ });
+ await page.waitForFunction(
+  () =>
+   globalThis.sceneCalls.filter(call => call.command === 'remove_wallpaper' && call.id === 'e'.repeat(32)).length === 2
+ );
+ assert.equal(JSON.parse(await selection()).mode, 'none', 'a newer wallpaper change wins over verification');
+ await dialog.getByRole('button', {name: 'Установить: Живая сцена'}).click();
+ await page.waitForFunction(() => localStorage.getItem('sombra.wallpaper.v1.app')?.includes('c'.repeat(32)));
+ await page.evaluate(() => {
+  globalThis.sawFade = false;
+  const observer = new MutationObserver(() => {
+   if (document.querySelector('[data-wallpaper-transition=previous]')) {
+    globalThis.sawFade = true;
+    observer.disconnect();
+   }
+  });
+  observer.observe(document.querySelector('[data-wallpaper-crossfade]'), {
+   attributes: true,
+   childList: true,
+   subtree: true
+  });
+ });
+ await dialog.getByRole('button', {name: 'Установить: Другая сцена'}).click();
+ await page.waitForFunction(
+  () => globalThis.sawFade && localStorage.getItem('sombra.wallpaper.v1.app')?.includes('a'.repeat(32))
+ );
+ await page.locator('[data-wallpaper-transition=previous]').waitFor({state: 'detached'});
+ assert.equal(await frame.count(), 1);
+ await page.emulateMedia({reducedMotion: 'reduce'});
+ await dialog.getByRole('button', {name: 'Установить: Сцена без движения'}).click();
+ await page.waitForFunction(() => localStorage.getItem('sombra.wallpaper.v1.app')?.includes('f'.repeat(32)));
+ assert.equal(await page.locator('[data-wallpaper-transition=previous]').count(), 0);
+ assert(await frame.isVisible());
+ // Both real AppBackground group priorities must remain on-screen while global Apply completes.
+ for (const [kind, titleIndex, appliedId] of [['personal', 0, 'c'], ['shared', 4, 'a']]) {
+  const localButtonNames = await dialog.getByRole('button').evaluateAll(nodes =>
+   nodes.map(node => node.getAttribute('aria-label')).filter(label => label?.includes(':'))
+  );
+  const target = localButtonNames.filter(label => label.startsWith('Установить:'))[titleIndex];
+  assert(target, 'locate applicable scene through its accessible button');
+  await page.evaluate(kind => globalThis.fixtureSetGroup(kind), kind);
+  const groupMedia = page.locator(`[data-wallpaper-transition=presented] [data-wallpaper-source="${kind}-group"]`);
+  await groupMedia.waitFor({timeout: 6500}).catch(async error => {
+   console.error(JSON.stringify(await page.evaluate(() => ({state: localStorage.getItem('sombra.wallpaper.v1.synthetic-group'), calls: globalThis.sceneCalls.slice(-12), layers: [...document.querySelectorAll('[data-wallpaper-source]')].map(e => [e.dataset.wallpaperSource,e.querySelector('img')?.naturalWidth]), html: document.querySelector('[data-wallpaper-crossfade]')?.outerHTML.slice(0,450)}))));
+   console.error(consoleErrors.slice(-12));
+   throw error;
+  });
+  await dialog.getByRole('button', {name: target, exact: true}).click();
+  await page.waitForFunction(id => localStorage.getItem('sombra.wallpaper.v1.app')?.includes(id.repeat(32)), appliedId);
+  assert(await groupMedia.isVisible(), 'global background must not replace the active group');
+  assert.equal(await frame.count(), 0, 'no global scene presented above the active group');
+  await page.locator('[data-wallpaper-transition=standby]').waitFor({state: 'detached'});
+  assert(await dialog.isVisible());
+ }
+ await page.evaluate(() => globalThis.fixtureSetGroup());
+ await frame.waitFor();
+ console.log(
+  'PASS scene Apply: isolated animation, failed/dismissed/stale candidates preserve prior, actual first frame, fade, reduced motion and both group wallpaper priorities'
+ );
+} finally {
+ await browser.close();
+}

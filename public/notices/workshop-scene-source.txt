@@ -1,0 +1,9 @@
+Workshop Scene renderer notices
+
+WebWallGL 3.3.0 (MIT), pinned commit e99e675333cf2ab02b8b05634e83051f7e69172a:
+https://github.com/oneincase/webwallgl/tree/e99e675333cf2ab02b8b05634e83051f7e69172a
+The browser global bundle contains its MIT we-scene upstream and Mediabunny source
+files. WebWallGL's lockfile pins Mediabunny 1.56.0 for that bundle.
+Corresponding Mediabunny 1.56.0 source (MPL-2.0):
+https://registry.npmjs.org/mediabunny/-/mediabunny-1.56.0.tgz
+Mediabunny project: https://github.com/Vanilagy/mediabunny

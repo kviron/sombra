@@ -12,7 +12,7 @@ export function workshopCardAction({
  downloader?: WorkshopDownloaderStatus | 'checking';
 }): WorkshopCardActionKind {
  if (transferring) return 'progress';
- if (local?.importKind === 'video' || local?.importKind === 'image') return 'apply';
+ if (local?.importKind === 'video' || local?.importKind === 'image' || local?.importKind === 'scene') return 'apply';
  if (local?.importKind === 'preview') return 'poster';
  if (local) return 'unavailable';
  if (awaitingRetry) return 'none';
@@ -35,7 +35,7 @@ export function workshopMediaRestriction(item: CatalogItem): string | undefined 
    return 'Не удалось прочитать видео в MP4 или WebM.';
  }
  if (item.importKind !== 'preview') return;
- if (item.kind === 'scene') return 'Сцены Wallpaper Engine не воспроизводятся в Sombra.';
+ if (item.kind === 'scene') return 'Нет совместимого пакета для живого воспроизведения сцены.';
  if (item.kind === 'web') return 'Веб-обои Workshop не запускаются в Sombra.';
  return 'Для этого проекта доступна только картинка.';
 }

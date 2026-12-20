@@ -12,7 +12,8 @@ import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
 import {FilterOptionsMenu} from '@/shared/ui/dropdown-menu/options-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {FAVORITES, filterCatalog, PAGE_SIZE, readFavorites, workshopKinds} from '../model/catalog';
-import {setWallpaper} from '../model/wallpaper';
+import {currentWallpaperSelection, setWallpaper, stageWallpaperApply} from '../model/wallpaper';
+import {sceneMime} from '../model/scene-format';
 
 import {WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {WorkshopOnline} from './workshop-online';
@@ -94,6 +95,15 @@ export function WorkshopCatalog({
  const [busy, setBusy] = useState(false);
  const lock = useRef(false);
  const shareRequest = useRef<AbortController>(null);
+ const applyRequest = useRef<AbortController>(null);
+ useEffect(() => {
+  const cancel = () => applyRequest.current?.abort();
+  window.addEventListener('authchange', cancel);
+  return () => {
+   cancel();
+   window.removeEventListener('authchange', cancel);
+  };
+ }, [scope, signInScope]);
  useEffect(() => () => {
   reads.current += 1;
   shareRequest.current?.abort();
@@ -196,9 +206,38 @@ export function WorkshopCatalog({
  }
  function apply(item: CatalogItem) {
   void run(async () => {
-   const asset = await tauri.commands.wallpapers.importCatalog(item.id);
-   await setWallpaper(scope, {mode: 'custom', asset}, signInScope);
-   setStatus('Установлены обои: ' + item.title + '.');
+   const initial = currentWallpaperSelection(scope);
+   const request = new AbortController();
+   applyRequest.current?.abort();
+   applyRequest.current = request;
+   try {
+    const asset = await tauri.commands.wallpapers.importCatalog(item.id);
+    const selection = {mode: 'custom', asset} as const;
+    let stage: ReturnType<typeof stageWallpaperApply> | undefined;
+    let committed = false;
+    try {
+     request.signal.throwIfAborted();
+     if (asset.mime === sceneMime) {
+      stage = stageWallpaperApply(scope, selection, request.signal);
+      await stage.ready;
+     }
+     request.signal.throwIfAborted();
+     if (currentWallpaperSelection(scope) !== initial) {
+      request.abort();
+      request.signal.throwIfAborted();
+     }
+     await setWallpaper(scope, selection, signInScope);
+     committed = true;
+     setStatus('Установлены обои: ' + item.title + '.');
+    } catch (reason) {
+     await tauri.commands.wallpapers.remove(asset.id).catch(() => {});
+     if (!request.signal.aborted) throw reason;
+    } finally {
+     stage?.settle(committed);
+    }
+   } finally {
+    if (applyRequest.current === request) applyRequest.current = null;
+   }
   });
  }
  function share(item: CatalogItem) {

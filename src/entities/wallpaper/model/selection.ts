@@ -1,3 +1,5 @@
+import {sceneMime} from './scene-format.ts';
+
 export const assetLimit = 32 * 1024 * 1024;
 export const cacheLimit = 256 * 1024 * 1024;
 export const accept = 'image/png,image/jpeg,image/webp,video/mp4,video/webm';
@@ -17,7 +19,7 @@ export function parseSelection(raw: string | null): Selection | undefined {
    value?.mode === 'custom' &&
    typeof a?.id === 'string' &&
    /^[a-f0-9]{32}$/.test(a.id) &&
-   media.has(a.mime) &&
+   (media.has(a.mime) || (a.mime === sceneMime && a.source === 'desktop')) &&
    (a.source === 'web' || a.source === 'desktop')
   )
    return {

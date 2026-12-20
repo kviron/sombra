@@ -158,11 +158,22 @@ pub(crate) fn save(root: &Path, selected: &Path) -> Result<Asset, String> {
 }
 
 pub(crate) fn save_bytes(root: &Path, bytes: &[u8]) -> Result<Asset, String> {
+    let mime = media_type(bytes).ok_or("Поддерживаются PNG, JPEG, WebP, MP4 и WebM.")?;
+    save_typed_bytes(root, bytes, mime)
+}
+
+pub(crate) fn save_scene(root: &Path, bytes: &[u8]) -> Result<Asset, String> {
+    if !crate::workshop_scene::is_package(bytes) {
+        return Err(UNAVAILABLE.into());
+    }
+    save_typed_bytes(root, bytes, crate::workshop_scene::MIME)
+}
+
+fn save_typed_bytes(root: &Path, bytes: &[u8], mime: &'static str) -> Result<Asset, String> {
     let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
     if bytes.is_empty() || bytes.len() as u64 > FILE_LIMIT {
         return Err("Выберите файл не больше 32 МиБ.".into());
     }
-    let mime = media_type(bytes).ok_or("Поддерживаются PNG, JPEG, WebP, MP4 и WebM.")?;
     let used = fs::read_dir(root)
         .map_err(|_| UNAVAILABLE)?
         .try_fold(0_u64, |sum, entry| {
@@ -324,19 +335,21 @@ pub async fn import_workshop_wallpaper(
     .map_err(|_| UNAVAILABLE)?
 }
 
+pub(crate) fn read_cached_asset(path: &Path) -> Result<Vec<u8>, String> {
+    let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
+    let bytes = read_bounded(path, FILE_LIMIT)?;
+    if media_type(&bytes).is_none() && !crate::workshop_scene::is_package(&bytes) {
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(bytes)
+}
+
 #[tauri::command]
 pub async fn read_wallpaper(window: tauri::WebviewWindow, id: String) -> Result<Response, String> {
     let path = path_in_cache(&root(&window)?, &id)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
-        let bytes = read_bounded(&path, FILE_LIMIT)?;
-        if media_type(&bytes).is_none() {
-            return Err(UNAVAILABLE.into());
-        }
-        Ok(Response::new(bytes))
-    })
-    .await
-    .map_err(|_| UNAVAILABLE)?
+    tauri::async_runtime::spawn_blocking(move || read_cached_asset(&path).map(Response::new))
+        .await
+        .map_err(|_| UNAVAILABLE)?
 }
 
 #[tauri::command]
