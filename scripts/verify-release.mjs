@@ -42,19 +42,19 @@ if (renderer) {
  installer = readFileSync(renderer);
  signatureBase64 = readFileSync(renderer + '.sig', 'utf8');
 } else {
-const manifest = await (await fetch(manifestUrl)).json();
-if (manifest.version !== (tag ?? manifest.version).replace(/^v/, '') && tag)
- fail(`версия ${manifest.version} не совпадает с тегом ${tag}`);
-const platform = manifest.platforms['windows-x86_64'] ?? manifest.platforms['windows-x86_64-nsis'];
-if (!platform) fail('в манифесте нет windows-x86_64');
-if (!platform?.url?.startsWith(`https://github.com/${repo}/releases/download/`))
- fail(`URL не ведёт на релиз GitHub: ${platform?.url}`);
+ const manifest = await (await fetch(manifestUrl)).json();
+ if (manifest.version !== (tag ?? manifest.version).replace(/^v/, '') && tag)
+  fail(`версия ${manifest.version} не совпадает с тегом ${tag}`);
+ const platform = manifest.platforms['windows-x86_64'] ?? manifest.platforms['windows-x86_64-nsis'];
+ if (!platform) fail('в манифесте нет windows-x86_64');
+ if (!platform?.url?.startsWith(`https://github.com/${repo}/releases/download/`))
+  fail(`URL не ведёт на релиз GitHub: ${platform?.url}`);
 
-installer = Buffer.from(await (await fetch(platform.url)).arrayBuffer());
-if (installer.length < 1024 * 1024) fail(`установщик подозрительно мал: ${installer.length} байт`);
+ installer = Buffer.from(await (await fetch(platform.url)).arrayBuffer());
+ if (installer.length < 1024 * 1024) fail(`установщик подозрительно мал: ${installer.length} байт`);
 
-signatureBase64 = platform.signature;
-console.log(`manifest: ${manifest.version} (${platform.url})`);
+ signatureBase64 = platform.signature;
+ console.log(`manifest: ${manifest.version} (${platform.url})`);
 }
 const signatureText = Buffer.from(signatureBase64, 'base64').toString('utf8');
 const signatureLine = signatureText.split('\n')[1];
@@ -67,8 +67,8 @@ const ok = verify(null, hash, publicKey, signature.subarray(10, 74));
 
 const sha = createHash('sha256').update(installer).digest('hex');
 console.log(`SHA-256 ${sha}`);
-if (!ok) fail('������� �� �������� � ��������� ������ �������');
+if (!ok || process.exitCode) fail('Подпись не прошла проверку ключом клиента');
 else {
- console.log('PASS ������� ��������� � ������ �������');
+ console.log('PASS подпись совпадает с ключом клиента');
  if (renderer && process.env.GITHUB_ENV) appendFileSync(process.env.GITHUB_ENV, `SOMBRA_WORKSHOP_WEB_SHA256=${sha}\n`);
 }
