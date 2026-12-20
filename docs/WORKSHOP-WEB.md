@@ -10,7 +10,7 @@ Web playback has two paths. Offline HTML/CSS and supported local raster resource
 | Web, scripted | Windows x64 offline WebView2 helper | Supported bundled styles/scripts/rasters only. No workers, external fetch or real audio. |
 | Application | No live path | Sombra never runs a Workshop executable. |
 
-By default in release builds, the scripted Web helper carries only validated PNG frames out of the separately isolated renderer. A frame crosses the helper and Tauri boundary and is decoded in the app before the next request. This is not the direct browser composition used in [DeepSeek Harness Wallpaper Engine](https://github.com/elysia395/dsh-wallpaper-engine/blob/main/docs/HOW-IT-WORKS.md). A direct composition change must preserve the separate trust boundary, not run Workshop scripts in the main Tauri webview. A WE audio-listener callback currently receives silence. Successful live load does not imply audio reactivity.
+On Windows x64, scripted Web wallpapers try Windows Graphics Capture (WGC) first. The fallback transfers validated PNG frames from the isolated helper for decoding in the app. This is not the direct browser composition used in [DeepSeek Harness Wallpaper Engine](https://github.com/elysia395/dsh-wallpaper-engine/blob/main/docs/HOW-IT-WORKS.md). A direct composition change must preserve the separate trust boundary, not run Workshop scripts in the main Tauri webview. A WE audio-listener callback currently receives silence. Successful live load does not imply audio reactivity.
 
 Apply retains the previous wallpaper until the new selection renders its first usable frame. Offline bundle, raster, renderer start, frame receipt, timeout and decode failures expose fixed descriptions rather than raw paths or untrusted project strings.
 
@@ -29,12 +29,12 @@ Dependency licenses: [parse5 MIT](../public/notices/parse5-MIT.txt), [entities B
 
 In a development build only, enter `sessionStorage.setItem('sombra.workshop.webTiming', '1')` in the Sombra DevTools console, then reapply the Web background. The debug console logs an aggregate every 120 decoded frames: decoded frames per second, average helper request-to-response time (includes capture and IPC), and average Blob-to-decoded-image time. This is not a GPU or paint FPS measure. The measurement carries no filenames, IDs, pointer positions or project content and resets on pause. To turn it off, remove the session key and reapply.
 
-## Experimental in-app WGC transport (Windows development builds)
+## In-app WGC transport (Windows x64)
 
-Windows x64 development builds try WGC automatically with the normal `npm run tauri:dev` or `tauri dev` launch. Cargo prepares the verified local Web renderer using the pinned .NET SDK, if already available, without installing anything or enabling the optional Steam downloader. Release builds still use the isolated PNG renderer. Set `SOMBRA_DEV_WGC_WEB=0` and restart the development build to compare against PNG.
+Starting with 0.1.66, both release and development builds try WGC automatically. Set `SOMBRA_DEV_WGC_WEB=0` and restart to force PNG for diagnostics. Both paths use the same verified, isolated renderer.
 
 The verified helper attests its own AppContainer render window. The application opens only that window, checks the live process incarnation and matching physical extent, and uses one bounded latest-frame slot and one acknowledged, read-only WebView2 buffer. The receiving canvas is in the existing trusted wallpaper layer, behind the existing CSS glass. Wallpaper HTML remains inside the isolated helper and never sees the buffer, native WebView, or app IPC. Ordinary focus, pause and pointer policies still apply; supported mouse movement crosses a separate bounded control message instead of doing a PNG transfer.
 
-Only one experimental stream may be active. Unsupported WGC, transparency that is not yet verified by this path, incompatible native dimensions, frame failure and window-size changes use PNG. The app does not crop, scale down or silently substitute another capture source. No 4K or displayed FPS is implied by the experimental mode or synthetic canvas metrics.
+Only one WGC stream may be active. Unsupported WGC, transparency that is not yet verified by this path, incompatible native dimensions, and frame failure use PNG. The capture source stays fixed when the app window resizes. No 4K or displayed FPS is implied by WGC or synthetic canvas metrics.
 
 A Windows smoke using the existing Sombra WallpaperCrossfade components and an isolated synthetic profile verified live WGC at 960×720 under the existing CSS glass, then a live PNG fallback at 864×540 after resizing that test window. The Chromium fixture covers separate inactive/minimized policy and fallback with mocked native IPC. These checks do not certify rendered 4K, physical hit-testing, full Windows activity behavior, or installed-release support.
