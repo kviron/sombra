@@ -1,9 +1,12 @@
 import {useEffect, useRef} from 'react';
-import {tauri} from '@/shared/api';
 
 import {nextWallpaperFrameTime} from '../model/video-frame-pacing';
 import {createWallpaperWebStats} from '../model/wallpaper-render-stats';
-import {webWallpaperTimings} from '../model/web-wallpaper-timing';
+import {
+ createPngFrameTransport,
+ createWgcFrameTransport,
+ type WebWallpaperTransport
+} from '../model/web-frame-transport';
 import {wallpaperPointer} from '../model/web-wallpaper-pointer';
 
 /** Sample the focused, presented backdrop without intercepting application input. */
@@ -34,30 +37,14 @@ export function WallpaperWebRuntime({
   const output = raw ? canvas.current : img;
   if (!output) return;
   const stats = createWallpaperWebStats(output, raw ? 'WGC' : 'PNG');
-  const context = raw ? canvas.current?.getContext('2d') : undefined;
-  type Handler = (event: {additionalData?: unknown; getBuffer: () => ArrayBuffer}) => void;
-  const bridge = (
-   window as Window & {
-    chrome?: {
-     webview?: {
-      addEventListener: (name: string, handler: Handler) => void;
-      removeEventListener: (name: string, handler: Handler) => void;
-      releaseBuffer: (buffer: ArrayBuffer) => void;
-     };
-    };
-   }
-  ).chrome?.webview;
-  if (raw && (!bridge || !context)) {
-   current.current.onError(new Error('Не удалось открыть поверхность веб-обоев.'));
+  let transport: WebWallpaperTransport;
+  try {
+   transport = raw
+    ? createWgcFrameTransport(token, output as HTMLCanvasElement)
+    : createPngFrameTransport(token, output as HTMLImageElement);
+  } catch (reason) {
+   current.current.onError(reason instanceof Error ? reason : new Error(String(reason)));
    return;
-  }
-  let timings: ReturnType<typeof webWallpaperTimings> | undefined;
-  if (import.meta.env.DEV) {
-   try {
-    if (sessionStorage.getItem('sombra.workshop.webTiming') === '1') timings = webWallpaperTimings();
-   } catch {
-    // Metrics are optional even when the browser denies session storage.
-   }
   }
   let alive = true;
   let scheduled = 0;
@@ -66,14 +53,8 @@ export function WallpaperWebRuntime({
   let pausedInBrowser = false;
   let next = -Infinity;
   let lastFrameRate = 0;
-  let shown: string | undefined;
-  let loading: string | undefined;
   let pointer: PointerEvent | undefined;
   let click: PointerEvent | undefined;
-  let sequence = 0;
-  let waitFrame:
-   | {sequence: number; resolve: (canvasUs: number) => void; measure: boolean; reject: (error: unknown) => void}
-   | undefined;
   const clearPointer = () => {
    pointer = undefined;
    click = undefined;
@@ -115,68 +96,6 @@ export function WallpaperWebRuntime({
   document.documentElement.addEventListener('pointerleave', clearPointer);
   window.addEventListener('blur', clearPointer);
   document.addEventListener('visibilitychange', clearPointer);
-  const revoke = (url?: string) => {
-   if (url) URL.revokeObjectURL(url);
-  };
-  const shared: Handler = event => {
-   const meta = event.additionalData as {
-    kind?: string;
-    token?: string;
-    sequence?: number;
-    width?: number;
-    height?: number;
-   } | null;
-   if (!raw || meta?.kind !== 'sombra-wallpaper-rgba' || meta.token !== token) return;
-   let buffer: ArrayBuffer | undefined;
-   try {
-    buffer = event.getBuffer();
-    if (!alive || !context || !waitFrame || meta.sequence !== waitFrame.sequence) return;
-    const {width, height} = meta;
-    if (
-     typeof width !== 'number' ||
-     typeof height !== 'number' ||
-     !Number.isSafeInteger(width) ||
-     !Number.isSafeInteger(height) ||
-     width <= 0 ||
-     height <= 0 ||
-     width * height * 4 !== buffer.byteLength ||
-     buffer.byteLength > 64 * 1024 * 1024
-    )
-     throw new Error('Веб-рендерер вернул кадр неожиданного размера.');
-    const start = waitFrame.measure ? performance.now() : 0;
-    if (context.canvas.width !== width) context.canvas.width = width;
-    if (context.canvas.height !== height) context.canvas.height = height;
-    context.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height), 0, 0);
-    waitFrame.resolve(waitFrame.measure ? (performance.now() - start) * 1000 : 0);
-   } catch (reason) {
-    waitFrame?.reject(reason);
-   } finally {
-    if (buffer) bridge?.releaseBuffer(buffer);
-   }
-  };
-  if (raw) bridge?.addEventListener('sharedbufferreceived', shared);
-  async function drawRaw(sample?: {x: number; y: number; click?: boolean}) {
-   const nextSeq = sequence++;
-   const measure = current.current.presentedByRenderer && stats.enabled();
-   let timer = 0;
-   try {
-    const painted = new Promise<number>((resolve, reject) => {
-     waitFrame = {sequence: nextSeq, resolve, reject, measure};
-     timer = window.setTimeout(() => reject(new Error('Истекло время ожидания кадра веб-обоев.')), 5000);
-    });
-    const [native, canvasUs] = await Promise.all([
-     tauri.commands.wallpapers.readWebWgc(token, nextSeq, sample, measure),
-     painted
-    ]);
-    if (!alive) return;
-    const ackStart = measure ? performance.now() : 0;
-    await tauri.commands.wallpapers.ackWebWgc(token, nextSeq);
-    if (measure && native) return {...native, canvasUs, ackUs: (performance.now() - ackStart) * 1000};
-   } finally {
-    window.clearTimeout(timer);
-    waitFrame = undefined;
-   }
-  }
   const frame = async (now: number) => {
    if (!alive || working) return;
    working = true;
@@ -187,11 +106,8 @@ export function WallpaperWebRuntime({
     if (pause) clearPointer();
     lastFrameRate = policy.frameRate;
     if (pausedInBrowser !== pause) {
-     await (raw
-      ? tauri.commands.wallpapers.pauseWebWgc(token, pause)
-      : tauri.commands.wallpapers.pauseWebRuntime(token, pause));
+     await transport.pause(pause);
      pausedInBrowser = pause;
-     timings?.reset();
      if (pause) stats.reset();
      if (!alive) return;
     }
@@ -214,44 +130,18 @@ export function WallpaperWebRuntime({
              }
            : event,
           output.getBoundingClientRect(),
-          {
-           width: img?.naturalWidth ?? canvas.current?.width ?? 0,
-           height: img?.naturalHeight ?? canvas.current?.height ?? 0
-          }
+          transport.extent()
          )
        : undefined;
      const sample = pressed && position ? {...position, click: true} : position;
      clearPointer();
      // Piggyback on the single frame already in flight; unfinished events are never queued.
-     let timing: Awaited<ReturnType<typeof drawRaw>> = undefined;
-     if (raw) timing = await drawRaw(sample);
-     else if (img) {
-      const requestAt = timings ? performance.now() : 0;
-      const bytes = await tauri.commands.wallpapers.readWebFrame(token, sample);
-      const receivedAt = timings ? performance.now() : 0;
-      if (!alive) return;
-      loading = URL.createObjectURL(new Blob([bytes], {type: 'image/png'}));
-      img.src = loading;
-      await img.decode().catch(() => {
-       throw new Error('Веб-рендерер вернул кадр, который не удалось декодировать.');
-      });
-      if (!alive) return;
-      if (timings) {
-       const report = timings.frame(requestAt, receivedAt, performance.now());
-       if (report) console.debug('[sombra:workshop-web] frame timing', report);
-      }
-      revoke(shown);
-      shown = loading;
-      loading = undefined;
-     }
+     const timing = await transport.draw(sample, current.current.presentedByRenderer && stats.enabled());
      if (!alive) return;
-     if (!current.current.paused && current.current.presentedByRenderer)
-      stats.frame(
-       raw ? canvas.current?.width : img?.naturalWidth,
-       raw ? canvas.current?.height : img?.naturalHeight,
-       undefined,
-       timing
-      );
+     if (!current.current.paused && current.current.presentedByRenderer) {
+      const {width, height} = transport.extent();
+      stats.frame(width, height, undefined, timing);
+     }
      if (!ready) {
       ready = true;
       current.current.onReady();
@@ -288,11 +178,7 @@ export function WallpaperWebRuntime({
    document.removeEventListener('visibilitychange', clearPointer);
    wake.current = null;
    cancelAnimationFrame(scheduled);
-   if (raw) bridge?.removeEventListener('sharedbufferreceived', shared);
-   waitFrame?.reject(new Error('Показ кадра отменён.'));
-   img?.removeAttribute('src');
-   revoke(loading);
-   revoke(shown);
+   transport.dispose();
   };
  }, [token, raw]);
  useEffect(() => {
