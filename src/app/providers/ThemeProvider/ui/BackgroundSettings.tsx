@@ -1,4 +1,7 @@
-import {useId} from 'react';
+import {useId, useState} from 'react';
+import {SettingsField} from '@/shared/ui/settings-field';
+import {Switch} from '@/shared/ui/switch';
+import {setWallpaperAccentEnabled, useWallpaperAccentEnabled} from '../lib/wallpaper-accent';
 import {
  appScope,
  SteamWallpaperSettings,
@@ -16,6 +19,9 @@ import {useLegacyBackground} from '../lib/legacy-background-context';
 
 export function BackgroundSettings({signInScope}: {signInScope?: string}) {
  const heading = useId();
+ const accentId = useId();
+ const accentEnabled = useWallpaperAccentEnabled(signInScope);
+ const [accentError, setAccentError] = useState(false);
  const steamIdentity = useSteamWallpaperIdentity(signInScope);
  const {background} = useTheme();
  const {backgroundImage} = useLegacyBackground();
@@ -45,6 +51,17 @@ export function BackgroundSettings({signInScope}: {signInScope?: string}) {
     beforeCatalog={<WorkshopSteamIdentityBanner identity={steamIdentity} />}
     legacyAction={backgroundImage ? <BackgroundImageSettings /> : undefined}
    />
+   {signInScope && (
+    <section className="glass-panel border-glass-line rounded-xl border p-3">
+     <SettingsField label="Акцент из обоев" htmlFor={accentId} control={
+      <Switch id={accentId} checked={accentEnabled} onCheckedChange={enabled => {
+       try { setWallpaperAccentEnabled(signInScope, enabled); setAccentError(false); }
+       catch { setAccentError(true); }
+      }} />
+     } />
+     {accentError && <p role="status" className="text-muted-foreground text-xs">Не удалось сохранить настройку.</p>}
+    </section>
+   )}
    <WallpaperRotationSettings profile={signInScope} />
    <WallpaperPlaybackSettings />
    <SteamWallpaperSettings identity={steamIdentity} />

@@ -7,6 +7,7 @@ import {
  getSystemTheme,
  type ThemeMode
 } from '../lib/theme-context';
+import {adaptWallpaperAccent, useWallpaperAccent} from '../lib/wallpaper-accent';
 import {ACCENT_STORAGE_KEY, applyAccentColor, getAccentColor, getStoredAccent, type Accent} from '../lib/accent';
 import {
  APPEARANCES,
@@ -68,7 +69,8 @@ export function ThemeProvider({children}: Props) {
  const [titleBarGlass, setTitleBarGlassState] = useState(() => readLocal(GLASS_TITLE_BAR_KEY) === 'true');
  const accentTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
  const theme = themeMode === 'system' ? systemTheme : themeMode;
- const accentColor = getAccentColor(accent, theme);
+ const wallpaperAccent = useWallpaperAccent();
+ const accentColor = adaptWallpaperAccent(wallpaperAccent, theme) ?? getAccentColor(accent, theme);
 
  useLayoutEffect(() => {
   document.documentElement.style.setProperty('--glass-tint-strength', String(glassTint / 100));

@@ -8,6 +8,7 @@ export type WallpaperCandidate = {
  assetId?: string;
  source: string;
  groupId?: string;
+ accent?: string;
  retain?: () => (() => void) | undefined;
  confirm?: () => Promise<boolean>;
  reject?: (reason?: Error) => void;
@@ -25,7 +26,8 @@ export function WallpaperCrossfade({
  frameRate,
  pauseWhenInactive,
  pauseWhenHidden,
- onError
+ onError,
+ onPresented
 }: {
  candidate?: WallpaperCandidate;
  standby?: WallpaperCandidate;
@@ -36,8 +38,10 @@ export function WallpaperCrossfade({
  pauseWhenInactive: boolean;
  pauseWhenHidden: boolean;
  onError: (key: string) => void;
+ onPresented?: (item?: WallpaperCandidate) => void;
 }) {
  const [layers, setLayers] = useState<Layers>({});
+ useLayoutEffect(() => onPresented?.(layers.shown), [layers.shown, onPresented]);
  const current = useRef({candidate, standby});
  const leases = useRef(new Map<string, () => void>());
  const relativeLayers = [

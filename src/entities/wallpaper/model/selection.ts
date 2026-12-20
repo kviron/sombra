@@ -5,7 +5,7 @@ export const assetLimit = 32 * 1024 * 1024;
 export const cacheLimit = 256 * 1024 * 1024;
 export const accept = 'image/png,image/jpeg,image/webp,video/mp4,video/webm';
 const media = new Set(accept.split(','));
-export type Asset = {id: string; mime: string; source: 'desktop' | 'web'; stream?: boolean; workshopId?: string};
+export type Asset = {id: string; mime: string; source: 'desktop' | 'web'; stream?: boolean; workshopId?: string; accent?: string};
 export type Selection = {mode: 'custom'; asset: Asset} | {mode: 'none'};
 export const appScope = 'app';
 export const groupScope = (server: string, account: string, group: string) => JSON.stringify([server, account, group]);
@@ -27,6 +27,7 @@ export function parseSelection(raw: string | null): Selection | undefined {
     mode: 'custom',
     asset: {
      id: a.id, mime: a.mime, source: a.source,
+     ...(typeof a.accent === 'string' && /^#[0-9a-f]{6}$/.test(a.accent) ? {accent: a.accent} : {}),
      ...(a.source === 'desktop' && typeof a.workshopId === 'string' && /^[0-9]{1,20}$/.test(a.workshopId)
       ? {workshopId: a.workshopId} : {}),
      ...(a.stream === true && a.source === 'desktop' && a.mime.startsWith('video/') ? {stream: true} : {})

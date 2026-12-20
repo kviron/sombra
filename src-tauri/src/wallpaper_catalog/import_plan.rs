@@ -7,8 +7,8 @@ use crate::{
 };
 
 use super::{
-    catalog_project, project_media, project_preview, rotation_input, rotation_key_for_open,
-    stream_for_project, BAD_ITEM, FILE_LIMIT,
+    catalog_project, passive_accent, project_media, project_preview, rotation_input,
+    rotation_key_for_open, stream_for_project, BAD_ITEM, FILE_LIMIT,
 };
 
 pub(super) struct Plan {
@@ -41,6 +41,11 @@ pub(super) fn execute(plan: Plan) -> Result<Asset, String> {
     } else {
         None
     };
+    let accent = passive_accent(&entry);
+    let with_accent = |mut asset: Asset| {
+        asset.accent = accent.clone();
+        asset
+    };
     let managed = entry.item.managed == Some(true);
     let replacement = managed
         && crate::workshop_retry::is_replacement_media(
@@ -56,7 +61,7 @@ pub(super) fn execute(plan: Plan) -> Result<Asset, String> {
             // On Windows a checked read handle prevents either replacement
             // or writes until stream reference identity has been registered.
             drop(pinned);
-            return result;
+            return result.map(with_accent);
         }
     }
     let asset = if poster {
@@ -73,7 +78,7 @@ pub(super) fn execute(plan: Plan) -> Result<Asset, String> {
         // A large local copy only needs its pinned input. Do not hold the managed
         // catalog gate during disk I/O. Managed identity is checked again on return.
         drop(operation);
-        let asset = wallpapers::save_scene(&cache, scene, control.as_ref())?;
+        let asset = with_accent(wallpapers::save_scene(&cache, scene, control.as_ref())?);
         if !managed && expected_rotation_key.is_none() {
             return Ok(asset);
         }
@@ -125,6 +130,7 @@ pub(super) fn execute(plan: Plan) -> Result<Asset, String> {
         };
         wallpapers::save_bytes(&cache, &bytes)?
     };
+    let asset = with_accent(asset);
     if managed {
         return wallpapers::track_workshop_copy(&cache, asset, &id, replacement);
     }

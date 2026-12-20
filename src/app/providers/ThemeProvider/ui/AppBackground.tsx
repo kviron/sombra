@@ -17,7 +17,8 @@ import {useTheme} from '../lib/useTheme';
 import {useLegacyBackground} from '../lib/legacy-background-context';
 import {DEFAULT_APP_BACKGROUND} from '../lib/theme-context';
 import {useWallpaperPlayback} from '../lib/wallpaper-playback';
-import {WallpaperCrossfade} from './WallpaperCrossfade';
+import {clearPresentedAccent, reportPresentedAccent} from '../lib/wallpaper-accent';
+import {WallpaperCrossfade, type WallpaperCandidate} from './WallpaperCrossfade';
 import './app-background.css';
 
 const palettes = {
@@ -95,11 +96,19 @@ function SelectedBackground({preview, rotationProfile}: {preview: boolean; rotat
  }, [groupId, sharedHash]);
  const shared = useSharedWallpaper(group?.scope, sharedHash, loadShared);
  const [failed, setFailed] = useState<string[]>([]);
+ const owner = useRef(Symbol());
+ const presented = useCallback((item?: WallpaperCandidate) => {
+  if (!preview && rotationProfile) reportPresentedAccent(owner.current, rotationProfile, item?.accent);
+ }, [preview, rotationProfile]);
+ useEffect(() => {
+  const token = owner.current;
+  return () => clearPresentedAccent(token);
+ }, []);
 
  function custom(wallpaper: typeof global, source: string) {
   const {selection, url} = wallpaper;
   if (selection?.mode !== 'custom' || !url || (preview && (selection.asset.mime.startsWith('video/') || selection.asset.mime === sceneMime || selection.asset.mime === workshopWebMime))) return;
-  return {key: url, url, mime: selection.asset.mime, assetId: selection.asset.source === 'desktop' ? selection.asset.id : undefined, source, retain: wallpaper.retain,
+  return {key: url, url, mime: selection.asset.mime, assetId: selection.asset.source === 'desktop' ? selection.asset.id : undefined, accent: selection.asset.accent, source, retain: wallpaper.retain,
    confirm: wallpaper.stage?.firstFrame, reject: wallpaper.stage?.fail};
  }
  const app = custom(global, 'app');
@@ -117,9 +126,10 @@ function SelectedBackground({preview, rotationProfile}: {preview: boolean; rotat
  const standby = app?.confirm && active && active.key !== app.key && active.source.endsWith('-group') ? app : undefined;
  return (
   <WallpaperCrossfade
-   key={group?.scope ?? 'app'}
+   key={JSON.stringify([rotationProfile, group?.scope ?? 'app'])}
    candidate={media || undefined}
    standby={standby}
+   onPresented={presented}
    keepWhilePending={!!pending || !!failed.length && (personal.selection?.mode === 'custom' || global.selection?.mode === 'custom')}
    fallback={<StandardBackground background={background} preview={preview} />}
    filter={`brightness(${playback.brightness}%) saturate(${playback.saturation}%)`}

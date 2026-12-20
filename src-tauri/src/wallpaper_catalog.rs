@@ -68,6 +68,7 @@ struct Project {
     media: Option<PathBuf>,
     preview: Option<PathBuf>,
     gif_preview: bool,
+    accent: Option<String>,
 }
 
 pub(crate) fn valid_id(id: &str) -> bool {
@@ -198,6 +199,48 @@ fn static_gif_poster(path: &Path) -> Result<Vec<u8>, String> {
 
 // Local creation is a reasonable acquisition date for Steam/DSH folders.
 // Avoid dependency on source asset mtime or Steam's remote publish metadata.
+// Passive metadata only; this never loads Scene/Web code or remote media.
+fn author_accent(value: &serde_json::Value) -> Option<String> {
+    let raw = value.pointer("/general/properties/schemecolor/value")?.as_str()?.trim();
+    let rgb: Vec<_> = raw.split_whitespace().map(str::parse::<f64>).collect::<Result<_, _>>().ok()?;
+    if rgb.len() != 3 || rgb.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v)) { return None; }
+    accent_rgb([rgb[0], rgb[1], rgb[2]].map(|v| (v * 255.0).round() as u8))
+}
+
+fn accent_rgb(rgb: [u8; 3]) -> Option<String> {
+    let lo = *rgb.iter().min()?;
+    let hi = *rgb.iter().max()?;
+    (hi.saturating_sub(lo) >= 24 && hi >= 36).then(|| format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]))
+}
+
+fn passive_accent(entry: &Project) -> Option<String> {
+    if entry.accent.is_some() { return entry.accent.clone(); }
+    let bytes = project_preview(entry, false).ok()?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok()?;
+    if !matches!(reader.format(), Some(image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP)) {
+        return None;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(2048);
+    limits.max_image_height = Some(2048);
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let pixels = reader.decode().ok()?.thumbnail(32, 32).to_rgba8();
+    let mut bins = std::collections::BTreeMap::<[u8; 3], (u32, [u32; 3])>::new();
+    for pixel in pixels.pixels().filter(|p| p[3] >= 192) {
+        let rgb = [pixel[0], pixel[1], pixel[2]];
+        let lo = *rgb.iter().min()?;
+        let hi = *rgb.iter().max()?;
+        if hi.saturating_sub(lo) < 24 || hi < 36 { continue; }
+        let (weight, sum) = bins.entry(rgb.map(|v| v / 48)).or_default();
+        *weight += 1;
+        for (total, value) in sum.iter_mut().zip(rgb) { *total += u32::from(value); }
+    }
+    let (count, sum) = bins.into_values().max_by_key(|(count, _)| *count)?;
+    if count < 3 { return None; }
+    accent_rgb(sum.map(|value| (value / count) as u8))
+}
+
 fn local_added_at(path: &Path) -> Option<u64> {
     let metadata = fs::symlink_metadata(path).ok()?;
     if metadata.file_type().is_symlink() { return None; }
@@ -340,6 +383,7 @@ fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
         media,
         preview,
         gif_preview,
+        accent: author_accent(&data),
     })
 }
 
@@ -435,7 +479,7 @@ fn library_project(base: &Path, name: &str) -> Option<Project> {
             retry_download: None,
             video_issue: None,
         },
-        gif_preview: false,
+        gif_preview: false, accent: None,
         preview: Some(path.clone()),
         media: Some(path),
     })
@@ -609,7 +653,7 @@ fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
                 id: id.into(), title: id.into(), kind: "unknown".into(),
                 tags: Vec::new(), import_kind: None, preview_mime: None, added_at: local_added_at(&dir), rotation_key: None, managed: None, legacy: None, retry_download: None, video_issue: None,
             },
-            media: None, preview: None, gif_preview: false,
+            media: None, preview: None, gif_preview: false, accent: None,
         });
     };
     let preview = (kind == "image").then(|| path.clone());
@@ -618,7 +662,7 @@ fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
             id: id.into(), title: tidy(&name, 120), kind: kind.into(), tags: Vec::new(),
             import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime), added_at: local_added_at(&dir), rotation_key: rotation_key(&path, Some(kind)), managed: None, legacy: None, retry_download: None, video_issue: None,
         },
-        media: Some(path), preview, gif_preview: false,
+        media: Some(path), preview, gif_preview: false, accent: None,
     })
 }
 
@@ -976,6 +1020,15 @@ pub fn open_steam_workshop_item(window: WebviewWindow, id: String) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn author_accent_requires_meaningful_bounded_rgb() {
+        let doc = |value| serde_json::json!({"general":{"properties":{"schemecolor":{"value":value}}}});
+        assert_eq!(author_accent(&doc("0.2 0.4 0.8")).as_deref(), Some("#3366cc"));
+        for value in ["0.5 0.5 0.5", "2 0 0", "NaN 0 1", "1 0", "0 0 0"] {
+            assert!(author_accent(&doc(value)).is_none());
+        }
+    }
 
     #[test]
     fn rotation_keys_bind_playable_copies_not_a_shared_workshop_id() {

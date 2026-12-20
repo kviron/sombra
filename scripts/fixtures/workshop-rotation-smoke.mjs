@@ -51,6 +51,7 @@ try {
    }
    return save.call(this, key, value);
   };
+  localStorage.setItem('sombra-accent', '#41526a');
   globalThis.isTauri = true;
   let nextCallback = 0;
   let idSerial = 0;
@@ -78,7 +79,7 @@ try {
      if (!next?.rotationKey || next.rotationKey !== args.expectedRotationKey || args.poster)
       throw new Error('Unbound source or a poster was requested');
      const asset = {id: (args.id + (++idSerial).toString(16)).padEnd(32, '0'), mime: 'image/png',
-      source: 'desktop', workshopId: args.id};
+      source: 'desktop', workshopId: args.id, accent: ({'1':'#0058d0','2':'#ca4f20','3':'#16854c'})[args.id]};
      if (globalThis.deferNextRotation) {
       globalThis.deferNextRotation = false;
       return new Promise(resolve => {
@@ -108,9 +109,12 @@ try {
    const {LegacyBackgroundContext} = await import('/src/app/providers/ThemeProvider/lib/legacy-background-context.ts');
    const {WallpaperRotationSettings, enterGroupWallpaper} = await import('/src/entities/wallpaper/index.ts');
    const {setWallpaper} = await import('/src/entities/wallpaper/model/wallpaper.ts');
+   const {setWallpaperAccentEnabled, adaptWallpaperAccent} = await import('/src/app/providers/ThemeProvider/lib/wallpaper-accent.ts');
+   globalThis.fixtureAccent = enabled => setWallpaperAccentEnabled(profile, enabled);
+   globalThis.expectedAccent = input => adaptWallpaperAccent(input, document.documentElement.classList.contains('dark') ? 'dark' : 'light');
    const root = createRoot(document.querySelector('#fixture'));
    globalThis.rotationManual = () => setWallpaper('app', {mode: 'custom', asset: {
-    id: 'e'.repeat(32), mime: 'image/png', source: 'desktop', workshopId: '9'
+    id: 'e'.repeat(32), mime: 'image/png', source: 'desktop', workshopId: '9', accent: '#a73b9c'
    }}, profile);
    globalThis.rotationGroup = async enabled => {
     if (!enabled) { enterGroupWallpaper(); return; }
@@ -126,6 +130,8 @@ try {
  const enabled = page.getByRole('switch', {name: 'Менять обои автоматически'});
  const awaitTimer = async delay => page.waitForFunction(delay => globalThis.rotationDelays().join() === String(delay), delay);
  const picked = id => page.waitForFunction(id => JSON.parse(localStorage.getItem('sombra.wallpaper.v1.app'))?.asset?.workshopId === id, id);
+ const themeAccent = hex => page.waitForFunction(hex =>
+  document.documentElement.style.getPropertyValue('--sombra-accent-color') === (hex === '#41526a' ? hex : globalThis.expectedAccent(hex)), hex);
  const tick = async () => assert(await page.evaluate(() => globalThis.tickRotation()));
  await boot();
  await check('Первый').waitFor();
@@ -141,9 +147,13 @@ try {
  assert.equal(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), null);
  await tick();
  await picked('2');
+ await themeAccent('#41526a');
+ await page.evaluate(() => globalThis.fixtureAccent(true));
+ await themeAccent('#ca4f20');
  await awaitTimer(300_000);
  await tick();
  await picked('1');
+ await themeAccent('#0058d0');
  await awaitTimer(300_000);
  await page.evaluate(() => {globalThis.failNextRotation = true;});
  await tick();
@@ -168,9 +178,12 @@ try {
  await page.waitForFunction(id => globalThis.rotationCalls.some(([name, args]) =>
   name === 'remove_wallpaper' && args.id === id), temp);
  await picked('9');
+ await themeAccent('#a73b9c');
  await page.evaluate(() => globalThis.rotationGroup(true));
  await page.waitForFunction(() => globalThis.rotationDelays().length === 0);
+ await themeAccent('#41526a');
  await page.evaluate(() => globalThis.rotationGroup(false));
+ await themeAccent('#a73b9c');
  await awaitTimer(300_000);
  await page.emulateMedia({reducedMotion: 'reduce'});
  await page.waitForFunction(() => globalThis.rotationDelays().length === 0);
@@ -192,7 +205,10 @@ try {
  assert.equal(await check('Второй').getAttribute('aria-checked'), 'true');
  assert.equal(await page.getByRole('button', {name: 'Случайно'}).getAttribute('aria-pressed'), 'true');
  await awaitTimer(1_800_000);
+ await page.evaluate(() => globalThis.fixtureAccent(false));
+ await themeAccent('#41526a');
  await boot('profile-B');
+ await themeAccent('#41526a');
  await check('Второй').waitFor();
  assert.equal(await check('Второй').getAttribute('aria-checked'), 'false');
  assert.equal(await enabled.getAttribute('aria-checked'), 'false');
