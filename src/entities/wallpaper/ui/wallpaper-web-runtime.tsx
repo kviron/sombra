@@ -4,7 +4,7 @@ import {tauri} from '@/shared/api';
 import {webWallpaperTimings} from '../model/web-wallpaper-timing';
 import {wallpaperPointer} from '../model/web-wallpaper-pointer';
 
-/** PNG output; movement only is sampled while this backdrop is presented in the focused app. */
+/** Sample the focused, presented backdrop without intercepting application input. */
 export function WallpaperWebRuntime({
  token,
  raw = false,
@@ -60,13 +60,16 @@ export function WallpaperWebRuntime({
   let working = false;
   let pausedInBrowser = false;
   let next = -Infinity;
+  let lastFrameRate = 0;
   let shown: string | undefined;
   let loading: string | undefined;
   let pointer: PointerEvent | undefined;
+  let click: PointerEvent | undefined;
   let sequence = 0;
   let waitFrame: {sequence: number; resolve: () => void; reject: (error: unknown) => void} | undefined;
   const clearPointer = () => {
    pointer = undefined;
+   click = undefined;
   };
   const presented = () => !!output.closest('[data-wallpaper-transition="presented"]');
   const inputVisible = () =>
@@ -78,7 +81,29 @@ export function WallpaperWebRuntime({
    if (current.current.paused || !inputVisible()) return clearPointer();
    pointer = event;
   };
+  const leftClick = (event: MouseEvent) => {
+   if (
+    current.current.paused ||
+    !inputVisible() ||
+    !(event instanceof PointerEvent) ||
+    !event.isTrusted ||
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.detail !== 1 ||
+    event.pointerType !== 'mouse' ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    !(event.target instanceof HTMLElement) ||
+    !event.target.matches('[data-wallpaper-click-surface]') ||
+    window.getSelection()?.isCollapsed === false
+   )
+    return;
+   click = event;
+  };
   window.addEventListener('pointermove', move, {capture: true, passive: true});
+  window.addEventListener('click', leftClick, {passive: true});
   document.documentElement.addEventListener('pointerleave', clearPointer);
   window.addEventListener('blur', clearPointer);
   document.addEventListener('visibilitychange', clearPointer);
@@ -121,7 +146,7 @@ export function WallpaperWebRuntime({
    }
   };
   if (raw) bridge?.addEventListener('sharedbufferreceived', shared);
-  async function drawRaw(sample?: {x: number; y: number}) {
+  async function drawRaw(sample?: {x: number; y: number; click?: boolean}) {
    const nextSeq = sequence++;
    let timer = 0;
    try {
@@ -142,7 +167,9 @@ export function WallpaperWebRuntime({
    try {
     const policy = current.current;
     const pause = ready && policy.paused;
+    if (pause || policy.frameRate !== lastFrameRate) next = -Infinity;
     if (pause) clearPointer();
+    lastFrameRate = policy.frameRate;
     if (pausedInBrowser !== pause) {
      await (raw
       ? tauri.commands.wallpapers.pauseWebWgc(token, pause)
@@ -151,15 +178,34 @@ export function WallpaperWebRuntime({
      timings?.reset();
      if (!alive) return;
     }
-    if (!pause && now >= next) {
-     next = now + (policy.frameRate ? 1000 / policy.frameRate : 0);
-     const sample =
-      pointer && inputVisible()
-       ? wallpaperPointer(pointer, output.getBoundingClientRect(), {
-          width: img?.naturalWidth ?? canvas.current?.width ?? 0,
-          height: img?.naturalHeight ?? canvas.current?.height ?? 0
-         })
+    if (!pause && now + 0.5 >= next) {
+     const period = policy.frameRate ? 1000 / policy.frameRate : 0;
+     // Keep the cadence on the same phase despite fractional rAF timestamps.
+     // A late capture never schedules a burst to catch up.
+     next = (period && now - next < period ? next : now) + period;
+     const pressed = click && performance.now() - click.timeStamp <= 1000 ? click : undefined;
+     const event = pressed ?? pointer;
+     const position =
+      event && inputVisible()
+       ? wallpaperPointer(
+          pressed
+           ? {
+              isTrusted: pressed.isTrusted,
+              isPrimary: true,
+              pointerType: pressed.pointerType,
+              buttons: pressed.buttons,
+              clientX: pressed.clientX,
+              clientY: pressed.clientY
+             }
+           : event,
+          output.getBoundingClientRect(),
+          {
+           width: img?.naturalWidth ?? canvas.current?.width ?? 0,
+           height: img?.naturalHeight ?? canvas.current?.height ?? 0
+          }
+         )
        : undefined;
+     const sample = pressed && position ? {...position, click: true} : position;
      clearPointer();
      // Piggyback on the single frame already in flight; unfinished events are never queued.
      if (raw) await drawRaw(sample);
@@ -211,6 +257,7 @@ export function WallpaperWebRuntime({
    alive = false;
    clearPointer();
    window.removeEventListener('pointermove', move, true);
+   window.removeEventListener('click', leftClick);
    document.documentElement.removeEventListener('pointerleave', clearPointer);
    window.removeEventListener('blur', clearPointer);
    document.removeEventListener('visibilitychange', clearPointer);

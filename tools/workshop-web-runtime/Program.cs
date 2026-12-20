@@ -53,14 +53,14 @@ internal static class Program
         Span<byte> length=stackalloc byte[4];
         while (Command(input) is (int op,int x,int y)) {
             if (op==0) return 0;
-            if ((op==6 || op==7) && !allowWindowIdentity) throw new InvalidDataException();
+            if ((op is 6 or 7 or 9) && !allowWindowIdentity) throw new InvalidDataException();
             commands.WriteByte((byte)op);
-            if (op is 5 or 7) {WriteNumber(commands,x); WriteNumber(commands,y);}
+            if (op is 5 or 7 or 8 or 9) {WriteNumber(commands,x); WriteNumber(commands,y);}
             var reply=Wait(()=>{
                 if(replies.ReadByte()!=op) throw new InvalidDataException();
                 uint[] roster=ReadRoster();
                 byte[]? data=null;
-                if(op is 2 or 5) {
+                if(op is 2 or 5 or 8) {
                     int n=ReadNumber(replies);
                     if(n<45 || n>Frame.Bound(width,height)) throw new InvalidDataException();
                     data=new byte[n]; replies.ReadExactly(data);
@@ -119,10 +119,10 @@ internal static class Program
                 if (cmd=="resume") return (4,0,0);
                 if (cmd=="stop") return (0,0,0);
                 var parts=cmd.Split(' ');
-                if (parts is [("frame" or "pointer"),var sx,var sy] &&
+                if (parts is [("frame" or "pointer" or "frameclick" or "pointerclick"),var sx,var sy] &&
                     int.TryParse(sx,NumberStyles.None,CultureInfo.InvariantCulture,out int x) &&
                     int.TryParse(sy,NumberStyles.None,CultureInfo.InvariantCulture,out int y) &&
-                    BoundedPointer(x,y)) return (parts[0]=="frame" ? 5 : 7,x,y);
+                    BoundedPointer(x,y)) return (parts[0] switch {"frame"=>5,"pointer"=>7,"frameclick"=>8,_=>9},x,y);
                 throw new InvalidDataException();
             }
             if (b is not (>= 'a' and <= 'z' or >= '0' and <= '9' or ' ')) throw new InvalidDataException();

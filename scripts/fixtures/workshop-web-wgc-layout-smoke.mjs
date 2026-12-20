@@ -105,7 +105,23 @@ try {
       globalThis.fallbackFailed = true;
      }
     }),
-    h('section', {className: 'glass-panel'}, 'Sombra glass pane')
+    h('section', {className: 'glass-panel'}, 'Sombra glass pane'),
+    h(
+     'div',
+     {
+      'data-wallpaper-click-surface': '',
+      style: {position: 'absolute', top: '100px', left: '100px', width: '240px', height: '180px'}
+     },
+     h(
+      'button',
+      {
+       onClick: () => {
+        globalThis.uiClicks = (globalThis.uiClicks ?? 0) + 1;
+       }
+      },
+      'Trusted UI action'
+     )
+    )
    )
   );
  });
@@ -116,6 +132,18 @@ try {
   await page.locator(presented + ' canvas').evaluate(el => el.getContext('2d').getImageData(0, 0, 1, 1).data[3]),
   255
  );
+ const clickCount = () => page.evaluate(() => globalThis.calls.filter(c => c.args?.pointer?.click).length);
+ await page.getByRole('button', {name: 'Trusted UI action'}).click();
+ assert.equal(await page.evaluate(() => globalThis.uiClicks), 1);
+ await page.mouse.click(180, 160, {button: 'right'});
+ await page.evaluate(() => document.querySelector('[data-wallpaper-click-surface]').click());
+ await page.waitForTimeout(100);
+ assert.equal(await clickCount(), 0);
+ await page.mouse.click(180, 160);
+ await page.waitForFunction(() =>
+  globalThis.calls.some(c => c.name === 'read_web_wallpaper_wgc' && c.args.pointer?.click)
+ );
+ assert.equal(await clickCount(), 1);
  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
  await page.waitForFunction(() => globalThis.calls.some(c => c.name === 'pause_web_wallpaper_wgc' && c.args.paused));
  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -136,6 +164,11 @@ try {
  await page.waitForFunction(
   () => !!document.querySelector('[data-wallpaper-transition="presented"] img')?.naturalWidth
  );
+ await page.mouse.click(190, 170);
+ await page.waitForFunction(() =>
+  globalThis.calls.some(c => c.name === 'read_web_wallpaper_frame' && c.args.pointer?.click)
+ );
+ assert.equal(await clickCount(), 2);
  assert.equal(await page.evaluate(() => !!globalThis.fallbackFailed), false);
  assert.equal(await page.evaluate(() => globalThis.calls.filter(c => c.name === 'stop_web_wallpaper_wgc').length), 1);
  console.log(

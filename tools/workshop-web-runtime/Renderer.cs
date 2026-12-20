@@ -96,12 +96,14 @@ internal static class Renderer
                 case 2:
                 case 5:
                 case 7:
-                    if (command is 5 or 7) {
+                case 8:
+                case 9:
+                    if (command is 5 or 7 or 8 or 9) {
                         int x=Program.ReadNumber(input), y=Program.ReadNumber(input);
                         Isolation.Require(Program.BoundedPointer(x,y));
-                        if (!core.IsSuspended) await MovePointer(core,x,y);
+                        if (!core.IsSuspended) await SendPointer(core,x,y,command is 8 or 9);
                     }
-                    if (command==7) break;
+                    if (command is 7 or 9) break;
                     if (!core.IsSuspended) {
                         if (useFastCapture) {
                             try { last=await CaptureFast(core,width,height); }
@@ -133,7 +135,7 @@ internal static class Renderer
             output.WriteByte((byte)command);
             Record();
             if(command==6) Program.WriteLong(output,hostWindow.ToInt64());
-            if(command is 2 or 5) {
+            if(command is 2 or 5 or 8) {
                 Program.WriteNumber(output,last!.Length);
                 output.Write(last);
             }
@@ -159,15 +161,25 @@ internal static class Renderer
         return png;
     }
 
-    // The wallpaper sees only standard synthetic DOM movement; no focus, buttons, audio,
-    // physical screen position, injected native input, or route back to Sombra.
-    static Task<string> MovePointer(CoreWebView2 core,int x,int y) => core.ExecuteScriptAsync(FormattableString.Invariant($$"""
+    // Fixed synthetic DOM input only: movement and a complete primary click.
+    // No focus, physical screen position, native input, or route back to Sombra.
+    static Task<string> SendPointer(CoreWebView2 core,int x,int y,bool click) => core.ExecuteScriptAsync(FormattableString.Invariant($$"""
         (()=>{
             const clientX=Math.round({{x}}*Math.max(0,innerWidth-1)/1023), clientY=Math.round({{y}}*Math.max(0,innerHeight-1)/1023);
             const target=document.elementFromPoint(clientX,clientY) || document.documentElement;
             const movement={clientX,clientY,bubbles:true,composed:true,buttons:0};
-            target.dispatchEvent(new PointerEvent('pointermove',{...movement,pointerType:'mouse',isPrimary:true}));
-            target.dispatchEvent(new MouseEvent('mousemove',movement));
+            const primary={pointerId:1,pointerType:'mouse',isPrimary:true};
+            if ({{(click ? "true" : "false")}}) {
+                const down={...movement,button:0,buttons:1,detail:1}, up={...movement,button:0,detail:1};
+                target.dispatchEvent(new PointerEvent('pointerdown',{...down,...primary}));
+                target.dispatchEvent(new MouseEvent('mousedown',down));
+                target.dispatchEvent(new PointerEvent('pointerup',{...up,...primary}));
+                target.dispatchEvent(new MouseEvent('mouseup',up));
+                target.dispatchEvent(new PointerEvent('click',{...up,...primary}));
+            } else {
+                target.dispatchEvent(new PointerEvent('pointermove',{...movement,...primary}));
+                target.dispatchEvent(new MouseEvent('mousemove',movement));
+            }
         })()
         """)).WaitAsync(Program.Deadline);
 

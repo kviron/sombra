@@ -71,13 +71,13 @@ export const commands = {
   prune: (keep: string[]) => invoke<number>('prune_wallpapers', {keep}),
   read: (id: string) => invoke<ArrayBuffer>('read_wallpaper', {id}),
   startWebWgc: (id: string) => invoke<string | null>('start_web_wallpaper_wgc', {id}),
-  readWebWgc: (token: string, seq: number, pointer?: {x: number; y: number}) =>
+  readWebWgc: (token: string, seq: number, pointer?: {x: number; y: number; click?: boolean}) =>
    invoke<void>('read_web_wallpaper_wgc', {token, seq, pointer}),
   ackWebWgc: (token: string, seq: number) => invoke<void>('ack_web_wallpaper_wgc', {token, seq}),
   pauseWebWgc: (token: string, paused: boolean) => invoke<void>('pause_web_wallpaper_wgc', {token, paused}),
   stopWebWgc: (token: string) => invoke<void>('stop_web_wallpaper_wgc', {token}),
   startWebRuntime: (id: string) => invoke<string>('start_web_wallpaper_runtime', {id}),
-  readWebFrame: (token: string, pointer?: {x: number; y: number}) =>
+  readWebFrame: (token: string, pointer?: {x: number; y: number; click?: boolean}) =>
    invoke<ArrayBuffer>('read_web_wallpaper_frame', {token, pointer}),
   pauseWebRuntime: (token: string, paused: boolean) => invoke<void>('pause_web_wallpaper_runtime', {token, paused}),
   stopWebRuntime: (token: string) => invoke<void>('stop_web_wallpaper_runtime', {token}),

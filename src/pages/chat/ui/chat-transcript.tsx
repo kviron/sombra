@@ -239,9 +239,10 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
    <MessageScrollerViewport
     ref={viewport}
     className="message-scroll"
+    data-wallpaper-click-surface
     aria-label={voiceLayout ? 'Сообщения голосового канала' : 'Сообщения'}
    >
-    <MessageScrollerContent className="gap-0 p-4">
+    <MessageScrollerContent className="gap-0 p-4" data-wallpaper-click-surface>
      {voiceLayout && (
       <MessageScrollerItem>
        <h3>Чат канала · {title}</h3>

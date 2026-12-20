@@ -7,7 +7,7 @@ mod wgc;
 
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct WebPointer { x: u16, y: u16 }
+pub struct WebPointer { x: u16, y: u16, #[serde(default)] click: bool }
 
 impl WebPointer {
     fn bounded(self) -> bool { self.x <= 1023 && self.y <= 1023 }
@@ -168,7 +168,7 @@ mod win {
 
     pub(super) async fn frame(token: String, pointer: Option<WebPointer>) -> Result<Vec<u8>, String> {
         if pointer.is_some_and(|sample| !sample.bounded()) { return Err(UNAVAILABLE.into()); }
-        let command = pointer.map_or_else(|| "frame\n".to_owned(), |p| format!("frame {} {}\n", p.x, p.y));
+        let command = pointer.map_or_else(|| "frame\n".to_owned(), |p| format!("{} {} {}\n", if p.click {"frameclick"} else {"frame"}, p.x, p.y));
         let job = lookup(&token).await?;
         let read = async {
             let mut stream = job.stream.lock().await;
@@ -306,7 +306,7 @@ mod win {
         let size=window.inner_size().map_err(|_|UNAVAILABLE)?;
         if (size.width,size.height)!=(raw.job.width,raw.job.height){return Err("Размер окна изменился.".into());}
         if let Some(sample)=pointer.filter(|p|p.bounded()&&window.is_visible().unwrap_or(false)&&window.is_focused().unwrap_or(false)){
-            let request=format!("pointer {} {}\n",sample.x,sample.y);
+            let request=format!("{} {} {}\n",if sample.click {"pointerclick"} else {"pointer"},sample.x,sample.y);
             write_wgc(&raw,request.as_bytes()).await?;
         }
         let capture=raw.capture.clone();
@@ -420,12 +420,12 @@ mod win {
             let runtime = PathBuf::from(std::env::var_os("SOMBRA_WEB_TEST_HELPER").unwrap()).canonicalize().unwrap();
             let guard = crate::workshop_file::open(&runtime).unwrap();
             let selection = register(launch(snapshot(&cache,&id).unwrap(),runtime,guard,96,64).unwrap(),generation).await.unwrap();
-            frame(selection.clone(),Some(WebPointer {x:50,y:50})).await.unwrap();
+            frame(selection.clone(),Some(WebPointer {x:50,y:50,click:false})).await.unwrap();
             let left = frame(selection.clone(),None).await.unwrap();
-            frame(selection.clone(),Some(WebPointer {x:950,y:50})).await.unwrap();
+            frame(selection.clone(),Some(WebPointer {x:950,y:50,click:false})).await.unwrap();
             let right = frame(selection.clone(),None).await.unwrap();
             assert_ne!(left,right);
-            assert!(frame(selection.clone(),Some(WebPointer {x:1024,y:0})).await.is_err());
+            assert!(frame(selection.clone(),Some(WebPointer {x:1024,y:0,click:false})).await.is_err());
             assert_eq!(right,frame(selection.clone(),None).await.unwrap());
             stop(selection).await;
             fs::remove_file(path).unwrap();
