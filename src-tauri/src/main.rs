@@ -13,6 +13,7 @@ mod wallpaper_steam;
 mod workshop_download;
 mod workshop_file;
 mod workshop_scene;
+mod workshop_scene_copy;
 mod workshop_video;
 mod workshop_removal;
 mod workshop_ownership;
@@ -77,6 +78,8 @@ fn main() {
             wallpaper_catalog::read_bundled_wallpaper,
             wallpaper_catalog::import_wallpaper_catalog, wallpaper_catalog::open_steam_workshop_item,
             wallpapers::cache_shared_wallpaper, wallpapers::import_wallpaper, wallpapers::import_workshop_wallpaper, wallpapers::read_wallpaper, wallpapers::wallpaper_video_url, wallpapers::release_wallpaper_video, workshop_removal::remove_managed_workshop_item,
+            workshop_scene::open_wallpaper_scene, workshop_scene::read_wallpaper_scene_entry, workshop_scene::keep_wallpaper_scene, workshop_scene::release_wallpaper_scene,
+            workshop_scene_copy::cancel_wallpaper_scene_copy,
             wallpapers::remove_wallpaper, wallpapers::prune_wallpapers, wallpapers::wallpaper_server_namespace,
             wallpaper_steam::wallpaper_steam_sign_in, wallpaper_steam::wallpaper_steam_cancel,
             workshop_download::workshop_downloader_status,

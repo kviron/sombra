@@ -9,9 +9,41 @@ let drewFirstFrame = false;
 let scene;
 let paused = false;
 const send = type => parent.postMessage({type}, '*');
+function indexedSceneSource(port) {
+ let sequence = 0;
+ const pending = new Map();
+ port.onmessage = event => {
+  const {request, bytes, unavailable} = event.data ?? {};
+  const finish = pending.get(request);
+  if (!finish) return;
+  if (unavailable) finish(undefined, new Error('Unavailable scene resource'));
+  else finish(bytes?.byteLength ? new Uint8Array(bytes) : null);
+ };
+ const read = (name, signal) => {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const request = ++sequence;
+  return new Promise((resolve, reject) => {
+   const abort = () => finish(undefined, signal.reason);
+   const finish = (bytes, error) => {
+    pending.delete(request);
+    signal?.removeEventListener('abort', abort);
+    if (error) reject(error);
+    else resolve(bytes);
+   };
+   pending.set(request, finish);
+   signal?.addEventListener('abort', abort, {once: true});
+   port.postMessage({request, name});
+  });
+ };
+ return {
+  scenePkg() { throw new Error('Whole-package loading is unavailable'); },
+  async sceneDir() { return {entry: 'scene.json', read}; },
+  async project() { return {type: 'scene', file: 'scene.json'}; }
+ };
+}
 window.addEventListener('message', async event => {
  if (event.source !== parent || !event.data) return;
- const {type, bytes, fps} = event.data;
+ const {type, fps} = event.data;
  if (type === 'pause' || type === 'resume') {
   paused = type === 'pause';
   if (!drewFirstFrame) return;
@@ -19,20 +51,14 @@ window.addEventListener('message', async event => {
   else scene?.resume();
   return;
  }
- if (
-  type !== 'load' ||
-  loaded ||
-  !(bytes instanceof ArrayBuffer) ||
-  !bytes.byteLength ||
-  bytes.byteLength > 16 * 1024 * 1024
- )
-  return;
+ if (type !== 'load' || loaded || !event.ports[0]) return;
  loaded = true;
  try {
   scene = WebWallGL.createScene(document.querySelector('#scene'), {
    fit: 'cover',
    fps: [15, 30, 60].includes(fps) ? fps : 30,
    scripts: false,
+   sceneForm: 'loose',
    localAssets: 'off',
    renderDpr: 1,
    volume: 0,
@@ -44,7 +70,7 @@ window.addEventListener('message', async event => {
   scene.on('error', () => {
    if (drewFirstFrame) send('failed');
   });
-  await scene.load(WebWallGL.bytesSource(new Uint8Array(bytes), {type: 'scene', file: 'scene.pkg'}));
+  await scene.load(indexedSceneSource(event.ports[0]));
   drewFirstFrame = true;
   if (paused) scene.pause();
   send('ready');

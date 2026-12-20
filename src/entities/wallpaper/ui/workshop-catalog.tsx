@@ -214,7 +214,15 @@ export function WorkshopCatalog({
    applyRequest.current?.abort();
    applyRequest.current = request;
    try {
-    const asset = await tauri.commands.wallpapers.importCatalog(item.id);
+    const copyRequest = item.importKind === 'scene' ? crypto.randomUUID().replaceAll('-', '') : undefined;
+    const cancelCopy = () => {
+     if (copyRequest) void tauri.commands.wallpapers.cancelSceneCopy(copyRequest).catch(() => {});
+    };
+    request.signal.addEventListener('abort', cancelCopy, {once: true});
+    const asset = await tauri.commands.wallpapers.importCatalog(item.id, false, copyRequest).catch(error => {
+     if (!request.signal.aborted) throw error;
+    }).finally(() => request.signal.removeEventListener('abort', cancelCopy));
+    if (!asset) return;
     const selection = {mode: 'custom', asset} as const;
     let stage: ReturnType<typeof stageWallpaperApply> | undefined;
     let committed = false;

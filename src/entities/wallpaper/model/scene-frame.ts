@@ -1,4 +1,3 @@
-import {sceneByteLimit} from './scene-format';
 import runtime from './scene-runtime.js?raw';
 
 const errorMessage = 'Не удалось воспроизвести сцену на этом устройстве.';
@@ -27,7 +26,13 @@ function frameMarkup(bundle: string) {
 <script nonce="${nonce}">${escapeScript(runtime)}</script>`;
 }
 
-export function mountWorkshopScene(host: HTMLElement, bytes: ArrayBuffer, fps = 30, onLateError?: () => void) {
+export function mountWorkshopScene(
+ host: HTMLElement,
+ readEntry: (name: string) => Promise<ArrayBuffer>,
+ release: () => void,
+ fps = 30,
+ onLateError?: () => void
+) {
  const frame = document.createElement('iframe');
  frame.title = 'Сцена Wallpaper Engine';
  frame.sandbox.add('allow-scripts');
@@ -37,6 +42,9 @@ export function mountWorkshopScene(host: HTMLElement, bytes: ArrayBuffer, fps = 
  let disposed = false;
  let ended = false;
  let requestedPause = false;
+ let entries: MessagePort | undefined;
+ let queued = 0;
+ let readQueue = Promise.resolve();
  let rejectReady: (error: Error) => void = () => {};
  let resolveReady: () => void = () => {};
  const ready = new Promise<void>((resolve, reject) => {
@@ -59,6 +67,30 @@ export function mountWorkshopScene(host: HTMLElement, bytes: ArrayBuffer, fps = 
    if (late) onLateError?.();
   }
  }
+ function useEntryPort(port: MessagePort) {
+  entries = port;
+  port.onmessage = event => {
+   const {request, name} = event.data ?? {};
+   if (!Number.isSafeInteger(request) || disposed) return;
+   if (typeof name !== 'string' || name.length > 512 || queued >= 32) {
+    port.postMessage({request, unavailable: true});
+    return;
+   }
+   queued++;
+   readQueue = readQueue.then(async () => {
+    try {
+     if (!disposed) {
+      const bytes = await readEntry(name);
+      if (!disposed) port.postMessage({request, bytes}, [bytes]);
+     }
+    } catch {
+     if (!disposed) port.postMessage({request, unavailable: true});
+    } finally {
+     queued--;
+    }
+   });
+  };
+ }
  function setPaused(paused: boolean) {
   requestedPause = paused;
   if (!disposed) frame.contentWindow?.postMessage({type: paused ? 'pause' : 'resume'}, '*');
@@ -67,31 +99,32 @@ export function mountWorkshopScene(host: HTMLElement, bytes: ArrayBuffer, fps = 
   if (disposed) return;
   disposed = true;
   window.removeEventListener('message', onMessage);
+  entries?.close();
+  release();
   frame.remove();
   finish(new Error(errorMessage));
  }
  const timeout = window.setTimeout(() => {
   dispose();
  }, 15_000);
- if (!bytes.byteLength || bytes.byteLength > sceneByteLimit) dispose();
- else {
-  window.addEventListener('message', onMessage);
-  void engine()
-   .then(bundle => {
-    if (disposed) return;
-    frame.addEventListener(
-     'load',
-     () => {
-      if (disposed || !frame.contentWindow) return;
-      frame.contentWindow.postMessage({type: 'load', bytes, fps}, '*', [bytes]);
-      setPaused(requestedPause);
-     },
-     {once: true}
-    );
-    frame.srcdoc = frameMarkup(bundle);
-    host.append(frame);
-   })
-   .catch(dispose);
- }
+ window.addEventListener('message', onMessage);
+ void engine()
+  .then(bundle => {
+   if (disposed) return;
+   frame.addEventListener(
+    'load',
+    () => {
+     if (disposed || !frame.contentWindow) return;
+     const channel = new MessageChannel();
+     useEntryPort(channel.port1);
+     frame.contentWindow.postMessage({type: 'load', fps}, '*', [channel.port2]);
+     setPaused(requestedPause);
+    },
+    {once: true}
+   );
+   frame.srcdoc = frameMarkup(bundle);
+   host.append(frame);
+  })
+  .catch(dispose);
  return {ready, setPaused, dispose};
 }

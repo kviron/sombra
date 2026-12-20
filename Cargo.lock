@@ -4130,6 +4130,7 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "image",
+ "libc",
  "reqwest",
  "ring",
  "rmcp",

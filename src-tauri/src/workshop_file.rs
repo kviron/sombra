@@ -6,6 +6,16 @@ use std::{
 const UNAVAILABLE: &str = "Файл Workshop недоступен.";
 
 pub(crate) fn open(path: &Path) -> Result<File, String> {
+    open_inner(path, false)
+}
+
+// Only UUID-addressed private cache assets use this policy. An old staged layer
+// can finish its fade on the pinned handle after the app unlinks that cache file.
+pub(crate) fn open_cached_asset(path: &Path) -> Result<File, String> {
+    open_inner(path, true)
+}
+
+fn open_inner(path: &Path, _allow_unlink: bool) -> Result<File, String> {
     let expected = path.to_path_buf();
     if path.canonicalize().ok().as_deref() != Some(path) {
         return Err(UNAVAILABLE.into());
@@ -19,8 +29,14 @@ pub(crate) fn open(path: &Path) -> Result<File, String> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // Do not follow a reparse point or share replace/write access while in use.
-        options.custom_flags(0x0020_0000).share_mode(0x0000_0001);
+        // Never follow a reparse point or share write access; only private cache reads permit unlink.
+        options
+            .custom_flags(0x0020_0000)
+            .share_mode(if _allow_unlink {
+                0x0000_0005
+            } else {
+                0x0000_0001
+            });
     }
     let file = options.open(path).map_err(|_| UNAVAILABLE)?;
     let metadata = file.metadata().map_err(|_| UNAVAILABLE)?;

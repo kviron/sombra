@@ -244,7 +244,7 @@ fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
     let actual = family
         .zip(field("file"))
         .and_then(|(family, name)| probe(dir, name, limit, family));
-    let scene = (kind == "scene").then(|| crate::workshop_scene::probe(dir, field("file")?)).flatten();
+    let scene = (kind == "scene").then(|| crate::workshop_scene::project_package(dir, field("file"))).flatten();
     let video_issue = (kind == "video" && actual.is_none()).then(|| video_issue(dir, field("file"), limit));
     let image = field("preview")
         .and_then(|name| probe(dir, name, PREVIEW_LIMIT, "image/"))
@@ -768,8 +768,9 @@ pub async fn preview_wallpaper_catalog(
 }
 
 #[tauri::command]
-pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library: Option<bool>) -> Result<Asset, String> {
+pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library: Option<bool>, scene_copy_request: Option<String>) -> Result<Asset, String> {
     let cache = root(&window)?;
+    let control = scene_copy_request.map(crate::workshop_scene_copy::SceneCopy::register).transpose()?;
     tauri::async_runtime::spawn_blocking(move || {
         let entry = catalog_project(&cache, &id, library.unwrap_or(false))?;
         if !library.unwrap_or(false) {
@@ -778,8 +779,8 @@ pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library
             }
         }
         if entry.item.import_kind == Some("scene") {
-            let bytes = crate::workshop_scene::read(entry.media.as_deref().ok_or(BAD_ITEM)?)?;
-            return crate::wallpapers::save_scene(&cache, &bytes);
+            let scene = crate::workshop_scene::DiskScene::open(entry.media.as_deref().ok_or(BAD_ITEM)?)?;
+            return crate::wallpapers::save_scene(&cache, scene, control.as_ref());
         }
         save_bytes(&cache, &project_media(&entry)?)
     })

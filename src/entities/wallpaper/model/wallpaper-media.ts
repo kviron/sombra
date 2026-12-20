@@ -1,5 +1,6 @@
 import {tauri} from '@/shared/api';
 import type {Asset} from './selection';
+import {sceneAssetUrl, sceneMime} from './scene-format';
 
 export type MediaLease = {url: string; dispose: () => void; retain: () => (() => void) | undefined};
 
@@ -38,6 +39,8 @@ function leaseFromTicket(ticket: {url: string; token: string}): MediaLease {
 }
 
 export async function acquireWallpaperSource(asset: Asset, read: () => Promise<Blob | undefined>) {
+ if (asset.source === 'desktop' && asset.mime === sceneMime)
+  return retainableWallpaperSource(sceneAssetUrl(asset.id), () => {});
  if (asset.source === 'desktop' && asset.stream && asset.mime.startsWith('video/'))
   return leaseFromTicket(await tauri.commands.wallpapers.videoUrl(asset.id));
  return blobWallpaperSource(await read());

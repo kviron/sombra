@@ -162,11 +162,38 @@ pub(crate) fn save_bytes(root: &Path, bytes: &[u8]) -> Result<Asset, String> {
     save_typed_bytes(root, bytes, mime)
 }
 
-pub(crate) fn save_scene(root: &Path, bytes: &[u8]) -> Result<Asset, String> {
-    if !crate::workshop_scene::is_package(bytes) {
-        return Err(UNAVAILABLE.into());
+pub(crate) fn scene_asset_path(root: &Path, id: &str) -> Result<PathBuf, String> {
+    let canonical = root.canonicalize().map_err(|_| UNAVAILABLE)?;
+    let legacy = path_in_cache(&canonical, id)?;
+    let indexed = legacy.with_extension("scene");
+    match fs::symlink_metadata(&indexed) {
+        Ok(_) => Ok(indexed),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(legacy),
+        Err(_) => Err(UNAVAILABLE.into()),
     }
-    save_typed_bytes(root, bytes, crate::workshop_scene::MIME)
+}
+
+pub(crate) fn save_scene(
+    root: &Path, source: crate::workshop_scene::DiskScene,
+    control: Option<&crate::workshop_scene_copy::SceneCopy>,
+) -> Result<Asset, String> {
+    use crate::workshop_scene_copy::{copy_result, DiskReservation};
+    let _reservation = DiskReservation::reserve(root, source.extent())?;
+    let stop = || control.is_some_and(|request| request.canceled());
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let ready = path_in_cache(root, &id)?.with_extension("scene");
+    let pending = ready.with_extension("scene_tmp");
+    let result = (|| {
+        let mut file = OpenOptions::new().create_new(true).write(true).open(&pending)?;
+        source.copy_into(&mut file, stop)?;
+        if stop() { return Err(std::io::ErrorKind::Interrupted.into()); }
+        file.sync_all()?;
+        drop(file);
+        if stop() { return Err(std::io::ErrorKind::Interrupted.into()); }
+        fs::rename(&pending, ready)
+    })();
+    copy_result(result, &pending)?;
+    Ok(Asset {id, mime: crate::workshop_scene::MIME, source:"desktop", stream:None})
 }
 
 fn save_typed_bytes(root: &Path, bytes: &[u8], mime: &'static str) -> Result<Asset, String> {
@@ -177,7 +204,9 @@ fn save_typed_bytes(root: &Path, bytes: &[u8], mime: &'static str) -> Result<Ass
     let used = fs::read_dir(root)
         .map_err(|_| UNAVAILABLE)?
         .try_fold(0_u64, |sum, entry| {
-            let meta = fs::symlink_metadata(entry?.path())?;
+            let path = entry?.path();
+            if matches!(path.extension().and_then(|ext| ext.to_str()), Some("scene" | "scene_tmp")) { return Ok(sum); }
+            let meta = fs::symlink_metadata(path)?;
             Ok::<u64, std::io::Error>(sum.saturating_add(if meta.is_file() {
                 meta.len()
             } else {
@@ -357,6 +386,12 @@ pub async fn remove_wallpaper(window: tauri::WebviewWindow, id: String) -> Resul
     let path = path_in_cache(&root(&window)?, &id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
+        let scene = path.with_extension("scene");
+        match fs::remove_file(scene) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(UNAVAILABLE.into()),
+        }
         let descriptor = path.with_extension("video_ref");
         match fs::remove_file(descriptor) {
             Ok(()) => return Ok(()),
@@ -388,7 +423,7 @@ pub async fn prune_wallpapers(
         let mut removed = 0;
         for entry in fs::read_dir(&root).map_err(|_| UNAVAILABLE)? {
             let path = entry.map_err(|_| UNAVAILABLE)?.path();
-            let Some(("asset" | "tmp" | "video_ref", id)) = path
+            let Some((extension @ ("asset" | "scene" | "tmp" | "scene_tmp" | "video_ref"), id)) = path
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .zip(path.file_stem().and_then(|id| id.to_str()))
@@ -399,6 +434,13 @@ pub async fn prune_wallpapers(
                 continue;
             }
             let meta = fs::symlink_metadata(&path).map_err(|_| UNAVAILABLE)?;
+            if extension == "scene_tmp" {
+                if meta.file_type().is_file() && !crate::workshop_scene_copy::DiskReservation::applies_in(&root) {
+                    fs::remove_file(path).map_err(|_| UNAVAILABLE)?;
+                    removed += 1;
+                }
+                continue;
+            }
             if meta.file_type().is_file()
                 && meta
                     .modified()

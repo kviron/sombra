@@ -1,6 +1,10 @@
 /* global document, window, HTMLCanvasElement */
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {mkdtemp, unlink, rmdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {makeLargeScene} from './workshop-scene-large.mjs';
 
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const origin = process.env.SOMBRA_URL || 'http://127.0.0.1:1492';
@@ -45,30 +49,17 @@ function sceneFixture() {
    }
   ]
  ];
- const word = n => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32LE(n);
-  return bytes;
- };
- let offset = 0;
- const encoded = data.map(([name, value]) => {
-  const nameBytes = Buffer.from(name);
-  const bytes = Buffer.from(JSON.stringify(value));
-  const entry = [word(nameBytes.length), nameBytes, word(offset), word(bytes.length)];
-  offset += bytes.length;
-  return {entry, bytes};
- });
- return [
-  ...Buffer.concat([
-   word(8),
-   Buffer.from('PKGV0012'),
-   word(encoded.length),
-   ...encoded.flatMap(row => row.entry),
-   ...encoded.map(row => row.bytes)
-  ])
- ];
+ return Object.fromEntries(data);
 }
 
+const large = new Map();
+const directory = process.env.SCENE_LARGE_FIXTURE ? await mkdtemp(path.join(tmpdir(), 'sombra-original-scene-')) : undefined;
+if (directory) {
+ for (const [id, variants] of [['4', 3], ['5', 10]]) {
+  const name = path.join(directory, id + '.pkg');
+  large.set(id.repeat(32), {name, resource: await makeLargeScene(name, sceneFixture(), variants)});
+ }
+}
 const browser = await chromium.launch({
  executablePath: process.env.CHROME_PATH,
  headless: true,
@@ -77,22 +68,32 @@ const browser = await chromium.launch({
 try {
  const page = await browser.newPage({viewport: {width: 940, height: 560}});
  const outside = [];
+ const entryReads = [];
  const consoleErrors = [];
  page.on('console', message => {
   if (message.type() === 'error') consoleErrors.push(message.text());
  });
  page.on('pageerror', error => consoleErrors.push(String(error)));
- await page.route('**/*', route => {
+ await page.route('**/*', async route => {
   const url = new URL(route.request().url());
   if (url.origin !== origin) {
    outside.push(url.origin);
    return route.abort();
   }
+  if (url.pathname === '/scene-entry-fixture') {
+   const id = url.searchParams.get('id');
+   const name = url.searchParams.get('name');
+   const source = large.get(id);
+   if (!source) return route.abort();
+   const bytes = await source.resource.read(name);
+   entryReads.push({id, name, size: bytes.length});
+   return route.fulfill({body: bytes, contentType: 'application/octet-stream'});
+  }
   if (url.pathname === '/scene-apply-fixture') return route.fulfill({body: fixture, contentType: 'text/html'});
   return route.continue();
  });
  await page.addInitScript(
-  ({bytes, mime}) => {
+  ({entries, mime, largeIds}) => {
    // Retain buffers only for pixel checks in the supervised synthetic fixture.
    const realGetContext = HTMLCanvasElement.prototype.getContext;
    HTMLCanvasElement.prototype.getContext = function (type, config) {
@@ -106,6 +107,10 @@ try {
     {id: '8004', title: 'Сцена без движения', kind: 'scene', importKind: 'scene', tags: []},
     {id: '8005', title: 'Другая сцена', kind: 'scene', importKind: 'scene', tags: []}
    ];
+   if (largeIds.length) items.push(
+    {id: '8006', title: 'Large 60 MiB', kind: 'scene', importKind: 'scene', tags: []},
+    {id: '8007', title: 'Large 200 MiB', kind: 'scene', importKind: 'scene', tags: []}
+   );
    const good = 'c'.repeat(32);
    const bad = 'd'.repeat(32);
    const slow = 'e'.repeat(32);
@@ -119,10 +124,25 @@ try {
      if (command === 'read_wallpaper_catalog') return {folder: 'synthetic', items, limited: false, external: false};
      if (command === 'import_wallpaper_catalog')
       return {
-       id: [good, bad, slow, reduced, another][items.findIndex(item => item.id === args.id)],
+       id: [good, bad, slow, reduced, another, ...largeIds][items.findIndex(item => item.id === args.id)],
        mime,
        source: 'desktop'
       };
+     if (command === 'open_wallpaper_scene') {
+      if (args.id === slow)
+       await new Promise(resolve => { globalThis.releaseSlowScene = resolve; });
+      if (args.id === bad) throw new Error('incompatible scene fixture');
+      return args.id;
+     }
+     if (command === 'read_wallpaper_scene_entry') {
+      if (largeIds.includes(args.token)) {
+       const query = new URLSearchParams({id: args.token, name: args.name});
+       return (await fetch('/scene-entry-fixture?' + query)).arrayBuffer();
+      }
+      const item = entries[args.name];
+      return new TextEncoder().encode(item ? JSON.stringify(item) : '').buffer;
+     }
+     if (['release_wallpaper_scene', 'keep_wallpaper_scene', 'cancel_wallpaper_scene_copy'].includes(command)) return undefined;
      if (command === 'read_wallpaper') {
       if (args.id === '1'.repeat(32) || args.id === '2'.repeat(32)) {
        const canvas = document.createElement('canvas');
@@ -133,18 +153,14 @@ try {
        const base64 = canvas.toDataURL(args.id[0] === '2' ? 'image/webp' : 'image/png').split(',')[1];
        return Uint8Array.from(atob(base64), character => character.charCodeAt(0)).buffer;
       }
-      if (args.id === slow)
-       await new Promise(resolve => {
-        globalThis.releaseSlowScene = resolve;
-       });
-      return new Uint8Array(args.id === bad ? [0, 1, 2, 3] : bytes).buffer;
+      throw new Error('Full scene reading is not available in the indexed path');
      }
      if (command === 'remove_wallpaper') return undefined;
      throw new Error('Unexpected mocked command: ' + command);
     }
    };
   },
-  {bytes: sceneFixture(), mime}
+  {entries: sceneFixture(), mime, largeIds: [...large.keys()]}
  );
 
  await page.goto(origin + '/scene-apply-fixture');
@@ -253,6 +269,9 @@ try {
   true
  );
  assert.deepEqual(outside, []);
+ assert(await page.evaluate(() => globalThis.sceneCalls.some(call => call.command === 'read_wallpaper_scene_entry')));
+ assert(await page.evaluate(() => !globalThis.sceneCalls.some(call => call.command === 'read_wallpaper')));
+
  const selection = () => page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app'));
  const good = await selection();
  assert.equal(JSON.parse(good).asset.mime, mime);
@@ -342,9 +361,31 @@ try {
  }
  await page.evaluate(() => globalThis.fixtureSetGroup());
  await frame.waitFor();
+ for (const [index, [id, {resource}]] of [...large].entries()) {
+  await dialog.getByRole('button', {name: index === 0 ? 'Установить: Large 60 MiB' : 'Установить: Large 200 MiB'}).click();
+  await page.waitForFunction(id => localStorage.getItem('sombra.wallpaper.v1.app')?.includes(id), id, {timeout: 22000});
+  const painted = await sample();
+  await page.waitForTimeout(300);
+  const fixed = await sample();
+  const read = entryReads.filter(entry => entry.id === id);
+  const total = read.reduce((sum, entry) => sum + entry.size, 0);
+  assert(resource.size > (index ? 200 : 60) * 1024 * 1024);
+  assert(read.some(entry => entry.name.endsWith('variant-0.tex') && entry.size > 16 * 1024 * 1024));
+  assert(total < 24 * 1024 * 1024 && total < resource.size, JSON.stringify(read));
+  assert(painted.lit > 9000 && painted.hash === fixed.hash,
+   'real .tex visible in the first drawn frame, held under reduced motion: ' + JSON.stringify(painted));
+  console.log('PASS scene sampled from disk:', resource.size, 'archive bytes,', total, 'entry bytes delivered');
+ }
  console.log(
   'PASS scene Apply: isolated animation, failed/dismissed/stale candidates preserve prior, actual first frame, fade, reduced motion and both group wallpaper priorities'
  );
 } finally {
  await browser.close();
+ if (directory) {
+  for (const {name, resource} of large.values()) {
+   await resource.close();
+   await unlink(name);
+  }
+  await rmdir(directory);
+ }
 }

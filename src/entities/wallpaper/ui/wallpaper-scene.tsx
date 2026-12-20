@@ -2,7 +2,7 @@ import {useEffect, useRef} from 'react';
 import {tauri} from '@/shared/api';
 import {shouldPauseWallpaper} from '../model/playback-policy';
 import {mountWorkshopScene} from '../model/scene-frame';
-import {sceneByteLimit} from '../model/scene-format';
+import {readSceneAssetId} from '../model/scene-format';
 
 export function WallpaperScene({
  url,
@@ -47,14 +47,28 @@ export function WallpaperScene({
    sync();
   };
   const load = async () => {
-   if (!url.startsWith('blob:')) throw new Error('Expected local scene bytes');
-   const data = await (await fetch(url, {signal: abort.signal})).blob();
-   if (!data.size || data.size > sceneByteLimit || abort.signal.aborted) throw new Error('Invalid scene package');
-   const bytes = await data.arrayBuffer();
-   if (abort.signal.aborted) return;
-   mounted = mountWorkshopScene(target, bytes, frameRate, () => {
+   const id = readSceneAssetId(url);
+   if (!id) throw new Error('Expected a local scene asset');
+   const token = await tauri.commands.wallpapers.openScene(id);
+   let ping: number | undefined;
+   const release = () => {
+    window.clearInterval(ping);
+    void tauri.commands.wallpapers.releaseScene(token).catch(() => {});
+   };
+   if (abort.signal.aborted) {
+    release();
+    return;
+   }
+   mounted = mountWorkshopScene(target, name => tauri.commands.wallpapers.readSceneEntry(token, name), release, frameRate, () => {
     if (!abort.signal.aborted) notify.current();
    });
+   ping = window.setInterval(() => {
+    void tauri.commands.wallpapers.keepScene(token).catch(() => {
+     if (abort.signal.aborted) return;
+     mounted?.dispose();
+     notify.current();
+    });
+   }, 20_000);
    sync();
    await mounted.ready;
    if (!abort.signal.aborted) ready.current?.();
