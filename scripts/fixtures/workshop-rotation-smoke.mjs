@@ -71,6 +71,7 @@ try {
     globalThis.rotationCalls.push([name, args]);
     if (name === 'read_wallpaper_catalog') return {folder: 'synthetic', items: globalThis.rotationRows};
     if (name === 'import_wallpaper_file') return null;
+    if (name === 'read_wallpaper' && args.id === globalThis.corruptCandidate) return new Uint8Array([137,80,78,71,13,10,26,10]).buffer;
     if (['read_wallpaper', 'read_bundled_wallpaper', 'preview_wallpaper_catalog'].includes(name)) return image();
     if (name === 'plugin:window|is_minimized') return false;
     if (name === 'plugin:event|listen') return ++nextCallback;
@@ -81,6 +82,10 @@ try {
       throw new Error('Unbound source or a poster was requested');
      const asset = {id: (args.id + (++idSerial).toString(16)).padEnd(32, '0'), mime: 'image/png',
       source: 'desktop', workshopId: args.id, rotationKey: args.expectedRotationKey, accent: ({'1':'#0058d0','2':'#ca4f20','3':'#16854c'})[args.id]};
+     if (globalThis.corruptNextImport) {
+      globalThis.corruptNextImport = false;
+      globalThis.corruptCandidate = asset.id;
+     }
      if (globalThis.deferNextRotation) {
       globalThis.deferNextRotation = false;
       return new Promise(resolve => {
@@ -124,7 +129,7 @@ try {
     const oldConsent = prepareRotationOverride(other, () => true);
     setRotationConfig(other, {...config, enabled: false});
     setRotationConfig(other, config);
-    oldConsent();
+    oldConsent.stop();
     return JSON.parse(currentRotationConfig(other)).enabled;
    };
    const root = createRoot(document.querySelector('#fixture'));
@@ -288,6 +293,14 @@ try {
  await page.waitForFunction(() => globalThis.failNextRotation === false);
  await picked('9');
  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sombra.wallpaper.rotation.v1.profile-A')).enabled), true, 'Failed apply retains queue');
+ await page.evaluate(() => {globalThis.corruptNextImport = true;});
+ page.once('dialog', async dialog => {await dialog.accept();});
+ await manual.click();
+ await page.waitForFunction(() => globalThis.corruptCandidate && globalThis.rotationCalls.some(([name, args]) =>
+  name === 'remove_wallpaper' && args.id === globalThis.corruptCandidate));
+ await picked('9');
+ assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sombra.wallpaper.rotation.v1.profile-A')).enabled), true,
+  'Import with valid PNG signature but no decodable frame retains the queue and prior background');
  page.once('dialog', async dialog => {await dialog.accept();});
  await manual.click();
  await picked('3');

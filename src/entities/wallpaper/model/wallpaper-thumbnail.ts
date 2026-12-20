@@ -72,10 +72,10 @@ async function exactWallpaperEntry(rotationKey: string) {
  return revision === getLocalCatalogRevision() ? catalog?.items.find(value => value.rotationKey === rotationKey) : undefined;
 }
 
-async function makeScenePoster(item: NonNullable<Awaited<ReturnType<typeof exactWallpaperEntry>>>) {
+async function makeScenePoster(item: NonNullable<Awaited<ReturnType<typeof exactWallpaperEntry>>>, rotationKey: string) {
  const revision = getLocalCatalogRevision();
  if (!item?.previewMime || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(item.previewMime)) return;
- const bytes = await tauri.commands.wallpapers.previewCatalog(item.id);
+ const bytes = await tauri.commands.wallpapers.previewCatalog(item.id, false, false, rotationKey);
  if (revision !== getLocalCatalogRevision()) return;
  const url = URL.createObjectURL(new Blob([bytes], {type: item.previewMime}));
  try {
@@ -102,7 +102,7 @@ export function useWallpaperThumbnail(asset?: Asset, identifyInstalled = false) 
    pending = (async (): Promise<Thumbnail> => {
     const item = rotationKey ? await exactWallpaperEntry(rotationKey).catch(() => undefined) : undefined;
     const image = mime === sceneMime
-     ? item?.importKind === 'scene' ? makeScenePoster(item) : undefined
+     ? item?.importKind === 'scene' && rotationKey ? makeScenePoster(item, rotationKey) : undefined
      : makePreview({id, source, mime, stream});
     const url = await image?.catch(() => undefined);
     return {url, title: item?.title};

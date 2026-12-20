@@ -175,8 +175,7 @@ export function WallpaperLibrary({scope, signInScope}: {scope: string; signInSco
   const intent = beginWallpaperSelection(scope);
   try {
    const asset = await tauri.commands.wallpapers.importCatalog(item.id, true);
-   if (await commitImportedWallpaper(scope, intent, asset, signInScope)) {
-    stopQueue();
+   if (await commitImportedWallpaper(scope, intent, asset, signInScope, stopQueue)) {
     setMessage('Установлены обои: ' + item.title + '.');
    }
   } finally {

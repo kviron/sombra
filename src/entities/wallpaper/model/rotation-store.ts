@@ -68,14 +68,14 @@ export function setRotationConfig(profile: string, value: RotationConfig, activa
 export function prepareRotationOverride(profile: string | undefined, confirm: () => boolean) {
  const raw = read(profile);
  const config = parseRotation(raw);
- if (!profile || !config.enabled) return () => {};
+ if (!profile || !config.enabled) return {requiresFrame: false, stop: () => {}};
  const epoch = authEpoch;
  const version = revision(profile);
  if (!confirm()) return;
- return () => {
+ return {requiresFrame: true, stop: () => {
   if (epoch !== authEpoch || version !== revision(profile) || read(profile) !== raw) return;
   setRotationConfig(profile, {...config, enabled: false});
- };
+ }};
 }
 
 type RotationStatus = 'unavailable' | 'failed';

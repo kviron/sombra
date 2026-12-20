@@ -239,17 +239,50 @@ async function saveBrowser(file: File): Promise<Asset> {
  });
  return {id, mime, source: 'web'};
 }
-export async function commitImportedWallpaper(scope: string, intent: symbol, asset: Asset, signInScope?: string) {
+type WallpaperOverride = {requiresFrame: boolean; onCommitted: () => void};
+
+export async function commitImportedWallpaper(scope: string, intent: symbol, asset: Asset, signInScope?: string,
+ override?: WallpaperOverride) {
+ if (override?.requiresFrame) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  window.addEventListener('authchange', abort);
+  let stage: ReturnType<typeof stageWallpaperApply> | undefined;
+  let committed = false;
+  try {
+   if (currentWallpaperIntent(scope) !== intent) return false;
+   const candidate = {mode: 'custom', asset} as const;
+   stage = stageWallpaperApply(scope, candidate, controller.signal);
+   await stage.ready;
+   if (controller.signal.aborted || currentWallpaperIntent(scope) !== intent) return false;
+   const receipt = persistWallpaperSelection(scope, candidate, signInScope);
+   committed = receipt.accepted;
+   if (committed) {
+    stage.settle(true);
+    override.onCommitted();
+   }
+   await receipt.cleanup;
+   return committed;
+  } catch (reason) {
+   if (!controller.signal.aborted && currentWallpaperIntent(scope) === intent) throw reason;
+   return false;
+  } finally {
+   window.removeEventListener('authchange', abort);
+   stage?.settle(committed);
+   if (!committed) await remove(asset).catch(() => {});
+  }
+ }
  if (currentWallpaperIntent(scope) !== intent) {
   await remove(asset).catch(() => {});
   return false;
  }
  await setWallpaper(scope, {mode: 'custom', asset}, signInScope);
+ override?.onCommitted();
  return true;
 }
 
 export async function importWallpaper(scope: string, file?: File, workshop = false, signInScope?: string,
- beforeCommit?: () => (() => void) | undefined) {
+ beforeCommit?: () => WallpaperOverride | undefined) {
  const intent = beginWallpaperSelection(scope);
  try {
   const asset = tauri.isTauri()
@@ -262,12 +295,12 @@ export async function importWallpaper(scope: string, file?: File, workshop = fal
    await remove(asset).catch(() => {});
    return;
   }
-  const afterCommit = beforeCommit ? beforeCommit() : () => {};
-  if (!afterCommit) {
+  const override = beforeCommit?.();
+  if (beforeCommit && !override) {
    await remove(asset).catch(() => {});
    return;
   }
-  if (await commitImportedWallpaper(scope, intent, asset, signInScope)) afterCommit();
+  await commitImportedWallpaper(scope, intent, asset, signInScope, override);
  } finally {
   finishWallpaperSelection(scope, intent);
  }

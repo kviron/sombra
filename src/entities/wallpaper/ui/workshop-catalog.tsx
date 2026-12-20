@@ -273,7 +273,7 @@ function WorkshopCatalogContent({
     try {
      if (revision !== getLocalCatalogRevision() || !stillCurrent()) request.abort();
      request.signal.throwIfAborted();
-     if (asset.mime === sceneMime || asset.mime === workshopWebMime) {
+     if (stopQueue.requiresFrame || asset.mime === sceneMime || asset.mime === workshopWebMime) {
       stage = stageWallpaperApply(scope, selection, request.signal);
       await stage.ready;
      }
@@ -284,7 +284,7 @@ function WorkshopCatalogContent({
      }
      await setWallpaper(scope, selection, signInScope);
      committed = true;
-     stopQueue();
+     stopQueue.onCommitted();
      setStatus('Установлены обои: ' + item.title + '.');
     } catch (reason) {
      await tauri.commands.wallpapers.remove(asset.id).catch(() => {});

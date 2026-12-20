@@ -970,21 +970,40 @@ pub async fn preview_wallpaper_catalog(
     id: String,
     library: Option<bool>,
     live: Option<bool>,
+    expected_rotation_key: Option<String>,
 ) -> Result<Response, String> {
     let cache = root(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let library = library.unwrap_or(false);
-        let entry = catalog_project(&cache, &id, library)?;
-        if live.unwrap_or(false) {
-            if library {
-                return Err(BAD_ITEM.into());
-            }
-            return live_preview(entry).map(Response::new);
-        }
-        project_preview(&entry, library).map(Response::new)
+        catalog_preview(&cache, &id, library.unwrap_or(false), live.unwrap_or(false), expected_rotation_key.as_deref())
+            .map(Response::new)
     })
     .await
     .map_err(|_| BAD_ITEM)?
+}
+
+fn catalog_preview(cache: &Path, id: &str, library: bool, live: bool, expected: Option<&str>) -> Result<Vec<u8>, String> {
+    if let Some(key) = expected {
+        if library || live {
+            return Err(BAD_ITEM.into());
+        }
+        let _managed = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
+        let entry = catalog_project(cache, id, false)?;
+        let _held_media = rotation_input(&entry, key)?;
+        let bytes = project_preview(&entry, false)?;
+        // A same-ID external replacement must not pass even when it does not
+        // honor Sombra's managed-catalog gate.
+        let current = catalog_project(cache, id, false)?;
+        if current.item.rotation_key.as_deref() != Some(key) || current.preview != entry.preview {
+            return Err(BAD_ITEM.into());
+        }
+        return Ok(bytes);
+    }
+    let entry = catalog_project(cache, id, library)?;
+    if live {
+        if library { return Err(BAD_ITEM.into()); }
+        return live_preview(entry);
+    }
+    project_preview(&entry, library)
 }
 
 fn rotation_input(entry: &Project, expected: &str) -> Result<File, String> {
@@ -1078,6 +1097,27 @@ mod tests {
             .set_times(fs::FileTimes::new().set_modified(modified)).unwrap();
         assert_ne!(rotation_key(&a, Some("image")).as_deref(), Some(stamp.as_str()));
         assert!(rotation_input(&entry, &stamp).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn pinned_catalog_preview_rejects_same_id_with_replaced_media() {
+        let root = std::env::temp_dir().join(format!("sombra-pinned-poster-{}", uuid::Uuid::new_v4()));
+        let staged = root.join("external/42");
+        let cache = root.join("cache");
+        fs::create_dir_all(&staged).unwrap();
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(staged.join("project.json"), br#"{"type":"image","file":"asset.jpg","preview":"preview.jpg"}"#).unwrap();
+        fs::write(staged.join("asset.jpg"), b"\xff\xd8\xffold").unwrap();
+        fs::write(staged.join("preview.jpg"), b"\xff\xd8\xffold-poster").unwrap();
+        remember(&cache, &root.join("external").canonicalize().unwrap(), LINK).unwrap();
+        let old = catalog_project(&cache, "42", false).unwrap().item.rotation_key.unwrap();
+        assert_eq!(catalog_preview(&cache, "42", false, false, Some(&old)).unwrap(), b"\xff\xd8\xffold-poster");
+        fs::rename(staged.join("asset.jpg"), staged.join("previous.jpg")).unwrap();
+        fs::write(staged.join("asset.jpg"), b"\xff\xd8\xffnew").unwrap();
+        fs::write(staged.join("preview.jpg"), b"\xff\xd8\xffnew-poster").unwrap();
+        assert!(catalog_preview(&cache, "42", false, false, Some(&old)).is_err());
+        assert_eq!(catalog_preview(&cache, "42", false, false, None).unwrap(), b"\xff\xd8\xffnew-poster");
         fs::remove_dir_all(&root).unwrap();
     }
 
