@@ -1,5 +1,5 @@
 diff --git a/DepotDownloader/AccountSettingsStore.cs b/DepotDownloader/AccountSettingsStore.cs
-index 7f2bbfefc63f442ffd58a3278f908104a8b85eb5..cb4d812efadc77964449dbf0439f19564ec0c6d7 100644
+index 7f2bbfe..cb4d812 100644
 --- a/DepotDownloader/AccountSettingsStore.cs
 +++ b/DepotDownloader/AccountSettingsStore.cs
 @@ -1 +1 @@
@@ -22,7 +22,7 @@ index 7f2bbfefc63f442ffd58a3278f908104a8b85eb5..cb4d812efadc77964449dbf0439f1956
 +            if (Instance.FileName == null)
 +                return; // A transient Workshop login cannot read or write account.config.
 diff --git a/DepotDownloader/ContentDownloader.cs b/DepotDownloader/ContentDownloader.cs
-index 967cc4991fb079b72666074339eee7a60e943e0f..0e77127b0086c853e7ef75b7b2d333ec62b5d93a 100644
+index 967cc49..15d724d 100644
 --- a/DepotDownloader/ContentDownloader.cs
 +++ b/DepotDownloader/ContentDownloader.cs
 @@ -1 +1 @@
@@ -58,16 +58,16 @@ index 967cc4991fb079b72666074339eee7a60e943e0f..0e77127b0086c853e7ef75b7b2d333ec
 +                using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(10));
 +                using var response = await client.GetAsync(source, HttpCompletionOption.ResponseHeadersRead, cancel.Token);
 +                response.EnsureSuccessStatusCode();
-+                if (response.Content.Headers.ContentLength is long length &&
-+                    (length <= 0 || !WorkshopPathPolicy.Fits(0, (ulong)length)))
-+                {
-+                    throw new ContentDownloaderException("Workshop file exceeds the download size limit.");
-+                }
++                var length = response.Content.Headers.ContentLength;
++                if (length <= 0)
++                    throw new ContentDownloaderException("Workshop returned empty media.");
++                ulong? expected = length is long known ? (ulong)known : null;
++                var granted = WorkshopPathPolicy.ReserveStorage(expected ?? 0);
 +
 +                Console.WriteLine("Downloading Workshop media");
 +                using var input = await response.Content.ReadAsStreamAsync(cancel.Token);
 +                using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-+                await WorkshopPathPolicy.CopyBoundedAsync(input, output, cancel.Token);
++                await WorkshopPathPolicy.CopyBoundedAsync(input, output, granted, expected, cancel.Token);
 +                await output.FlushAsync(cancel.Token);
 +                Console.WriteLine("Download complete: Workshop media");
 +                return;
@@ -112,7 +112,7 @@ index 967cc4991fb079b72666074339eee7a60e943e0f..0e77127b0086c853e7ef75b7b2d333ec
 +            if (Config.WorkshopSafe && oldManifest != null)
 +                throw new ContentDownloaderException("A fresh Workshop staging directory is required.");
 +
-@@ -873,0 +923,40 @@ namespace DepotDownloader
+@@ -873,0 +923,41 @@ namespace DepotDownloader
 +            if (Config.WorkshopSafe)
 +            {
 +                // Validate the full selected write set before processing any content file.
@@ -128,7 +128,7 @@ index 967cc4991fb079b72666074339eee7a60e943e0f..0e77127b0086c853e7ef75b7b2d333ec
 +                foreach (var file in filesAfterExclusions)
 +                {
 +                    if (!seen.Add(file.FileName) || file.TotalSize == 0 ||
-+                        !WorkshopPathPolicy.Fits(total, file.TotalSize) ||
++                        file.TotalSize > (ulong)long.MaxValue - total ||
 +                        file.Chunks.Count > WorkshopPathPolicy.ChunkLimit - chunks)
 +                    {
 +                        throw new ContentDownloaderException("Workshop manifest exceeds the supported bounds.");
@@ -151,17 +151,18 @@ index 967cc4991fb079b72666074339eee7a60e943e0f..0e77127b0086c853e7ef75b7b2d333ec
 +                    chunks += file.Chunks.Count;
 +                    total += file.TotalSize;
 +                }
++                WorkshopPathPolicy.ReserveStorage(total);
 +            }
 +
-@@ -881,2 +970,2 @@ namespace DepotDownloader
+@@ -881,2 +971,2 @@ namespace DepotDownloader
 -                var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
 -                var fileStagingPath = Path.Combine(stagingDir, file.FileName);
 +                var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
 +                var fileStagingPath = ContentPath(stagingDir, file.FileName);
-@@ -962 +1051 @@ namespace DepotDownloader
+@@ -962 +1052 @@ namespace DepotDownloader
 -                    var fileFinalPath = Path.Combine(depot.InstallDir, existingFileName);
 +                    var fileFinalPath = ContentPath(depot.InstallDir, existingFileName);
-@@ -972,2 +1061,5 @@ namespace DepotDownloader
+@@ -972,2 +1062,5 @@ namespace DepotDownloader
 -            DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = depot.ManifestId;
 -            DepotConfigStore.Save();
 +            if (!Config.WorkshopSafe)
@@ -169,19 +170,21 @@ index 967cc4991fb079b72666074339eee7a60e943e0f..0e77127b0086c853e7ef75b7b2d333ec
 +                DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = depot.ManifestId;
 +                DepotConfigStore.Save();
 +            }
-@@ -997,2 +1089,2 @@ namespace DepotDownloader
+@@ -997,2 +1090,2 @@ namespace DepotDownloader
 -            var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
 -            var fileStagingPath = Path.Combine(stagingDir, file.FileName);
 +            var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
 +            var fileStagingPath = ContentPath(stagingDir, file.FileName);
-@@ -1289 +1381 @@ namespace DepotDownloader
+@@ -1020,0 +1114 @@ namespace DepotDownloader
++                    if (Config.WorkshopSafe && WorkshopPathPolicy.IsStorageFailure(ex)) throw;
+@@ -1289 +1383 @@ namespace DepotDownloader
 -                        var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
 +                        var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
-@@ -1332 +1424 @@ namespace DepotDownloader
+@@ -1332 +1426 @@ namespace DepotDownloader
 -                var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
 +                var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
 diff --git a/DepotDownloader/DepotDownloader.csproj b/DepotDownloader/DepotDownloader.csproj
-index e07aceca2ac6912086fbcf162b94e65dbb3c0dba..1a2a6721524b08bd5fd01f2e2edc025988e03f5c 100644
+index e07acec..1a2a672 100644
 --- a/DepotDownloader/DepotDownloader.csproj
 +++ b/DepotDownloader/DepotDownloader.csproj
 @@ -1 +1 @@
@@ -194,13 +197,13 @@ index e07aceca2ac6912086fbcf162b94e65dbb3c0dba..1a2a6721524b08bd5fd01f2e2edc0259
 @@ -31,0 +33 @@
 +  <ItemGroup><PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" /></ItemGroup>
 diff --git a/DepotDownloader/DownloadConfig.cs b/DepotDownloader/DownloadConfig.cs
-index 144853bf7efb11010aa3b01fa4146aefffe52789..78ec3cb3439ec404aaeb91d52cfc0613236a755b 100644
+index 144853b..78ec3cb 100644
 --- a/DepotDownloader/DownloadConfig.cs
 +++ b/DepotDownloader/DownloadConfig.cs
 @@ -33,0 +34 @@ namespace DepotDownloader
 +        public bool WorkshopSafe { get; set; }
 diff --git a/DepotDownloader/Program.cs b/DepotDownloader/Program.cs
-index 26b7f16f7f1fbb91f0bc9c95048b75ce2c650a31..4f3b522953038ab8b880ec16b84de0a2457abf62 100644
+index 26b7f16..2c1cf41 100644
 --- a/DepotDownloader/Program.cs
 +++ b/DepotDownloader/Program.cs
 @@ -19,0 +20 @@ namespace DepotDownloader
@@ -244,8 +247,14 @@ index 26b7f16f7f1fbb91f0bc9c95048b75ce2c650a31..4f3b522953038ab8b880ec16b84de0a2
 @@ -69 +103 @@ namespace DepotDownloader
 -            ContentDownloader.Config.RememberPassword = HasParameter(args, "-remember-password");
 +            ContentDownloader.Config.RememberPassword = ContentDownloader.Config.WorkshopSafe || HasParameter(args, "-remember-password");
+@@ -182,0 +217,5 @@ namespace DepotDownloader
++                    catch (Exception ex) when (ContentDownloader.Config.WorkshopSafe && WorkshopPathPolicy.IsStorageFailure(ex))
++                    {
++                        WorkshopPathPolicy.ReportStorageFailure();
++                        return 1;
++                    }
 diff --git a/DepotDownloader/Steam3Session.cs b/DepotDownloader/Steam3Session.cs
-index 9104f332f09e4d5530a7a08cc13386eae0e8ee5c..884090be9673a60e031b7aa60fa80eb00dc5e057 100644
+index 9104f33..884090b 100644
 --- a/DepotDownloader/Steam3Session.cs
 +++ b/DepotDownloader/Steam3Session.cs
 @@ -58,0 +59,2 @@ namespace DepotDownloader
@@ -334,15 +343,16 @@ index 9104f332f09e4d5530a7a08cc13386eae0e8ee5c..884090be9673a60e031b7aa60fa80eb0
 +            }
 diff --git a/DepotDownloader/WorkshopPathPolicy.cs b/DepotDownloader/WorkshopPathPolicy.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b07b6bbc52ace1fad278d1a9006433b691f403f8
+index 0000000..1053606
 --- /dev/null
 +++ b/DepotDownloader/WorkshopPathPolicy.cs
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,188 @@
 +// This file is subject to the terms and conditions defined
 +// in file 'LICENSE', which is part of this source code package.
 +using System;
 +using System.Buffers;
 +using System.IO;
++using System.Globalization;
 +using System.Linq;
 +using System.Threading;
 +using System.Threading.Tasks;
@@ -351,7 +361,6 @@ index 0000000000000000000000000000000000000000..b07b6bbc52ace1fad278d1a9006433b6
 +
 +internal static class WorkshopPathPolicy
 +{
-+    internal const ulong DownloadLimit = 512UL * 1024 * 1024;
 +    internal const int FileLimit = 256;
 +    internal const int ChunkLimit = 16384;
 +    internal const ulong ChunkBytesLimit = 16UL * 1024 * 1024;
@@ -442,12 +451,58 @@ index 0000000000000000000000000000000000000000..b07b6bbc52ace1fad278d1a9006433b6
 +            host.Equals("steamusercontent-a.akamaihd.net", StringComparison.OrdinalIgnoreCase);
 +    }
 +
-+    internal static bool Fits(ulong total, ulong size) => total <= DownloadLimit && size <= DownloadLimit - total;
++    private static string StorageNonce()
++    {
++        var nonce = Environment.GetEnvironmentVariable("SOMBRA_WORKSHOP_SPACE_NONCE");
++        if (nonce is not { Length: 32 } || !nonce.All(Uri.IsHexDigit))
++            throw new WorkshopSpaceException("Workshop storage session is unavailable.");
++        return nonce;
++    }
++
++    internal static ulong ReserveStorage(ulong required)
++    {
++        var nonce = StorageNonce();
++        Console.Out.WriteLine("SOMBRA_SPACE_REQUEST " + nonce + " " + required.ToString(CultureInfo.InvariantCulture));
++        Console.Out.Flush();
++        return ReadStorageGrant(Console.In, required);
++    }
++
++    internal static ulong ReadStorageGrant(TextReader input, ulong required)
++    {
++        // The parent writes a single unsigned decimal grant and a line end. No
++        // username, password, path, command or other input crosses this pipe.
++        Span<char> buffer = stackalloc char[20];
++        int length = 0;
++        for (;;)
++        {
++            int value = input.Read();
++            if (value == '\n') break;
++            if (value < '0' || value > '9' || length == buffer.Length)
++                throw new WorkshopSpaceException("Invalid Workshop storage grant.");
++            buffer[length++] = (char)value;
++        }
++        if (!ulong.TryParse(buffer[..length], NumberStyles.None, CultureInfo.InvariantCulture, out ulong granted)
++            || granted == 0 || (required != 0 && granted != required))
++            throw new WorkshopSpaceException("Insufficient Workshop staging space.");
++        return granted;
++    }
++
++    internal static bool IsStorageFailure(Exception error) => error is WorkshopSpaceException ||
++        error is IOException && (error.HResult == unchecked((int)0x80070070) || error.HResult == unchecked((int)0x80070027))
++        || error is AggregateException aggregate && aggregate.Flatten().InnerExceptions.Any(IsStorageFailure);
++
++    internal static void ReportStorageFailure()
++    {
++        // The native launcher set this nonce. Without it there is no control channel.
++        if (Environment.GetEnvironmentVariable("SOMBRA_WORKSHOP_SPACE_NONCE") is { Length: 32 } nonce
++            && nonce.All(Uri.IsHexDigit))
++            Console.Out.WriteLine("SOMBRA_SPACE_FAILED " + nonce);
++    }
 +
 +    internal static bool ValidRange(ulong fileSize, ulong offset, ulong length) =>
 +        length > 0 && offset <= fileSize && length <= fileSize - offset;
 +
-+    internal static async Task CopyBoundedAsync(Stream input, Stream output, CancellationToken token)
++    internal static async Task CopyBoundedAsync(Stream input, Stream output, ulong grant, ulong? expected, CancellationToken token)
 +    {
 +        var buffer = ArrayPool<byte>.Shared.Rent(65536);
 +        try
@@ -462,12 +517,12 @@ index 0000000000000000000000000000000000000000..b07b6bbc52ace1fad278d1a9006433b6
 +                    {
 +                        throw new IOException("Workshop returned an empty file.");
 +                    }
++                    if (expected is ulong size && count != size)
++                        throw new IOException("Workshop returned incomplete media.");
 +                    return;
 +                }
-+                if (!Fits(count, (ulong)read))
-+                {
-+                    throw new IOException("Workshop exceeded the download size limit.");
-+                }
++                if (!ValidRange(grant, count, (ulong)read))
++                    throw new WorkshopSpaceException("Workshop staging capacity exhausted.");
 +                await output.WriteAsync(buffer.AsMemory(0, read), token);
 +                count += (ulong)read;
 +            }
@@ -478,9 +533,11 @@ index 0000000000000000000000000000000000000000..b07b6bbc52ace1fad278d1a9006433b6
 +        }
 +    }
 +}
++
++internal sealed class WorkshopSpaceException(string message) : IOException(message);
 diff --git a/DepotDownloader/WorkshopSessionStore.cs b/DepotDownloader/WorkshopSessionStore.cs
 new file mode 100644
-index 0000000000000000000000000000000000000000..42f1b118cca6578b406cd6dba20f2a3868663728
+index 0000000..42f1b11
 --- /dev/null
 +++ b/DepotDownloader/WorkshopSessionStore.cs
 @@ -0,0 +1,119 @@
@@ -604,7 +661,7 @@ index 0000000000000000000000000000000000000000..42f1b118cca6578b406cd6dba20f2a38
 +    }
 +}
 diff --git a/global.json b/global.json
-index 2bc13e80ad8321b2e095a8535e2c8ca6b9c9ad67..1e7fdfa95fd6615c9270c5c82a23b734d4cc8c59 100644
+index 2bc13e8..1e7fdfa 100644
 --- a/global.json
 +++ b/global.json
 @@ -3 +3 @@

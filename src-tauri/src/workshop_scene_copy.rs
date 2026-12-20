@@ -116,6 +116,19 @@ impl DiskReservation {
         let root = root.canonicalize().map_err(|_| LOW_SPACE)?;
         Self::reserve_with_free(root.clone(), amount, || available_space(&root))
     }
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    pub(crate) fn reserve_download(root: &Path, stage: &Path, expected: Option<u64>) -> Result<Self, String> {
+        let root = root.canonicalize().map_err(|_| LOW_SPACE)?;
+        let stage = stage.canonicalize().map_err(|_| LOW_SPACE)?;
+        // Use the same app-owned volume and key as scene copying. No new
+        // free-space floor is imposed on the downloader itself.
+        if !stage.starts_with(&root) { return Err(LOW_SPACE.into()); }
+        Self::grant(root, expected, 0, || available_space(&stage))
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    pub(crate) fn amount(&self) -> u64 { self.amount }
+
     pub(crate) fn applies_in(root: &Path) -> bool {
         let Ok(root) = root.canonicalize() else {
             return true;
@@ -130,12 +143,23 @@ impl DiskReservation {
         amount: u64,
         free: impl FnOnce() -> Option<u64>,
     ) -> Result<Self, String> {
+        Self::grant(root, Some(amount), KEEP_FREE, free)
+    }
+
+    fn grant(
+        root: PathBuf,
+        expected: Option<u64>,
+        floor: u64,
+        free: impl FnOnce() -> Option<u64>,
+    ) -> Result<Self, String> {
         let mut table = RESERVATIONS.lock().map_err(|_| LOW_SPACE)?;
         // A copy can publish and release its reservation at any time. Pair the
         // operating system free-space sample with this reservation-table snapshot.
         let available = free().ok_or(LOW_SPACE)?;
         let already = table.get(&root).copied().unwrap_or(0);
-        if amount == 0 || available.saturating_sub(KEEP_FREE).saturating_sub(already) < amount {
+        let room = available.saturating_sub(floor).saturating_sub(already);
+        let amount = expected.unwrap_or(room);
+        if amount == 0 || amount > room {
             return Err(LOW_SPACE.into());
         }
         let total = already.checked_add(amount).ok_or(LOW_SPACE)?;
@@ -200,6 +224,25 @@ mod tests {
         drop(first);
         assert!(DiskReservation::reserve_with_free(root, a, || Some(space)).is_ok());
     }
+    #[test]
+    fn download_grants_use_the_same_live_volume_budget_without_a_fixed_size_ceiling() {
+        let root = PathBuf::from("sombra-disk-grants-test");
+        let mib = 1024 * 1024;
+        let free = 900 * mib;
+        let known = DiskReservation::grant(root.clone(), Some(650 * mib), 0, || Some(free)).unwrap();
+        assert_eq!(known.amount, 650 * mib);
+        assert!(DiskReservation::grant(root.clone(), Some(251 * mib), 0, || Some(free)).is_err());
+
+        let unknown = DiskReservation::grant(root.clone(), None, 0, || Some(free)).unwrap();
+        assert_eq!(unknown.amount, 250 * mib, "unknown length may only use unreserved current room");
+        assert!(DiskReservation::grant(root.clone(), None, 0, || Some(free)).is_err());
+        assert!(DiskReservation::reserve_with_free(root.clone(), 1, || Some(free)).is_err());
+        drop(unknown);
+        drop(known);
+        assert_eq!(DiskReservation::grant(root.clone(), Some(free), 0, || Some(free)).unwrap().amount, free);
+        assert!(DiskReservation::grant(root, None, 0, || None).is_err());
+    }
+
     #[test]
     fn sample_is_taken_under_the_same_lock_as_reservation_release() {
         let root = PathBuf::from("fixture-scene-budget-interleave");

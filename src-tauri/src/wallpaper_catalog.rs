@@ -624,13 +624,32 @@ pub(crate) fn managed_item(base: &Path, id: &str) -> Option<CatalogItem> {
     managed_project(base, id).map(|p| p.item)
 }
 
-pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str, retry: bool) -> Result<CatalogItem, String> {
+#[derive(Debug)]
+pub(crate) enum WorkshopPublicationError { Canceled, Failed(String) }
+
+impl From<&str> for WorkshopPublicationError {
+    fn from(error: &str) -> Self { Self::Failed(error.into()) }
+}
+
+impl From<String> for WorkshopPublicationError {
+    fn from(error: String) -> Self { Self::Failed(error) }
+}
+
+#[cfg(test)]
+fn publish_workshop_download(base: &Path, stage: &Path, id: &str, retry: bool) -> Result<CatalogItem, WorkshopPublicationError> {
+    publish_workshop_download_unless(base, stage, id, retry, || false)
+}
+
+pub(crate) fn publish_workshop_download_unless(
+    base: &Path, stage: &Path, id: &str, retry: bool, canceled: impl Fn() -> bool,
+) -> Result<CatalogItem, WorkshopPublicationError> {
     if !valid_id(id) || stage.file_name().and_then(|n| n.to_str()) != Some(id)
         || stage.parent().and_then(Path::parent) != Some(base)
     {
         return Err(BAD_ITEM.into());
     }
     let _operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
+    if canceled() { return Err(WorkshopPublicationError::Canceled); }
     let entry = read_managed_project(stage.parent().ok_or(BAD_ITEM)?, id)
         .ok_or("Steam не вернул файлы этой загрузки.")?;
     let mut item = entry.item;
@@ -660,6 +679,8 @@ pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str, ret
     let receipt = crate::workshop_ownership::mark_published(stage, id);
     if retry && receipt.is_err() { return Err("Загруженные файлы не прошли проверку. Исходная копия не изменена.".into()); }
     let marked = receipt.is_ok();
+    // The under-gate rename is the irreversible publication boundary.
+    if canceled() { return Err(WorkshopPublicationError::Canceled); }
     fs::rename(stage, &target).map_err(|_| "Не удалось сохранить загруженные обои.")?;
     item.managed = marked.then_some(true);
     item.rotation_key = entry.media.as_deref().and_then(Path::file_name)
@@ -1280,6 +1301,46 @@ mod tests {
         assert_eq!(bundled_media(&dir, false).unwrap().as_slice(), &video[..]);
         assert!(bundled_media(&dir, true).is_err(), "a plain video has no image preview");
         fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn canceled_before_or_at_publication_boundary_never_renames_stage() {
+        let tmp = std::env::temp_dir().join(format!("sombra-cancel-publication-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&tmp).unwrap();
+        let base = managed_workshop(&tmp).unwrap();
+        for on_check in [1, 2] {
+            let stage = base.join(format!(".stage-{on_check}/222"));
+            fs::create_dir_all(&stage).unwrap();
+            fs::write(stage.join("Clouds.webm"), b"\x1a\x45\xdf\xa3fixture").unwrap();
+            let checks = std::cell::Cell::new(0);
+            let result = publish_workshop_download_unless(&base, &stage, "222", false, || {
+                let next = checks.get() + 1;
+                checks.set(next);
+                next == on_check
+            });
+            assert!(matches!(result, Err(WorkshopPublicationError::Canceled)));
+            assert!(stage.is_dir() && managed_item(&base, "222").is_none());
+        }
+        let stage = base.join(".stage-blocked/223");
+        fs::create_dir_all(&stage).unwrap();
+        fs::write(stage.join("Clouds.webm"), b"\x1a\x45\xdf\xa3fixture").unwrap();
+        let guard = crate::workshop_video::MANAGED_MEDIA.lock().unwrap();
+        let start = std::sync::Barrier::new(2);
+        let canceled = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let started = scope.spawn(|| {
+                start.wait();
+                publish_workshop_download_unless(&base, &stage, "223", false, || {
+                    canceled.load(std::sync::atomic::Ordering::Acquire)
+                })
+            });
+            start.wait();
+            canceled.store(true, std::sync::atomic::Ordering::Release);
+            drop(guard);
+            assert!(matches!(started.join().unwrap(), Err(WorkshopPublicationError::Canceled)));
+        });
+        assert!(stage.is_dir() && managed_item(&base, "223").is_none());
+        fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
