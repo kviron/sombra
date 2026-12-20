@@ -7,7 +7,7 @@ import {Button} from '@/shared/ui/button';
 import {FilterOptionsMenu} from '@/shared/ui/dropdown-menu/options-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {workshopBrowse, workshopKinds} from '../model/catalog';
-import {useWorkshopSearch, workshopSorts} from '../model/workshop-search';
+import {type useWorkshopSearch, workshopSorts} from '../model/workshop-search';
 import {WorkshopGrid, WorkshopGridSkeleton, type WorkshopColumns} from './workshop-card';
 import {WorkshopEntryCard} from './workshop-entry-card';
 import {WorkshopSearchDisclosure, type WorkshopToolbarSlots} from './workshop-toolbar';
@@ -21,6 +21,7 @@ import {
 
 export function WorkshopOnline({
  toolbar,
+ search,
  installed,
  columns,
  onApply,
@@ -33,6 +34,7 @@ export function WorkshopOnline({
  steamHandoff
 }: {
  toolbar?: WorkshopToolbarSlots;
+ search: ReturnType<typeof useWorkshopSearch>;
  installed?: CatalogItem[];
  columns: WorkshopColumns;
  onApply: (item: CatalogItem) => void;
@@ -44,8 +46,8 @@ export function WorkshopOnline({
  onToggleFavorite?: (id: string) => void;
  steamHandoff?: (id: string, open: () => Promise<void>) => Promise<void>;
 }) {
- const {availability, supportsFilters, draft, setDraft, kind, sort, visible, items: listed, pendingFirstPage, cursor, submit, selectKind, selectSort, nextPage} =
-  useWorkshopSearch();
+ const {availability, supportsFilters, draft, setDraft, expanded, setExpanded, kind, sort, visible, items: listed, pendingFirstPage, cursor, submit, selectKind, selectSort, nextPage} =
+  search;
  const [steamError, setSteamError] = useState('');
  const [steamOpened, setSteamOpened] = useState(false);
  const downloader = useWorkshopDownloaderStatus();
@@ -78,16 +80,6 @@ export function WorkshopOnline({
 
  const controls = (
   <>
-   <WorkshopSearchDisclosure
-    triggerContainer={toolbar?.actions}
-    label="Поиск в Steam Workshop"
-    placeholder="Название обоев"
-    value={draft}
-    applied={!!draft.trim()}
-    onChange={setDraft}
-    onSubmit={submit}
-    submitDisabled={availability !== 'ready'}
-   />
    <div className="flex min-w-0 flex-wrap items-center gap-2">
     {supportsFilters && availability === 'ready' && (
      <>
@@ -136,6 +128,19 @@ export function WorkshopOnline({
  );
  return (
   <div className="grid min-w-0 gap-3">
+   <WorkshopSearchDisclosure
+    container={toolbar?.actions}
+    open={expanded}
+    onOpenChange={setExpanded}
+    label="Поиск в Steam Workshop"
+    placeholder="Название обоев"
+    value={draft}
+    applied={!!draft.trim()}
+    onChange={setDraft}
+    onSubmit={submit}
+    submitDisabled={availability !== 'ready'}
+   />
+
    {toolbar?.controls ? createPortal(controls, toolbar.controls) : controls}
    {pendingFirstPage && <p role="status" className="sr-only">Загружаю каталог…</p>}
    {showSkeleton && <WorkshopGridSkeleton columns={columns} />}

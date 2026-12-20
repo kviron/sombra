@@ -56,7 +56,9 @@ export function WorkshopColumnsMenu({
 }
 
 export function WorkshopSearchDisclosure({
- triggerContainer,
+ container,
+ open,
+ onOpenChange,
  label,
  placeholder,
  value,
@@ -65,7 +67,9 @@ export function WorkshopSearchDisclosure({
  onSubmit,
  submitDisabled
 }: {
- triggerContainer?: HTMLElement | null;
+ container?: HTMLElement | null;
+ open: boolean;
+ onOpenChange: (open: boolean) => void;
  label: string;
  placeholder: string;
  value: string;
@@ -77,11 +81,10 @@ export function WorkshopSearchDisclosure({
  const id = useId();
  const trigger = useRef<HTMLButtonElement>(null);
  const input = useRef<HTMLInputElement>(null);
- const [open, setOpen] = useState(false);
  const toggleLabel = open ? 'Скрыть поиск обоев' : 'Открыть поиск обоев';
  useEffect(() => {
   if (open) input.current?.focus();
- }, [open]);
+ }, [container, open]);
 
  const toggle = (
   <TooltipLabel content={toggleLabel}>
@@ -93,21 +96,20 @@ export function WorkshopSearchDisclosure({
     aria-label={toggleLabel}
     aria-expanded={open}
     aria-controls={id}
-    onClick={() => setOpen(value => !value)}
+    onClick={() => onOpenChange(!open)}
    >
     <Search aria-hidden="true" />
    </Button>
   </TooltipLabel>
  );
 
- return (
-  <>
-   {triggerContainer ? createPortal(toggle, triggerContainer) : toggle}
+ const controls = (
+  <div className="flex min-w-0 items-center justify-end gap-1">
    <form
     id={id}
     data-workshop-search-field
     hidden={!open}
-    className={open ? 'flex min-w-0 flex-wrap items-center gap-2' : 'hidden'}
+    className={open ? 'min-w-0 flex-1 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-right-2' : 'hidden'}
     role="search"
     onSubmit={event => {
      event.preventDefault();
@@ -117,7 +119,7 @@ export function WorkshopSearchDisclosure({
      if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      setOpen(false);
+      onOpenChange(false);
       trigger.current?.focus();
      }
     }}
@@ -130,14 +132,11 @@ export function WorkshopSearchDisclosure({
      value={value}
      maxLength={100}
      onChange={event => onChange(event.currentTarget.value)}
-     className="min-w-32 flex-1"
+     className="h-8 min-w-0 px-2"
     />
-    {onSubmit && (
-     <Button type="submit" size="sm" disabled={submitDisabled}>
-      Найти
-     </Button>
-    )}
    </form>
-  </>
+   {toggle}
+  </div>
  );
+ return container ? createPortal(controls, container) : controls;
 }

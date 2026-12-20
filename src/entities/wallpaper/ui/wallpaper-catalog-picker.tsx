@@ -94,9 +94,10 @@ export function WallpaperCatalogPicker({
        </Button>
       </Dialog.Close>
      </header>
-     <div className="grid min-h-0 min-w-0 content-start gap-3 overflow-y-auto p-3 [scrollbar-gutter:stable]">
-      {beforeCatalog}
+     <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-b-xl">
+      {beforeCatalog && <div className="shrink-0 px-3 pt-3">{beforeCatalog}</div>}
       <WorkshopCatalog
+       key={JSON.stringify([scope, signInScope])}
        scope={scope}
        signInScope={signInScope}
        applyToSelf={group}

@@ -197,13 +197,24 @@ try {
   assert.equal(await effective(), threeColumns);
   await columns.click();
   await page.getByRole('menuitemradio', {name: '4 колонки'}).click();
-  const stickyTop = (await toolbar.boundingBox()).y;
-  const scrollBody = catalog.locator('header').first().locator('xpath=following-sibling::div[1]');
+  const toolbarBounds = await toolbar.boundingBox();
+  const dialogHeader = await catalog.locator('header').boundingBox();
+  const scrollBody = catalog.locator('[data-slot=workshop-catalog-scroll]');
+  const scrollBounds = await scrollBody.boundingBox();
+  closeTo(toolbarBounds.y, dialogHeader.y + dialogHeader.height);
+  closeTo(scrollBounds.y, toolbarBounds.y + toolbarBounds.height);
+  assert(await toolbar.evaluate(node => ['static', 'relative'].includes(getComputedStyle(node).position)));
+  assert.equal(await toolbar.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert(await scrollBody.evaluate(node => node.previousElementSibling?.getAttribute('data-slot') === 'workshop-toolbar'));
   await scrollBody.evaluate(node => { node.scrollTop = node.scrollHeight; });
   assert(await scrollBody.evaluate(node => node.scrollTop > 200), 'fixture must actually scroll the catalog');
-  assert((await toolbar.boundingBox()).y >= stickyTop - 14, 'tabs, search, columns and filters stay at the top');
+  closeTo((await toolbar.boundingBox()).y, toolbarBounds.y);
   assert(await toolbar.getByRole('button', {name: 'Тип обоев Steam'}).isVisible());
   assert(await toolbar.getByRole('button', {name: 'Открыть поиск обоев'}).isVisible());
+  await toolbar.getByRole('button', {name: 'Тип обоев Steam'}).click();
+  await page.getByRole('menuitemradio', {name: 'Все типы', exact: true}).click();
+  assert.equal(await page.getByRole('menu').count(), 0, 'real filter option remains clickable at scroll end');
+  closeTo((await toolbar.boundingBox()).y, toolbarBounds.y);
   await scrollBody.evaluate(node => { node.scrollTop = 0; });
   await stable();
 
@@ -277,6 +288,11 @@ try {
   assert.equal(await search.count(), 0);
   await showSearch.press('Enter');
   assert(await search.evaluate(node => node === document.activeElement));
+  assert.equal(await toolbar.getByRole('button', {name: 'Найти', exact: true}).count(), 0);
+  const inputRect = await search.boundingBox();
+  const searchIcon = await toolbar.getByRole('button', {name: 'Скрыть поиск обоев'}).boundingBox();
+  assert(inputRect.width >= 70 && inputRect.x + inputRect.width <= searchIcon.x);
+  closeTo(inputRect.y + inputRect.height / 2, searchIcon.y + searchIcon.height / 2);
   await search.fill('ошибка');
   await search.press('Escape');
   assert.equal(await search.count(), 0);
@@ -292,9 +308,10 @@ try {
   assert.equal(await skeleton.count(), 0);
   await stable();
 
+  await search.fill('промежуточный');
   await search.fill('загрузка');
-  await search.press('Enter');
   await waitCall(6);
+  assert.equal((await call(6, 'args')).query, 'загрузка');
   await call(6, {
    configured: true,
    items: Array.from({length: 5}, (_, index) =>
@@ -422,10 +439,47 @@ try {
   await call(12, {folder: 'synthetic', items: [{...remote('1500', 'Локальный фон'), importKind: 'video'}], limited: false, external: false});
   await catalog.getByText('Локальный фон').waitFor();
   assert.equal(await grid.getAttribute('data-workshop-grid'), '3', 'explicit preference survives reopening');
+  if (viewport.width === 720) {
+   await page.setViewportSize({width: 430, height: 520});
+   await showSearch.click();
+   const local = toolbar.getByRole('searchbox', {name: 'Поиск обоев'});
+   const input = await local.boundingBox();
+   const icon = await toolbar.getByRole('button', {name: 'Скрыть поиск обоев'}).boundingBox();
+   assert(input.width >= 60 && input.x + input.width <= icon.x, 'compact inline search must be usable');
+   closeTo(input.y + input.height / 2, icon.y + icon.height / 2);
+   await local.fill('локальный');
+   await local.press('Enter');
+   assert(await catalog.getByText('Локальный фон').isVisible());
+   await local.press('Escape');
+   assert(await showSearch.evaluate(node => node === document.activeElement));
+
+   await workshop.click();
+   await waitCall(13);
+   await showSearch.click();
+   await search.fill('черновик без запроса');
+   await catalog.getByRole('tab', {name: 'Избранное'}).click();
+   await workshop.click();
+   await waitCall(14);
+   assert.equal(await search.inputValue(), 'черновик без запроса', 'switching tabs preserves the online draft');
+   await page.evaluate(() => window.dispatchEvent(new Event('authchange')));
+   await waitCall(15);
+   await showSearch.waitFor();
+   await showSearch.click();
+   assert.equal(await search.inputValue(), '', 'an account change clears the old search draft');
+   await call(15, {configured: true, catalogFilters: true, items: []});
+   await waitCall(16);
+   assert.equal((await call(16, 'args')).query, '');
+   await call(16, {configured: true, items: []});
+   await search.fill('не отправлять после закрытия');
+   await catalog.getByRole('button', {name: 'Закрыть каталог'}).click();
+   await catalog.waitFor({state: 'hidden'});
+   await page.waitForTimeout(2450);
+   assert.equal(await page.evaluate(() => globalThis.catalogCalls.length), 17);
+  }
   console.log(
    'PASS',
    viewport,
-   'sticky toolbar/filters, search focus and retained draft, preserved 3/4 columns and matching skeleton/card breakpoints, stable taller dialog, progress/cancel and nested QR/titlebar'
+   'separate toolbar/scroll viewport, search focus and retained draft, preserved 3/4 columns and matching skeleton/card breakpoints, stable taller dialog, progress/cancel and nested QR/titlebar'
   );
   if (!attachedPage) await page.close();
  }

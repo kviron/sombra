@@ -19,6 +19,7 @@ import {sceneMime} from '../model/scene-format';
 import {WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {WorkshopOnline} from './workshop-online';
 import {WorkshopEntryCard} from './workshop-entry-card';
+import {useWorkshopQuery, useWorkshopSearch} from '../model/workshop-search';
 import {WorkshopColumnsMenu, WorkshopSearchDisclosure} from './workshop-toolbar';
 
 const columnsKey = 'sombra.wallpaper.catalog.columns.v1';
@@ -114,16 +115,21 @@ export function WorkshopCatalog({
  const [catalogError, setCatalogError] = useState('');
  const visibleError = error || catalogError;
  const [status, setStatus] = useState('');
- const [query, setQuery] = useState('');
  const [kind, setKind] = useState('all');
  const [page, setPage] = useState(0);
  const [tab, setTab] = useState(native ? 'installed' : 'online');
+ const onlineSearch = useWorkshopSearch(open && tab === 'online');
+ const localSearch = useWorkshopQuery(open && tab !== 'online');
+ const query = localSearch.query;
+ useEffect(() => setPage(0), [query]);
  const workshopTab = useRef<HTMLButtonElement>(null);
+ const catalogScroller = useRef<HTMLDivElement>(null);
  const [toolbarActions, setToolbarActions] = useState<HTMLDivElement | null>(null);
  const [toolbarControls, setToolbarControls] = useState<HTMLDivElement | null>(null);
  function selectTab(value: string) {
   setTab(value);
   setPage(0);
+  if (catalogScroller.current) catalogScroller.current.scrollTop = 0;
  }
  const installedEmpty = tab === 'installed' && catalogSnapshot !== undefined && !catalog?.items.length && !busy && !visibleError;
  const [favorites, setFavorites] = useState(() => {
@@ -406,7 +412,7 @@ export function WorkshopCatalog({
   <section
    aria-label="Каталог обоев Wallpaper Engine"
    className={
-    embedded ? 'grid min-w-0 gap-3' : 'glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3'
+    embedded ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3'
    }
   >
    {!embedded && (
@@ -434,20 +440,20 @@ export function WorkshopCatalog({
     <Tabs
      value={tab}
      onValueChange={selectTab}
-     className="min-w-0"
+     className={embedded ? 'min-h-0 min-w-0 flex-1 gap-0' : 'min-w-0'}
     >
-     <header
+     <div
       data-slot="workshop-toolbar"
-      className="bg-popover sticky top-0 z-30 -mx-3 grid gap-2 border-b px-3 py-2"
+      className="border-glass-line grid shrink-0 gap-2 border-b px-3 py-2"
      >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-       <TabsList aria-label="Источник обоев" className="h-auto w-fit max-w-full flex-wrap gap-y-1">
+      <div className="flex min-w-0 items-center justify-between gap-1.5">
+       <TabsList aria-label="Источник обоев" className="h-auto min-w-0 w-fit max-w-full flex-wrap gap-y-1 [&_[role=tab]]:shrink-0">
         {native && <TabsTrigger value="installed">Установленные</TabsTrigger>}
         <TabsTrigger ref={workshopTab} value="online">Steam Workshop</TabsTrigger>
         {native && <TabsTrigger value="favorites">Избранное</TabsTrigger>}
        </TabsList>
-       <div className="flex shrink-0 items-center gap-1">
-        <div ref={setToolbarActions} className="flex empty:hidden" />
+       <div className="flex min-w-0 flex-[0_1_17rem] items-center justify-end gap-1 [&>button]:shrink-0">
+        <div ref={setToolbarActions} className="grid min-w-0 empty:hidden" />
         <WorkshopColumnsMenu columns={columns} onChange={chooseColumns} />
        </div>
       </div>
@@ -455,15 +461,15 @@ export function WorkshopCatalog({
       {tab !== 'online' && catalog && (
        <>
         <WorkshopSearchDisclosure
-         triggerContainer={toolbarActions}
+         container={toolbarActions}
+         open={localSearch.expanded}
+         onOpenChange={localSearch.setExpanded}
          label="Поиск обоев"
          placeholder="Название, ID или тег"
-         value={query}
+         value={localSearch.draft}
          applied={!!query.trim()}
-         onChange={value => {
-          setQuery(value);
-          setPage(0);
-         }}
+         onChange={localSearch.setDraft}
+         onSubmit={localSearch.commit}
         />
         <div className="max-w-40 min-w-28">
          <FilterOptionsMenu
@@ -478,88 +484,95 @@ export function WorkshopCatalog({
         </div>
        </>
       )}
-     </header>
-     <TabsContent value="online" className="min-w-0">
-      <WorkshopOnline
-       toolbar={{actions: toolbarActions, controls: toolbarControls}}
-       installed={catalog?.items}
-       columns={columns}
-       onApply={apply}
-       onRemove={removeDownloaded}
-       applyToSelf={applyToSelf}
-       busyApplying={busy}
-       onRefresh={native ? refresh : undefined}
-       favorites={favorites}
-       onToggleFavorite={toggleFavorite}
-       steamHandoff={steamHandoff}
-      />
-     </TabsContent>
-     <TabsContent value="installed" className="min-w-0">
-      <div className="grid gap-3">
-       {!catalog && (
-        <Button type="button" size="sm" variant="outline" disabled={busy} className="justify-self-start" onClick={pick}>
-         <FolderOpen />
-         Выбрать папку Workshop или DSH
-        </Button>
-       )}
-       {catalog && (
-        <div className="flex min-w-0 items-center gap-1">
-         <Input
-          readOnly
-          value={catalog.folder}
-          title={catalog.folder}
-          aria-label="Папка Workshop или DSH"
-          className="min-w-0 flex-1 text-ellipsis"
-         />
-         <CatalogAction
-          label={catalog.external === false ? 'Подключить папку Steam или DSH' : 'Сменить папку'}
-          disabled={busy}
-          onClick={pick}
-         >
+     </div>
+     <div
+      ref={catalogScroller}
+      data-slot="workshop-catalog-scroll"
+      className={embedded ? 'min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-3 [scrollbar-gutter:stable]' : 'min-w-0 space-y-3'}
+     >
+      <TabsContent value="online" className="min-w-0">
+       <WorkshopOnline
+        toolbar={{actions: toolbarActions, controls: toolbarControls}}
+        search={onlineSearch}
+        installed={catalog?.items}
+        columns={columns}
+        onApply={apply}
+        onRemove={removeDownloaded}
+        applyToSelf={applyToSelf}
+        busyApplying={busy}
+        onRefresh={native ? refresh : undefined}
+        favorites={favorites}
+        onToggleFavorite={toggleFavorite}
+        steamHandoff={steamHandoff}
+       />
+      </TabsContent>
+      <TabsContent value="installed" className="min-w-0">
+       <div className="grid gap-3">
+        {!catalog && (
+         <Button type="button" size="sm" variant="outline" disabled={busy} className="justify-self-start" onClick={pick}>
           <FolderOpen />
-         </CatalogAction>
-         <CatalogAction label="Проверить загрузки" disabled={busy} onClick={refresh}>
-          <RefreshCw />
-         </CatalogAction>
-         {catalog.external !== false && (
+          Выбрать папку Workshop или DSH
+         </Button>
+        )}
+        {catalog && (
+         <div className="flex min-w-0 items-center gap-1">
+          <Input
+           readOnly
+           value={catalog.folder}
+           title={catalog.folder}
+           aria-label="Папка Workshop или DSH"
+           className="min-w-0 flex-1 text-ellipsis"
+          />
           <CatalogAction
-           label="Отключить папку"
+           label={catalog.external === false ? 'Подключить папку Steam или DSH' : 'Сменить папку'}
            disabled={busy}
-           onClick={() =>
-            void run(async () => {
-             await tauri.commands.wallpapers.forgetCatalog();
-             await readCatalog();
-            })
-           }
+           onClick={pick}
           >
-           <Unplug />
+           <FolderOpen />
           </CatalogAction>
-         )}
-        </div>
-       )}
-       {catalog?.limited && <p className="text-muted-foreground text-xs">Показана часть папки.</p>}
-       {localItems}
-      </div>
-     </TabsContent>
-     <TabsContent value="favorites" className="min-w-0">
-      <div className="grid gap-3">
-       {!catalog && <p className="text-muted-foreground text-xs">Выбери папку во вкладке «Установленные».</p>}
-       {localItems}
-      </div>
-     </TabsContent>
-     {busy && !visibleError && (
-      <p className="text-muted-foreground text-xs" role="status">
-       Работаю с каталогом…
+          <CatalogAction label="Проверить загрузки" disabled={busy} onClick={refresh}>
+           <RefreshCw />
+          </CatalogAction>
+          {catalog.external !== false && (
+           <CatalogAction
+            label="Отключить папку"
+            disabled={busy}
+            onClick={() =>
+             void run(async () => {
+              await tauri.commands.wallpapers.forgetCatalog();
+              await readCatalog();
+             })
+            }
+           >
+            <Unplug />
+           </CatalogAction>
+          )}
+         </div>
+        )}
+        {catalog?.limited && <p className="text-muted-foreground text-xs">Показана часть папки.</p>}
+        {localItems}
+       </div>
+      </TabsContent>
+      <TabsContent value="favorites" className="min-w-0">
+       <div className="grid gap-3">
+        {!catalog && <p className="text-muted-foreground text-xs">Выбери папку во вкладке «Установленные».</p>}
+        {localItems}
+       </div>
+      </TabsContent>
+      {busy && !visibleError && (
+       <p className="text-muted-foreground text-xs" role="status">
+        Работаю с каталогом…
+       </p>
+      )}
+      <p role="status" className="text-muted-foreground text-xs" hidden={!status}>
+       {status}
       </p>
-     )}
-     <p role="status" className="text-muted-foreground text-xs" hidden={!status}>
-      {status}
-     </p>
-     {visibleError && (
-      <p role="alert" className="text-destructive text-xs">
-       {visibleError}
-      </p>
-     )}
+      {visibleError && (
+       <p role="alert" className="text-destructive text-xs">
+        {visibleError}
+       </p>
+      )}
+     </div>
     </Tabs>
    )}
   </section>
