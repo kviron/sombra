@@ -85,3 +85,32 @@ internal sealed class Package {
         return bytes;
     }
 }
+
+internal static class BundledImageCors {
+    internal static string Script(Package package) {
+        var images = package.Items
+            .Where(item => item.Value.Mime.StartsWith("image/", StringComparison.Ordinal))
+            .Select(item => item.Key);
+        // A sandboxed document is opaque, even for its own bundled images. Give
+        // dynamic src assignments the same anonymous CORS option that authors
+        // can already request. The resource handler still allows only the bundle.
+        return $$"""
+            (() => {
+                const allowed = new Set({{JsonSerializer.Serialize(images)}});
+                const imageSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+                Object.defineProperty(HTMLImageElement.prototype, 'src', {
+                    ...imageSrc,
+                    set(value) {
+                        if (this instanceof HTMLImageElement && typeof value === 'string' &&
+                            !this.hasAttribute('crossorigin')) {
+                            let url;
+                            try { url = new URL(value, document.baseURI).href; } catch {}
+                            if (allowed.has(url)) this.crossOrigin = 'anonymous';
+                        }
+                        return Reflect.apply(imageSrc.set, this, [value]);
+                    }
+                });
+            })();
+            """;
+    }
+}

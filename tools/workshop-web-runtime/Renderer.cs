@@ -37,6 +37,7 @@ internal static class Renderer
         var environment=await CoreWebView2Environment.CreateAsync(null,Path.Combine(work,"profile"),options);
         await view.EnsureCoreWebView2Async(environment);
         var core=view.CoreWebView2;
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(BundledImageCors.Script(pack));
         uint browser=core.BrowserProcessId;
         Isolation.Require(Isolation.CheckToken(browser)==sid);
         var settings=core.Settings;

@@ -100,6 +100,42 @@ fn read_text(dir: &Path, path: &Path, limit: u64) -> Result<String, String> {
         .map_err(|_| INVALID.into())
 }
 
+/// Older Web Workshop entries may use Windows-1252 even if their markup says
+/// UTF-8. Decode only the already-validated entry; CSS and scripts stay UTF-8.
+fn read_entry_html(dir: &Path, path: &Path) -> Result<String, String> {
+    let bytes = read_direct(dir, path, MAX_HTML)?;
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text)),
+        Err(error) => {
+            let bytes = error.as_bytes();
+            // An explicit but malformed Unicode BOM is not legacy HTML.
+            if bytes.starts_with(b"\xef\xbb\xbf")
+                || bytes.starts_with(b"\xff\xfe")
+                || bytes.starts_with(b"\xfe\xff")
+            {
+                return Err(INVALID.into());
+            }
+            // Differences from Latin-1. Zero marks an undefined Windows-1252 byte.
+            const C1: [u16; 32] = [
+                0x20ac, 0, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
+                0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017d, 0,
+                0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+                0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178,
+            ];
+            let decoded: Option<String> = bytes.iter().map(|&byte| match byte {
+                b'\t' | b'\n' | b'\x0c' | b'\r' | b' '..=b'~' | 0xa0..=0xff => Some(char::from(byte)),
+                0x80..=0x9f => {
+                    let mapped = C1[usize::from(byte - 0x80)];
+                    (mapped != 0).then(|| char::from_u32(u32::from(mapped))).flatten()
+                }
+                _ => None,
+            }).collect();
+            // The worker serves UTF-8 and enforces the same decoded size limit.
+            decoded.filter(|text| text.len() as u64 <= MAX_HTML).ok_or_else(|| INVALID.into())
+        }
+    }
+}
+
 fn dims_png(data: &[u8]) -> Option<(u32, u32)> {
     if data.get(12..16)? != b"IHDR" { return None; }
     let dimensions = (u32::from_be_bytes(data.get(16..20)?.try_into().ok()?), u32::from_be_bytes(data.get(20..24)?.try_into().ok()?));
@@ -178,7 +214,7 @@ pub(crate) fn verify_local_entry(path: &Path) -> Result<(), String> {
     if candidate(dir, entry).is_none() || dir.canonicalize().ok().as_deref() != Some(dir) {
         return Err(INVALID.into());
     }
-    read_text(dir, path, MAX_HTML).map(|_| ())
+    read_entry_html(dir, path).map(|_| ())
 }
 
 pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
@@ -187,7 +223,7 @@ pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
     if candidate(dir, entry).is_none() || dir.canonicalize().ok().as_deref() != Some(dir) {
         return Err(INVALID.into());
     }
-    let html = read_text(dir, path, MAX_HTML)?;
+    let html = read_entry_html(dir, path)?;
     let mut package = Package { version: 1, html, styles: Vec::new(), scripts: Vec::new(), scripts_unavailable: false, images: Vec::new() };
     let mut names = HashSet::new();
     let (mut text, mut bytes, mut pixels) = (0u64, 0u64, 0u64);
@@ -277,6 +313,41 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    #[test]
+    fn legacy_entry_mislabeled_as_utf8_imports_without_changing_original() {
+        let temp = Fixture::new();
+        let entry = temp.0.join("index.html");
+        let html = b"<!doctype html><meta charset='UTF-8'><p>42\xb0 \x96 rain</p>";
+        fs::write(&entry, html).unwrap();
+        assert!(verify_local_entry(&entry).is_ok());
+        let bytes = bundle(&entry).unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&bytes[MAGIC.len()..]).unwrap();
+        assert_eq!(result["html"], "<!doctype html><meta charset='UTF-8'><p>42\u{b0} \u{2013} rain</p>");
+        assert_eq!(fs::read(&entry).unwrap(), html);
+    }
+
+    #[test]
+    fn valid_utf8_wins_and_the_legacy_fallback_is_html_only() {
+        let temp = Fixture::new();
+        let entry = temp.0.join("index.html");
+        fs::write(&entry, "\u{feff}<p>caf\u{e9}</p>").unwrap();
+        assert_eq!(read_entry_html(&temp.0, &entry).unwrap(), "<p>caf\u{e9}</p>");
+        fs::write(temp.0.join("base.css"), b"body::before{content:'\xb0'}").unwrap();
+        assert_eq!(bundle(&entry).unwrap_err(), INVALID);
+    }
+
+    #[test]
+    fn malformed_unicode_or_binary_and_oversized_decoded_html_stay_rejected() {
+        let temp = Fixture::new();
+        let entry = temp.0.join("index.html");
+        for bad in [b"<p>\0\xb0".as_slice(), b"\xef\xbb\xbf<p>\xb0", b"\xff\xfe<p>\xb0", b"<p>\x81"] {
+            fs::write(&entry, bad).unwrap();
+            assert_eq!(verify_local_entry(&entry).unwrap_err(), INVALID);
+        }
+        fs::write(&entry, vec![0xb0; MAX_HTML as usize]).unwrap();
+        assert_eq!(verify_local_entry(&entry).unwrap_err(), INVALID);
+    }
+
     #[test]
     fn nested_render_assets_are_bundled_but_opaque_original_files_are_not() {
         let dir = std::env::temp_dir().join(format!("sombra-web-nested-{}", uuid::Uuid::new_v4()));

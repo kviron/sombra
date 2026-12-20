@@ -75,6 +75,54 @@ function open(binary, args) {
         assert.equal(await current.closed,0);
         assert.equal(connections,1,'normal fetch, WS, img and new view reach no loopback listener');
 
+        const texture = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAANSURBVBhXYwhf/Ps/AAY/AvVdNvWaAAAAAElFTkSuQmCC';
+        const imageFixture = {
+            ...fixture,
+            images: [{name:'img/local.png',mime:'image/png',base64:texture}],
+            scripts: [{name:'animation.js',text:`
+                const gl = document.querySelector('canvas').getContext('webgl');
+                const image = new Image();
+                function check(src, supplied, expected) {
+                    const value = new Image();
+                    if (supplied !== null) value.crossOrigin = supplied;
+                    value.src = src;
+                    if (value.getAttribute('crossorigin') !== expected) throw Error('unexpected mode: '+src);
+                }
+                check('img/local.png', 'use-credentials', 'use-credentials');
+                check('img/local.png', '', '');
+                check('https://sombra-wallpaper.invalid/img/local.png', null, 'anonymous');
+                check('https://guest:guest@sombra-wallpaper.invalid/img/local.png', null, null);
+                check('img/missing.png', null, null);
+                check('animation.js', null, null);
+                check('data:image/png;base64,${texture}', null, null);
+                const blob = URL.createObjectURL(new Blob(['inert']));
+                check(blob, null, null);
+                URL.revokeObjectURL(blob);
+                check(${JSON.stringify(png)}, null, null);
+                image.onload = () => {
+                    const t = gl.createTexture();
+                    gl.bindTexture(gl.TEXTURE_2D, t);
+                    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+                    let counter = 0;
+                    setInterval(() => {
+                        gl.clearColor((++counter % 251)/251, 0.25, 0.75, 1);
+                        gl.clear(gl.COLOR_BUFFER_BIT);
+                    }, 40);
+                };
+                image.src = 'img/local.png';
+            `}]
+        };
+        fs.writeFileSync(item,'SOMBRA-WEB/1\n'+JSON.stringify(imageFixture));
+        current=process=open(executable,['--supervise',item,String(width),String(height)]);
+        await current.frame();
+        await sleep(450);
+        const textured = await current.frame();
+        await sleep(260);
+        assert.notDeepEqual(textured,await current.frame(),'anonymous bundled Image() upload enables real WebGL animation');
+        current.child.stdin.end('stop\n');
+        assert.equal(await current.closed,0);
+        assert.equal(connections,1,'bundled Image() defaults grant no external reach');
+
         fs.writeFileSync(item,'SOMBRA-WEB/1\n'+JSON.stringify({...fixture,scripts_unavailable:true}));
         current=process=open(executable,['--supervise',item,String(width),String(height)]);
         current.child.stdin.end('frame\n');
