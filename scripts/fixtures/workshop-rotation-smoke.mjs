@@ -154,6 +154,8 @@ try {
    const {AppBackground} = await import('/src/app/providers/ThemeProvider/ui/AppBackground.tsx');
    const {ThemeProvider} = await import('/src/app/providers/ThemeProvider/ui/ThemeProvider.tsx');
    const {LegacyBackgroundContext} = await import('/src/app/providers/ThemeProvider/lib/legacy-background-context.ts');
+   const {QuickActions} = await import('/src/pages/chat/ui/quick-actions.tsx');
+   const {ShortcutSettings} = await import('/src/pages/chat/ui/shortcut-settings.tsx');
    const {WallpaperSettings, enterGroupWallpaper} = await import('/src/entities/wallpaper/index.ts');
    const {setWallpaper} = await import('/src/entities/wallpaper/model/wallpaper.ts');
    const {setWallpaperAccentEnabled, adaptWallpaperAccent} =
@@ -227,6 +229,10 @@ try {
        value: {backgroundBusy: false, removeBackground: async () => {}}
       },
       h(AppBackground, {rotationProfile: profile}),
+      h(QuickActions, {chat: {state: {}}, call: {}, nav: {}, panels: {}}),
+      h(ShortcutSettings),
+      h('input', {'aria-label': 'Тестовое поле ввода'}),
+
       h(WallpaperSettings, {scope: 'app', signInScope: profile, showCatalog: true, showRotation: true}),
       h(WallpaperSettings, {scope: 'group-widget', group: true, signInScope: profile, showRotation: true})
      )
@@ -300,7 +306,36 @@ try {
  await enabled.click();
  await picked('2');
  await awaitTimer(300_000);
+ const previous = page.getByRole('button', {name: /^Предыдущие обои,/});
+ const next = page.getByRole('button', {name: /^Следующие обои,/});
+ await previous.click();
+ await page.keyboard.press('Alt+Shift+ArrowLeft');
+ await next.click();
+ await page.keyboard.press('Alt+Shift+ArrowLeft');
+ await page.getByText('Уже используется для действия «Предыдущие обои»').waitFor();
+ await page.keyboard.press('Alt+Shift+ArrowRight');
+ await page.getByRole('textbox', {name: 'Тестовое поле ввода'}).focus();
+ await page.keyboard.press('Alt+Shift+ArrowLeft');
+ await picked('2');
+ await previous.focus();
+ const ignored = await page.evaluate(() =>
+  dispatchEvent(
+   new KeyboardEvent('keydown', {code: 'ArrowLeft', altKey: true, shiftKey: true, repeat: true, cancelable: true})
+  )
+ );
+ assert.equal(ignored, true, 'Key repeat is not consumed');
+
+ await page.keyboard.press('Alt+Shift+ArrowLeft');
+ await picked('3');
+ await page.keyboard.press('Alt+Shift+ArrowRight');
+ await picked('2');
+ await awaitTimer(300_000);
+
  await enabled.click();
+ const disabled = await page.evaluate(() =>
+  dispatchEvent(new KeyboardEvent('keydown', {code: 'ArrowLeft', altKey: true, shiftKey: true, cancelable: true}))
+ );
+ assert.equal(disabled, true, 'Disabled queue leaves the shortcut alone');
  await page.evaluate(() => globalThis.rotationExternal());
  await enabled.click();
  await awaitTimer(300_000);
@@ -449,6 +484,8 @@ try {
  await page.getByRole('button', {name: 'Закрыть каталог'}).click();
  assert.equal(await widget.getByText(/Очередь включена/).count(), 0);
  await boot('profile-B');
+ assert.equal(await previous.getAttribute('aria-label'), 'Предыдущие обои, Alt+Shift+ArrowLeft');
+ assert.equal(await next.getAttribute('aria-label'), 'Следующие обои, Alt+Shift+ArrowRight');
  await themeAccent('#41526a');
  await choose.click();
  await check('Второй').waitFor();

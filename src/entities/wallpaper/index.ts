@@ -25,4 +25,4 @@ export {sceneMime} from './model/scene-format';
 export {workshopWebMime} from './model/web-wallpaper';
 
 export {WallpaperRotationSettings} from './ui/wallpaper-rotation-settings';
-export {useWallpaperRotation} from './model/use-wallpaper-rotation';
+export {requestWallpaperRotationStep, useWallpaperRotation} from './model/use-wallpaper-rotation';

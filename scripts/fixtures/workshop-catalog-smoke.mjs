@@ -179,7 +179,7 @@ try {
       sessionStorage.setItem('test-workshop-folder', 'yes');
       return workshop();
      }
-     localStorage.setItem('test-library', 'Custom album');
+     localStorage.setItem('test-library', '\\\\?\\C:\\Custom album');
      return library();
     }
     if (cmd === 'forget_wallpaper_catalog') {
@@ -386,11 +386,11 @@ try {
  await page.getByRole('tooltip', {name: 'Выбрать папку с обоями'}).waitFor();
  await pickFolder.click();
  await page.waitForFunction(
-  () => document.querySelector('[aria-label="Путь к папке с обоями"]')?.value === 'Custom album'
+  () => document.querySelector('[aria-label="Путь к папке с обоями"]')?.value === 'C:\\Custom album'
  );
- assert.equal(await folderPath.getAttribute('title'), 'Custom album');
+ assert.equal(await folderPath.getAttribute('title'), 'C:\\Custom album');
  await openFolder.click();
- await page.waitForFunction(() => sessionStorage.getItem('test-library-open') === 'Custom album');
+ await page.waitForFunction(() => sessionStorage.getItem('test-library-open') === '\\\\?\\C:\\Custom album');
  await library.getByRole('button', {name: 'Посмотреть обои: Янтарь.png'}).click();
  const localPreview = page.getByRole('dialog', {name: 'Янтарь.png'});
  await localPreview.locator('img').waitFor();

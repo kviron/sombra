@@ -1,3 +1,4 @@
+import {displayWallpaperFolder} from '../model/wallpaper-folder-display';
 import {useWallpaperConfirmation} from './use-wallpaper-confirmation';
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
 import {Dialog} from 'radix-ui';
@@ -185,6 +186,7 @@ export function WallpaperLibrary({scope, signInScope}: {scope: string; signInSco
   }
  };
 
+ const displayFolder = displayWallpaperFolder(catalog?.folder ?? '');
  return (
   <section aria-label="Мои обои" className="glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3">
    {confirmation}
@@ -204,8 +206,8 @@ export function WallpaperLibrary({scope, signInScope}: {scope: string; signInSco
     <Input
      readOnly
      aria-label="Путь к папке с обоями"
-     value={catalog?.folder ?? ''}
-     title={catalog?.folder}
+     value={displayFolder}
+     title={displayFolder || undefined}
      className="min-w-0 flex-1 truncate text-sm"
     />
     {folderAction('Выбрать папку с обоями', <FolderOpen aria-hidden="true" />, async () => {

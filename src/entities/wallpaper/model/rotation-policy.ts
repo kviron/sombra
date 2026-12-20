@@ -1,5 +1,5 @@
 export const rotationIntervals = [5, 10, 30] as const;
-export type RotationInterval = typeof rotationIntervals[number];
+export type RotationInterval = (typeof rotationIntervals)[number];
 export type RotationEntry = {id: string; key: string};
 export type RotationConfig = {
  enabled: boolean;
@@ -15,8 +15,13 @@ export function parseRotation(raw: string | null): RotationConfig {
   if (!value) return defaultRotation;
   const entries = new Map<string, RotationEntry>();
   for (const entry of Array.isArray(value.entries) ? value.entries : []) {
-   if (typeof entry?.id === 'string' && /^[0-9]{1,20}$/.test(entry.id) &&
-       typeof entry.key === 'string' && /^[a-f0-9]{64}$/.test(entry.key) && !entries.has(entry.id))
+   if (
+    typeof entry?.id === 'string' &&
+    /^[0-9]{1,20}$/.test(entry.id) &&
+    typeof entry.key === 'string' &&
+    /^[a-f0-9]{64}$/.test(entry.key) &&
+    !entries.has(entry.id)
+   )
     entries.set(entry.id, {id: entry.id, key: entry.key});
   }
   return {
@@ -31,7 +36,8 @@ export function parseRotation(raw: string | null): RotationConfig {
 }
 
 export function eligibleRotation<T extends {id: string; rotationKey?: string}>(
- entries: readonly RotationEntry[], items: readonly T[]
+ entries: readonly RotationEntry[],
+ items: readonly T[]
 ) {
  const byId = new Map(items.map(item => [item.id, item]));
  return entries.flatMap(entry => {
@@ -41,7 +47,11 @@ export function eligibleRotation<T extends {id: string; rotationKey?: string}>(
 }
 
 export function nextRotation<T extends {id: string}>(
- items: readonly T[], mode: RotationConfig['mode'], cursor?: string, current?: string, random = Math.random
+ items: readonly T[],
+ mode: RotationConfig['mode'],
+ cursor?: string,
+ current?: string,
+ random = Math.random
 ): T | undefined {
  if (items.length < 2) return;
  if (mode === 'shuffle') {
@@ -56,24 +66,52 @@ export function nextRotation<T extends {id: string}>(
  }
 }
 
+export function stepRotation<T extends {id: string}>(
+ items: readonly T[],
+ current: string | undefined,
+ direction: -1 | 1
+) {
+ if (items.length < 2) return;
+ const index = items.findIndex(item => item.id === current);
+ if (index < 0) return direction === 1 ? items[0] : items.at(-1);
+ return items[(index + direction + items.length) % items.length];
+}
+
 /** At most one timer and one active tick. Resuming never replays missed intervals. */
-export function startRotationTimer(delay: number, clock: {
- set: (callback: () => void, delay: number) => void;
- clear: () => void;
-}, tick: (signal: AbortSignal) => Promise<void>, immediate = false) {
+export function startRotationTimer(
+ delay: number,
+ clock: {
+  set: (callback: () => void, delay: number) => void;
+  clear: () => void;
+ },
+ tick: (signal: AbortSignal, direction?: -1 | 1) => Promise<void>,
+ immediate = false,
+ automatic = true
+) {
  const controller = new AbortController();
- const run = () => {
-  if (controller.signal.aborted) return;
-  void tick(controller.signal).catch(() => {}).finally(schedule);
+ let busy = false;
+ const run = (direction?: -1 | 1) => {
+  if (controller.signal.aborted || busy) return false;
+  busy = true;
+  clock.clear();
+  void tick(controller.signal, direction)
+   .catch(() => {})
+   .finally(() => {
+    busy = false;
+    schedule();
+   });
+  return true;
  };
  const schedule = () => {
-  if (controller.signal.aborted) return;
-  clock.set(run, delay);
+  if (automatic && !controller.signal.aborted) clock.set(() => run(), delay);
  };
- if (immediate) clock.set(run, 0);
+ if (immediate && automatic) clock.set(() => run(), 0);
  else schedule();
- return () => {
-  controller.abort();
-  clock.clear();
- };
+ return Object.assign(
+  () => {
+   controller.abort();
+   clock.clear();
+  },
+  {step: (direction: -1 | 1) => run(direction)}
+ );
 }
