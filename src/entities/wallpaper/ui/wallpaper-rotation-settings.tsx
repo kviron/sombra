@@ -9,6 +9,8 @@ import {sortInstalledByAdded} from '../model/catalog';
 import {eligibleRotation, rotationIntervals, type RotationConfig} from '../model/rotation-policy';
 import {setRotationConfig, setRotationStatus, useRotationConfig, useRotationStatus} from '../model/rotation-store';
 import {WallpaperRotationPicker} from './wallpaper-rotation-picker';
+import {appScope} from '../model/selection';
+import {currentWallpaperIntent} from '../model/wallpaper';
 import {getLocalCatalogRevision, localCatalogIsChanging, useLocalCatalogRevision} from '../model/workshop-catalog-cache';
 
 export function WallpaperRotationSettings({profile}: {profile?: string}) {
@@ -39,7 +41,7 @@ export function WallpaperRotationSettings({profile}: {profile?: string}) {
  function save(next: RotationConfig) {
   if (!profile) return false;
   try {
-   setRotationConfig(profile, next);
+   setRotationConfig(profile, next, {intent: currentWallpaperIntent(appScope)});
    setRotationStatus(profile, undefined);
    setStorageError(false);
    return true;

@@ -38,12 +38,16 @@ pub(super) fn execute(plan: Plan) -> Result<Asset, String> {
             return Err(BAD_ITEM.into());
         }
         Some(rotation_input(&entry, expected)?)
+    } else if !library && !poster {
+        entry.item.rotation_key.as_deref().and_then(|key| rotation_input(&entry, key).ok())
     } else {
         None
     };
+    let rotation_key = pinned.as_ref().and(entry.item.rotation_key.as_ref()).cloned();
     let accent = passive_accent(&entry);
-    let with_accent = |mut asset: Asset| {
+    let decorate = |mut asset: Asset| {
         asset.accent = accent.clone();
+        asset.rotation_key = rotation_key.clone();
         asset
     };
     let managed = entry.item.managed == Some(true);
@@ -61,7 +65,7 @@ pub(super) fn execute(plan: Plan) -> Result<Asset, String> {
             // On Windows a checked read handle prevents either replacement
             // or writes until stream reference identity has been registered.
             drop(pinned);
-            return result.map(with_accent);
+            return result.map(decorate);
         }
     }
     let asset = if poster {
@@ -78,7 +82,7 @@ pub(super) fn execute(plan: Plan) -> Result<Asset, String> {
         // A large local copy only needs its pinned input. Do not hold the managed
         // catalog gate during disk I/O. Managed identity is checked again on return.
         drop(operation);
-        let asset = with_accent(wallpapers::save_scene(&cache, scene, control.as_ref())?);
+        let asset = decorate(wallpapers::save_scene(&cache, scene, control.as_ref())?);
         if !managed && expected_rotation_key.is_none() {
             return Ok(asset);
         }
@@ -120,7 +124,7 @@ pub(super) fn execute(plan: Plan) -> Result<Asset, String> {
                     .map_err(|_| BAD_ITEM)?;
                 if bytes.len() as u64 > FILE_LIMIT
                     || rotation_key_for_open(path, kind, &file).as_ref()
-                        != expected_rotation_key.as_ref()
+                        != rotation_key.as_ref()
                 {
                     return Err(BAD_ITEM.into());
                 }
@@ -130,7 +134,7 @@ pub(super) fn execute(plan: Plan) -> Result<Asset, String> {
         };
         wallpapers::save_bytes(&cache, &bytes)?
     };
-    let asset = with_accent(asset);
+    let asset = decorate(asset);
     if managed {
         return wallpapers::track_workshop_copy(&cache, asset, &id, replacement);
     }

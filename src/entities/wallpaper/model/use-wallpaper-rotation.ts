@@ -3,7 +3,7 @@ import {tauri} from '@/shared/api';
 import {shouldPauseWallpaper, type WallpaperPausePreferences} from './playback-policy';
 import {appScope, parseSelection} from './selection';
 import {eligibleRotation, nextRotation, parseRotation, startRotationTimer} from './rotation-policy';
-import {currentRotationConfig, setRotationStatus, useRotationConfig} from './rotation-store';
+import {currentRotationConfig, setRotationStatus, takeRotationActivation, useRotationConfig} from './rotation-store';
 import {getLocalCatalogRevision, localCatalogIsChanging} from './workshop-catalog-cache';
 import {
  currentWallpaperIntent, currentWallpaperSelection, hasPendingWallpaperSelection, lastManualWallpaperChoice,
@@ -76,17 +76,21 @@ export function useWallpaperRotation(profile: string | undefined, blocked: boole
   let timeout: number | undefined;
   if (cursor.current?.profile !== profile || cursor.current.raw !== raw) cursor.current = {profile, raw};
   const state = cursor.current;
+  let activation = takeRotationActivation(profile);
   const stop = startRotationTimer(interval, {
    set: (callback, delay) => { timeout = window.setTimeout(callback, delay); },
    clear: () => { window.clearTimeout(timeout); }
   }, async signal => {
+   const starting = activation;
+   activation = undefined;
    const before = currentWallpaperSelection(appScope);
    const intent = currentWallpaperIntent(appScope);
    const revision = getLocalCatalogRevision();
    const stillCurrent = () => !signal.aborted && raw === currentRotationConfig(profile) &&
     before === currentWallpaperSelection(appScope) && intent === currentWallpaperIntent(appScope) &&
     revision === getLocalCatalogRevision() && !localCatalogIsChanging();
-   if (hasPendingWallpaperSelection(appScope) || performance.now() - lastManualWallpaperChoice(appScope) < interval ||
+   if (hasPendingWallpaperSelection(appScope) || (starting ? starting.intent !== intent :
+       performance.now() - lastManualWallpaperChoice(appScope) < interval) ||
        !stillCurrent()) return;
    if (state.selection !== before) {
     state.item = undefined;
@@ -97,12 +101,23 @@ export function useWallpaperRotation(profile: string | undefined, blocked: boole
    let stage: ReturnType<typeof stageWallpaperApply> | undefined;
    let committed = false;
    try {
+    if (starting && shouldPauseWallpaper(pause, {
+     focused: document.hasFocus(),
+     hidden: document.hidden || (pause.pauseWhenHidden && await tauri.window.isMinimized() === true),
+     reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches
+    })) return;
+    if (!stillCurrent() || hasPendingWallpaperSelection(appScope)) return;
     const snapshot = await tauri.commands.wallpapers.readCatalog();
     if (!stillCurrent() || hasPendingWallpaperSelection(appScope)) return;
     const eligible = eligibleRotation(config.entries, snapshot?.items ?? []);
     const selection = parseSelection(before);
-    const currentItem = selection?.mode === 'custom' ? selection.asset.workshopId ?? state.displayed : undefined;
-    const next = nextRotation(eligible, config.mode, state.item, currentItem);
+    const selectedAsset = selection?.mode === 'custom' ? selection.asset : undefined;
+    const selectedKey = selectedAsset?.rotationKey;
+    const exactItem = selectedKey ? eligible.find(item => item.rotationKey === selectedKey) : undefined;
+    // A known source key is authoritative even when the same Workshop ID was replaced.
+    const currentItem = selectedKey ? exactItem?.id : selectedAsset?.workshopId ?? state.displayed;
+    if (starting && exactItem) return;
+    const next = nextRotation(eligible, config.mode, starting ? undefined : state.item, starting ? undefined : currentItem);
     if (!next?.rotationKey) { setRotationStatus(profile, 'unavailable'); return; }
     state.item = next.id;
     const copyRequest = next.importKind === 'scene' ? crypto.randomUUID().replaceAll('-', '') : undefined;
@@ -138,7 +153,7 @@ export function useWallpaperRotation(profile: string | undefined, blocked: boole
     stage?.settle(committed);
     if (asset && !committed) await tauri.commands.wallpapers.remove(asset.id).catch(() => {});
    }
-  });
+  }, activation !== undefined);
   const authChanged = () => {
    stop();
    setRotationStatus(profile, undefined);
@@ -149,5 +164,5 @@ export function useWallpaperRotation(profile: string | undefined, blocked: boole
    stop();
    window.removeEventListener('authchange', authChanged);
   };
- }, [authVersion, enabled, paused, profile, raw]);
+ }, [authVersion, enabled, pause.pauseWhenHidden, pause.pauseWhenInactive, paused, profile, raw]);
 }

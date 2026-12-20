@@ -1,4 +1,4 @@
-export type WallpaperAsset = {id: string; mime: string; source: 'desktop'; stream?: boolean; workshopId?: string; accent?: string};
+export type WallpaperAsset = {id: string; mime: string; source: 'desktop'; stream?: boolean; workshopId?: string; rotationKey?: string; accent?: string};
 export type CatalogItem = {
  id: string;
  title: string;

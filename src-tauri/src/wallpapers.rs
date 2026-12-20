@@ -27,6 +27,8 @@ pub struct Asset {
     workshop_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) accent: Option<String>,
+    #[serde(rename = "rotationKey", skip_serializing_if = "Option::is_none")]
+    pub(crate) rotation_key: Option<String>,
 }
 
 pub(crate) fn path_in_cache(root: &Path, id: &str) -> Result<PathBuf, String> {
@@ -53,7 +55,7 @@ pub(crate) fn save_stream_reference(root: &Path, item: &str, mime: &'static str,
     let id = uuid::Uuid::new_v4().simple().to_string();
     let path = path_in_cache(root, &id)?.with_extension("video_ref");
     write_workshop_reference(&path, &value)?;
-    Ok(Asset { id, mime, source: "desktop", stream: Some(true), workshop_id: Some(item.into()), accent: None })
+    Ok(Asset { id, mime, source: "desktop", stream: Some(true), workshop_id: Some(item.into()), accent: None, rotation_key: None })
 }
 
 fn workshop_reference(
@@ -248,7 +250,7 @@ pub(crate) fn save_scene(
         fs::rename(&pending, ready)
     })();
     copy_result(result, &pending)?;
-    Ok(Asset {id, mime: crate::workshop_scene::MIME, source:"desktop", stream:None, workshop_id:None, accent: None})
+    Ok(Asset {id, mime: crate::workshop_scene::MIME, source:"desktop", stream:None, workshop_id:None, accent: None, rotation_key: None})
 }
 
 pub(crate) fn discard_unpublished_scene(root: &Path, asset: &Asset) {
@@ -313,6 +315,7 @@ fn save_typed_bytes(root: &Path, bytes: &[u8], mime: &'static str) -> Result<Ass
         stream: None,
         workshop_id: None,
         accent: None,
+        rotation_key: None,
     })
 }
 

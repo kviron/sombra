@@ -60,16 +60,18 @@ export function nextRotation<T extends {id: string}>(
 export function startRotationTimer(delay: number, clock: {
  set: (callback: () => void, delay: number) => void;
  clear: () => void;
-}, tick: (signal: AbortSignal) => Promise<void>) {
+}, tick: (signal: AbortSignal) => Promise<void>, immediate = false) {
  const controller = new AbortController();
+ const run = () => {
+  if (controller.signal.aborted) return;
+  void tick(controller.signal).catch(() => {}).finally(schedule);
+ };
  const schedule = () => {
   if (controller.signal.aborted) return;
-  clock.set(() => {
-   if (controller.signal.aborted) return;
-   void tick(controller.signal).catch(() => {}).finally(schedule);
-  }, delay);
+  clock.set(run, delay);
  };
- schedule();
+ if (immediate) clock.set(run, 0);
+ else schedule();
  return () => {
   controller.abort();
   clock.clear();

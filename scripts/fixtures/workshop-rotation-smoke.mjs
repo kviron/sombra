@@ -79,7 +79,7 @@ try {
      if (!next?.rotationKey || next.rotationKey !== args.expectedRotationKey || args.poster)
       throw new Error('Unbound source or a poster was requested');
      const asset = {id: (args.id + (++idSerial).toString(16)).padEnd(32, '0'), mime: 'image/png',
-      source: 'desktop', workshopId: args.id, accent: ({'1':'#0058d0','2':'#ca4f20','3':'#16854c'})[args.id]};
+      source: 'desktop', workshopId: args.id, rotationKey: args.expectedRotationKey, accent: ({'1':'#0058d0','2':'#ca4f20','3':'#16854c'})[args.id]};
      if (globalThis.deferNextRotation) {
       globalThis.deferNextRotation = false;
       return new Promise(resolve => {
@@ -115,6 +115,10 @@ try {
    const {invalidateLocalCatalog} = await import('/src/entities/wallpaper/model/workshop-catalog-cache.ts');
    globalThis.rotationCatalogChanged = invalidateLocalCatalog;
    const root = createRoot(document.querySelector('#fixture'));
+   globalThis.rotationExternal = () => setWallpaper('app', {mode: 'custom', asset: {
+    id: 'c'.repeat(32), mime: 'image/png', source: 'desktop',
+    rotationKey: globalThis.rotationRows.find(item => item.id === '2').rotationKey, accent: '#ca4f20'
+   }}, profile);
    globalThis.rotationManual = () => setWallpaper('app', {mode: 'custom', asset: {
     id: 'e'.repeat(32), mime: 'image/png', source: 'desktop', workshopId: '9', accent: '#a73b9c'
    }}, profile);
@@ -174,10 +178,14 @@ try {
  await picker.waitFor({state: 'hidden'});
   await page.getByRole('button', {name: '5 мин', exact: true}).click();
  await enabled.click();
- await awaitTimer(300_000);
- assert.equal(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), null);
- await tick();
  await picked('2');
+ await awaitTimer(300_000);
+ await enabled.click();
+ await page.evaluate(() => globalThis.rotationExternal());
+ await enabled.click();
+ await awaitTimer(300_000);
+ assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sombra.wallpaper.v1.app'))?.asset?.id),
+  'c'.repeat(32), 'Exact external copy without Workshop ID stays visible when enabled');
  await themeAccent('#41526a');
  await page.evaluate(() => globalThis.fixtureAccent(true));
  await themeAccent('#ca4f20');

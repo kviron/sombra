@@ -31,8 +31,21 @@ export function currentRotationConfig(profile: string) {
  return read(profile);
 }
 
-export function setRotationConfig(profile: string, value: RotationConfig) {
+type Activation = {intent: symbol | undefined};
+const activations = new Map<string, Activation>();
+if (typeof window !== 'undefined') window.addEventListener('authchange', () => activations.clear());
+
+export function takeRotationActivation(profile: string) {
+ const activation = activations.get(profile);
+ activations.delete(profile);
+ return activation;
+}
+
+export function setRotationConfig(profile: string, value: RotationConfig, activation?: Activation) {
+ const enabling = value.enabled && !parseRotation(read(profile)).enabled;
  localStorage.setItem(keyFor(profile), JSON.stringify(value));
+ if (!value.enabled) activations.delete(profile);
+ else if (enabling && activation) activations.set(profile, activation);
  window.dispatchEvent(new Event(change));
 }
 
