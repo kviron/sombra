@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {prepareWorkshopDev, planTauriDev} from './workshop-dev-launch.mjs';
 
-const windows = {platform: 'win32', arch: 'x64'};
+const webSha = '8'.repeat(64);
+const windows = {platform: 'win32', arch: 'x64', prepareWeb: () => webSha};
 const root = join('a folder with spaces', 'Sombra');
 const sha = '9'.repeat(64);
 
@@ -11,6 +12,7 @@ test('a current helper skips both SDK lookup and builds, and forwards the verifi
  const env = {
   SOMBRA_WORKSHOP_HELPER_SHA256: 'untrusted',
   Sombra_Workshop_Helper_SHA256: 'other untrusted',
+  Sombra_Workshop_Web_SHA256: 'do not inherit',
   KEEP: 'present'
  };
  const plan = planTauriDev(root, ['--workshop', '--no-watch'], env, {
@@ -20,6 +22,8 @@ test('a current helper skips both SDK lookup and builds, and forwards the verifi
  });
  assert.equal(plan.env.SOMBRA_WORKSHOP_HELPER_SHA256, sha);
  assert.equal(plan.env.Sombra_Workshop_Helper_SHA256, undefined);
+ assert.equal(plan.env.Sombra_Workshop_Web_SHA256, undefined);
+ assert.equal(plan.env.SOMBRA_WORKSHOP_WEB_SHA256, webSha);
  assert.equal(plan.env.KEEP, 'present');
  assert.equal(env.SOMBRA_WORKSHOP_HELPER_SHA256, 'untrusted');
  assert.deepEqual(plan.argv, ['node_modules/@tauri-apps/cli/tauri.js', 'dev', '--no-watch']);

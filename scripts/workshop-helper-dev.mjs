@@ -15,7 +15,7 @@ export const workshopRecipeFiles = [
  'tests/session/Program.cs'
 ];
 
-function digest(file, limit) {
+export function workshopBuildDigest(file, limit) {
  const metadata = lstatSync(file);
  if (!metadata.isFile() || metadata.size === 0 || metadata.size > limit)
   throw new Error('Invalid Workshop build input.');
@@ -47,12 +47,12 @@ export function devWorkshopHelperSha(root, platform = process.platform, arch = p
   const stats = lstatSync(stampPath);
   if (!stats.isFile() || stats.size > 4096) throw new Error('Invalid build stamp.');
   const stamp = JSON.parse(readFileSync(stampPath, 'utf8'));
-  const key = [pin, ...workshopRecipeFiles.map(file => digest(join(dev, file), 1024 * 1024))].join(':');
+  const key = [pin, ...workshopRecipeFiles.map(file => workshopBuildDigest(join(dev, file), 1024 * 1024))].join(':');
   if (
    stamp?.key !== key ||
    !hashPattern.test(stamp.exe ?? '') ||
-   digest(exe, maxExe) !== stamp.exe ||
-   digest(join(resources, 'LICENSE'), 128 * 1024) !== stamp.license
+   workshopBuildDigest(exe, maxExe) !== stamp.exe ||
+   workshopBuildDigest(join(resources, 'LICENSE'), 128 * 1024) !== stamp.license
   )
    throw new Error('Outdated Workshop helper.');
   return stamp.exe;

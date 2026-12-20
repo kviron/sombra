@@ -1,9 +1,10 @@
-const fs = require('node:fs');
-const cp = require('node:child_process');
-const net = require('node:net');
-const assert = require('node:assert/strict');
-const path = require('node:path');
-const once = require('node:events').once;
+/* global process, Buffer */
+import fs from 'node:fs';
+import cp from 'node:child_process';
+import net from 'node:net';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import {once} from 'node:events';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const executable = path.resolve(process.argv[2] || 'bin/Debug/net10.0-windows/SombraWorkshopWeb.exe');

@@ -38,3 +38,4 @@ Thumbs.db
 /tools/workshop-helper/.build-stamp.json
 
 /src-tauri/resources/workshop-web-runtime/SombraWorkshopWeb.exe
+/src-tauri/resources/workshop-web-runtime/SombraWorkshopWeb.exe.tmp-*

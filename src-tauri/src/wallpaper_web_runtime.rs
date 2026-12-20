@@ -51,11 +51,15 @@ mod win {
         let selected = installed;
         let path = selected.canonicalize().map_err(|_| UNAVAILABLE)?;
         if path.file_name().and_then(|n| n.to_str()) != Some("SombraWorkshopWeb.exe") { return Err(UNAVAILABLE.into()); }
-        let mut file = crate::workshop_file::open(&path).map_err(|_| UNAVAILABLE)?;
+        let file = crate::workshop_file::open(&path).map_err(|_| UNAVAILABLE)?;
+        const MAX_EXE: u64 = 128 * 1024 * 1024;
+        let size = file.metadata().map_err(|_| UNAVAILABLE)?.len();
+        if size == 0 || size > MAX_EXE { return Err(UNAVAILABLE.into()); }
+        let mut reader = (&file).take(size + 1);
         let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
         let mut block = [0u8; 64 * 1024];
         loop {
-            let count = file.read(&mut block).map_err(|_| UNAVAILABLE)?;
+            let count = reader.read(&mut block).map_err(|_| UNAVAILABLE)?;
             if count == 0 { break; }
             digest.update(&block[..count]);
         }

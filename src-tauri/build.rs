@@ -71,7 +71,11 @@ fn validate_optional_web_runtime() {
         (Some(expected), true) => {
             assert_eq!(std::env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("windows"));
             assert_eq!(std::env::var("CARGO_CFG_TARGET_ARCH").as_deref(), Ok("x86_64"));
-            let mut file = fs::File::open(path).expect("open optional Web renderer");
+            let file = fs::File::open(path).expect("open optional Web renderer");
+            const MAX_EXE: u64 = 128 * 1024 * 1024;
+            let size = file.metadata().expect("stat optional Web renderer").len();
+            assert!(size > 0 && size <= MAX_EXE, "Unexpected Web renderer size");
+            let mut file = file.take(size + 1);
             let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
             let mut block = [0; 65_536];
             loop {

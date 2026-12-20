@@ -18,7 +18,24 @@ accepts `frame\n`, `pause\n`, `resume\n`, `stop\n` on stdin. The UTF-8 envelope 
 
 ## Local verification and release
 
-- `dotnet build --source https://api.nuget.org/v3/index.json`, then `node synthetic.cjs` for the Debug staging path.
-- `./build.ps1`, then `node synthetic.cjs dist/SombraWorkshopWeb.exe` for the self-contained Release staging path.
+- `dotnet build --source https://api.nuget.org/v3/index.json`, then `node synthetic.mjs` for the Debug staging path.
+- `./build.ps1`, then `node synthetic.mjs dist/SombraWorkshopWeb.exe` for the self-contained Release staging path.
 - The synthetic test starts an ordinary loopback positive control, checks local JavaScript rendering changing real WebGL pixels, pause/resume, exact PNG geometry, stop and EOF, denial of foreground fetch/WebSocket/image/new view to the probe, and no new frame from an incomplete envelope.
 - A build does not authorize distribution. Use the approved release signing pipeline, then `./build.ps1 -ExpectedSignerThumbprint <approved thumbprint>` to verify the existing signed binary and print its digest for the trusted bundle manifest. Do not generate a production allowlist from the unsigned synthetic-test executable.
+
+## Local Sombra development
+On Windows x64, use the existing `npm run tauri:dev:workshop` command. The launcher
+uses the already-installed SDK pinned in `global.json` and restores packages from
+NuGet against the checked-in lockfile. It never installs development tools or
+downloads a ready-made renderer. In subsequent runs, it reuses the local executable
+only if both the checked-in recipe and executable digest still match. The verified
+digest is handed to Cargo; the native launcher checks the executable again before
+starting it. A failed check does not enable the renderer or execute its code.
+Ordinary `npm run tauri:dev` does not build the helper. Without a verified helper,
+interactive Workshop Web projects fail closed; supported CSS projects keep their
+existing offline playback. Signing and packaging for public installers are separate.
+
+The operating-system boundary protects the app and user's data/network access;
+it is not a CPU/GPU or memory quota. An expensive project can still burden the
+computer. Native timeouts, pause, and process-tree teardown are lifecycle guards,
+not a guarantee against resource exhaustion.

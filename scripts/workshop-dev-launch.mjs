@@ -1,6 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {devWorkshopHelperSha} from './workshop-helper-dev.mjs';
+import {devWebRuntimeSha, prepareWorkshopWebDev} from './workshop-web-runtime-dev.mjs';
 
 export function prepareWorkshopDev(
  root,
@@ -57,11 +58,14 @@ export function planTauriDev(root, argv, env, dependencies = {}) {
  const flags = workshop ? argv.slice(1) : argv;
  const dryRun = workshop && flags.includes('--workshop-dry-run');
  const sha = workshop ? prepareWorkshopDev(root, dependencies) : devWorkshopHelperSha(root);
+ const webSha = workshop ? (dependencies.prepareWeb ?? prepareWorkshopWebDev)(root, dependencies)
+  : devWebRuntimeSha(root);
  const childEnv = {...env};
  for (const key of Object.keys(childEnv)) {
-  if (key.toLowerCase() === 'sombra_workshop_helper_sha256') delete childEnv[key];
+  if (['sombra_workshop_helper_sha256', 'sombra_workshop_web_sha256'].includes(key.toLowerCase())) delete childEnv[key];
  }
  if (sha) childEnv.SOMBRA_WORKSHOP_HELPER_SHA256 = sha;
+ if (webSha) childEnv.SOMBRA_WORKSHOP_WEB_SHA256 = webSha;
  return {
   argv: [
    'node_modules/@tauri-apps/cli/tauri.js',
