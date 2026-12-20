@@ -14,7 +14,7 @@ export const defaultWallpaperPlayback: Playback = {
  saturation: 100,
  frameRate: 0,
  showRenderStats: false,
- audioReactive: false,
+ audioReactive: true,
  ...normalizeWallpaperPause()
 };
 const listeners = new Set<() => void>();
@@ -34,9 +34,11 @@ function normalize(value?: Partial<Playback>): Playback {
 }
 function restore(): Playback {
  try {
-  return normalize(JSON.parse(localStorage.getItem(key) ?? '{}'));
+  const saved = localStorage.getItem(key);
+  return saved === null ? defaultWallpaperPlayback : normalize(JSON.parse(saved));
  } catch {
-  return defaultWallpaperPlayback;
+  // An unreadable preference is not a new opt-in.
+  return {...defaultWallpaperPlayback, audioReactive: false};
  }
 }
 let current = restore();

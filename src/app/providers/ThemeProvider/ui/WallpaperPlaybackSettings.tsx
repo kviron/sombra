@@ -125,7 +125,7 @@ export function WallpaperPlaybackSettings() {
       <SettingsField
        className="py-2"
        label="Реакция веб-обоев на звук Windows"
-       description="Только спектр звука, без микрофона и записи."
+       description="Локальный спектр системного звука, в том числе звука звонков. Без доступа к микрофону и без записи."
        descriptionMode="tooltip"
        htmlFor={audioId}
        control={
