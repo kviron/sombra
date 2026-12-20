@@ -36,14 +36,26 @@ function indexedSceneSource(port) {
   });
  };
  return {
-  scenePkg() { throw new Error('Whole-package loading is unavailable'); },
-  async sceneDir() { return {entry: 'scene.json', read}; },
-  async project() { return {type: 'scene', file: 'scene.json'}; }
+  scenePkg() {
+   throw new Error('Whole-package loading is unavailable');
+  },
+  async sceneDir() {
+   return {entry: 'scene.json', read};
+  },
+  async project() {
+   return {type: 'scene', file: 'scene.json'};
+  }
  };
 }
 window.addEventListener('message', async event => {
  if (event.source !== parent || !event.data) return;
  const {type, fps} = event.data;
+ if (type === 'render-stats') {
+  if (!drewFirstFrame || paused || !scene?.stats?.running) return;
+  const {width, height} = scene.canvas;
+  parent.postMessage({type, fps: scene.stats.fps, width, height}, '*');
+  return;
+ }
  if (type === 'pause' || type === 'resume') {
   paused = type === 'pause';
   if (!drewFirstFrame) return;

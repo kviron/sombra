@@ -3,7 +3,7 @@ export type WallpaperWebStats = {
  fps: number;
  width: number;
  height: number;
- backend: 'WGC' | 'PNG';
+ backend: 'WGC' | 'PNG' | 'Video' | 'Scene';
  p95?: WgcTiming;
 };
 const stages = ['pointerUs', 'captureUs', 'postUs', 'canvasUs', 'ackUs'] as const;
@@ -20,11 +20,48 @@ function percentiles(samples: WgcTiming[]): WgcTiming | undefined {
 const listeners = new Set<(value: WallpaperWebStats | null) => void>();
 let active: Element | undefined;
 
+const availability = new Set<(enabled: boolean) => void>();
+
+export function watchWallpaperStatsEnabled(listener: (enabled: boolean) => void) {
+ availability.add(listener);
+ listener(listeners.size > 0);
+ return () => {
+  availability.delete(listener);
+ };
+}
+
+export function acceptsWallpaperStats(output: Element) {
+ return (
+  listeners.size > 0 &&
+  !(typeof document !== 'undefined' && document.hidden) &&
+  !!output.closest('[data-wallpaper-transition="presented"]')
+ );
+}
+
+function clearWallpaperStats(output: Element) {
+ if (active !== output) return;
+ active = undefined;
+ listeners.forEach(listener => listener(null));
+}
+
+export function reportSceneWallpaperStats(output: Element, stats?: Omit<WallpaperWebStats, 'backend' | 'p95'>) {
+ if (!stats || !acceptsWallpaperStats(output)) {
+  clearWallpaperStats(output);
+  return;
+ }
+ active = output;
+ listeners.forEach(listener => listener({...stats, backend: 'Scene'}));
+}
+
 export function subscribeWallpaperWebStats(listener: (value: WallpaperWebStats | null) => void) {
  listeners.add(listener);
+ if (listeners.size === 1) availability.forEach(notify => notify(true));
  return () => {
   listeners.delete(listener);
-  if (!listeners.size) active = undefined;
+  if (!listeners.size) {
+   active = undefined;
+   availability.forEach(notify => notify(false));
+  }
  };
 }
 
@@ -32,6 +69,7 @@ export function createWallpaperWebStats(output: Element, backend: WallpaperWebSt
  let started = 0;
  let count = 0;
  let last = 0;
+ let previousPresented: number | undefined;
  const timings: WgcTiming[] = [];
  const clear = () => {
   count = 0;
@@ -39,9 +77,12 @@ export function createWallpaperWebStats(output: Element, backend: WallpaperWebSt
  };
  return {
   enabled: () => listeners.size > 0,
-  frame(width?: number, height?: number, now = performance.now(), timing?: WgcTiming) {
-   if (!listeners.size || !width || !height || !output.closest('[data-wallpaper-transition="presented"]')) return;
-   if (active !== output || !count || now - last > 1500) {
+  frame(width?: number, height?: number, now = performance.now(), timing?: WgcTiming, presented?: number) {
+   if (!width || !height || !acceptsWallpaperStats(output)) return;
+   const delta = presented === undefined || previousPresented === undefined ? 1 : presented - previousPresented;
+   previousPresented = presented;
+   if (delta === 0) return;
+   if (active !== output || !count || now - last > 1500 || delta < 0) {
     active = output;
     clear();
     started = now;
@@ -50,7 +91,7 @@ export function createWallpaperWebStats(output: Element, backend: WallpaperWebSt
     listeners.forEach(listener => listener(null));
     return;
    }
-   count++;
+   count += delta;
    if (
     timing &&
     timings.length < maxTimingSamples &&
@@ -68,9 +109,8 @@ export function createWallpaperWebStats(output: Element, backend: WallpaperWebSt
   },
   reset() {
    clear();
-   if (active !== output) return;
-   active = undefined;
-   listeners.forEach(listener => listener(null));
+   previousPresented = undefined;
+   clearWallpaperStats(output);
   }
  };
 }

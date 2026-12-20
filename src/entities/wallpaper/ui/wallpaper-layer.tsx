@@ -1,5 +1,10 @@
 import {useEffect, useRef, useState} from 'react';
 import {tauri} from '@/shared/api';
+import {
+ acceptsWallpaperStats,
+ createWallpaperWebStats,
+ watchWallpaperStatsEnabled
+} from '../model/wallpaper-render-stats';
 import {sceneMime} from '../model/scene-format';
 import {WallpaperScene} from './wallpaper-scene';
 import {workshopWebMime} from '../model/web-wallpaper';
@@ -116,6 +121,50 @@ export function WallpaperLayer({
 
  useEffect(() => {
   const media = ref.current;
+  if (
+   !media ||
+   sampled ||
+   typeof media.requestVideoFrameCallback !== 'function' ||
+   typeof media.cancelVideoFrameCallback !== 'function'
+  )
+   return;
+  const stats = createWallpaperWebStats(media, 'Video');
+  let callbackId: number | undefined;
+  let enabled = false;
+  function stop() {
+   if (callbackId !== undefined) media?.cancelVideoFrameCallback(callbackId);
+   callbackId = undefined;
+   stats.reset();
+  }
+  function queue() {
+   if (enabled && callbackId === undefined && media && !media.paused && !document.hidden)
+    callbackId = media.requestVideoFrameCallback((now, frame) => {
+     callbackId = undefined;
+     if (acceptsWallpaperStats(media)) stats.frame(frame.width, frame.height, now, undefined, frame.presentedFrames);
+     else stats.reset();
+     queue();
+    });
+  }
+  const unsubscribe = watchWallpaperStatsEnabled(value => {
+   enabled = value;
+   if (value) queue();
+   else stop();
+  });
+  const visibility = () => (document.hidden ? stop() : queue());
+  media.addEventListener('playing', queue);
+  media.addEventListener('pause', stop);
+  document.addEventListener('visibilitychange', visibility);
+  return () => {
+   unsubscribe();
+   stop();
+   media.removeEventListener('playing', queue);
+   media.removeEventListener('pause', stop);
+   document.removeEventListener('visibilitychange', visibility);
+  };
+ }, [url, sampled]);
+
+ useEffect(() => {
+  const media = ref.current;
   const canvas = canvasRef.current;
   if (
    !frameRate ||
@@ -127,6 +176,7 @@ export function WallpaperLayer({
    return;
   const ctx = canvas.getContext('2d', {alpha: false});
   if (!ctx) return;
+  const stats = createWallpaperWebStats(canvas, 'Video');
   const interval = 1000 / frameRate;
   let callbackId: number | undefined;
   let stopped = false;
@@ -135,6 +185,7 @@ export function WallpaperLayer({
 
   function stop() {
    stopped = true;
+   stats.reset();
    if (callbackId !== undefined) media?.cancelVideoFrameCallback(callbackId);
    if (hasFrame) setSampled(false);
   }
@@ -151,6 +202,7 @@ export function WallpaperLayer({
      canvas.height = height;
     }
     ctx.drawImage(media, 0, 0, width, height);
+    if (!media.paused && acceptsWallpaperStats(canvas)) stats.frame(width, height, now);
     if (!hasFrame) {
      hasFrame = true;
      setSampled(true);
@@ -168,11 +220,13 @@ export function WallpaperLayer({
   firstFrame();
   media.addEventListener('loadeddata', firstFrame);
   canvas.addEventListener('contextlost', stop);
+  media.addEventListener('pause', stats.reset);
   if (!stopped) callbackId = media.requestVideoFrameCallback(frame);
   return () => {
    stop();
    media.removeEventListener('loadeddata', firstFrame);
    canvas.removeEventListener('contextlost', stop);
+   media.removeEventListener('pause', stats.reset);
   };
  }, [frameRate, url]);
 
@@ -197,7 +251,15 @@ export function WallpaperLayer({
     </div>
    ) : mime === workshopWebMime ? (
     <div style={{filter}} className="relative size-full">
-     <WallpaperWeb url={url} assetId={assetId} frameRate={frameRate} pauseWhenInactive={pauseWhenInactive} pauseWhenHidden={pauseWhenHidden} onReady={onReady} onError={onError} />
+     <WallpaperWeb
+      url={url}
+      assetId={assetId}
+      frameRate={frameRate}
+      pauseWhenInactive={pauseWhenInactive}
+      pauseWhenHidden={pauseWhenHidden}
+      onReady={onReady}
+      onError={onError}
+     />
     </div>
    ) : video ? (
     <div style={{filter}} className="relative size-full">

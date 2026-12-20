@@ -48,3 +48,45 @@ test('WGC timing reports p95 from the active sample and excludes invalid values'
   stop();
  }
 });
+
+test('video counts the presentation counter delta rather than video callbacks', () => {
+ const events = [];
+ const stop = subscribeWallpaperWebStats(value => events.push(value));
+ const video = createWallpaperWebStats({closest: () => true}, 'Video');
+ try {
+  video.frame(3840, 2160, 0, undefined, 100);
+  video.frame(3840, 2160, 500, undefined, 115);
+  video.frame(3840, 2160, 510, undefined, 115);
+  video.frame(3840, 2160, 1000, undefined, 130);
+  assert.deepEqual(events.at(-1), {fps: 30, width: 3840, height: 2160, backend: 'Video'});
+  video.reset();
+  assert.equal(events.at(-1), null);
+ } finally {
+  stop();
+ }
+});
+
+test('scene stats are opt-in, not reported for a staging frame, and clear when paused', async () => {
+ const {reportSceneWallpaperStats, watchWallpaperStatsEnabled} = await import('./wallpaper-render-stats.ts');
+ const active = {closest: () => true};
+ const staged = {closest: () => false};
+ const events = [];
+ const enabled = [];
+ const previous = globalThis.document;
+ globalThis.document = {hidden: false};
+ const unwatch = watchWallpaperStatsEnabled(value => enabled.push(value));
+ const payload = {fps: 23, width: 1440, height: 900};
+ reportSceneWallpaperStats(active, payload);
+ const stop = subscribeWallpaperWebStats(value => events.push(value));
+ try {
+  reportSceneWallpaperStats(staged, payload);
+  reportSceneWallpaperStats(active, payload);
+  reportSceneWallpaperStats(active);
+  assert.deepEqual(events, [{...payload, backend: 'Scene'}, null]);
+ } finally {
+  stop();
+  unwatch();
+  globalThis.document = previous;
+ }
+ assert.deepEqual(enabled, [false, true, false]);
+});

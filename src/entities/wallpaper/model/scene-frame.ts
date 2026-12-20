@@ -1,3 +1,4 @@
+import {acceptsWallpaperStats, reportSceneWallpaperStats, watchWallpaperStatsEnabled} from './wallpaper-render-stats';
 import runtime from './scene-runtime.js?raw';
 
 const errorMessage = 'Не удалось воспроизвести сцену на этом устройстве.';
@@ -42,6 +43,27 @@ export function mountWorkshopScene(
  let disposed = false;
  let ended = false;
  let requestedPause = false;
+ let statsTimer: number | undefined;
+ let statsRequested = false;
+ const stopStats = () => {
+  window.clearInterval(statsTimer);
+  statsTimer = undefined;
+  statsRequested = false;
+  reportSceneWallpaperStats(host);
+ };
+ const unwatchStats = watchWallpaperStatsEnabled(enabled => {
+  stopStats();
+  if (enabled)
+   statsTimer = window.setInterval(() => {
+    if (!ended || requestedPause || !acceptsWallpaperStats(host)) {
+     reportSceneWallpaperStats(host);
+     statsRequested = false;
+     return;
+    }
+    statsRequested = true;
+    frame.contentWindow?.postMessage({type: 'render-stats'}, '*');
+   }, 1000);
+ });
  let entries: MessagePort | undefined;
  let queued = 0;
  let readQueue = Promise.resolve();
@@ -60,6 +82,25 @@ export function mountWorkshopScene(
  }
  function onMessage(event: MessageEvent) {
   if (!frame.contentWindow || event.source !== frame.contentWindow || event.origin !== 'null') return;
+  if (event.data?.type === 'render-stats') {
+   if (!statsRequested || requestedPause || !acceptsWallpaperStats(host)) return;
+   statsRequested = false;
+   const {fps, width, height} = event.data;
+   if (
+    typeof fps === 'number' &&
+    Number.isFinite(fps) &&
+    fps >= 0 &&
+    fps <= 360 &&
+    Number.isSafeInteger(width) &&
+    width > 0 &&
+    width <= 32768 &&
+    Number.isSafeInteger(height) &&
+    height > 0 &&
+    height <= 32768
+   )
+    reportSceneWallpaperStats(host, {fps: Math.round(fps), width, height});
+   return;
+  }
   if (event.data?.type === 'ready') finish();
   else if (event.data?.type === 'failed') {
    const late = ended;
@@ -93,11 +134,17 @@ export function mountWorkshopScene(
  }
  function setPaused(paused: boolean) {
   requestedPause = paused;
+  if (paused) {
+   statsRequested = false;
+   reportSceneWallpaperStats(host);
+  }
   if (!disposed) frame.contentWindow?.postMessage({type: paused ? 'pause' : 'resume'}, '*');
  }
  function dispose() {
   if (disposed) return;
   disposed = true;
+  unwatchStats();
+  stopStats();
   window.removeEventListener('message', onMessage);
   entries?.close();
   release();
