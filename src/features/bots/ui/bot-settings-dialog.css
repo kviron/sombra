@@ -88,10 +88,6 @@
  }
 }
 
-/* «Модель и размышление»: вендорный Elements SettingsPanel внутри диалога.
-   Его разметка чужая, поэтому плотность и состояния остаются здесь.
-   Подписи .bot-model-note и .bot-model-current держат (0,2,0): теговое правило
-   `.bot-management-dialog p` выше по специфичности, чем утилиты слоя. */
 .bot-model-settings .bot-model-note {
  margin: 0 0 12px;
  font-size: 12px;
@@ -103,25 +99,4 @@
  font-size: 12px;
  line-height: 1.5;
  overflow-wrap: anywhere;
-}
-
-.bot-model-settings .elements-settings label {
- margin: 0;
- gap: 6px;
- font-size: 12px;
-}
-
-.bot-model-settings .elements-settings button[aria-pressed] {
- min-height: 0;
- padding: 3px 10px;
- border-radius: 999px;
- background: transparent;
- font-size: 12px;
- line-height: 1.6;
- font-weight: 500;
-}
-
-.bot-model-settings .elements-settings button[aria-pressed]:disabled {
- opacity: 0.6;
- cursor: default;
 }

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru" class="dark">
+ <meta charset="utf-8" />
+ <meta name="viewport" content="width=device-width, initial-scale=1" />
+ <title>Настройки модели бота</title>
+ <div id="app"></div>
+ <script type="module">
+  import '@/app/styles/index.css';
+  import {createElement as h} from 'react';
+  import {createRoot} from 'react-dom/client';
+  import {BotSettingsDialog} from '@/features/bots/ui/bot-settings-dialog';
+  import {botService} from '@/features/bots/model/services/bot-service';
+  import {TooltipProvider} from '@/shared/ui/tooltip';
+  const base = {model:'gpt-fixture-one',reasoning:'low',revision:4,modelDefault:false,reasoningDefault:false};
+  botService.modelSettings = async () => base;
+  botService.updateModelSettings = async payload => {
+   window.saved = payload;
+   return {...base,...payload,revision:5,modelDefault:!payload.model,reasoningDefault:!payload.reasoning};
+  };
+  const bot = {id:'bot-fixture',owner:'fixture-owner',name:'Fixture',username:'fixture',
+   modelSettings:{models:location.search ? [] : ['gpt-fixture-one','gpt-fixture-two']}};
+  const state = {me:{id:'fixture-owner',bot:false},users:[],groups:[],dialogs:[],friends:[],stickers:[],bots:[],messages:[]};
+  createRoot(document.querySelector('#app')).render(h(TooltipProvider,null,h(BotSettingsDialog,{
+   bot,state,refresh:async()=>{},onClose:()=>{}
+  })));
+ </script>
+</html>
