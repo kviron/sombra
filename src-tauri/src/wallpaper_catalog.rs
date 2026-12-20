@@ -1,3 +1,5 @@
+mod import_plan;
+
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -8,7 +10,7 @@ use tauri::{ipc::Response, path::BaseDirectory, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::wallpapers::{
-    direct_file, media_type, read_bounded, root, save_bytes, Asset, FILE_LIMIT, MANIFEST_LIMIT,
+    direct_file, media_type, read_bounded, root, Asset, FILE_LIMIT, MANIFEST_LIMIT,
 };
 
 const LINK: &str = ".catalog-directory.json";
@@ -940,86 +942,13 @@ fn rotation_input(entry: &Project, expected: &str) -> Result<File, String> {
 pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library: Option<bool>, scene_copy_request: Option<String>, poster: Option<bool>, expected_rotation_key: Option<String>) -> Result<Asset, String> {
     let cache = root(&window)?;
     let control = scene_copy_request.map(crate::workshop_scene_copy::SceneCopy::register).transpose()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let library = library.unwrap_or(false);
-        let operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
-        let entry = catalog_project(&cache, &id, library)?;
-        let mut pinned = if let Some(expected) = &expected_rotation_key {
-            if library || poster.unwrap_or(false) { return Err(BAD_ITEM.into()); }
-            Some(rotation_input(&entry, expected)?)
-        } else {
-            None
-        };
-        let managed = entry.item.managed == Some(true);
-        let replacement = managed && crate::workshop_retry::is_replacement_media(&cache, &id, entry.media.as_deref().or(entry.preview.as_deref()));
-        if !poster.unwrap_or(false) && !library {
-            if let Some((path, mime)) = stream_for_project(&cache, &id, &entry) {
-                // Stream registration rechecks the chosen managed source under its own gate.
-                drop(operation);
-                let result = crate::wallpapers::save_stream_reference(&cache, &id, mime, &path);
-                // On Windows a checked read handle prevents either replacement
-                // or writes until stream reference identity has been registered.
-                drop(pinned);
-                return result;
-            }
-        }
-        let asset = if poster.unwrap_or(false) {
-            save_bytes(&cache, &project_preview(&entry, library)?)?
-        } else if entry.item.import_kind == Some("web") {
-            let path = entry.media.as_deref().ok_or(BAD_ITEM)?;
-            crate::wallpapers::save_web(&cache, &crate::wallpaper_web::bundle(path)?)?
-        } else if entry.item.import_kind == Some("scene") {
-            let path = entry.media.as_deref().ok_or(BAD_ITEM)?;
-            let scene = match pinned.take() {
-                Some(file) => crate::workshop_scene::DiskScene::from_handle(file)?,
-                None => crate::workshop_scene::DiskScene::open(path)?,
-            };
-            // A large local copy only needs its pinned input. Do not hold the managed
-            // catalog gate during disk I/O. Managed identity is checked again on return.
-            drop(operation);
-            let asset = crate::wallpapers::save_scene(&cache, scene, control.as_ref())?;
-            if !managed && expected_rotation_key.is_none() { return Ok(asset); }
-            let _operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
-            if let Some(expected) = &expected_rotation_key {
-                if !catalog_project(&cache, &id, library).ok().is_some_and(|active| {
-                    active.item.rotation_key.as_ref() == Some(expected)
-                }) {
-                    crate::wallpapers::discard_unpublished_scene(&cache, &asset);
-                    return Err(BAD_ITEM.into());
-                }
-            }
-            if !managed { return Ok(asset); }
-            if catalog_project(&cache, &id, library).ok().is_some_and(|current| {
-                current.item.managed == Some(true) && current.media.as_deref() == Some(path)
-            }) {
-                return crate::wallpapers::track_workshop_copy(&cache, asset, &id, replacement);
-            }
-            // The UUID scene remains a self-contained snapshot. Never associate it with
-            // a replacement folder/item that we didn't open.
-            return Ok(asset);
-        } else {
-            let bytes = match pinned.take() {
-                Some(file) => {
-                    let path = entry.media.as_deref().ok_or(BAD_ITEM)?;
-                    let kind = entry.item.import_kind.ok_or(BAD_ITEM)?;
-                    let mut bytes = Vec::new();
-                    (&file).take(FILE_LIMIT + 1).read_to_end(&mut bytes).map_err(|_| BAD_ITEM)?;
-                    if bytes.len() as u64 > FILE_LIMIT
-                        || rotation_key_for_open(path, kind, &file).as_ref() != expected_rotation_key.as_ref()
-                    { return Err(BAD_ITEM.into()); }
-                    bytes
-                }
-                None => project_media(&entry)?,
-            };
-            save_bytes(&cache, &bytes)?
-        };
-        if managed {
-            return crate::wallpapers::track_workshop_copy(&cache, asset, &id, replacement);
-        }
-        Ok(asset)
-    })
-    .await
-    .map_err(|_| BAD_ITEM)?
+    let plan = import_plan::Plan {
+        cache, item: id, library: library.unwrap_or(false), poster: poster.unwrap_or(false),
+        rotation_key: expected_rotation_key, scene_copy: control,
+    };
+    tauri::async_runtime::spawn_blocking(move || import_plan::execute(plan))
+        .await
+        .map_err(|_| BAD_ITEM)?
 }
 
 fn open_workshop_item(id: &str, mut open: impl FnMut(&str) -> bool) -> Result<(), String> {

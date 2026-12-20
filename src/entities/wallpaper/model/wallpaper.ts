@@ -165,18 +165,14 @@ export function suspendWallpaperForRemoval(scope: string, selection: string, ass
  };
 }
 
-export async function setWallpaper(scope: string, value?: Selection, signInScope?: string, automatic = false) {
+function persistWallpaperSelection(scope: string, value?: Selection, signInScope?: string, automatic = false) {
  const previous = parseSelection(rawFor(scope));
  const raw = value ? JSON.stringify(value) : null;
- try {
-  if (raw) localStorage.setItem(prefix + scope, raw);
-  else localStorage.removeItem(prefix + scope);
- } catch (error) {
-  if (value?.mode === 'custom') await remove(value.asset).catch(() => {});
-  throw error;
- }
+ if (raw) localStorage.setItem(prefix + scope, raw);
+ else localStorage.removeItem(prefix + scope);
  retiringLayers.delete(scope);
- selectionIntents.set(scope, Symbol());
+ const intent = Symbol();
+ selectionIntents.set(scope, intent);
  if (!automatic) manualChoices.set(scope, performance.now());
  pendingSelections.delete(scope);
  const pending = stagedWallpaper(scope);
@@ -194,13 +190,33 @@ export async function setWallpaper(scope: string, value?: Selection, signInScope
   }
  }
  window.dispatchEvent(new Event(change));
- if (previous?.mode === 'custom') {
-  try {
-   if (!keep(previous.asset.source).has(previous.asset.id)) await remove(previous.asset);
-  } catch {
-   /* Prune can clean later. */
-  }
+ const accepted = selectionIntents.get(scope) === intent && rawFor(scope) === raw;
+ return {accepted, raw, cleanup: releasePreviousWallpaper(previous)};
+}
+
+async function releasePreviousWallpaper(previous: Selection | undefined) {
+ if (previous?.mode !== 'custom') return;
+ try {
+  if (!keep(previous.asset.source).has(previous.asset.id)) await remove(previous.asset);
+ } catch {
+  /* Prune can clean later. */
  }
+}
+
+/** Returns explicit commit acceptance; asynchronous cache cleanup never decides it. */
+export function commitAutomaticWallpaper(scope: string, value: Selection, signInScope: string) {
+ return persistWallpaperSelection(scope, value, signInScope, true);
+}
+
+export async function setWallpaper(scope: string, value?: Selection, signInScope?: string) {
+ let commit;
+ try {
+  commit = persistWallpaperSelection(scope, value, signInScope);
+ } catch (error) {
+  if (value?.mode === 'custom') await remove(value.asset).catch(() => {});
+  throw error;
+ }
+ await commit.cleanup;
 }
 async function saveBrowser(file: File): Promise<Asset> {
  if (!file.size || file.size > assetLimit) throw new Error('Выберите файл не больше 32 МиБ.');

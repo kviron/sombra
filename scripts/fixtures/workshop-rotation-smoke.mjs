@@ -42,6 +42,15 @@ try {
    id: '4', title: 'Только превью', kind: 'scene', importKind: 'preview', tags: []
   }];
   globalThis.rotationCalls = [];
+  const save = window.Storage.prototype.setItem;
+  window.Storage.prototype.setItem = function(key, value) {
+   if (key === 'sombra.wallpaper.v1.app' && globalThis.rejectRotationStore) {
+    globalThis.rejectRotationStore = false;
+    globalThis.rejectedRotationAsset = JSON.parse(value).asset.id;
+    throw new Error('Synthetic wallpaper persistence failure');
+   }
+   return save.call(this, key, value);
+  };
   globalThis.isTauri = true;
   let nextCallback = 0;
   let idSerial = 0;
@@ -139,6 +148,15 @@ try {
  await page.evaluate(() => {globalThis.failNextRotation = true;});
  await tick();
  await page.getByText('Этот фон не открылся. Текущий фон оставлен.').waitFor();
+ await picked('1');
+ await awaitTimer(300_000);
+ // Persistence failure is not a commit; clean exactly this unpresented import once.
+ await page.evaluate(() => {globalThis.rejectRotationStore = true;});
+ await tick();
+ const rejected = await page.waitForFunction(() => globalThis.rejectedRotationAsset);
+ const failedAsset = await rejected.jsonValue();
+ await page.waitForFunction(id => globalThis.rotationCalls.filter(([name, args]) =>
+  name === 'remove_wallpaper' && args.id === id).length === 1, failedAsset);
  await picked('1');
  await awaitTimer(300_000);
  await page.evaluate(() => {globalThis.deferNextRotation = true;});

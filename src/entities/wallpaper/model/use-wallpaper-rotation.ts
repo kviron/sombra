@@ -7,7 +7,7 @@ import {currentRotationConfig, setRotationStatus, useRotationConfig} from './rot
 import {getLocalCatalogRevision, localCatalogIsChanging} from './workshop-catalog-cache';
 import {
  currentWallpaperIntent, currentWallpaperSelection, hasPendingWallpaperSelection, lastManualWallpaperChoice,
- setWallpaper, stageWallpaperApply
+ commitAutomaticWallpaper, stageWallpaperApply
 } from './wallpaper';
 
 function useRotationPaused(active: boolean, {pauseWhenInactive, pauseWhenHidden}: WallpaperPausePreferences) {
@@ -123,15 +123,15 @@ export function useWallpaperRotation(profile: string | undefined, blocked: boole
     stage = stageWallpaperApply(appScope, candidate, signal);
     await stage.ready;
     if (!stillCurrent()) return;
-    const commit = setWallpaper(appScope, candidate, profile, true);
-    if (currentWallpaperSelection(appScope) === JSON.stringify(candidate)) {
+    const commit = commitAutomaticWallpaper(appScope, candidate, profile);
+    if (commit.accepted) {
      committed = true;
      stage.settle(true);
      state.displayed = next.id;
-     state.selection = currentWallpaperSelection(appScope);
+     state.selection = commit.raw;
      setRotationStatus(profile, undefined);
     }
-    await commit;
+    await commit.cleanup;
    } catch {
     if (stillCurrent()) setRotationStatus(profile, 'failed');
    } finally {
