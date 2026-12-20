@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -86,6 +88,7 @@ internal static class Renderer
         Isolation.Require(await ready.Task.WaitAsync(Program.Deadline));
         await Task.Delay(35);
         byte[]? last=null;
+        bool useFastCapture=true;
         while (!failed) {
             int command=await Task.Run(input.ReadByte);
             if(command<0) return;
@@ -98,10 +101,19 @@ internal static class Renderer
                         if (!core.IsSuspended) await MovePointer(core,x,y);
                     }
                     if (!core.IsSuspended) {
-                        using var pixels=new CappedMemoryStream(Frame.Bound(width,height));
-                        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,pixels).WaitAsync(Program.Deadline);
-                        last=pixels.ToArray();
-                        Frame.Validate(last,width,height);
+                        if (useFastCapture) {
+                            try { last=await CaptureFast(core,width,height); }
+                            catch (Exception ex) when (ex is COMException or InvalidDataException or JsonException or FormatException or InvalidOperationException) {
+                                // Older engines or different DPI geometry must keep the original appearance.
+                                useFastCapture=false;
+                            }
+                        }
+                        if (!useFastCapture) {
+                            using var pixels=new CappedMemoryStream(Frame.Bound(width,height));
+                            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,pixels).WaitAsync(Program.Deadline);
+                            last=pixels.ToArray();
+                            Frame.Validate(last,width,height);
+                        }
                     }
                     Isolation.Require(last is not null);
                     break;
@@ -122,6 +134,25 @@ internal static class Renderer
                 output.Write(last);
             }
         }
+    }
+
+    // Trusted renderer-only call with fixed parameters. The page has no CDP or host bridge.
+    // PNG dimensions and size must match the existing transport contract.
+    static async Task<byte[]> CaptureFast(CoreWebView2 core,int width,int height)
+    {
+        const string args="""{"format":"png","optimizeForSpeed":true,"fromSurface":true,"captureBeyondViewport":false}""";
+        long encodedBound=((Frame.Bound(width,height)+2L)/3)*4;
+        string json=await core.CallDevToolsProtocolMethodAsync("Page.captureScreenshot",args).WaitAsync(Program.Deadline);
+        if (json.Length>encodedBound+64) throw new InvalidDataException();
+        using var doc=JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind!=JsonValueKind.Object ||
+            !doc.RootElement.TryGetProperty("data",out var field) || field.ValueKind!=JsonValueKind.String)
+            throw new InvalidDataException();
+        string data=field.GetString()!;
+        if (data.Length>encodedBound) throw new InvalidDataException();
+        byte[] png=Convert.FromBase64String(data);
+        Frame.Validate(png,width,height);
+        return png;
     }
 
     // The wallpaper sees only standard synthetic DOM movement; no focus, buttons, audio,

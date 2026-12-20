@@ -11,6 +11,10 @@ This optional helper hosts **offline** Workshop HTML/CSS/JavaScript/WebGL outsid
 
 The browser sandbox, Windows token isolation and WebView2 itself are security dependencies. This is intentionally not an emulator for binary plugins, external web sites or wallpaper-engine-specific privileged APIs. It does not introduce a user permission to execute outside the sandbox.
 
+The worker prefers WebView2's fixed Page.captureScreenshot call with lossless PNG and Chromium's fast encoder. Only the trusted worker can call it; the document cannot choose the method or parameters and gains no bridge. The worker bounds the response, decodes and validates the expected exact PNG surface, and switches back to the original WebView2 capture for an unsupported call or invalid geometry. The supervisor still attests the same process roster and validates the same PNG protocol before forwarding. Timeouts still fail closed.
+
+A Windows A/B of the native helper (synthetic animation, request → validated PNG pipe, not Tauri IPC or browser decode) measured 7.04 → 9.39 FPS at 720p, 4.55 → 6.81 at 1080p, and 1.60 → 2.47 at 4K. Capture tail latency p95 was 164 → 128 ms, 276 → 167 ms, and 723 → 496 ms, respectively. The faster encoder produces larger PNGs; these numbers do not imply the same gain after IPC and decode or on other projects. This is not direct GPU composition.
+
 ## Protocol
 
 `SombraWorkshopWeb.exe --supervise <validated-envelope-path> <width> <height>`
