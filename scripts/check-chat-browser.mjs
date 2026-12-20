@@ -11,7 +11,8 @@ const fixtures = [
  '/scripts/fixtures/sticker-agent-chat.html',
  '/scripts/fixtures/group-background.html',
  '/scripts/fixtures/desktop-accounts.html',
- '/scripts/fixtures/workshop-download.html'
+ '/scripts/fixtures/workshop-download.html',
+ '/scripts/fixtures/wallpaper-titlebar-stats.html'
 ];
 const browserPath =
  process.env.SOMBRA_TEST_BROWSER ||
