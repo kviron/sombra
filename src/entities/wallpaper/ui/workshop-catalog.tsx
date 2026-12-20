@@ -1,5 +1,5 @@
 import {workshopWebMime} from '../model/web-wallpaper';
-import {acknowledgeWorkshopCatalog, forgetRemovedWorkshopItem, useWorkshopCompletedItems} from '../model/workshop-download';
+import {acknowledgeWorkshopCatalog, forgetRemovedWorkshopItem, startWorkshopTransfer, transferActive, useWorkshopCompletedItems, useWorkshopDownloaderStatus, useWorkshopTransfer} from '../model/workshop-download';
 import {overlayCompletedWorkshopItems} from '../model/workshop-installed';
 import {useWorkshopSteamHandoff} from '../model/workshop-steam-handoff';
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
@@ -16,6 +16,7 @@ import {FAVORITES, filterCatalog, PAGE_SIZE, readFavorites, workshopKinds} from 
 import {currentWallpaperSelection, setWallpaper, stageWallpaperApply} from '../model/wallpaper';
 import {sceneMime} from '../model/scene-format';
 
+import {WorkshopDownloadOverlay} from './workshop-download';
 import {WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {WorkshopOnline} from './workshop-online';
 import {WorkshopEntryCard} from './workshop-entry-card';
@@ -315,10 +316,21 @@ export function WorkshopCatalog({
    const next = await tauri.commands.wallpapers.pickCatalog();
    if (next) replace(next);
   });
+ const repairStatus = useWorkshopDownloaderStatus();
+ const transfer = useWorkshopTransfer();
+ function repair(item: CatalogItem) {
+  return item.retryDownload ? {
+   disabled: transferActive(transfer) || repairStatus !== 'ready',
+   start: () => void startWorkshopTransfer({id: item.id, title: item.title, tags: item.tags, previewUrl: null}, true)
+  } : undefined;
+ }
  function removeDownloaded(item: CatalogItem) {
   if (!item.managed || !window.confirm('Удалить скачанную в Sombra копию «' + item.title + '»?')) return;
   void run(async () => {
-   const result = await tauri.commands.wallpapers.removeManagedWorkshopItem(item.id);
+   const result = await tauri.commands.wallpapers.removeManagedWorkshopItem(item.id).catch(reason => {
+    if (reason === 'workshop-in-use') throw new Error('These wallpapers are in use. Change the wallpaper or close its preview before deleting.');
+    throw reason;
+   });
    forgetRemovedWorkshopItem(item.id);
    setCatalog(current => current ? {...current, items: current.items.filter(entry => entry.id !== item.id)} : current);
    await readCatalog();
@@ -329,6 +341,9 @@ export function WorkshopCatalog({
   <WorkshopEntryCard
    key={generation + ':' + item.id}
    entry={{local: item}}
+   repair={repair(item)}
+   transferring={transfer?.item.id === item.id && transferActive(transfer)}
+   overlay={transfer?.item.id === item.id && <WorkshopDownloadOverlay transfer={transfer} />}
    applyToSelf={applyToSelf}
    busy={busy}
    onApply={apply}
@@ -498,6 +513,7 @@ export function WorkshopCatalog({
         columns={columns}
         onApply={apply}
         onRemove={removeDownloaded}
+        onRepair={repair}
         applyToSelf={applyToSelf}
         busyApplying={busy}
         onRefresh={native ? refresh : undefined}

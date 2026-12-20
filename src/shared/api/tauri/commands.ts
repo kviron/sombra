@@ -75,11 +75,12 @@ export const commands = {
   catalogVideoUrl: (id: string) => invoke<{url: string; token: string}>('workshop_catalog_video_url', {id}),
   releaseVideo: (token: string) => invoke<void>('release_wallpaper_video', {token}),
   remove: (id: string) => invoke<void>('remove_wallpaper', {id}),
+  workshopOrigin: (id: string) => invoke<string | null>('wallpaper_workshop_origin', {id}),
   removeManagedWorkshopItem: (id: string) => invoke<'removed' | 'cleanupPending'>('remove_managed_workshop_item', {id}),
   openSteamWorkshopItem: (id: string) => invoke<void>('open_steam_workshop_item', {id}),
   workshopDownloaderStatus: () => invoke<WorkshopDownloaderStatus>('workshop_downloader_status'),
-  downloadWorkshopItem: (id: string, attempt: string, updates: Channel<WorkshopDownloadEvent>) =>
-   invoke<CatalogItem>('download_workshop_item', {id, attempt, updates}),
+  downloadWorkshopItem: (id: string, attempt: string, updates: Channel<WorkshopDownloadEvent>, retry = false) =>
+   invoke<CatalogItem>('download_workshop_item', {id, attempt, updates, retry}),
   cancelWorkshopDownload: (attempt: string) => invoke<void>('cancel_workshop_download', {attempt}),
   steamSignIn: (attempt: string) => invoke<string>('wallpaper_steam_sign_in', {attempt}),
   steamCancel: (attempt: string) => invoke<void>('wallpaper_steam_cancel', {attempt})

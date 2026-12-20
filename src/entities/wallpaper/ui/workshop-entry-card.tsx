@@ -18,7 +18,7 @@ type Remote = {
 type Entry = {local: CatalogItem; remote?: Remote} | {local?: CatalogItem; remote: Remote};
 
 export function WorkshopEntryCard({
- entry, transferring, overlay, applyToSelf, busy, onApply, extra, secondary, favorite, onRemove
+ entry, transferring, overlay, applyToSelf, busy, onApply, extra, secondary, favorite, onRemove, repair
 }: {
  entry: Entry;
  transferring?: boolean;
@@ -30,6 +30,7 @@ export function WorkshopEntryCard({
  secondary?: ReactNode;
  favorite?: {selected: boolean; toggle: () => void};
  onRemove?: (item: CatalogItem) => void;
+ repair?: {start: () => void; disabled: boolean};
 }) {
  const {local, remote} = entry;
  const title = local?.title ?? remote?.item.title ?? '';
@@ -38,9 +39,15 @@ export function WorkshopEntryCard({
  const direct = action === 'download' ? remote?.download : undefined;
  const steam = action === 'steam' && remote ? {href: workshopItem(remote.item.id), onClick: remote.openInSteam} : undefined;
  const remove = local?.managed && onRemove && !transferring ? () => onRemove(local) : undefined;
- const menu = apply || direct || steam || favorite || remove ? (portal: HTMLElement | null) => (
+ const removeReason = local && !local.managed && onRemove
+  ? local.legacy
+   ? 'Старая копия: Sombra не может удалить её файлы'
+   : 'Внешняя копия: удалить можно в папке источника'
+  : undefined;
+ const repairAction = local?.retryDownload && !transferring && !overlay ? repair : undefined;
+ const menu = apply || direct || steam || favorite || remove || removeReason || repairAction ? (portal: HTMLElement | null) => (
   <WorkshopCardMenu action={action} busy={busy || (action === 'download' && !!remote?.disabled)}
-   onApply={apply} onDownload={direct} steam={steam} favorite={favorite} remove={remove} portalContainer={portal} />
+   onApply={apply} onDownload={direct} steam={steam} favorite={favorite} remove={remove} removeReason={removeReason} repair={repairAction} portalContainer={portal} />
  ) : undefined;
  const applyLabel = action === 'poster' ? 'Установить статичное превью' : applyToSelf ? 'Установить для себя' : 'Установить фон';
  const downloadSize = (action === 'download' || action === 'steam') ? workshopSize(remote?.item.publishedFileBytes) : undefined;
@@ -63,6 +70,12 @@ export function WorkshopEntryCard({
     </span>
    )}
   >
+   {repairAction && (
+    <WorkshopCardAction label="Скачать заново в Sombra" tip="Скачать новую копию, не трогая старую" download
+     disabled={busy || repairAction.disabled} onClick={repairAction.start}>
+     <Download aria-hidden />
+    </WorkshopCardAction>
+   )}
    {apply && (
     <WorkshopCardAction label={applyLabel} tip={applyTip} disabled={busy} onClick={apply}>
      <Check aria-hidden />

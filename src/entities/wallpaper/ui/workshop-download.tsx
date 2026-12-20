@@ -163,7 +163,7 @@ export function WorkshopDownloadOverlay({transfer}: {transfer: WorkshopTransfer}
       variant="ghost"
       className={overlayButton}
       aria-label={'Повторить загрузку: ' + item.title}
-      onClick={() => void startWorkshopTransfer(item)}
+      onClick={() => void startWorkshopTransfer(item, transfer.repair)}
      >
       <RotateCcw aria-hidden="true" />
      </Button>

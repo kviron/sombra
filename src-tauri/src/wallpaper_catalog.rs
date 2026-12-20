@@ -32,6 +32,10 @@ pub struct CatalogItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     managed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    legacy: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) retry_download: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     video_issue: Option<VideoIssue>,
 }
 
@@ -287,6 +291,8 @@ fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
             import_kind,
             preview_mime,
             managed: None,
+            legacy: None,
+            retry_download: None,
             video_issue,
         },
         media,
@@ -381,6 +387,8 @@ fn library_project(base: &Path, name: &str) -> Option<Project> {
             import_kind: Some(if image { "image" } else { "video" }),
             preview_mime: Some(mime),
             managed: None,
+            legacy: None,
+            retry_download: None,
             video_issue: None,
         },
         gif_preview: false,
@@ -427,15 +435,31 @@ fn managed_video_limit() -> u64 {
 }
 
 pub(crate) fn managed_large_video(cache: &Path, id: &str) -> Option<(PathBuf, &'static str)> {
+    managed_video_candidate(cache, id, None)
+}
+
+pub(crate) fn referenced_large_video(cache: &Path, id: &str, replacement: bool) -> Option<(PathBuf, &'static str)> {
+    managed_video_candidate(cache, id, Some(replacement))
+}
+
+fn managed_video_candidate(cache: &Path, id: &str, replacement: Option<bool>) -> Option<(PathBuf, &'static str)> {
     if !cfg!(windows) || !valid_id(id) {
         return None;
     }
     let base = managed_workshop(cache).ok()?;
-    let item_dir = base.join(id);
-    if !directory(&item_dir) || item_dir.canonicalize().ok()?.parent() != Some(base.as_path()) {
+    let entry = match replacement {
+        None => managed_project(&base, id)?,
+        Some(false) => read_managed_project(&base, id)?,
+        Some(true) => {
+            let folder = crate::workshop_retry::directory(&base, false)?;
+            if !crate::workshop_retry::confirmed_copy(&folder.join(id), id) { return None; }
+            read_managed_project(&folder, id)?
+        }
+    };
+    let item_dir = entry.media.as_deref()?.parent()?.to_path_buf();
+    if !directory(&item_dir) || item_dir.canonicalize().ok()?.as_path() != item_dir {
         return None;
     }
-    let entry = managed_project(&base, id)?;
     if entry.item.import_kind != Some("video") { return None; }
     let media = entry.media?;
     let (path, mime) = probe(&item_dir, media.file_name()?.to_str()?, managed_video_limit(), "video/")?;
@@ -465,9 +489,26 @@ pub async fn workshop_catalog_video_url(window: WebviewWindow, id: String) -> Re
 }
 
 fn managed_project(base: &Path, id: &str) -> Option<Project> {
-    let mut entry = read_managed_project(base, id)?;
-    if crate::workshop_ownership::owned_files(&base.join(id), id).is_ok() { entry.item.managed = Some(true); }
+    let target = managed_project_path(base, id)?;
+    let mut entry = read_managed_project(target.parent()?, id)?;
+    if crate::workshop_retry::confirmed_copy(&target, id) {
+        entry.item.managed = Some(true);
+    } else {
+        entry.item.legacy = Some(true);
+        entry.item.retry_download = (availability_rank(&entry.item) < 2).then_some(true);
+    }
     Some(entry)
+}
+
+/// One path decision for listing, previewing, applying and removing. A replacement must have
+/// a valid receipt and the exact recorded contents. The old project is never renamed or adopted.
+pub(crate) fn managed_project_path(base: &Path, id: &str) -> Option<PathBuf> {
+    if !valid_id(id) { return None; }
+    if let Some(replacement) = crate::workshop_retry::directory(base, false).map(|dir| dir.join(id)) {
+        if crate::workshop_retry::confirmed_copy(&replacement, id) { return Some(replacement); }
+    }
+    let original = base.join(id);
+    crate::workshop_retry::direct_directory(base, &original).then_some(original)
 }
 
 fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
@@ -508,7 +549,7 @@ fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
         return has_direct_file.then(|| Project {
             item: CatalogItem {
                 id: id.into(), title: id.into(), kind: "unknown".into(),
-                tags: Vec::new(), import_kind: None, preview_mime: None, managed: None, video_issue: None,
+                tags: Vec::new(), import_kind: None, preview_mime: None, managed: None, legacy: None, retry_download: None, video_issue: None,
             },
             media: None, preview: None, gif_preview: false,
         });
@@ -517,7 +558,7 @@ fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
     Some(Project {
         item: CatalogItem {
             id: id.into(), title: tidy(&name, 120), kind: kind.into(), tags: Vec::new(),
-            import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime), managed: None, video_issue: None,
+            import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime), managed: None, legacy: None, retry_download: None, video_issue: None,
         },
         media: Some(path), preview, gif_preview: false,
     })
@@ -527,22 +568,45 @@ pub(crate) fn managed_item(base: &Path, id: &str) -> Option<CatalogItem> {
     managed_project(base, id).map(|p| p.item)
 }
 
-pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str) -> Result<CatalogItem, String> {
+pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str, retry: bool) -> Result<CatalogItem, String> {
     if !valid_id(id) || stage.file_name().and_then(|n| n.to_str()) != Some(id)
         || stage.parent().and_then(Path::parent) != Some(base)
     {
         return Err(BAD_ITEM.into());
     }
     let _operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
-    let mut item = managed_item(stage.parent().ok_or(BAD_ITEM)?, id)
+    let entry = read_managed_project(stage.parent().ok_or(BAD_ITEM)?, id)
         .ok_or("Steam не вернул файлы этой загрузки.")?;
-    let target = base.join(id);
-    if fs::symlink_metadata(&target).is_ok() {
-        return managed_item(base, id).ok_or_else(|| BAD_ITEM.into());
+    let mut item = entry.item;
+    let verified = || {
+        let path = entry.media.as_deref()?;
+        match item.import_kind {
+            Some("scene") => crate::workshop_scene::DiskScene::open(path).ok().map(|_| ()),
+            Some("web") => crate::wallpaper_web::bundle(path).ok().map(|_| ()),
+            Some("video" | "image") => Some(()),
+            _ => None,
+        }
+    };
+    if retry && verified().is_none() {
+        return Err("Steam не передал файл живых обоев. Исходная копия осталась без изменений.".into());
     }
-    let marked = crate::workshop_ownership::mark_published(stage, id).is_ok();
+    let original = base.join(id);
+    let target = if fs::symlink_metadata(&original).is_ok() {
+        let current = managed_item(base, id).ok_or(BAD_ITEM)?;
+        if !retry || current.retry_download != Some(true) { return Ok(current); }
+        crate::workshop_retry::directory(base, true).ok_or(BAD_FOLDER)?.join(id)
+    } else {
+        original
+    };
+    let _parent = crate::workshop_removal::hold_directory(target.parent().ok_or(BAD_ITEM)?)?;
+    if fs::symlink_metadata(&target).is_ok() { return Err(BAD_ITEM.into()); }
+    let receipt = crate::workshop_ownership::mark_published(stage, id);
+    if retry && receipt.is_err() { return Err("Загруженные файлы не прошли проверку. Исходная копия не изменена.".into()); }
+    let marked = receipt.is_ok();
     fs::rename(stage, target).map_err(|_| "Не удалось сохранить загруженные обои.")?;
     item.managed = marked.then_some(true);
+    item.legacy = (!marked).then_some(true);
+    item.retry_download = (!marked && availability_rank(&item) < 2).then_some(true);
     Ok(item)
 }
 
@@ -555,7 +619,10 @@ fn availability_rank(item: &CatalogItem) -> u8 {
 }
 
 fn prefer_managed(external: &CatalogItem, managed: &CatalogItem) -> bool {
-    availability_rank(managed) > availability_rank(external)
+    let current = availability_rank(external);
+    let local = availability_rank(managed);
+    local > current
+        || (local == current && (managed.managed == Some(true) || managed.retry_download == Some(true)))
 }
 
 fn read_workshop_catalog(cache: &Path, external: Option<PathBuf>) -> Result<Option<Catalog>, String> {
@@ -565,7 +632,10 @@ fn read_workshop_catalog(cache: &Path, external: Option<PathBuf>) -> Result<Opti
     catalog.external = Some(external.is_some());
     if directory(&managed_path(cache)) {
         let base = managed_workshop(cache)?;
-        for (index, entry) in fs::read_dir(&base).map_err(|_| BAD_FOLDER)?.enumerate() {
+        let original_entries = fs::read_dir(&base).map_err(|_| BAD_FOLDER)?;
+        let retry_entries = crate::workshop_retry::directory(&base, false).and_then(|path| fs::read_dir(path).ok());
+        // Scan both sources, including confirmed replacements whose legacy originals were moved by the user.
+        for (index, entry) in original_entries.chain(retry_entries.into_iter().flatten()).enumerate() {
             if index >= MAX_ENTRIES {
                 catalog.limited = true;
                 break;
@@ -777,24 +847,46 @@ pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library
     let cache = root(&window)?;
     let control = scene_copy_request.map(crate::workshop_scene_copy::SceneCopy::register).transpose()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let entry = catalog_project(&cache, &id, library.unwrap_or(false))?;
-        if poster.unwrap_or(false) {
-            return save_bytes(&cache, &project_preview(&entry, library.unwrap_or(false))?);
-        }
-        if entry.item.import_kind == Some("web") {
-            let path = entry.media.as_deref().ok_or(BAD_ITEM)?;
-            return crate::wallpapers::save_web(&cache, &crate::wallpaper_web::bundle(path)?);
-        }
-        if !library.unwrap_or(false) {
-            if let Some((_, mime)) = stream_for_project(&cache, &id, &entry) {
-                return crate::wallpapers::save_stream_reference(&cache, &id, mime);
+        let library = library.unwrap_or(false);
+        let operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
+        let entry = catalog_project(&cache, &id, library)?;
+        let managed = entry.item.managed == Some(true);
+        if !poster.unwrap_or(false) && !library {
+            if let Some((path, mime)) = stream_for_project(&cache, &id, &entry) {
+                // Stream registration rechecks the chosen managed source under its own gate.
+                drop(operation);
+                return crate::wallpapers::save_stream_reference(&cache, &id, mime, &path);
             }
         }
-        if entry.item.import_kind == Some("scene") {
-            let scene = crate::workshop_scene::DiskScene::open(entry.media.as_deref().ok_or(BAD_ITEM)?)?;
-            return crate::wallpapers::save_scene(&cache, scene, control.as_ref());
+        let asset = if poster.unwrap_or(false) {
+            save_bytes(&cache, &project_preview(&entry, library)?)?
+        } else if entry.item.import_kind == Some("web") {
+            let path = entry.media.as_deref().ok_or(BAD_ITEM)?;
+            crate::wallpapers::save_web(&cache, &crate::wallpaper_web::bundle(path)?)?
+        } else if entry.item.import_kind == Some("scene") {
+            let path = entry.media.as_deref().ok_or(BAD_ITEM)?;
+            let scene = crate::workshop_scene::DiskScene::open(path)?;
+            // A large local copy only needs its pinned input. Do not hold the managed
+            // catalog gate during disk I/O. Managed identity is checked again on return.
+            drop(operation);
+            let asset = crate::wallpapers::save_scene(&cache, scene, control.as_ref())?;
+            if !managed { return Ok(asset); }
+            let _operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
+            if catalog_project(&cache, &id, library).ok().is_some_and(|current| {
+                current.item.managed == Some(true) && current.media.as_deref() == Some(path)
+            }) {
+                return crate::wallpapers::track_workshop_copy(&cache, asset, &id);
+            }
+            // The UUID scene remains a self-contained snapshot. Never associate it with
+            // a replacement folder/item that we didn't open.
+            return Ok(asset);
+        } else {
+            save_bytes(&cache, &project_media(&entry)?)?
+        };
+        if managed {
+            return crate::wallpapers::track_workshop_copy(&cache, asset, &id);
         }
-        save_bytes(&cache, &project_media(&entry)?)
+        Ok(asset)
     })
     .await
     .map_err(|_| BAD_ITEM)?
@@ -844,6 +936,140 @@ mod tests {
         assert_eq!(crate::wallpapers::read_cached_asset(&cached).unwrap(), bytes);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn legacy_retry_never_touches_unmarked_original_and_uses_same_owned_copy_for_catalog_and_remove() {
+        let tmp = std::env::temp_dir().join(format!("sombra-retry-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&tmp).unwrap();
+        let base = managed_workshop(&tmp).unwrap();
+        let id = "2981249186";
+        let old = base.join(id);
+        let stage_parent = base.join(".stage-test");
+        let stage = stage_parent.join(id);
+        fs::create_dir(&old).unwrap();
+        fs::create_dir_all(&stage).unwrap();
+        let old_manifest = br#"{"type":"scene","file":"scene.json","preview":"poster.png"}"#;
+        fs::write(old.join("project.json"), old_manifest).unwrap();
+        let poster = b"\x89PNG\r\n\x1a\nlegacy preview";
+        fs::write(old.join("poster.png"), poster).unwrap();
+        let initial = managed_item(&base, id).unwrap();
+        assert_eq!(initial.legacy, Some(true));
+        assert_eq!(initial.retry_download, Some(true));
+        assert_eq!(initial.managed, None);
+        fs::write(stage.join("project.json"), old_manifest).unwrap();
+        fs::write(stage.join("poster.png"), poster).unwrap();
+        assert!(publish_workshop_download(&base, &stage, id, true).is_err());
+        assert_eq!(managed_project_path(&base, id).as_ref(), Some(&old));
+        fs::write(stage.join("project.json"), br#"{"type":"video","file":"live.mp4"}"#).unwrap();
+        fs::write(stage.join("live.mp4"), b"\0\0\0\x18ftypisom playable fixture").unwrap();
+        assert_eq!(publish_workshop_download(&base, &stage, id, false).unwrap().retry_download, Some(true));
+        let repair = publish_workshop_download(&base, &stage, id, true).unwrap();
+        assert_eq!(repair.managed, Some(true));
+        assert_eq!(repair.import_kind, Some("video"));
+        assert_eq!(repair.retry_download, None);
+        assert_eq!(fs::read(old.join("project.json")).unwrap(), old_manifest);
+        assert_eq!(fs::read(old.join("poster.png")).unwrap(), poster);
+        assert!(!old.join(crate::workshop_ownership::MARKER).exists());
+        let target = managed_project_path(&base, id).unwrap();
+        assert_ne!(target, old);
+        assert_eq!(catalog_project(&tmp, id, false).unwrap().media, Some(target.join("live.mp4")));
+        let listed = read_workshop_catalog(&tmp, None).unwrap().unwrap().items;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].managed, Some(true));
+
+        let asset = crate::wallpapers::save_bytes(&tmp, b"\x89PNG\r\n\x1a\nowned cache fixture").unwrap();
+        crate::wallpapers::track_workshop_copy(&tmp, asset, id).unwrap();
+        assert!(crate::wallpapers::has_workshop_reference(&tmp, id).unwrap());
+        assert!(crate::workshop_removal::remove(&tmp, id, |p| fs::remove_file(p)).is_err());
+        let origin = fs::read_dir(&tmp).unwrap().filter_map(Result::ok)
+            .find(|entry| entry.path().extension().is_some_and(|ext| ext == "workshop_ref")).unwrap();
+        fs::remove_file(origin.path()).unwrap();
+        assert_eq!(crate::workshop_removal::remove(&tmp, id, |p| fs::remove_file(p)).unwrap(), crate::workshop_removal::RemovalOutcome::Removed);
+        assert_eq!(fs::read(old.join("project.json")).unwrap(), old_manifest);
+        assert_eq!(fs::read(old.join("poster.png")).unwrap(), poster);
+        assert!(!target.exists());
+        assert_eq!(managed_item(&base, id).unwrap().retry_download, Some(true));
+        assert!(crate::workshop_removal::remove(&tmp, id, |p| fs::remove_file(p)).is_err());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn old_stream_has_its_original_source_even_with_a_confirmed_retry_of_the_same_id() {
+        let tmp = std::env::temp_dir().join(format!("sombra-video-origins-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&tmp).unwrap();
+        let base = managed_workshop(&tmp).unwrap();
+        let id = "21818";
+        let original = base.join(id);
+        let retry = crate::workshop_retry::directory(&base, true).unwrap().join(id);
+        for (dir, filename) in [(&original, "original.mp4"), (&retry, "retry.mp4")] {
+            fs::create_dir(dir).unwrap();
+            let manifest = serde_json::json!({"type": "video", "file": filename});
+            fs::write(dir.join("project.json"), manifest.to_string()).unwrap();
+            fs::write(dir.join(filename), b"\0\0\0\x18ftypisom media fixture").unwrap();
+            fs::OpenOptions::new().write(true).open(dir.join(filename)).unwrap().set_len(FILE_LIMIT + 10).unwrap();
+            crate::workshop_ownership::mark_published(dir, id).unwrap();
+        }
+        let old_path = referenced_large_video(&tmp, id, false).unwrap().0;
+        let new_path = referenced_large_video(&tmp, id, true).unwrap().0;
+        assert_eq!(old_path, original.join("original.mp4"));
+        assert_eq!(new_path, retry.join("retry.mp4"));
+        assert_eq!(managed_large_video(&tmp, id).unwrap().0, new_path);
+        let old = crate::wallpapers::save_stream_reference(&tmp, id, "video/mp4", &old_path).unwrap();
+        let new = crate::wallpapers::save_stream_reference(&tmp, id, "video/mp4", &new_path).unwrap();
+        let old = serde_json::to_value(old).unwrap();
+        let new = serde_json::to_value(new).unwrap();
+        let marker = |value: &serde_json::Value| tmp.join(format!("{}.video_ref", value["id"].as_str().unwrap()));
+        assert_eq!(fs::read_to_string(marker(&old)).unwrap(), id);
+        assert_eq!(fs::read_to_string(marker(&new)).unwrap(), format!("retry:{id}"));
+        assert!(crate::workshop_removal::remove(&tmp, id, |p| fs::remove_file(p)).is_err());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn legacy_manifest_scene_json_can_retry_to_a_canonical_pkg_without_deleting_gif() {
+        let tmp = std::env::temp_dir().join(format!("sombra-scene-retry-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&tmp).unwrap();
+        let base = managed_workshop(&tmp).unwrap();
+        let id = "2981249186";
+        let old = base.join(id);
+        let stage = base.join(".stage-scene-retry").join(id);
+        fs::create_dir(&old).unwrap();
+        fs::create_dir_all(&stage).unwrap();
+        let manifest = br#"{"type":"scene","file":"scene.json","preview":"poster.png"}"#;
+        let poster = b"\x89PNG\r\n\x1a\nlegacy preview";
+        fs::write(old.join("project.json"), manifest).unwrap();
+        fs::write(old.join("poster.png"), poster).unwrap();
+        fs::write(stage.join("project.json"), manifest).unwrap();
+        assert_eq!(managed_item(&base, id).unwrap().retry_download, Some(true));
+
+        let mut package = 8_u32.to_le_bytes().to_vec();
+        let data = br#"{"objects":[]}"#;
+        package.extend(b"PKGV0012");
+        package.extend(1_u32.to_le_bytes());
+        package.extend(10_u32.to_le_bytes());
+        package.extend(b"scene.json");
+        package.extend(0_u32.to_le_bytes());
+        package.extend((data.len() as u32).to_le_bytes());
+        package.extend(data);
+        fs::write(stage.join("scene.pkg"), &package[..12]).unwrap();
+        assert!(publish_workshop_download(&base, &stage, id, true).is_err());
+        assert_eq!(managed_project_path(&base, id).as_ref(), Some(&old));
+        fs::write(stage.join("scene.pkg"), package).unwrap();
+        let result = publish_workshop_download(&base, &stage, id, true).unwrap();
+        assert_eq!(result.import_kind, Some("scene"));
+        assert_eq!(result.managed, Some(true));
+        let project = catalog_project(&tmp, id, false).unwrap();
+        let actual = project.media.unwrap();
+        assert!(actual.ends_with("scene.pkg"));
+        let scene = crate::workshop_scene::DiskScene::open(&actual).unwrap();
+        let asset = crate::wallpapers::save_scene(&tmp, scene, None).unwrap();
+        crate::wallpapers::track_workshop_copy(&tmp, asset, id).unwrap();
+        assert!(crate::wallpapers::has_workshop_reference(&tmp, id).unwrap());
+        assert_eq!(fs::read(old.join("poster.png")).unwrap(), poster);
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
     #[test]
     fn steam_item_opens_the_client_then_uses_official_https_if_needed() {
         let mut opened = Vec::new();
@@ -914,11 +1140,11 @@ mod tests {
         let base = managed_workshop(&cache).unwrap();
         let staging = base.join(".stage-fixture/222");
         fs::create_dir_all(&staging).unwrap();
-        assert!(publish_workshop_download(&base, &staging, "222").is_err());
+        assert!(publish_workshop_download(&base, &staging, "222", false).is_err());
         let video = b"\x1a\x45\xdf\xa3fixture";
         fs::write(staging.join("Clouds.webm"), video).unwrap();
         assert!(managed_item(&base, "222").is_none());
-        let item = publish_workshop_download(&base, &staging, "222").unwrap();
+        let item = publish_workshop_download(&base, &staging, "222", false).unwrap();
         assert_eq!(item.import_kind, Some("video"));
         assert!(!staging.exists());
         assert_eq!(selected_path(&cache, LINK).unwrap().as_ref(), Some(&external));
@@ -1002,7 +1228,7 @@ mod tests {
         let media = stage.join("large.webm");
         fs::write(&media, b"\x1a\x45\xdf\xa3fixture").unwrap();
         File::options().write(true).open(&media).unwrap().set_len(FILE_LIMIT + 1).unwrap();
-                let item = publish_workshop_download(&base, &stage, "123").unwrap();
+                let item = publish_workshop_download(&base, &stage, "123", false).unwrap();
         if cfg!(windows) {
             assert_eq!(item.import_kind, Some("video"));
             let (path, mime) = managed_large_video(&tmp, "123").unwrap();

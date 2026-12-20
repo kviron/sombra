@@ -142,6 +142,7 @@ pub async fn download(
     id: &str,
     attempt: &str,
     updates: Channel<Event>,
+    retry: bool,
 ) -> Download {
     let cancel = CancellationToken::new();
     {
@@ -154,7 +155,7 @@ pub async fn download(
     let _guard = Attempt;
     let base = wallpaper_catalog::managed_workshop(root)?;
     if let Some(item) = wallpaper_catalog::managed_item(&base, id) {
-        return Ok(item);
+        if !retry || item.retry_download != Some(true) { return Ok(item); }
     }
     let probe = exe.clone();
     let verified = tauri::async_runtime::spawn_blocking(move || verified_exe(&probe, expected)).await.map_err(|_| UNAVAILABLE)?;
@@ -231,5 +232,5 @@ pub async fn download(
     if cancel.is_cancelled() {
         return Err(DownloadError::canceled());
     }
-    wallpaper_catalog::publish_workshop_download(&base, &folder, id).map_err(Into::into)
+    wallpaper_catalog::publish_workshop_download(&base, &folder, id, retry).map_err(Into::into)
 }

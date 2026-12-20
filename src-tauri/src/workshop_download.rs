@@ -60,6 +60,7 @@ pub async fn download_workshop_item(
     id: String,
     attempt: String,
     updates: Channel<Event>,
+    retry: Option<bool>,
 ) -> Download {
     let root = wallpapers::root(&window)?;
     if !wallpaper_catalog::valid_id(&id) || uuid::Uuid::parse_str(&attempt).is_err() {
@@ -70,11 +71,11 @@ pub async fn download_workshop_item(
         let (helper, hash) = win::helper(&window).ok_or("В этой сборке нет защищённого помощника Workshop.")?;
         use tauri::Manager;
         let session = window.path().app_local_data_dir().map_err(|_| win::UNAVAILABLE)?.join("workshop-auth");
-        return win::download(&root, &session, helper, hash, &id, &attempt, updates).await;
+        return win::download(&root, &session, helper, hash, &id, &attempt, updates, retry.unwrap_or(false)).await;
     }
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     {
-        let _ = (root, updates);
+        let _ = (root, updates, retry);
         Err(UNSUPPORTED.into())
     }
 }

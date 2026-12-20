@@ -84,17 +84,17 @@ function discardForAccountChange() {
 if (typeof window !== 'undefined') window.addEventListener('authchange', discardForAccountChange);
 if (import.meta.hot) import.meta.hot.dispose(() => window.removeEventListener('authchange', discardForAccountChange));
 
-export async function startWorkshopTransfer(item: SteamWorkshopItem) {
+export async function startWorkshopTransfer(item: SteamWorkshopItem, repair = false) {
  if (status !== 'ready' || activeAttempt) return;
  const attempt = crypto.randomUUID();
  activeAttempt = attempt;
- setTransfer({item, attempt, state: {phase: 'preparing'}});
+ setTransfer({item, attempt, repair, state: {phase: 'preparing'}});
  // The channel belongs to the job, not to the catalog tab or a mounted card.
  let updateChannel: Channel<WorkshopDownloadEvent> | undefined;
  try {
   updateChannel = new Channel<WorkshopDownloadEvent>();
   updateChannel.onmessage = event => setTransfer(applyWorkshopProgress(current, attempt, event));
-  const entry = await tauri.commands.wallpapers.downloadWorkshopItem(item.id, attempt, updateChannel);
+  const entry = await tauri.commands.wallpapers.downloadWorkshopItem(item.id, attempt, updateChannel, repair);
   if (current?.attempt === attempt) {
    completedItems = recordCompletedWorkshopItem(completedItems, entry);
    advance(attempt, {phase: 'complete', entry});

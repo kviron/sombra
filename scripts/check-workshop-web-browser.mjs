@@ -24,6 +24,10 @@ try {
  const frame = page.frameLocator('[data-wallpaper-web]');
  const orbit = frame.locator('.orbit');
  await orbit.waitFor({state: 'attached'});
+ await orbit.evaluate(async el => {
+  for (let frame = 0; frame < 60 && !el.getAnimations().length; frame++)
+   await new Promise(resolve => window.requestAnimationFrame(resolve));
+ });
  const computed = await orbit.evaluate(el => ({
   animation: getComputedStyle(el).animationName, color: getComputedStyle(el).color,
   elapsed: Number(el.getAnimations()[0].currentTime), origin: window.origin

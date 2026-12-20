@@ -23,6 +23,8 @@ pub struct Asset {
     source: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream: Option<bool>,
+    #[serde(rename = "workshopId", skip_serializing_if = "Option::is_none")]
+    workshop_id: Option<String>,
 }
 
 fn path_in_cache(root: &Path, id: &str) -> Result<PathBuf, String> {
@@ -36,41 +38,69 @@ fn path_in_cache(root: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(root.join(format!("{id}.asset")))
 }
 
-pub(crate) fn save_stream_reference(root: &Path, item: &str, mime: &'static str) -> Result<Asset, String> {
+pub(crate) fn save_stream_reference(root: &Path, item: &str, mime: &'static str, expected: &Path) -> Result<Asset, String> {
     if !crate::wallpaper_catalog::valid_id(item) || !matches!(mime, "video/mp4" | "video/webm") {
         return Err(UNAVAILABLE.into());
     }
     let _operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| UNAVAILABLE)?;
-    if crate::wallpaper_catalog::managed_large_video(root, item).is_none() {
-        return Err(UNAVAILABLE.into());
-    }
+    let replacement = [false, true].into_iter().find(|&variant| {
+        crate::wallpaper_catalog::referenced_large_video(root, item, variant)
+            .is_some_and(|(path, checked_mime)| path == expected && checked_mime == mime)
+    }).ok_or(UNAVAILABLE)?;
+    let value = if replacement { format!("retry:{item}") } else { item.to_owned() };
     let id = uuid::Uuid::new_v4().simple().to_string();
     let path = path_in_cache(root, &id)?.with_extension("video_ref");
     OpenOptions::new().create_new(true).write(true).open(path)
-        .and_then(|mut file| file.write_all(item.as_bytes()))
+        .and_then(|mut file| file.write_all(value.as_bytes()))
         .map_err(|_| UNAVAILABLE)?;
-    Ok(Asset { id, mime, source: "desktop", stream: Some(true) })
+    Ok(Asset { id, mime, source: "desktop", stream: Some(true), workshop_id: Some(item.into()) })
 }
 
-fn stream_reference(root: &Path, id: &str) -> Result<String, String> {
-    let path = path_in_cache(root, id)?.with_extension("video_ref");
-    let bytes = read_bounded(&path, 20)?;
+fn workshop_reference(root: &Path, id: &str, extension: &str) -> Result<String, String> {
+    let path = path_in_cache(root, id)?.with_extension(extension);
+    let bytes = read_bounded(&path, 26)?;
     let item = String::from_utf8(bytes).map_err(|_| UNAVAILABLE)?;
-    if !crate::wallpaper_catalog::valid_id(&item) { return Err(UNAVAILABLE.into()); }
+    let native_item = if extension == "video_ref" { item.strip_prefix("retry:").unwrap_or(&item) } else { &item };
+    if !crate::wallpaper_catalog::valid_id(native_item) { return Err(UNAVAILABLE.into()); }
     Ok(item)
+}
+
+pub(crate) fn track_workshop_copy(root: &Path, mut asset: Asset, item: &str) -> Result<Asset, String> {
+    if !crate::wallpaper_catalog::valid_id(item) { return Err(UNAVAILABLE.into()); }
+    let path = path_in_cache(root, &asset.id)?;
+    let marker = path.with_extension("workshop_ref");
+    let stored = OpenOptions::new().create_new(true).write(true).open(&marker).and_then(|mut file| {
+        let written = file.write_all(item.as_bytes()).and_then(|_| file.sync_all());
+        drop(file);
+        if written.is_err() { let _ = fs::remove_file(&marker); }
+        written
+    });
+    if stored.is_err() {
+        let _ = fs::remove_file(if asset.mime == crate::workshop_scene::MIME { path.with_extension("scene") } else { path });
+        return Err(UNAVAILABLE.into());
+    }
+    asset.workshop_id = Some(item.into());
+    Ok(asset)
+}
+
+#[tauri::command]
+pub async fn wallpaper_workshop_origin(window: tauri::WebviewWindow, id: String) -> Result<Option<String>, String> {
+    let cache = root(&window)?;
+    path_in_cache(&cache, &id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        workshop_reference(&cache, &id, "workshop_ref").or_else(|_| workshop_reference(&cache, &id, "video_ref")).ok().map(|item| item.strip_prefix("retry:").unwrap_or(&item).to_owned())
+    }).await.map_err(|_| UNAVAILABLE.into())
 }
 
 // A reference can belong to a different app/group/lock-screen selection. Conservatively
 // preserve its source until applying another wallpaper removes that reference.
-pub(crate) fn has_video_reference(root: &Path, item: &str) -> Result<bool, String> {
+pub(crate) fn has_workshop_reference(root: &Path, item: &str) -> Result<bool, String> {
     for (count, entry) in fs::read_dir(root).map_err(|_| UNAVAILABLE)?.enumerate() {
         if count >= 8192 { return Err(UNAVAILABLE.into()); }
         let path = entry.map_err(|_| UNAVAILABLE)?.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("video_ref") {
-            continue;
-        }
-        let Some(id) = path.file_stem().and_then(|id| id.to_str()) else { continue };
-        if stream_reference(root, id).ok().as_deref() == Some(item) {
+        let Some(extension @ ("video_ref" | "workshop_ref")) = path.extension().and_then(|ext| ext.to_str()) else { continue; };
+        let Some(id) = path.file_stem().and_then(|id| id.to_str()) else { continue; };
+        if workshop_reference(root, id, extension).ok().is_some_and(|reference| reference.strip_prefix("retry:").unwrap_or(&reference) == item) {
             return Ok(true);
         }
     }
@@ -81,8 +111,10 @@ pub(crate) fn has_video_reference(root: &Path, item: &str) -> Result<bool, Strin
 pub async fn wallpaper_video_url(window: tauri::WebviewWindow, id: String) -> Result<crate::workshop_video::VideoTicket, String> {
     let root = root(&window)?;
     let path = tauri::async_runtime::spawn_blocking(move || {
-        let item = stream_reference(&root, &id)?;
-        crate::wallpaper_catalog::managed_large_video(&root, &item).map(|(path, _)| path)
+        let item = workshop_reference(&root, &id, "video_ref")?;
+        let replacement = item.starts_with("retry:");
+        let item = item.strip_prefix("retry:").unwrap_or(&item);
+        crate::wallpaper_catalog::referenced_large_video(&root, item, replacement).map(|(path, _)| path)
             .ok_or_else(|| UNAVAILABLE.to_owned())
     }).await.map_err(|_| UNAVAILABLE)??;
     crate::workshop_video::register(path).await
@@ -193,7 +225,7 @@ pub(crate) fn save_scene(
         fs::rename(&pending, ready)
     })();
     copy_result(result, &pending)?;
-    Ok(Asset {id, mime: crate::workshop_scene::MIME, source:"desktop", stream:None})
+    Ok(Asset {id, mime: crate::workshop_scene::MIME, source:"desktop", stream:None, workshop_id:None})
 }
 
 pub(crate) fn save_web(root: &Path, bytes: &[u8]) -> Result<Asset, String> {
@@ -248,6 +280,7 @@ fn save_typed_bytes(root: &Path, bytes: &[u8], mime: &'static str) -> Result<Ass
         mime,
         source: "desktop",
         stream: None,
+        workshop_id: None,
     })
 }
 
@@ -397,7 +430,7 @@ pub async fn remove_wallpaper(window: tauri::WebviewWindow, id: String) -> Resul
         let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
         let scene = path.with_extension("scene");
         match fs::remove_file(scene) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {},
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(UNAVAILABLE.into()),
         }
@@ -407,7 +440,12 @@ pub async fn remove_wallpaper(window: tauri::WebviewWindow, id: String) -> Resul
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(UNAVAILABLE.into()),
         }
-        match fs::remove_file(path) {
+        match fs::remove_file(&path) {
+            Ok(()) => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return Err(UNAVAILABLE.into()),
+        }
+        match fs::remove_file(path.with_extension("workshop_ref")) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(_) => Err(UNAVAILABLE.into()),
@@ -432,7 +470,7 @@ pub async fn prune_wallpapers(
         let mut removed = 0;
         for entry in fs::read_dir(&root).map_err(|_| UNAVAILABLE)? {
             let path = entry.map_err(|_| UNAVAILABLE)?.path();
-            let Some((extension @ ("asset" | "scene" | "tmp" | "scene_tmp" | "video_ref"), id)) = path
+            let Some((extension @ ("asset" | "scene" | "tmp" | "scene_tmp" | "video_ref" | "workshop_ref"), id)) = path
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .zip(path.file_stem().and_then(|id| id.to_str()))

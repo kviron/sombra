@@ -26,6 +26,7 @@ export function WorkshopOnline({
  columns,
  onApply,
  onRemove,
+ onRepair,
  applyToSelf = false,
  busyApplying,
  onRefresh,
@@ -39,6 +40,7 @@ export function WorkshopOnline({
  columns: WorkshopColumns;
  onApply: (item: CatalogItem) => void;
  onRemove?: (item: CatalogItem) => void;
+ onRepair?: (item: CatalogItem) => {start: () => void; disabled: boolean} | undefined;
  applyToSelf?: boolean;
  busyApplying: boolean;
  onRefresh?: () => void;
@@ -188,6 +190,7 @@ export function WorkshopOnline({
         busy={busyApplying}
         onApply={onApply}
         onRemove={onRemove}
+        repair={match && onRepair?.(match)}
         favorite={match && onToggleFavorite ? {selected: !!favorites?.has(match.id), toggle: () => onToggleFavorite(match.id)} : undefined}
        />
       );

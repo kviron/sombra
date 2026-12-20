@@ -14,6 +14,7 @@ export type WorkshopTransfer = {
  attempt: string;
  state: DownloadState;
  cancelError?: string;
+ repair?: boolean;
  sessionNotSaved?: boolean;
 };
 

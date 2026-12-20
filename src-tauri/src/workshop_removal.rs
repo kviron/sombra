@@ -3,7 +3,7 @@ use std::{fs, io, path::Path};
 use tauri::WebviewWindow;
 
 const UNAVAILABLE: &str = "Удалить можно только подтверждённую копию, скачанную в Sombra.";
-const IN_USE: &str = "Сначала смените этот фон или закройте его видеопревью.";
+const IN_USE: &str = "workshop-in-use";
 
 #[derive(serde::Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -18,7 +18,7 @@ pub async fn remove_managed_workshop_item(window: WebviewWindow, id: String) -> 
 
 /// Hold an owned, canonical directory against replacement while inspecting it
 /// and unlinking direct files. No directory is ever removed recursively.
-fn hold_directory(path: &Path) -> Result<fs::File, String> {
+pub(crate) fn hold_directory(path: &Path) -> Result<fs::File, String> {
     if !ownership::regular(path, true) || path.canonicalize().ok().as_deref() != Some(path) {
         return Err(UNAVAILABLE.into());
     }
@@ -58,16 +58,19 @@ fn finish_hidden(dir: &Path, id: &str, mut unlink: impl FnMut(&Path) -> io::Resu
     fs::remove_dir(dir).map_err(|_| UNAVAILABLE.into())
 }
 
-fn remove(cache: &Path, id: &str, unlink: impl FnMut(&Path) -> io::Result<()>) -> Result<RemovalOutcome, String> {
+pub(crate) fn remove(cache: &Path, id: &str, unlink: impl FnMut(&Path) -> io::Result<()>) -> Result<RemovalOutcome, String> {
     if !wallpaper_catalog::valid_id(id) { return Err(UNAVAILABLE.into()); }
     let _operation = workshop_video::MANAGED_MEDIA.lock().map_err(|_| UNAVAILABLE)?;
     let base = wallpaper_catalog::managed_workshop(cache)?;
     let _base = hold_directory(&base)?;
-    let target = base.join(id);
+    let target = wallpaper_catalog::managed_project_path(&base, id).ok_or(UNAVAILABLE)?;
+    let _replacement_parent = if target.parent() == Some(base.as_path()) { None } else {
+        Some(hold_directory(target.parent().ok_or(UNAVAILABLE)?)?)
+    };
     let hold = hold_directory(&target)?;
     let owned = ownership::owned_files(&target, id).map_err(|_| UNAVAILABLE)?;
     if ownership::contents(&target, true)? != owned { return Err(UNAVAILABLE.into()); }
-    if wallpapers::has_video_reference(cache, id)? || workshop_video::has_open_file_in(&target) {
+    if wallpapers::has_workshop_reference(cache, id)? || workshop_video::has_open_file_in(&target) {
         return Err(IN_USE.into());
     }
     // App-level lock covers publication/apply/preview/removal. Release the
