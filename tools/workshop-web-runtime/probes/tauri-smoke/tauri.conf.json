@@ -1,0 +1,18 @@
+{
+  "productName": "Sombra synthetic bridge probe",
+  "version": "0.0.0",
+  "identifier": "local.sombra.isolated.shared-probe",
+  "build": {
+    "frontendDist": "assets"
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": true,
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

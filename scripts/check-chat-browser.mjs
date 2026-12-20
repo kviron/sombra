@@ -7,9 +7,12 @@ import {createServer} from 'vite';
 const fixtures = [
  '/scripts/fixtures/chat-klipy-preview.html',
  '/scripts/fixtures/chat-history-scroll.html',
+ '/scripts/fixtures/chat-image-progress.html',
  '/scripts/fixtures/sticker-agent-chat.html',
  '/scripts/fixtures/group-background.html',
- '/scripts/fixtures/desktop-accounts.html'
+ '/scripts/fixtures/desktop-accounts.html',
+ '/scripts/fixtures/workshop-download.html',
+ '/scripts/fixtures/wallpaper-titlebar-stats.html'
 ];
 const browserPath =
  process.env.SOMBRA_TEST_BROWSER ||

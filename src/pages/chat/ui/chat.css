@@ -22,10 +22,16 @@
 .server.active:before {
  content: '';
  position: absolute;
- left: -17px;
- width: 4px;
+ left: calc((40px - var(--chat-rail-width)) / 2 + 1px);
+ width: 3px;
  height: 34px;
  border-radius: 4px;
+}
+
+.server-rail {
+ width: var(--chat-rail-width);
+ padding-inline: calc((var(--chat-rail-width) - 40px) / 2);
+ padding-block-start: 5px;
 }
 
 /* Клик по каналу: общий .chat-shell button задаёт justify-content и gap, поэтому
@@ -45,8 +51,7 @@
 }
 
 .sidebar-header {
- /* The sidebar's top border sits above its header. */
- height: calc(var(--chat-header-height) - 1px);
+ height: var(--chat-header-height);
 }
 
 .dialog-search-header .new-dialog {
@@ -156,10 +161,6 @@
 }
 
 @media (max-width: 1100px) {
- .server-rail {
-  width: 60px;
-  padding: 0 10px;
- }
  .header-actions {
   gap: 12px;
  }
@@ -177,6 +178,12 @@
  }
  .header-actions {
   gap: 8px;
+ }
+ .chat-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) {
+  background: transparent;
+  border-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
  }
  .chat-search:not(:focus-within):not(:has(input:not(:placeholder-shown))) input {
   width: 32px;
@@ -198,7 +205,7 @@
   inset: 0;
   display: flex;
   align-items: center;
-  background: var(--popover);
+  background: var(--glass-raised);
   padding: 0 10px;
   z-index: 5;
  }
@@ -224,6 +231,10 @@
  height: 32px;
  border: 0;
  font-family: Arial, sans-serif;
+}
+
+:root:not(.dark) .chat-window > header {
+ font-family: var(--font-sans);
 }
 
 .chat-window > header > div:last-child {
@@ -334,4 +345,9 @@
 .chat-shell .dialog-row.selected[data-variant='dialog'] {
  background: color-mix(in oklab, var(--primary) 15%, transparent);
  box-shadow: inset 3px 0 var(--primary);
+}
+
+/* Keep the selected DM readable over the same clear light sidebar. */
+:root:not(.dark) .chat-shell .dialog-row.glass-paper-control.selected {
+ background-color: var(--glass-paper-active);
 }

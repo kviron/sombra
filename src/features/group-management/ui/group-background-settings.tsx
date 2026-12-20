@@ -1,22 +1,27 @@
 import {useEffect, useRef, useState} from 'react';
-import {ImagePlus, Trash2} from 'lucide-react';
-import {groupService, useGroupBackground} from '@/entities/group';
-import {backgroundFileAccept, prepareBackgroundImage} from '@/shared/lib/background-image';
-import {bytesDataUrl} from '@/shared/lib/image-crop';
+import {Trash2, Upload} from 'lucide-react';
+import {useGroupBackground} from '@/entities/group';
+import {WallpaperAction, WallpaperSettings, type WallpaperCatalogState} from '@/entities/wallpaper';
+import {backgroundFileAccept} from '@/shared/lib/background-image';
+import {publishGroupBackground} from '../model/publish-group-background';
 import type {Group} from '@/shared/types';
-import {Button} from '@/shared/ui/button';
-import {SettingsField} from '@/shared/ui/settings-field';
 
 export function GroupBackgroundSettings({
  group,
  account,
+ scope,
+ supported,
  editable,
+ catalogState,
  onBusyChange,
  refresh
 }: {
  group: Group;
  account: string;
+ scope?: string;
+ supported: boolean;
  editable: boolean;
+ catalogState: WallpaperCatalogState;
  onBusyChange: (busy: boolean) => void;
  refresh: () => Promise<unknown>;
 }) {
@@ -25,8 +30,9 @@ export function GroupBackgroundSettings({
  const active = useRef(false);
  const [busy, setBusy] = useState(false);
  const [error, setError] = useState('');
- const background = useGroupBackground(account, group.id, group.backgroundHash);
- const hasBackground = !!group.backgroundHash;
+ const hash = supported ? group.backgroundHash : undefined;
+ const background = useGroupBackground(account, group.id, hash);
+ const hasBackground = !!hash;
 
  useEffect(() => {
   active.current = true;
@@ -35,6 +41,13 @@ export function GroupBackgroundSettings({
   };
  }, []);
 
+ async function publish(file: File | undefined, signal?: AbortSignal) {
+  const available = () => active.current && !signal?.aborted;
+  if (!editable || !available()) return;
+  await publishGroupBackground(group.id, file, available);
+  if (available()) await refresh();
+ }
+
  async function update(file?: File) {
   if (!editable || pending.current) return;
   pending.current = true;
@@ -42,11 +55,7 @@ export function GroupBackgroundSettings({
   setError('');
   onBusyChange(true);
   try {
-   const image = file ? await prepareBackgroundImage(file, 1600, 1024 * 1024) : undefined;
-   const data = image ? bytesDataUrl(new Uint8Array(await image.arrayBuffer()), image.type) : '';
-   if (!active.current) return;
-   await groupService.setBackground(group.id, data);
-   if (active.current) await refresh();
+   await publish(file);
   } catch (reason) {
    if (active.current) setError(reason instanceof Error ? reason.message : 'Не удалось изменить фон группы.');
   } finally {
@@ -57,60 +66,58 @@ export function GroupBackgroundSettings({
  }
 
  return (
-  <SettingsField
-   label="Фон группы"
-   description="Отображается в каналах этой группы у всех участников."
-   control={
-    <div className="grid gap-3">
-     {background?.image && (
-      <img
-       src={background.image}
-       alt="Предпросмотр фона группы"
-       className="aspect-video w-full max-w-sm rounded-lg border object-cover"
-      />
-     )}
-     {editable && (
-      <div className="flex flex-wrap gap-2">
-       <input
-        ref={input}
-        type="file"
-        accept={backgroundFileAccept}
-        hidden
-        onChange={event => {
-         const file = event.currentTarget.files?.[0];
-         event.currentTarget.value = '';
-         if (file) void update(file);
-        }}
-       />
-       <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => input.current?.click()}>
-        <ImagePlus />
-        {hasBackground ? 'Заменить фон группы' : 'Загрузить фон группы'}
-       </Button>
-       {hasBackground && (
-        <Button
-         type="button"
-         size="icon-sm"
-         variant="ghost"
-         aria-label="Удалить фон группы"
-         disabled={busy}
-         onClick={() => void update()}
-        >
-         <Trash2 />
-        </Button>
-       )}
-      </div>
-     )}
-     {!hasBackground && !editable && (
-      <p className="text-muted-foreground text-sm">У группы пока нет фоновой картинки.</p>
-     )}
-    </div>
-   }
-   footer={
-    error || background?.error ? (
-     <p className="text-destructive text-sm" role="alert">
-      {error || background?.error}
-     </p>
-    ) : undefined
+  <WallpaperSettings
+   scope={scope}
+   group
+   showCatalog
+   catalogState={catalogState}
+   onBusyChange={onBusyChange}
+   shared={
+    supported
+     ? {
+        configured: hasBackground,
+        thumbnail: background?.image,
+        error: error || background?.error,
+        busy,
+        onShare: editable ? publish : undefined,
+        actions: editable
+         ? disabled => (
+            <>
+             <input
+              ref={input}
+              type="file"
+              accept={backgroundFileAccept}
+              aria-label="Файл общего фона"
+              hidden
+              onChange={event => {
+               const file = event.currentTarget.files?.[0];
+               event.currentTarget.value = '';
+               if (file) void update(file);
+              }}
+             />
+             <WallpaperAction
+              label={hasBackground ? 'Заменить общий фон группы' : 'Загрузить общий фон группы'}
+              disabled={disabled}
+              onClick={() => input.current?.click()}
+             >
+              <Upload aria-hidden />
+             </WallpaperAction>
+             {hasBackground && (
+              <WallpaperAction
+               label="Удалить общий фон группы"
+               disabled={disabled}
+               onClick={() => {
+                if (window.confirm('Удалить общий фон для всех участников группы?')) void update();
+               }}
+              >
+               <Trash2 aria-hidden />
+              </WallpaperAction>
+             )}
+            </>
+           )
+         : undefined
+       }
+     : undefined
    }
   />
  );

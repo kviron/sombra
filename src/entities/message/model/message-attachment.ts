@@ -1,6 +1,7 @@
 // Состояние одного вложения: ленивая загрузка картинки, предпросмотр, просмотр, копирование и скачивание.
 import {toast} from 'sonner';
 import {createStore} from 'zustand/vanilla';
+import type {AttachmentProgress} from '@/shared/lib/attachment-transfer';
 import {copyImageToClipboard, previewImageBlob} from './attachment-clipboard';
 import {attachmentPreviews, downloadAttachment} from './attachment-preview';
 import type {ImageSize} from './attachment-preview-cache';
@@ -9,6 +10,8 @@ import {attachmentCopyError, canCopyAttachment} from './message-attachment-rules
 export type MessageAttachmentState = {
  preview: string | undefined;
  previewIdentity: string;
+ cancelledPreview?: string;
+ previewProgress?: AttachmentProgress;
  imageSize?: ImageSize;
  error: string;
  busy: boolean;
@@ -52,6 +55,7 @@ export function createMessageAttachmentModel() {
   startPreview(identity: string) {
    store.setState(state => ({
     preview: undefined,
+    previewProgress: undefined,
     error: '',
     copyError: '',
     previewIdentity: identity,
@@ -69,6 +73,12 @@ export function createMessageAttachmentModel() {
      error: reason instanceof Error ? reason.message : 'Не удалось загрузить вложение.'
     });
   },
+  setPreviewProgress(previewProgress?: AttachmentProgress) {
+   store.setState({previewProgress});
+  },
+  cancelPreview(identity: string) {
+   store.setState({cancelledPreview: identity, previewProgress: undefined, open: false});
+  },
   setError(error: string) {
    store.setState({error});
   },
@@ -76,7 +86,7 @@ export function createMessageAttachmentModel() {
    store.setState({open});
   },
   retryLoad() {
-   store.setState(state => ({error: '', copyError: '', retry: state.retry + 1}));
+   store.setState(state => ({error: '', copyError: '', cancelledPreview: undefined, retry: state.retry + 1}));
   },
   /** Скачивание не запускается повторно, пока идёт предыдущее, и для недоступного файла. */
   download({name, messageId, attachmentId, available, isAlive}: AttachmentDownloadArgs) {

@@ -44,7 +44,7 @@ const ContextMenuSubContent = React.forwardRef<
  <ContextMenuPrimitive.SubContent
   ref={ref}
   className={cn(
-   'bg-popover/80 text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 min-w-[8rem] origin-[--radix-context-menu-content-transform-origin] overflow-hidden rounded-md border p-1 shadow-lg backdrop-blur-md',
+   'glass-raised border-glass-line text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 z-50 min-w-[8rem] origin-[--radix-context-menu-content-transform-origin] overflow-hidden rounded-md border p-1 shadow-lg',
    className
   )}
   {...props}
@@ -54,14 +54,14 @@ ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName;
 
 const ContextMenuContent = React.forwardRef<
  React.ElementRef<typeof ContextMenuPrimitive.Content>,
- React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content>
->(({className, ...props}, ref) => (
- <ContextMenuPrimitive.Portal>
+ React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content> & {portalContainer?: HTMLElement | null}
+>(({className, portalContainer, ...props}, ref) => (
+ <ContextMenuPrimitive.Portal container={portalContainer}>
   <ContextMenuPrimitive.Content
    ref={ref}
    data-slot="context-menu-content"
    className={cn(
-    'border-border bg-popover/80 text-popover-foreground z-[100] max-w-[calc(100vw-16px)] min-w-44 rounded-md border p-1 text-sm shadow-md backdrop-blur-md',
+    'glass-raised border-glass-line text-popover-foreground z-[100] max-w-[calc(100vw-16px)] min-w-44 rounded-md border p-1 text-sm shadow-md',
     className
    )}
    {...props}

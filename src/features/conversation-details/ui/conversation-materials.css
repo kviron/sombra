@@ -18,8 +18,13 @@
  min-width: 0;
  width: 340px;
  max-width: 100%;
- border-left: 1px solid var(--border);
+ border-left: 1px solid var(--glass-line);
  overflow: hidden;
+}
+
+/* Контраст вторичного текста от общей светлой темы, без отдельной заливки панели. */
+:root:not(.dark) .conversation-materials {
+ --muted-foreground: var(--glass-paper-muted);
 }
 
 /* Шапка: кнопки внутри. */
@@ -169,7 +174,7 @@
 @media (max-width: 1279px) {
  .conversation-materials {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
   top: 0;
   bottom: var(--materials-composer-inset, 0px);
   z-index: 35;
@@ -179,7 +184,12 @@
 
 @media (max-width: 860px) {
  .conversation-materials {
-  width: 100%;
-  background: var(--background);
+  width: calc(100% - var(--spacing) * 1.5);
+ }
+}
+
+@media (max-width: 480px) {
+ .conversation-materials {
+  width: calc(100% - var(--spacing));
  }
 }

@@ -15,18 +15,23 @@ export type ThemeContextValue = {
  appearance: AppearanceId;
  appearances: readonly Appearance[];
  setAppearance: (appearance: AppearanceId) => void;
+ glassTint: number;
+ glassColor: string | null;
+ setGlassColor: (color: string | null) => void;
+ glassBlur: number;
+ setGlassBlur: (blur: number) => void;
+ setGlassTint: (level: number) => void;
+ titleBarGlass: boolean;
+ setTitleBarGlass: (enabled: boolean) => void;
  accent: Accent;
  setAccent: (accent: Accent) => void;
  background: AppBackgroundId;
- backgroundImage?: string;
- backgroundBusy: boolean;
  setBackground: (background: AppBackgroundId) => void;
- uploadBackground: (file: File) => Promise<void>;
- removeBackground: () => Promise<void>;
 };
 
 export const THEME_STORAGE_KEY = 'mines-theme';
 export const BACKGROUND_STORAGE_KEY = 'sombra-background';
+export const DEFAULT_APP_BACKGROUND: AppBackgroundId = 'mesh';
 
 export const ThemeContext = createContext<ThemeContextValue | null>(null);
 

@@ -3,8 +3,13 @@ resolver = "2"
 members = ["src-tauri", "crates/sombra-core", "crates/sombra-server"]
 
 [workspace.package]
-version = "0.1.64"
+version = "0.1.65"
 edition = "2021"
+
+# Keep the desktop frame-copy and opacity hot paths optimized during normal Tauri dev.
+# Debug assertions and debug information are still inherited from the dev profile.
+[profile.dev.package.sombra]
+opt-level = 1
 
 # Smaller and faster release builds: one codegen unit, thin LTO, stripped symbols.
 [profile.release]

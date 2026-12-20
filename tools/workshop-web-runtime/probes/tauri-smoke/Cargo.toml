@@ -1,0 +1,12 @@
+[package]
+name = "sombra-tauri-shared-probe"
+version = "0.0.0"
+edition = "2021"
+[build-dependencies]
+tauri-build = "2"
+[dependencies]
+tauri = { version = "=2.12.7", features = ["custom-protocol"] }
+webview2-com = "=0.39.1"
+windows = "0.62"
+wry = "=0.57.3"
+tempfile = "3"

@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {Input} from '@/shared/ui/input';
 import {Button} from '@/shared/ui/button';
@@ -103,8 +104,8 @@ export function ForwardPicker({
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="modal-backdrop" />
-    <Dialog.Content className="sombra-picker-material border-border fixed top-1/2 left-1/2 z-[101] flex max-h-[85dvh] w-[min(430px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto rounded-xl border p-4 shadow-xl">
+    <DialogBackdrop className="modal-backdrop" />
+    <DialogSurface className="sombra-picker-material border-border fixed top-1/2 left-1/2 z-[101] flex max-h-[85dvh] w-[min(430px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto rounded-xl border p-4 shadow-xl">
      <header className="flex shrink-0 items-center justify-between gap-2">
       <Dialog.Title className="text-lg font-semibold">Переслать сообщение</Dialog.Title>
       <Dialog.Close asChild>
@@ -171,7 +172,7 @@ export function ForwardPicker({
        {model.emptyText}
       </p>
      )}
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

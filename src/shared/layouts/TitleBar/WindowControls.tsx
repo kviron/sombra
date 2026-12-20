@@ -12,7 +12,7 @@ export function WindowControls({inTauri, isMaximized}: WindowControlsProps) {
  if (!inTauri) return null;
 
  return (
-  <div className="flex h-full items-stretch" data-no-drag>
+  <div className="glass-paper flex h-full items-stretch" data-no-drag>
    <ControlButton label="Свернуть" onClick={() => void tauri.window.minimize()}>
     <MinimizeIcon />
    </ControlButton>

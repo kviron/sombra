@@ -140,6 +140,7 @@ pub fn operation(name: &str) -> &'static str {
         "sticker_agent_cancel",
         "sticker_agent_chats",
         "gif_search",
+        "steam_workshop_search",
         "gif_resolve",
         "bot_gif_search",
         "bot_gif_resolve",

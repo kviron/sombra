@@ -85,6 +85,22 @@ fn shared_group_background_is_scoped_and_persists() {
     );
     std::fs::remove_dir(&blocked_save).unwrap();
     assert_eq!(call(&mut b, &member, read()).unwrap()["image"], image);
+    let next_image = encode(8);
+    let next_hash = call(&mut b, &editor, set(&next_image)).unwrap()["backgroundHash"].clone();
+    assert_ne!(next_hash, hash);
+    assert_eq!(call(&mut b, &member, read()).unwrap_err(), "GROUP_BACKGROUND_NOT_FOUND");
+    let read_next = || json!({"op":"group_background","hash":next_hash});
+    assert_eq!(call(&mut b, &member, read_next()).unwrap()["image"], next_image);
+
+    let stored = path.with_file_name("group-backgrounds").join(next_hash.as_str().unwrap());
+    std::fs::write(&stored, image.as_bytes()).unwrap();
+    assert_eq!(call(&mut b, &member, read_next()).unwrap_err(), "GROUP_BACKGROUND_NOT_FOUND");
+    let oversized = std::fs::File::create(&stored).unwrap();
+    oversized.set_len(2 * 1024 * 1024).unwrap();
+    drop(oversized);
+    assert_eq!(call(&mut b, &member, read_next()).unwrap_err(), "GROUP_BACKGROUND_NOT_FOUND");
+    assert_eq!(call(&mut b, &editor, set(&next_image)).unwrap()["backgroundHash"], next_hash);
+    assert_eq!(call(&mut b, &member, read_next()).unwrap()["image"], next_image);
     assert!(call(
         &mut b,
         &owner,
@@ -96,6 +112,8 @@ fn shared_group_background_is_scoped_and_persists() {
         Value::Null
     );
     assert!(call(&mut b, &member, read()).is_err());
+    assert!(call(&mut b, &member, read_next()).is_err());
+    assert!(!stored.exists());
     assert_eq!(
         call(
             &mut b,

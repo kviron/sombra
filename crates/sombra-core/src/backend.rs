@@ -26,6 +26,7 @@ mod game_context;
 mod game_context_tests;
 mod gifs;
 mod group_background;
+mod steam_workshop;
 mod group_roles;
 mod human_typing;
 mod mentions;
@@ -2200,6 +2201,15 @@ pub fn api_router(backend: Backend) -> axum::Router {
                     let result = probe.check().await;
                     authorize().map(|()| result)
                 }
+                Err(error) => Err(error),
+            })
+        } else if operation == "steam_workshop_search" {
+            let authorize = || -> Result<(), String> {
+                state.backend.lock().map_err(|_| "STORAGE_UNAVAILABLE")?
+                    .authenticate(s(&request, "token")).map(|_| ())
+            };
+            Ok(match authorize() {
+                Ok(()) => steam_workshop::search(&request).await.and_then(|data| authorize().map(|()| data)),
                 Err(error) => Err(error),
             })
         } else if matches!(operation, "gif_search" | "gif_resolve" | "bot_gif_search" | "bot_gif_resolve") {

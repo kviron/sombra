@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {AppWindow, Monitor, MonitorOff, MonitorUp, Video, X} from 'lucide-react';
@@ -237,8 +238,8 @@ export function PresentationControl({
     </Button>
    </TooltipLabel>
    <Dialog.Portal>
-    <Dialog.Overlay className="fixed inset-0 z-[1200] bg-black/45 backdrop-blur-sm" />
-    <Dialog.Content
+    <DialogBackdrop className="fixed inset-0 z-[1200]" />
+    <DialogSurface
      className="fixed top-1/2 left-1/2 z-[1201] flex max-h-[calc(100dvh-2rem)] w-[min(52rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-auto rounded-2xl border border-white/15 bg-black/75 p-5 text-white shadow-xl backdrop-blur-xl"
      onCloseAutoFocus={event => {
       event.preventDefault();
@@ -263,7 +264,7 @@ export function PresentationControl({
       </Button>
      </Dialog.Close>
      <PresentationPicker voice={voice} desktop={desktop} onClose={() => setOpenRoom('')} />
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

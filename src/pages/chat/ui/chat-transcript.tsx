@@ -100,15 +100,17 @@ export function ChatTranscript(props: Props) {
   );
  if (nav.home && !channel)
   return (
-   <div className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center">
-    <MessageCirclePlus className="text-primary size-10" aria-hidden="true" />
-    <h2 className="text-lg font-semibold">Личные сообщения</h2>
-    <p className="text-muted-foreground text-sm">
-     {state.dialogs.length
-      ? 'Откройте переписку слева или начните новую.'
-      : 'Начните разговор с другом или участником общей группы.'}
-    </p>
-    <Button onClick={props.onNewDialog}>Новый чат</Button>
+   <div className="flex min-h-0 flex-1" data-wallpaper-click-surface>
+    <div className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center">
+     <MessageCirclePlus className="text-primary size-10" aria-hidden="true" />
+     <h2 className="text-lg font-semibold">Личные сообщения</h2>
+     <p className="text-muted-foreground text-sm">
+      {state.dialogs.length
+       ? 'Откройте переписку слева или начните новую.'
+       : 'Начните разговор с другом или участником общей группы.'}
+     </p>
+     <Button onClick={props.onNewDialog}>Новый чат</Button>
+    </div>
    </div>
   );
  const key = JSON.stringify([state?.me.id, channel?.id, search]);
@@ -207,7 +209,7 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
     >
      {!index && showDay && (
       <div className="chat-day text-muted-foreground mt-[10px] mb-[6px] flex justify-center text-[11px]">
-       <span className="rounded-[20px] px-[10px] py-1">{dayLabel(message.time)}</span>
+       <span className="glass-paper-control rounded-[20px] px-[10px] py-1">{dayLabel(message.time)}</span>
       </div>
      )}
      {search && (
@@ -235,13 +237,14 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
   });
  }, [rowState, visibleMessages, jumpTarget, userName, refresh, setError, references, handlers, outbox, search]);
  return (
-  <MessageScroller className={voiceLayout ? 'voice-messages flex-1' : 'chat-message-scroller flex-1'}>
+  <MessageScroller className={voiceLayout ? 'voice-messages mt-1.5 flex-1' : 'chat-message-scroller flex-1'}>
    <MessageScrollerViewport
     ref={viewport}
     className="message-scroll"
+    data-wallpaper-click-surface
     aria-label={voiceLayout ? 'Сообщения голосового канала' : 'Сообщения'}
    >
-    <MessageScrollerContent className="gap-0 p-4">
+    <MessageScrollerContent className="gap-0 p-4" data-wallpaper-click-surface>
      {voiceLayout && (
       <MessageScrollerItem>
        <h3>Чат канала · {title}</h3>
@@ -272,7 +275,7 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
      )}
      {search && (
       <MessageScrollerItem>
-       <div className="text-muted-foreground text-xs" role="status">
+       <div className="glass-paper-label text-muted-foreground text-xs" role="status">
         {messages.searchHistory.status === 'loading' ? (
          'Поиск по истории…'
         ) : messages.searchHistory.status === 'error' ? (
@@ -290,7 +293,7 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
      )}
      {!visibleMessages.length && (!search || messages.searchHistory.status === 'done') && (
       <MessageScrollerItem>
-       <p className="text-muted-foreground py-3 text-sm">
+       <p className="chat-transcript-empty glass-paper-label text-muted-foreground py-3 text-sm">
         {search ? 'Сообщения не найдены' : conversationEmptyText(!!channel)}
        </p>
       </MessageScrollerItem>
@@ -306,6 +309,7 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
      )}
     </MessageScrollerContent>
    </MessageScrollerViewport>
+   {voiceLayout && !hidden && <VoiceScrollFade />}
    {storageKey && channel && !hidden && (
     <TranscriptBookmark
      rows={rows}
@@ -329,6 +333,11 @@ function TranscriptScroller({chat, state, nav, messages, hidden}: Props) {
    )}
   </MessageScroller>
  );
+}
+
+function VoiceScrollFade() {
+ const {start} = useMessageScrollerScrollable();
+ return start ? <div aria-hidden className="voice-scroll-fade" /> : null;
 }
 
 type RowRefs = {rows: RefObject<HTMLDivElement | null>; viewport: RefObject<HTMLDivElement | null>};

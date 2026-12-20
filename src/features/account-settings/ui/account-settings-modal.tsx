@@ -1,3 +1,4 @@
+import {ModalBackdrop, ModalSurface} from '@/shared/ui/dialog-surface';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import type {ReactNode, Ref} from 'react';
 import {LogOut, Pencil, X} from 'lucide-react';
@@ -38,8 +39,8 @@ export function AccountSettingsModal({
  children: ReactNode;
 }) {
  return (
-  <div className="modal-backdrop settings-backdrop" onClick={onClose}>
-   <section
+  <ModalBackdrop className="modal-backdrop settings-backdrop" onClick={onClose}>
+   <ModalSurface
     role="dialog"
     aria-modal="true"
     aria-labelledby="account-settings-title"
@@ -99,7 +100,7 @@ export function AccountSettingsModal({
       <div className="account-panel-content">{children}</div>
      </div>
     </article>
-   </section>
-  </div>
+   </ModalSurface>
+  </ModalBackdrop>
  );
 }

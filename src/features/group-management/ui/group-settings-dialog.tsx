@@ -1,3 +1,5 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {useGroupWallpaperScope} from '@/entities/wallpaper';
 import {canDiscardRole} from '../model/group-roles';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {Button} from '@/shared/ui/button';
@@ -70,11 +72,15 @@ export function GroupSettingsDialog({
 
  const [avatarEditing, setAvatarEditing] = useState(false);
  const [backgroundBusy, setBackgroundBusy] = useState(false);
+ const [catalogOpen, setCatalogOpen] = useState(false);
  const locked = busy || avatarEditing || backgroundBusy;
  const backgroundSupported = state.features?.groupBackground === true;
- const activeSection = section === 'background' && !backgroundSupported ? 'general' : section;
+ const personalScope = useGroupWallpaperScope(state.me.id, current.id);
+ const backgroundAvailable = backgroundSupported || !!personalScope;
+ const canShareBackground = backgroundSupported && canGroup(current, state.me.id, 'group.background');
+ const activeSection = section === 'background' && !backgroundAvailable ? 'general' : section;
  function leave(action: () => void) {
-  if (isCloseBlocked() || avatarEditing || backgroundBusy) return;
+  if (isCloseBlocked() || avatarEditing || backgroundBusy || catalogOpen) return;
   if ((nameChanged || avatarChanged) && !window.confirm('Отменить несохранённые изменения группы?')) return;
   if (activeSection !== 'roles' || canDiscardRole()) action();
  }
@@ -87,7 +93,7 @@ export function GroupSettingsDialog({
   {id: 'background', label: 'Фон', icon: Image, disabled: rolePending || locked},
   {id: 'roles', label: 'Роли и разрешения', icon: ShieldCheck, disabled: locked}
  ] as const;
- const visibleSections = sections.filter(item => item.id !== 'background' || backgroundSupported);
+ const visibleSections = sections.filter(item => item.id !== 'background' || backgroundAvailable);
  const title = visibleSections.find(item => item.id === activeSection)?.label;
 
  return (
@@ -98,11 +104,14 @@ export function GroupSettingsDialog({
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="modal-backdrop settings-backdrop group-preferences-backdrop">
-     <Dialog.Content
+    <DialogBackdrop className="modal-backdrop settings-backdrop group-preferences-backdrop">
+     <DialogSurface
       className="account-modal group-preferences bg-background text-foreground rounded-xl border text-sm"
       onEscapeKeyDown={event => {
-       if (isCloseBlocked() || avatarEditing || backgroundBusy) event.preventDefault();
+       if (catalogOpen) {
+        event.preventDefault();
+        if (!backgroundBusy) setCatalogOpen(false);
+       } else if (isCloseBlocked() || avatarEditing || backgroundBusy) event.preventDefault();
       }}
      >
       <Sidebar className="settings-sidebar border-r p-3">
@@ -188,7 +197,10 @@ export function GroupSettingsDialog({
              key={state.me.id + ':' + current.id}
              group={current}
              account={state.me.id}
-             editable={canGroup(current, state.me.id, 'group.background')}
+             scope={personalScope}
+             supported={backgroundSupported}
+             editable={canShareBackground}
+             catalogState={{open: catalogOpen, onOpenChange: setCatalogOpen}}
              onBusyChange={setBackgroundBusy}
              refresh={refresh}
             />
@@ -298,8 +310,8 @@ export function GroupSettingsDialog({
         </>
        )}
       </article>
-     </Dialog.Content>
-    </Dialog.Overlay>
+     </DialogSurface>
+    </DialogBackdrop>
    </Dialog.Portal>
   </Dialog.Root>
  );

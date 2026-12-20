@@ -1,0 +1,88 @@
+name: Release packaging rehearsal
+
+on:
+  pull_request:
+    branches: ['release/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-preflight-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  windows-installer:
+    name: Rehearse Windows x64 NSIS (no release assets)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: tools/workshop-web-runtime/global.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-release-preflight
+      - run: npm ci
+      - name: Build, extract and check an isolated installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Only this disposable job uses an unsigned fixture helper. No updater
+          # files, production certificates, release secrets or uploads are used.
+          $temp = Join-Path $env:RUNNER_TEMP 'sombra-nsis-rehearsal'
+          $compiled = Join-Path $temp 'compiled'
+          ./tools/workshop-web-runtime/build.ps1 -OutputDirectory $compiled
+          $helper = Join-Path $compiled 'SombraWorkshopWeb.exe'
+          $resource = 'src-tauri/resources/workshop-web-runtime/SombraWorkshopWeb.exe'
+          Copy-Item -LiteralPath $helper -Destination $resource
+          try {
+            $expected = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash
+            $env:SOMBRA_WORKSHOP_WEB_SHA256 = $expected.ToLowerInvariant()
+            $env:CARGO_TARGET_DIR = Join-Path $temp 'target'
+            $config = Join-Path $temp 'rehearsal.json'
+            '{"bundle":{"targets":["nsis"],"active":true,"createUpdaterArtifacts":false}}' |
+              Set-Content -LiteralPath $config -Encoding utf8 -NoNewline
+            npx tauri build --config $config
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS rehearsal failed.' }
+            $output = Join-Path $env:CARGO_TARGET_DIR 'release/bundle/nsis'
+            $installers = @(Get-ChildItem -LiteralPath $output -Filter '*.exe' -File)
+            if ($installers.Count -ne 1 -or (Get-ChildItem -LiteralPath $output -Filter '*.sig' -File)) {
+              throw 'Expected one installer and no updater signatures.'
+            }
+            $unpacked = Join-Path $temp 'unpacked'
+            & 7z x ("-o" + $unpacked) $installers[0].FullName -y | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS extraction failed.' }
+            $helpers = @(Get-ChildItem -LiteralPath $unpacked -Filter 'SombraWorkshopWeb.exe' -File -Recurse)
+            if ($helpers.Count -ne 1 -or (Get-FileHash -LiteralPath $helpers[0].FullName -Algorithm SHA256).Hash -ne $expected) {
+              throw 'The packaged Web renderer is missing or does not match the rehearsal input.'
+            }
+          } finally {
+            Remove-Item -LiteralPath $resource -ErrorAction SilentlyContinue
+            Remove-Item Env:SOMBRA_WORKSHOP_WEB_SHA256 -ErrorAction SilentlyContinue
+          }
+
+  linux-server:
+    name: Rehearse Linux server and Hermes kit (no deployment)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Export and inspect the server package
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/server-export"
+          docker build --platform linux/amd64 --target server-export --output "type=local,dest=$package" .
+          test -x "$package/mines-server"
+          test -s "$package/hermes-platform/sombra-platform/plugin.yaml"
+          mkdir -p "$package/docs"
+          cp docs/DEPLOY.md docs/SELF-HOSTING.md "$package/docs/"
+          archive="$RUNNER_TEMP/sombra-linux-rehearsal.tar.gz"
+          tar -C "$package" -czf "$archive" .
+          listing="$(tar -tzf "$archive")"
+          grep -Fx './mines-server' <<< "$listing"
+          grep -Fx './hermes-platform/sombra-platform/plugin.yaml' <<< "$listing"
+          grep -Fx './docs/DEPLOY.md' <<< "$listing"

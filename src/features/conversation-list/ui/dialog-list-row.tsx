@@ -49,7 +49,7 @@ export function DialogListRow({
   <UserRow
    as="button"
    variant="dialog"
-   className={'dialog-row ' + (active ? 'selected' : '')}
+   className={'glass-paper-control dialog-row ' + (active ? 'selected' : '')}
    selected={active}
    identity={peer || {id: dialog.id, name, avatar: dialog.members.length > 2 ? dialog.avatar : undefined}}
    subtitle={

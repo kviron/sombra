@@ -1,0 +1,7 @@
+bin/
+obj/
+dist/
+build.tmp
+synthetic-package*.bin
+.dev-build-stamp.json*
+.dev-build-lock

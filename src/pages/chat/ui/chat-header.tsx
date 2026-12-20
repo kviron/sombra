@@ -54,23 +54,23 @@ export function ChatHeader({
  const chatToggleLabel = voiceChat?.open ? 'Свернуть чат комнаты' : 'Открыть чат комнаты';
  return (
   <>
-   <header className="chat-header bg-background/65 flex shrink-0 items-center gap-2.5 border-b px-4 backdrop-blur-md">
+   <header className="chat-header glass-readable flex shrink-0 items-center gap-2.5 bg-transparent px-4">
     {!peer &&
      (home && channel && 'members' in channel && channel.members.length > 2 && channel.avatar ? (
       <img className="dialog-header-avatar" src={channel.avatar} alt="" />
      ) : home ? (
-      <MessageCircle className="text-muted-foreground" />
+      <MessageCircle className="glass-paper-control text-muted-foreground" />
      ) : messages.voiceLayout ? (
-      <Volume2 className="text-muted-foreground" />
+      <Volume2 className="glass-paper-control text-muted-foreground" />
      ) : (
-      <MessageCircle className="text-muted-foreground" />
+      <MessageCircle className="glass-paper-control text-muted-foreground" />
      ))}
     {channel && !friends ? (
      <TooltipLabel content="Информация о чате">
       <button
        ref={infoTrigger}
        type="button"
-       className={`chat-conversation-info${peer ? 'dm-header-info' : ''}`}
+       className={`glass-paper-control chat-conversation-info${peer ? 'dm-header-info' : ''}`}
        aria-label="Информация о чате"
        onClick={panels.actions.openChatInfo}
       >
@@ -81,7 +81,7 @@ export function ChatHeader({
       </button>
      </TooltipLabel>
     ) : (
-     <strong>{title}</strong>
+     <strong className="glass-paper-label">{title}</strong>
     )}
     <div className="header-actions ml-auto flex items-center gap-5 [&_svg]:w-5">
      {dmBot && (
@@ -90,6 +90,7 @@ export function ChatHeader({
         type="button"
         variant="ghost"
         size="icon-sm"
+        className="glass-paper-control"
         aria-label="Управление ботом"
         onClick={() => panels.actions.openBotSettings(dmBot.id)}
        >
@@ -104,6 +105,7 @@ export function ChatHeader({
          type="button"
          variant="ghost"
          size="icon-sm"
+         className="glass-paper-control"
          aria-label="Начать аудиозвонок"
          disabled={calls.busy || call.busy}
          onClick={() => void calls.start(channel.id, false)}
@@ -116,6 +118,7 @@ export function ChatHeader({
          type="button"
          variant="ghost"
          size="icon-sm"
+         className="glass-paper-control"
          aria-label="Начать видеозвонок"
          disabled={calls.busy || call.busy}
          onClick={() => void calls.start(channel.id, true)}
@@ -127,7 +130,11 @@ export function ChatHeader({
      )}
      {!home && channel && (
       <TooltipLabel content="Боты комнаты">
-       <button aria-label="Боты комнаты" onClick={() => panels.actions.openModal('bots')}>
+       <button
+        className="glass-paper-control"
+        aria-label="Боты комнаты"
+        onClick={() => panels.actions.openModal('bots')}
+       >
         <Bot />
        </button>
       </TooltipLabel>
@@ -135,6 +142,7 @@ export function ChatHeader({
      {nav.canShowMembers && (
       <TooltipLabel content="Участники">
        <button
+        className="glass-paper-control"
         aria-label="Участники"
         aria-pressed={panels.members && !panels.materialsOpen}
         onClick={panels.actions.toggleMembers}
@@ -144,9 +152,9 @@ export function ChatHeader({
       </TooltipLabel>
      )}
      {channel && !friends && (
-      <div className="chat-search relative">
+      <div className="chat-search glass-composer glass-paper-control border-glass-line relative rounded-lg border">
        <Input
-        className="w-[210px] pr-8"
+        className="w-[210px] border-transparent bg-transparent pr-8 dark:bg-transparent"
         type="search"
         onKeyDown={event => {
          if (event.key === 'Escape') {
@@ -176,6 +184,7 @@ export function ChatHeader({
         type="button"
         variant="ghost"
         size="icon-sm"
+        className="glass-paper-control"
         aria-label={chatToggleLabel}
         aria-controls="voice-chat"
         aria-expanded={voiceChat.open}
@@ -190,7 +199,7 @@ export function ChatHeader({
        <button
         ref={materialsTrigger}
         type="button"
-        className="materials-toggle"
+        className="glass-paper-control materials-toggle"
         aria-label="Открыть материалы переписки"
         aria-controls="conversation-materials"
         aria-expanded={panels.materialsOpen}

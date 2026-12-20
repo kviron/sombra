@@ -66,9 +66,6 @@
  --surface-alpha: 0.82;
 }
 
-[data-profile-editor-dialog][role='dialog'] {
- background-color: var(--background);
-}
 .approved-profile-grid .profile-media:has(.profile-cover[data-empty]) .settings-cover-preview {
  height: 100px;
 }

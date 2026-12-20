@@ -1,3 +1,10 @@
+import type {
+ CatalogItem,
+ WallpaperAsset,
+ WallpaperCatalog,
+ WorkshopDownloadEvent,
+ WorkshopDownloaderStatus
+} from '@/shared/types';
 import {invoke, Channel} from '@tauri-apps/api/core';
 import type {RemoteInput, DesktopPresentationSource, PresentationCaptureQuality} from '@/shared/types/presentation';
 
@@ -32,6 +39,7 @@ export type AudioDeviceContext = {
  defaultOutput: boolean;
 };
 export type DownloadProgress = {received: number; total?: number};
+export type ImageTransferEvent = {kind: 'started'} | ({kind: 'progress'} & DownloadProgress);
 export type McpConnection = {url: string; token: string};
 export type McpRequest = {id: number; instance: string; name: string; arguments: Record<string, unknown>};
 export type McpReply = {kind: 'success'; data: unknown} | {kind: 'failure'; code: string};
@@ -42,6 +50,87 @@ export type McpReply = {kind: 'success'; data: unknown} | {kind: 'failure'; code
  */
 export const commands = {
  gameOverlay,
+ wallpapers: {
+  pickCatalog: (library = false) => invoke<WallpaperCatalog | null>('pick_wallpaper_catalog', {library}),
+  openLibrary: () => invoke<void>('open_wallpaper_library'),
+  readCatalog: (library = false) => invoke<WallpaperCatalog | null>('read_wallpaper_catalog', {library}),
+  readBundled: (still: boolean) => invoke<ArrayBuffer>('read_bundled_wallpaper', {still}),
+  forgetCatalog: (library = false) => invoke<void>('forget_wallpaper_catalog', {library}),
+  previewCatalog: (id: string, library = false, live = false, expectedRotationKey?: string) =>
+   invoke<ArrayBuffer>('preview_wallpaper_catalog', {id, library, live, expectedRotationKey}),
+  importCatalog: (
+   id: string,
+   library = false,
+   options?: {sceneCopyRequest?: string; poster?: boolean; expectedRotationKey?: string}
+  ) => invoke<WallpaperAsset>('import_wallpaper_catalog', {id, library, ...options}),
+  cancelSceneCopy: (request: string) => invoke<void>('cancel_wallpaper_scene_copy', {request}),
+  namespace: () => invoke<string>('wallpaper_server_namespace'),
+  importFile: () => invoke<{id: string; mime: string; source: 'desktop'} | null>('import_wallpaper'),
+  cacheShared: (bytes: ArrayBuffer) => invoke<WallpaperAsset>('cache_shared_wallpaper', bytes),
+  importWorkshop: () => invoke<{id: string; mime: string; source: 'desktop'} | null>('import_workshop_wallpaper'),
+  prune: (keep: string[]) => invoke<number>('prune_wallpapers', {keep}),
+  read: (id: string) => invoke<ArrayBuffer>('read_wallpaper', {id}),
+  setWebAudio: (token: string, raw: boolean, enabled: boolean, revision: number) =>
+   invoke<void>('set_web_wallpaper_audio', {token, raw, enabled, revision}),
+  setWebMedia: (token: string, raw: boolean, enabled: boolean, revision: number) =>
+   invoke<void>('set_workshop_web_media', {token, raw, enabled, revision}),
+  startWebWgc: (id: string, frameRate?: number) => invoke<string | null>('start_web_wallpaper_wgc', {id, frameRate}),
+  readWebWgc: (
+   token: string,
+   seq: number,
+   pointer?: {x: number; y: number; click?: boolean},
+   measure = false,
+   frameRate?: number
+  ) =>
+   invoke<
+    | {
+       pointerUs: number;
+       captureUs: number;
+       postUs: number;
+       alphaUs: number;
+       dispatchUs: number;
+       copyUs: number;
+       scriptPostUs: number;
+       producer?: {epoch: number; sequence: number; receivedUs: number; readbackUs: number};
+      }
+    | {idle: true}
+    | null
+   >('read_web_wallpaper_wgc', {
+    token,
+    seq,
+    pointer,
+    measure,
+    frameRate
+   }),
+  ackWebWgc: (token: string, seq: number) => invoke<void>('ack_web_wallpaper_wgc', {token, seq}),
+  pauseWebWgc: (token: string, paused: boolean) => invoke<void>('pause_web_wallpaper_wgc', {token, paused}),
+  stopWebWgc: (token: string) => invoke<void>('stop_web_wallpaper_wgc', {token}),
+  startWebRuntime: (id: string) => invoke<string>('start_web_wallpaper_runtime', {id}),
+  readWebFrame: (token: string, pointer?: {x: number; y: number; click?: boolean}) =>
+   invoke<ArrayBuffer>('read_web_wallpaper_frame', {token, pointer}),
+  pauseWebRuntime: (token: string, paused: boolean) => invoke<void>('pause_web_wallpaper_runtime', {token, paused}),
+  stopWebRuntime: (token: string) => invoke<void>('stop_web_wallpaper_runtime', {token}),
+  openScene: (id: string) => invoke<string>('open_wallpaper_scene', {id}),
+  readSceneEntry: (token: string, name: string) => invoke<ArrayBuffer>('read_wallpaper_scene_entry', {token, name}),
+  keepScene: (token: string) => invoke<void>('keep_wallpaper_scene', {token}),
+  releaseScene: (token: string) => invoke<void>('release_wallpaper_scene', {token}),
+  videoUrl: (id: string) => invoke<{url: string; token: string}>('wallpaper_video_url', {id}),
+  catalogVideoUrl: (id: string) => invoke<{url: string; token: string}>('workshop_catalog_video_url', {id}),
+  releaseVideo: (token: string) => invoke<void>('release_wallpaper_video', {token}),
+  remove: (id: string) => invoke<void>('remove_wallpaper', {id}),
+  prepareWorkshopRemoval: (id: string, asset: string) => invoke<string>('prepare_workshop_removal', {id, asset}),
+  commitWorkshopRemoval: (ticket: string) => invoke<'removed' | 'cleanupPending'>('commit_workshop_removal', {ticket}),
+  releaseWorkshopRemoval: (ticket: string) => invoke<void>('release_workshop_removal', {ticket}),
+  workshopOrigin: (id: string) => invoke<string | null>('wallpaper_workshop_origin', {id}),
+  removeManagedWorkshopItem: (id: string) => invoke<'removed' | 'cleanupPending'>('remove_managed_workshop_item', {id}),
+  openSteamWorkshopItem: (id: string) => invoke<void>('open_steam_workshop_item', {id}),
+  workshopDownloaderStatus: () => invoke<WorkshopDownloaderStatus>('workshop_downloader_status'),
+  downloadWorkshopItem: (id: string, attempt: string, updates: Channel<WorkshopDownloadEvent>, retry = false) =>
+   invoke<CatalogItem>('download_workshop_item', {id, attempt, updates, retry}),
+  cancelWorkshopDownload: (attempt: string) => invoke<void>('cancel_workshop_download', {attempt}),
+  steamSignIn: (attempt: string) => invoke<string>('wallpaper_steam_sign_in', {attempt}),
+  steamCancel: (attempt: string) => invoke<void>('wallpaper_steam_cancel', {attempt})
+ },
  desktopAccounts: {
   list: () => invoke<DesktopAccounts>('desktop_accounts'),
   select: (accountId: string) => invoke<DesktopAccounts>('desktop_select_account', {accountId})
@@ -74,6 +163,14 @@ export const commands = {
  },
  /** Единственный канал к серверу: остальное — вспомогательные команды оболочки. */
  remote: <T>(request: {op: string; token: string} & Record<string, unknown>) => invoke<T>('remote_api', {request}),
+ imageAttachment: {
+  start: <T>(
+   request: {message: string; attachmentId: string; thumbnail: boolean},
+   id: string,
+   progress: Channel<ImageTransferEvent>
+  ) => invoke<T>('start_attachment_preview', {...request, id, progress}),
+  cancel: (id: string) => invoke<void>('cancel_attachment_preview', {id})
+ },
 
  diagnostics: {
   record: (operation: string, category: string) => invoke<void>('record_desktop_diagnostic', {operation, category}),

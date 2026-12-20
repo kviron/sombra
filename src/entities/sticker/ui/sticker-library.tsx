@@ -1,3 +1,9 @@
+import {
+ NavigationSidebarHandle,
+ NavigationSidebarPanel,
+ NavigationSidebarSurface
+} from '@/shared/ui/navigation-sidebar';
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import type {UserChoice} from '@/shared/ui/user-choice-row';
 import {queueStickerReferences} from '../model/sticker-reference-selection';
 import {usePackStickerDrafts, type PackStickerDraft, type StickerDraftEdit} from '../model/sticker-draft-store';
@@ -124,9 +130,9 @@ function StickerPackPreview({
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="sticker-preview-overlay bg-muted fixed inset-0 z-[140]" />
-    <Dialog.Content
-     className="sticker-preview-dialog fixed top-1/2 left-1/2 z-[141] grid max-h-[calc(100vh_-_32px)] w-[min(420px,calc(100vw_-_32px))] [transform:translate(-50%,-50%)] gap-4 overflow-auto rounded-[var(--radius)] border border-[var(--border)] bg-[var(--popover)] p-4 text-[var(--popover-foreground)] [box-shadow:0_12px_48px_#0007]"
+    <DialogBackdrop className="sticker-preview-overlay z-[140]" />
+    <DialogSurface
+     className="sticker-preview-dialog border-glass-line text-popover-foreground fixed top-1/2 left-1/2 z-[141] grid max-h-[calc(100vh_-_32px)] w-[min(420px,calc(100vw_-_32px))] [transform:translate(-50%,-50%)] gap-4 overflow-auto rounded-2xl border p-4 shadow-lg"
      aria-describedby={undefined}
      onCloseAutoFocus={event => {
       event.preventDefault();
@@ -161,7 +167,7 @@ function StickerPackPreview({
        )}
       </>
      )}
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );
@@ -264,7 +270,9 @@ function PublicStickerCatalog({
    {error && <p role="alert">{error}</p>}
    {busy && (onOpenInline ? <WorkshopPackSkeletons /> : <p role="status">Загрузка…</p>)}
    {!packs.length && !busy && !error && (
-    <p className="text-muted-foreground text-sm">{query ? 'Наборы не найдены.' : 'Пока нет опубликованных наборов.'}</p>
+    <p className="glass-paper-label text-muted-foreground text-sm">
+     {query ? 'Наборы не найдены.' : 'Пока нет опубликованных наборов.'}
+    </p>
    )}
    {!(onOpenInline && (busy || error)) && (
     <div
@@ -852,7 +860,7 @@ export function StickerLibrary({
     gridSettings={gridSettings}
     headerAction={openAiButton}
    />
-  )) ?? <p className="text-muted-foreground text-sm">Пока нет личных наборов.</p>)
+  )) ?? <p className="glass-paper-label text-muted-foreground text-sm">Пока нет личных наборов.</p>)
  );
  const packList = settingsLayout ? (
   <div className="grid gap-4">
@@ -1024,7 +1032,7 @@ export function StickerLibrary({
      {workshop && (
       <header className="mb-4 grid gap-3">
        <div className="flex min-w-0 items-center justify-between gap-2">
-        <h1 className="min-w-0 truncate text-base font-semibold">Стикеры</h1>
+        <h1 className="glass-paper-label min-w-0 truncate text-base font-semibold">Стикеры</h1>
         {catalog && (
          <TabsList aria-label="Коллекция стикеров" className="ml-auto h-7 shrink-0">
           <TabsTrigger value="library" className="text-xs">
@@ -1103,7 +1111,7 @@ export function StickerLibrary({
         )}
         {!query && !packs.length && !draftPacks.length && (
          <div className="grid gap-2 rounded-lg border p-4">
-          <p className="text-muted-foreground text-sm">Пока нет личных наборов.</p>
+          <p className="glass-paper-label text-muted-foreground text-sm">Пока нет личных наборов.</p>
           {catalog && (
            <Button
             type="button"
@@ -1118,7 +1126,7 @@ export function StickerLibrary({
          </div>
         )}
         {query && !visiblePacks.length && !draftPacks.some(pack => matchesPackName(pack.name, query)) ? (
-         <p className="text-muted-foreground text-sm">Наборы не найдены.</p>
+         <p className="glass-paper-label text-muted-foreground text-sm">Наборы не найдены.</p>
         ) : (
          packList
         )}
@@ -1153,7 +1161,7 @@ export function StickerLibrary({
         }}
        />
       ) : (
-       <p className="sticker-collection-empty text-muted-foreground text-sm">
+       <p className="glass-paper-label sticker-collection-empty text-muted-foreground text-sm">
         Этот сервер пока не поддерживает общий каталог стикеров.
        </p>
       )}
@@ -1165,32 +1173,29 @@ export function StickerLibrary({
  const editorOpen = adding || selection !== null;
  if (workshop) {
   return (
-   <ResizablePanelGroup orientation="horizontal" className="min-h-0 min-w-0 flex-1" style={{height: 'auto'}}>
-    <ResizablePanel
+   <ResizablePanelGroup
+    orientation="horizontal"
+    className="sticker-workshop-layout min-h-0 min-w-0 flex-1"
+    style={{height: 'auto'}}
+   >
+    <NavigationSidebarPanel
      id="sticker-packs"
-     defaultSize={workshopSidebar ? '372px' : '300px'}
-     minSize={workshopSidebar ? '267px' : '195px'}
-     maxSize={workshopSidebar ? '592px' : '520px'}
-     groupResizeBehavior="preserve-pixel-size"
+     navigation={workshopSidebar?.navigation}
+     footer={workshopSidebar?.footer}
     >
-     <div className="bg-background/65 flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex min-h-0 flex-1">
-       {workshopSidebar?.navigation}
-       <aside
-        aria-label="Мастерская стикеров"
-        className="sticker-library sticker-collection border-border min-w-0 flex-1 overflow-auto border-l p-3 sm:p-4"
-       >
-        {library}
-       </aside>
-      </div>
-      {workshopSidebar?.footer}
-     </div>
-    </ResizablePanel>
-    <ResizableHandle aria-label="Ширина списка стикерпаков" />
+     <NavigationSidebarSurface
+      aria-label="Мастерская стикеров"
+      data-workshop-surface="packs"
+      className="sticker-library sticker-collection overflow-auto p-3 sm:p-4"
+     >
+      {library}
+     </NavigationSidebarSurface>
+    </NavigationSidebarPanel>
+    <NavigationSidebarHandle aria-label="Ширина списка стикерпаков" />
     <ResizablePanel id="sticker-editor" minSize="40%" onResize={({inPixels}) => setCompactEditor(inPixels <= 700)}>
-     <div className="sticker-workshop-editor flex h-full min-h-0 min-w-0 flex-col">
+     <div className="sticker-workshop-editor flex h-full min-h-0 min-w-0 flex-col gap-2 p-2">
       {adding && !catalogPreview && (
-       <header className="bg-background/40 grid shrink-0 gap-2 border-b p-4">
+       <header className="sticker-workshop-inset grid shrink-0 gap-2 rounded-2xl border p-4">
         <div className="flex flex-wrap items-center gap-2">
          <h2 className="mr-auto text-sm font-semibold">Новый набор</h2>
          {openAiButton}
@@ -1218,7 +1223,8 @@ export function StickerLibrary({
        <ResizablePanel id="sticker-editor-content" style={{overflow: 'visible'}}>
         <section
          aria-label="Редактор стикерпаков"
-         className="sticker-workshop-editor-content isolate flex h-full min-h-0 min-w-0 flex-col overflow-auto p-4 sm:p-6"
+         data-workshop-surface="editor"
+         className="sticker-workshop-editor-content flex h-full min-h-0 min-w-0 flex-col overflow-auto p-4 sm:p-6"
         >
          {catalogPreview ? (
           <StickerPackPreview
@@ -1240,8 +1246,10 @@ export function StickerLibrary({
           !loading && (
            <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center">
             <StickerIcon className="text-primary size-10" aria-hidden="true" />
-            <h2 className="text-lg font-semibold">{tab === 'catalog' ? 'Каталог стикеров' : 'Мастерская стикеров'}</h2>
-            <p className="text-muted-foreground text-sm">
+            <h2 className="glass-paper-label text-lg font-semibold">
+             {tab === 'catalog' ? 'Каталог стикеров' : 'Мастерская стикеров'}
+            </h2>
+            <p className="glass-paper-label text-muted-foreground text-sm">
              {tab === 'catalog'
               ? 'Здесь можно посмотреть стикеры из общих наборов перед добавлением.'
               : packs.length || draftPacks.length
@@ -1262,7 +1270,10 @@ export function StickerLibrary({
          <ResizableHandle
           aria-label="Ширина чата с ИИ"
           disabled={!aiSidebarOpen || compactEditor}
-          className={cn('z-[2] after:w-2', (!aiSidebarOpen || compactEditor) && 'invisible')}
+          className={cn(
+           'sticker-workshop-divider z-[2] w-2 bg-transparent',
+           (!aiSidebarOpen || compactEditor) && 'invisible w-0'
+          )}
          />
          <ResizablePanel
           id="sticker-workshop-ai-panel"
@@ -1285,12 +1296,14 @@ export function StickerLibrary({
            key={agentPackId ?? 'new'}
            aria-label="Чат с ИИ"
            hidden={!aiSidebarOpen}
-           className="sticker-workshop-ai bg-background/65 relative z-[1] h-full min-h-0 min-w-0 flex-col backdrop-blur-md"
+           data-workshop-surface="ai"
+           className="sticker-workshop-ai sticker-workshop-surface glass-panel glass-paper-pane relative z-[1] h-full min-h-0 min-w-0 flex-col rounded-2xl shadow-sm"
           >
-           <header className="border-border flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
+           <header className="glass-paper border-glass-line flex shrink-0 items-center justify-between gap-2 rounded-t-2xl border-b px-3 py-2">
             <h2 className="text-sm font-semibold">Чат с ИИ</h2>
             <Button
              ref={aiCloseButton}
+             className="aria-expanded:hover:bg-muted/50 aria-expanded:bg-transparent"
              type="button"
              variant="ghost"
              size={compactEditor ? 'sm' : 'icon-sm'}
@@ -1354,9 +1367,9 @@ export function StickerCollectionModal({
  return (
   <Dialog.Root open={open} onOpenChange={onOpenChange}>
    <Dialog.Portal>
-    <Dialog.Overlay className="sticker-collection-overlay fixed inset-0 z-[130]" />
-    <Dialog.Content
-     className="sticker-collection-modal border-border bg-card text-foreground fixed top-1/2 left-1/2 z-[131] w-[min(820px,calc(100vw_-_32px))] [transform:translate(-50%,-50%)] overflow-hidden rounded-[16px] border [box-shadow:0_20px_60px_#080a1080] [--sticker-modal-inset:64px]"
+    <DialogBackdrop className="sticker-collection-overlay fixed inset-0 z-[130]" />
+    <DialogSurface
+     className="sticker-collection-modal border-glass-line text-foreground fixed top-1/2 left-1/2 z-[131] w-[min(820px,calc(100vw_-_32px))] [transform:translate(-50%,-50%)] overflow-hidden rounded-2xl border shadow-lg [--sticker-modal-inset:64px]"
      onOpenAutoFocus={() => {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
      }}
@@ -1385,7 +1398,7 @@ export function StickerCollectionModal({
        <StickerLibrary key={props.user} {...props} />
       </div>
      </ScrollArea>
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

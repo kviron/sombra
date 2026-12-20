@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {canDiscardRole, groupRolesStore} from '../model/group-roles';
 import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
@@ -424,8 +425,8 @@ export function GroupRolesDialog(props: GroupRolesDialogProps) {
    }}
   >
    <RadixDialog.Portal>
-    <RadixDialog.Overlay className="group-roles-overlay" />
-    <RadixDialog.Content
+    <DialogBackdrop className="group-roles-overlay" />
+    <DialogSurface
      className={cn(
       'group-roles-dialog',
       'fixed top-1/2 left-1/2 z-[110] flex max-h-[calc(100dvh_-_32px)] w-[min(840px,calc(100vw_-_32px))] [transform:translate(-50%,-50%)] flex-col overflow-hidden rounded-[16px]'
@@ -448,7 +449,7 @@ export function GroupRolesDialog(props: GroupRolesDialogProps) {
        if (canDiscardRole()) props.onClose();
       }}
      />
-    </RadixDialog.Content>
+    </DialogSurface>
    </RadixDialog.Portal>
   </RadixDialog.Root>
  );

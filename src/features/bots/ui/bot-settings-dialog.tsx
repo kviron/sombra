@@ -1,8 +1,9 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useId, useState} from 'react';
 import {Dialog} from 'radix-ui';
 import {X} from 'lucide-react';
 import {type Bot, type BotReasoning, type ChatState} from '@/shared/types';
-import {SettingsPanel} from '@/shared/ui/elements-settings';
+import {OptionsSelect} from '@/shared/ui/select';
+import {SettingsField} from '@/shared/ui/settings-field';
 import {Button} from '@/shared/ui/button';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
@@ -275,6 +276,10 @@ function ModelSettings({
   currentReasoning,
   actions
  } = useBotModelSettings({bot, state, refresh, rootBusy});
+ const modelId = useId();
+ const reasoningId = useId();
+ const inputId = useId();
+ const invalidHint = 'Недопустимый идентификатор: только A–Z, a–z, 0–9 и - _ . : / @ +, до 120 символов.';
  return (
   <section aria-labelledby="bot-model-settings-title" aria-busy={pending}>
    <h3 id="bot-model-settings-title" className="mt-0 mb-1 text-[16px] font-semibold">
@@ -293,31 +298,51 @@ function ModelSettings({
    )}
    {loaded && (
     <>
-     <SettingsPanel
-      className="elements-settings"
-      model={trimmed}
-      models={modelOptions}
-      modelLabel={value => value || 'По умолчанию'}
-      onModelChange={value => actions.edit({model: value})}
-      reasoning={{
-       value: reasoning,
-       options: reasoningOptions,
-       onChange: value => actions.edit({reasoning: value as BotReasoning})
-      }}
-      modelInput={
-       catalog.length
-        ? undefined
-        : {
-           value: model,
-           onChange: value => actions.edit({model: value}),
-           invalid: invalidModel,
-           hint: invalidModel
-            ? 'Недопустимый идентификатор: только A–Z, a–z, 0–9 и - _ . : / @ +, до 120 символов.'
-            : 'Пустое значение — модель по умолчанию Hermes. Допустимы A–Z, a–z, 0–9 и - _ . : / @ +, до 120 символов.'
-          }
+     <SettingsField
+      label="Модель"
+      htmlFor={modelId}
+      control={
+       <OptionsSelect
+        id={modelId}
+        label="Модель"
+        value={trimmed}
+        options={modelOptions.map(value => ({value, label: value || 'По умолчанию'}))}
+        onValueChange={value => actions.edit({model: value})}
+        disabled={disabled}
+       />
       }
-      disabled={disabled}
      />
+     <SettingsField
+      label="Уровень размышления"
+      htmlFor={reasoningId}
+      control={
+       <OptionsSelect
+        id={reasoningId}
+        label="Уровень размышления"
+        value={reasoning}
+        options={reasoningOptions}
+        onValueChange={value => actions.edit({reasoning: value as BotReasoning})}
+        disabled={disabled}
+       />
+      }
+     />
+     {!catalog.length && (
+      <SettingsField
+       label="Идентификатор модели"
+       htmlFor={inputId}
+       description={invalidModel ? invalidHint : 'Пустое значение — модель по умолчанию Hermes.'}
+       control={
+        <Input
+         id={inputId}
+         value={model}
+         disabled={disabled}
+         aria-invalid={invalidModel || undefined}
+         onChange={event => actions.edit({model: event.target.value})}
+         className="w-full min-w-0"
+        />
+       }
+      />
+     )}
      <p className="bot-model-current">
       На сервере: {currentModel} · {currentReasoning}
      </p>

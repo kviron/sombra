@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {useRef, type ReactNode} from 'react';
 import {Dialog} from 'radix-ui';
 import {Plus, X} from 'lucide-react';
@@ -89,8 +90,8 @@ export function StickerPackWorkspace({
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="fixed inset-0 z-[1040] bg-black/55" />
-    <Dialog.Content
+    <DialogBackdrop className="fixed inset-0 z-[1040]" />
+    <DialogSurface
      data-sticker-settings-dialog
      aria-describedby={undefined}
      className="sticker-pack-workspace bg-background text-foreground fixed top-1/2 left-1/2 z-[1041] flex -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-xl border shadow-lg outline-none"
@@ -119,7 +120,7 @@ export function StickerPackWorkspace({
      ) : (
       <div className="sticker-pack-workspace-layout">{layout}</div>
      )}
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

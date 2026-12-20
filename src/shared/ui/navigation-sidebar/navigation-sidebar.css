@@ -1,0 +1,5 @@
+/* The footer lives inside the shared material, in a reserved flex row so it
+   never covers the last scrollable item. Its own controls supply local tint. */
+[data-slot='navigation-sidebar-footer'] > footer {
+ min-width: 0;
+}

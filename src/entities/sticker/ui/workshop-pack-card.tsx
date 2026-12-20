@@ -33,7 +33,7 @@ export function WorkshopPackCard({
   >
    <span
     aria-hidden="true"
-    className="bg-muted/50 relative grid min-h-0 w-full place-items-center self-stretch overflow-hidden rounded-md"
+    className="sticker-workshop-art relative grid min-h-0 w-full place-items-center self-stretch overflow-hidden rounded-lg"
    >
     {generating && (
      <span

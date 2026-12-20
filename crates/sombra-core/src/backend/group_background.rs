@@ -3,7 +3,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use image::{codecs::webp::WebPDecoder, DynamicImage, ImageDecoder};
 use std::{
     fs,
-    io::{Cursor, Write},
+    io::{Cursor, Read, Write},
     path::PathBuf,
 };
 
@@ -45,15 +45,34 @@ impl Backend {
         Some(self.path.with_file_name("group-backgrounds").join(hash))
     }
 
+    fn read_group_background_asset(&self, hash: &str) -> Result<String, String> {
+        let path = self.group_background_path(hash).ok_or(NOT_FOUND)?;
+        let limit = (PREFIX.len() + MAX_BYTES.div_ceil(3) * 4) as u64;
+        let ordinary = |meta: fs::Metadata| meta.file_type().is_file() && meta.len() <= limit;
+        if !fs::symlink_metadata(&path).is_ok_and(ordinary) {
+            return Err(NOT_FOUND.into());
+        }
+        let file = fs::File::open(path).map_err(|_| NOT_FOUND)?;
+        if !file.metadata().is_ok_and(ordinary) {
+            return Err(NOT_FOUND.into());
+        }
+        let mut image = String::new();
+        file.take(limit + 1).read_to_string(&mut image).map_err(|_| NOT_FOUND)?;
+        if image.len() as u64 > limit || avatar_hash(&image) != hash {
+            return Err(NOT_FOUND.into());
+        }
+        Ok(image)
+    }
+
     fn store_group_background(&self, image: &str, hash: &str) -> Result<(), String> {
         let path = self.group_background_path(hash).ok_or(INVALID)?;
-        if !path.is_file() {
-            let tmp = path.with_extension("tmp");
+        if self.read_group_background_asset(hash).is_err() {
+            let tmp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4().simple()));
             let store = || -> std::io::Result<()> {
                 let dir = path.parent().unwrap();
                 fs::create_dir_all(dir)?;
                 let mut options = fs::OpenOptions::new();
-                options.write(true).create(true).truncate(true);
+                options.write(true).create_new(true);
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::OpenOptionsExt;
@@ -106,8 +125,7 @@ impl Backend {
                         .any(|member| member == uid)
             })
             .ok_or(NOT_FOUND)?;
-        let path = self.group_background_path(hash).ok_or(NOT_FOUND)?;
-        let image = fs::read_to_string(path).map_err(|_| NOT_FOUND)?;
+        let image = self.read_group_background_asset(hash)?;
         Ok(json!({"image":image}))
     }
 

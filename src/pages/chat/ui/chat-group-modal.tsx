@@ -1,6 +1,6 @@
 import {Dialog} from 'radix-ui';
 import {X} from 'lucide-react';
-import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
+import {DialogBackdrop, DialogSurface, ModalBackdrop} from '@/shared/ui/dialog-surface';
 import {ChannelSettingsDialog} from './channel-settings-dialog';
 import {toast} from 'sonner';
 import {useState} from 'react';
@@ -107,7 +107,7 @@ export function ChatGroupModal({chat, state, nav, panels}: Props) {
  };
  if (modal === 'group-stickers')
   return (
-   <div className="modal-backdrop">
+   <ModalBackdrop className="modal-backdrop">
     <section
      className="group-modal sombra-dialog-surface flex max-h-[calc(100dvh-32px)] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl border p-6"
      role="dialog"
@@ -140,7 +140,7 @@ export function ChatGroupModal({chat, state, nav, panels}: Props) {
       </p>
      )}
     </section>
-   </div>
+   </ModalBackdrop>
   );
  const hasForm = modal !== 'bots';
  return (

@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {useRef} from 'react';
 import {Dialog} from 'radix-ui';
 import {Check, Sparkles, X} from 'lucide-react';
@@ -40,8 +41,8 @@ export function ProfileMediaDialog({
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className="profile-media-overlay bg-black/50 backdrop-blur-sm" />
-    <Dialog.Content
+    <DialogBackdrop className="profile-media-overlay" />
+    <DialogSurface
      className={cn(
       'profile-media-dialog bg-background border',
       'text-foreground fixed top-1/2 left-1/2 z-[1401] grid max-h-[calc(100vh_-_48px)] w-[min(560px,calc(100vw_-_32px))] [transform:translate(-50%,-50%)] gap-3.5 overflow-auto rounded-[var(--radius)] p-5'
@@ -145,7 +146,7 @@ export function ProfileMediaDialog({
        </Button>
       </Dialog.Close>
      </footer>
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

@@ -1,6 +1,6 @@
+import {NavigationSidebarSurface} from '@/shared/ui/navigation-sidebar';
 import {useShortcuts} from '../model/shortcuts';
 import {NotificationCenter} from './notification-center';
-import {cn} from '@/shared/lib/utils';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {DialogListRow} from '@/features/conversation-list';
 import {UnreadMentionBadge} from '@/entities/conversation';
@@ -13,6 +13,7 @@ import {Button} from '@/shared/ui/button';
 import {Badge} from '@/shared/ui/badge';
 import {Avatar} from 'radix-ui';
 import {Input} from '@/shared/ui/input';
+import {Skeleton} from '@/shared/ui/skeleton';
 import {
  Activity,
  Home,
@@ -43,6 +44,7 @@ import {
 
 type Props = {
  state: ChatState | null;
+ loading: boolean;
  nav: ChatNavigationModel;
  panels: ChatPanelsModel;
  calls: ChatCallsModel;
@@ -50,14 +52,28 @@ type Props = {
 };
 
 /** Кнопка рейла групп: размер и форма одинаковы у «Домой», групп и создания. */
-const serverClass = 'server relative h-10 min-h-10 w-10 rounded-[12px] text-[21px]';
-const channelClass = 'channel hover:bg-transparent aria-[current=page]:font-semibold dark:hover:bg-transparent';
+const serverClass = 'server glass-paper-control relative h-10 min-h-10 w-10 rounded-[12px] text-[21px]';
+const channelClass =
+ 'glass-paper-control channel hover:bg-transparent aria-[current=page]:font-semibold dark:hover:bg-transparent';
 const channelRowClass =
  'channel-row hover:bg-muted/50 has-[[aria-current=page]]:bg-accent mb-px flex min-w-0 items-center rounded-lg';
 
+function DialogListSkeleton() {
+ return ['w-2/5', 'w-3/5', 'w-1/3', 'w-1/2'].map(width => (
+  <div key={width} className="dialog-row flex items-center" aria-hidden="true">
+   <Skeleton className="size-10 shrink-0 rounded-full" />
+   <div className="flex min-w-0 flex-1 flex-col gap-2">
+    <Skeleton className={'h-3 ' + width} />
+    <Skeleton className="h-2 w-3/4" />
+   </div>
+  </div>
+ ));
+}
+
 /** Список переписок и каналов рядом с рейлом групп. */
-export function ChatSidebar({state, nav, panels, calls, call}: Props) {
+export function ChatSidebar({state, loading, nav, panels, calls, call}: Props) {
  const {home, group, channel, dialogs, dialogSearch, friends} = nav;
+ const showDialogSkeleton = loading && !dialogSearch.trim();
  const [inviteTarget, setInviteTarget] = useState<{group: string; channel: string}>();
  const inviteTrigger = useRef<HTMLButtonElement>(null);
  const groupChannels = group?.channels || [];
@@ -76,7 +92,7 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
      variant="ghost"
      size="icon-sm"
      type="button"
-     className="channel-settings text-muted-foreground mr-[3px] h-7 w-7 shrink-0 rounded-[5px]"
+     className="glass-paper-control channel-settings text-muted-foreground mr-[3px] h-7 w-7 shrink-0 rounded-[5px]"
      data-channel-settings={target.id}
      aria-label={`Настроить канал ${target.name}`}
      onClick={() => panels.actions.startEditChannel(target)}
@@ -88,7 +104,7 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
 
  return (
   <>
-   <aside className="channel-sidebar flex min-w-0 flex-1 flex-col rounded-tl-[10px] border border-b-0 [box-shadow:inset_1px_1px_0_#ffffff0d]">
+   <NavigationSidebarSurface className="channel-sidebar">
     {home ? (
      <header className="dialog-search-header sidebar-header flex shrink-0 items-center gap-2 border-b px-2.5">
       <div className="relative min-w-0 flex-1">
@@ -97,7 +113,7 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
         className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
        />
        <Input
-        className="pr-8 pl-8"
+        className="glass-paper-control pr-8 pl-8"
         aria-label="Поиск переписок"
         placeholder="Поиск"
         value={dialogSearch}
@@ -121,7 +137,7 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
         variant="ghost"
         size="icon-sm"
         type="button"
-        className="new-dialog h-[30px] w-[26px] shrink-0 rounded-[8px]"
+        className="glass-paper-control new-dialog h-[30px] w-[26px] shrink-0 rounded-[8px]"
         aria-label="Новый диалог"
         onClick={() => panels.actions.openModal('dialog')}
        >
@@ -138,7 +154,7 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
        <Button
         type="button"
         variant="ghost"
-        className={'friends-nav ' + (friends ? 'selected' : '')}
+        className={'glass-paper-control friends-nav ' + (friends ? 'selected' : '')}
         aria-pressed={friends}
         onClick={() => nav.actions.selectChannel('friends')}
        >
@@ -146,8 +162,16 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
         <span>Друзья</span>
         {!!incomingFriendRequests(state) && <small>{incomingFriendRequests(state)}</small>}
        </Button>
-       <div className="category flex items-center gap-1">Личные сообщения</div>
-       <div className="dialog-list flex flex-col gap-0.5" aria-label="Переписки">
+       <div className="category flex items-center gap-1">
+        <span className="glass-paper-label">Личные сообщения</span>
+       </div>
+       {showDialogSkeleton && (
+        <p className="sr-only" role="status">
+         {dialogEmptyText({search: '', ready: false})}
+        </p>
+       )}
+       <div className="dialog-list flex flex-col gap-0.5" aria-label="Переписки" aria-busy={showDialogSkeleton}>
+        {showDialogSkeleton && <DialogListSkeleton />}
         {state &&
          dialogs.map(dialog => {
           const row = nav.listRow(dialog);
@@ -169,8 +193,8 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
           );
          })}
        </div>
-       {!dialogs.length && (
-        <p className="dialog-empty text-muted-foreground px-2 py-4 text-[13px] leading-[1.6]">
+       {!showDialogSkeleton && !dialogs.length && (state || loading) && (
+        <p className="glass-paper-label dialog-empty text-muted-foreground px-2 py-4 text-[13px] leading-[1.6]">
          {dialogEmptyText({search: dialogSearch, ready: !!state})}
         </p>
        )}
@@ -178,14 +202,14 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
      ) : (
       <>
        <div className="category channel-category flex items-center gap-1">
-        Текстовые каналы
+        <span className="glass-paper-label">Текстовые каналы</span>
         {nav.permits(group, 'channels.create_text') && (
          <TooltipLabel content="Добавить канал">
           <Button
            variant="ghost"
            size="icon-sm"
            type="button"
-           className="ml-auto"
+           className="glass-paper-control ml-auto"
            aria-label="Добавить канал"
            onClick={() => panels.actions.openModal('channel')}
           >
@@ -214,13 +238,13 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
          </div>
         ))}
        <div className="category channel-category flex items-center gap-1">
-        Голосовые каналы
+        <span className="glass-paper-label">Голосовые каналы</span>
         {nav.permits(group, 'channels.create_voice') && (
          <TooltipLabel content="Добавить голосовой канал">
           <Button
            variant="ghost"
            size="icon-sm"
-           className="ml-auto"
+           className="glass-paper-control ml-auto"
            type="button"
            aria-label="Добавить голосовой канал"
            onClick={() => {
@@ -265,7 +289,7 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
               type="button"
               variant="ghost"
               size="icon-xs"
-              className="channel-settings text-muted-foreground"
+              className="glass-paper-control channel-settings text-muted-foreground"
               aria-label={`Пригласить в голосовой канал «${item.name}»`}
               aria-haspopup="dialog"
               onClick={event => {
@@ -291,11 +315,11 @@ export function ChatSidebar({state, nav, panels, calls, call}: Props) {
           />
          </div>
         ))}
-       {!group && <p>Создайте группу или вступите по приглашению.</p>}
+       {!group && <p className="glass-paper-label">Создайте группу или вступите по приглашению.</p>}
       </>
      )}
     </div>
-   </aside>
+   </NavigationSidebarSurface>
    {state && group && inviteChannel && (
     <VoiceInviteDialog
      key={inviteChannel.id}
@@ -317,10 +341,7 @@ export function ChatServerRail({state, nav, panels, calls}: Pick<Props, 'state' 
  const shortcut = useShortcuts(s => s.search);
  return (
   <nav
-   className={cn(
-    'server-rail flex w-[72px] shrink-0 [scrollbar-width:none] flex-col items-center gap-2 overflow-auto px-3',
-    nav.workshop && 'bg-background'
-   )}
+   className="server-rail flex shrink-0 [scrollbar-width:none] flex-col items-center gap-2 overflow-auto bg-transparent"
    aria-label="Группы"
   >
    <TooltipLabel content="Личные сообщения">
@@ -388,7 +409,7 @@ export function ChatServerRail({state, nav, panels, calls}: Pick<Props, 'state' 
           {unread > 0 && (
            <span
             aria-hidden="true"
-            className="bg-background pointer-events-none absolute -end-1.5 -top-1.5 rounded-full p-px"
+            className="bg-background pointer-events-none absolute -end-1 -top-1.5 rounded-full p-px"
            >
             <Badge className="h-4 min-w-4 px-0.5 py-0 text-[10px] leading-none font-semibold tabular-nums">
              {unreadBadge(unread)}

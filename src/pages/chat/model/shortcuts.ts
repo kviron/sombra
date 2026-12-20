@@ -7,7 +7,9 @@ export const defaults = {
  mic: 'Ctrl+Shift+M',
  deaf: 'Ctrl+Shift+D',
  share: 'Ctrl+Shift+S',
- files: 'Ctrl+Shift+J'
+ files: 'Ctrl+Shift+J',
+ wallpaperPrevious: '',
+ wallpaperNext: ''
 };
 export type Shortcut = keyof typeof defaults;
 export const shortcutNames: Record<Shortcut, string> = {
@@ -17,12 +19,18 @@ export const shortcutNames: Record<Shortcut, string> = {
  mic: 'Микрофон',
  deaf: 'Наушники',
  share: 'Демонстрация экрана',
- files: 'Передача файлов'
+ files: 'Передача файлов',
+ wallpaperPrevious: 'Предыдущие обои',
+ wallpaperNext: 'Следующие обои'
 };
 export const shortcuts = Object.keys(defaults) as Shortcut[];
 export const useShortcuts = create(persist(() => defaults, {name: 'sombra.shortcuts.v1'}));
 export function combination(event: Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'shiftKey' | 'code' | 'metaKey'>) {
- if (event.metaKey || (!event.ctrlKey && !event.altKey) || !/^(Key[A-Z]|Digit[0-9]|Comma|F\d{1,2})$/.test(event.code))
+ if (
+  event.metaKey ||
+  (!event.ctrlKey && !event.altKey) ||
+  !/^(Key[A-Z]|Digit[0-9]|Comma|ArrowLeft|ArrowRight|F\d{1,2})$/.test(event.code)
+ )
   return '';
  return [
   event.ctrlKey && 'Ctrl',

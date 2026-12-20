@@ -1,3 +1,4 @@
+import {DialogBackdrop} from '@/shared/ui/dialog-surface';
 import {useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject} from 'react';
 import {Download, EllipsisVertical, X} from 'lucide-react';
 import {Dialog} from 'radix-ui';
@@ -80,7 +81,7 @@ export function AttachmentImageViewer({
 
  return (
   <Dialog.Portal>
-   <Dialog.Overlay className="attachment-viewer-overlay bg-background/90 fixed inset-0 z-[140]" />
+   <DialogBackdrop className="attachment-viewer-overlay sombra-modal-overlay-media z-[140]" />
    <Dialog.Content
     ref={setContent}
     className="attachment-viewer text-foreground fixed inset-0 z-[141] overflow-hidden bg-transparent outline-none"
@@ -110,7 +111,7 @@ export function AttachmentImageViewer({
       size="icon"
       className={
        iconButton +
-       ' attachment-viewer-close fixed top-[max(.5rem,env(safe-area-inset-top))] right-[max(.5rem,env(safe-area-inset-right))] z-10'
+       ' attachment-viewer-close fixed top-[max(calc(var(--sombra-titlebar-bottom,0px)+.5rem),env(safe-area-inset-top))] right-[max(.5rem,env(safe-area-inset-right))] z-10'
       }
       aria-label="Закрыть просмотр фото"
       title="Закрыть просмотр фото"

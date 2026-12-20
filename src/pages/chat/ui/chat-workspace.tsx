@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Dialog} from 'radix-ui';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 import {useSyncExternalStore, type RefObject} from 'react';
@@ -144,7 +145,7 @@ export function ChatWorkspace({
             type="button"
             variant="secondary"
             size="icon-lg"
-            className="border-border bg-card/70 hover:bg-card/85 absolute right-0 bottom-0 size-10 rounded-xl shadow-sm backdrop-blur-md motion-safe:transition-[opacity,transform,background-color] motion-safe:duration-200 motion-safe:ease-out"
+            className="glass-raised border-glass-line hover:bg-popover absolute right-0 bottom-0 size-10 rounded-xl shadow-sm motion-safe:transition-[opacity,transform,background-color] motion-safe:duration-200 motion-safe:ease-out"
             aria-label={expandLabel}
             onClick={onToggleVoiceExpanded}
            >
@@ -196,7 +197,7 @@ export function ChatWorkspace({
         minSize={voiceVertical ? '25%' : '240px'}
         maxSize={voiceVertical ? '55%' : '720px'}
         groupResizeBehavior={voiceVertical ? 'preserve-relative-size' : 'preserve-pixel-size'}
-        className="bg-card/75 flex min-h-0 flex-col backdrop-blur-sm"
+        className="voice-chat-glass me-1.5 flex min-h-0 flex-col rounded-xl max-[480px]:me-1"
         style={{overflow: 'hidden'}}
        >
         {conversation}
@@ -216,7 +217,7 @@ export function ChatWorkspace({
        minSize="150px"
        maxSize="420px"
        groupResizeBehavior="preserve-pixel-size"
-       className="bg-card/75 backdrop-blur-sm"
+       className="glass-panel"
       >
        <aside className="member-list h-full" aria-label="Участники">
         {memberList}
@@ -233,10 +234,10 @@ export function ChatWorkspace({
      }}
     >
      <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-[90] bg-black/40" />
-      <Dialog.Content
+      <DialogBackdrop className="fixed inset-0 z-[90]" />
+      <DialogSurface
        aria-describedby={undefined}
-       className="bg-popover text-popover-foreground fixed top-12 right-3 bottom-3 z-[91] flex w-72 flex-col overflow-hidden rounded-xl border shadow-lg"
+       className="glass-raised border-glass-line text-popover-foreground fixed top-12 right-3 bottom-3 z-[91] flex w-72 flex-col overflow-hidden rounded-xl border shadow-lg"
       >
        <header className="flex items-center justify-between border-b p-3">
         <Dialog.Title className="font-semibold">Участники</Dialog.Title>
@@ -247,7 +248,7 @@ export function ChatWorkspace({
         </Dialog.Close>
        </header>
        <div className="member-list min-h-0 flex-1 overflow-y-auto">{memberList}</div>
-      </Dialog.Content>
+      </DialogSurface>
      </Dialog.Portal>
     </Dialog.Root>
    )}

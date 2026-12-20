@@ -1,3 +1,4 @@
+import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {useEffect, useRef, useState} from 'react';
 import {Dialog as RadixDialog} from 'radix-ui';
 import {Link2} from 'lucide-react';
@@ -107,8 +108,8 @@ export function useMessageLink({
    }}
   >
    <RadixDialog.Portal>
-    <RadixDialog.Overlay className="message-link-overlay bg-muted fixed inset-0 z-[170]" />
-    <RadixDialog.Content
+    <DialogBackdrop className="message-link-overlay fixed inset-0 z-[170]" />
+    <DialogSurface
      className={dialogClass}
      onCloseAutoFocus={event => {
       event.preventDefault();
@@ -180,7 +181,7 @@ export function useMessageLink({
        </Button>
       </footer>
      </form>
-    </RadixDialog.Content>
+    </DialogSurface>
    </RadixDialog.Portal>
   </RadixDialog.Root>
  );

@@ -76,6 +76,7 @@ export function StickerAgentComposer({
  return (
   <ComposerPrimitive.TriggerPopoverRoot>
    <ComposerPrimitive.Root
+    data-slot="sticker-agent-composer"
     className="border-border bg-card focus-within:border-ring relative grid grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-1 rounded-2xl border p-2 shadow-xs"
     onSubmit={event => {
      if (!canSend || recording) event.preventDefault();

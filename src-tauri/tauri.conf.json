@@ -1,6 +1,6 @@
 {
  "productName": "Sombra",
- "version": "0.1.64",
+ "version": "0.1.65",
  "identifier": "local.mines.chat",
  "build": {
   "beforeDevCommand": "npm run dev",
@@ -40,6 +40,11 @@
  },
  "bundle": {
   "active": false,
+  "resources": {
+   "../src/assets/wallpapers/default/": "wallpapers/default/",
+   "resources/workshop-helper/": "workshop-helper/",
+   "resources/workshop-web-runtime/": "workshop-web-runtime/"
+  },
   "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
  }
 }

@@ -1,10 +1,17 @@
 .chat-sidebar-footer {
  flex: none;
  min-width: 0;
- margin: 0 var(--chat-bottom-gutter, 8px) var(--chat-bottom-gutter, 8px);
+ margin: var(--chat-bottom-gutter, 8px);
 }
 
 .chat-sidebar-footer .chat-sidebar-footer-voice > section {
  border-block-start: 0;
  background: transparent;
+}
+
+/* The profile card is an inset on the navigation surface, not a second blur
+   layer. Keep its distinct fill, radius, border and control affordances. */
+[data-slot='navigation-sidebar-footer'] .chat-profile-widget {
+ -webkit-backdrop-filter: none;
+ backdrop-filter: none;
 }

@@ -1,0 +1,23 @@
+/* Only the section rail adopts the accent; profile, search and logout keep their existing states. */
+.settings-section-navigation {
+ --settings-section-highlight: color-mix(in srgb, var(--sidebar-primary) 75%, var(--sidebar-foreground));
+ --sidebar-accent: color-mix(in srgb, var(--sidebar) 80%, var(--settings-section-highlight));
+ --sidebar-accent-foreground: var(--sidebar-foreground);
+ --sidebar-ring: color-mix(in srgb, var(--sidebar-primary), var(--sidebar-foreground));
+}
+
+.settings-section-navigation [data-slot='sidebar-menu-button'][aria-current='page'] {
+ --sidebar-accent: color-mix(in srgb, var(--sidebar) 68%, var(--settings-section-highlight));
+ position: relative;
+}
+
+.settings-section-navigation [data-slot='sidebar-menu-button'][aria-current='page']::before {
+ position: absolute;
+ inset-block: 8px;
+ inset-inline-start: 0;
+ width: 2px;
+ border-radius: 2px;
+ background-color: var(--sidebar-ring);
+ pointer-events: none;
+ content: '';
+}

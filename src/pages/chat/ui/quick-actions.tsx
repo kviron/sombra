@@ -1,3 +1,4 @@
+import {requestWallpaperRotationStep} from '@/entities/wallpaper';
 import {useEffect, useState} from 'react';
 import {Dialog} from 'radix-ui';
 import {X, Search} from 'lucide-react';
@@ -62,7 +63,7 @@ export function QuickActions({
   setQuery('');
   setIndex(0);
  }
- const actions: Record<Shortcut, () => void> = {
+ const actions: Record<Exclude<Shortcut, 'wallpaperPrevious' | 'wallpaperNext'>, () => void> = {
   search,
   files: () => setMode('files'),
   friends: () => nav.actions.openDialog('friends'),
@@ -94,8 +95,23 @@ export function QuickActions({
    )
     return;
    const combo = combination(e);
+   if (!combo) return;
    const id = shortcuts.find(key => keys[key] === combo);
    if (!id) return;
+   if (id === 'wallpaperPrevious' || id === 'wallpaperNext') {
+    if (
+     e
+      .composedPath()
+      .some(
+       target =>
+        target instanceof HTMLElement &&
+        (target.isContentEditable || target.matches('input, textarea, select, [role="textbox"]'))
+      )
+    )
+     return;
+    if (requestWallpaperRotationStep(id === 'wallpaperPrevious' ? -1 : 1)) e.preventDefault();
+    return;
+   }
    e.preventDefault();
    actions[id]();
   }

@@ -477,7 +477,11 @@ export function StickerPackDetails({
     <div className="flex items-start justify-between gap-2">
      <div className="grid min-w-0 gap-1">
       <div className="flex flex-wrap items-center gap-2">
-       <h3 ref={heading} tabIndex={-1} className="min-w-0 text-sm font-semibold wrap-anywhere">
+       <h3
+        ref={heading}
+        tabIndex={-1}
+        className={cn(gridSettings && 'glass-paper-label', 'min-w-0 text-sm font-semibold wrap-anywhere')}
+       >
         {title}
        </h3>
        {editable && (
@@ -497,7 +501,7 @@ export function StickerPackDetails({
        )}
        <Badge variant="secondary">{badge}</Badge>
       </div>
-      <p className="text-muted-foreground text-xs">{count} шт.</p>
+      <p className={cn(gridSettings && 'glass-paper-label w-fit', 'text-muted-foreground text-xs')}>{count} шт.</p>
      </div>
      {headerAction}
      {onClose && (
@@ -847,7 +851,12 @@ export function StickerPackDetails({
      </div>
     </TabsContent>
     {pages > 1 && (
-     <div className="flex flex-wrap items-center justify-between gap-2">
+     <div
+      className={cn(
+       gridSettings && 'glass-paper glass-paper-tray',
+       'flex flex-wrap items-center justify-between gap-2'
+      )}
+     >
       <p className="text-muted-foreground text-xs" aria-live="polite">
        {start + 1}–{Math.min(start + pageSize, filtered.length)} из {filtered.length}
       </p>
@@ -855,7 +864,12 @@ export function StickerPackDetails({
      </div>
     )}
     <Separator />
-    <div className={cn('flex flex-wrap items-center gap-2', !gridSettings && 'justify-between')}>
+    <div
+     className={cn(
+      'flex flex-wrap items-center gap-2',
+      gridSettings ? 'glass-paper glass-paper-tray' : 'justify-between'
+     )}
+    >
      {gridSettings && !gifted && (
       <>
        <DropdownMenu>

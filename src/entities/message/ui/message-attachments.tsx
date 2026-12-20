@@ -11,6 +11,7 @@ import {useAttachmentAudio} from '../model/use-attachment-audio';
 import {useConversationAudio} from '../model/conversation-audio-context';
 import {forgetSavedAttachment, useSavedAttachment} from '../model/saved-attachments';
 import {AttachmentImageViewer} from './attachment-image-viewer';
+import {AttachmentImageTransfer} from './attachment-image-transfer';
 import {AttachmentContextMenu} from './attachment-context-menu';
 import {
  AudioPlayer,
@@ -104,9 +105,6 @@ function BlurredPhoto({src, inViewer = false}: {src: string; inViewer?: boolean}
       : 'absolute size-full object-cover'
     )}
    />
-   <span className="sr-only" role="status">
-    Загрузка изображения…
-   </span>
   </span>
  );
 }
@@ -123,7 +121,10 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
   isAudio,
   available,
   preview,
+  previewCancelled,
+  previewProgress,
   fullPreview,
+  fullProgress,
   fullError,
   error,
   busy,
@@ -161,6 +162,8 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
      } as CSSProperties)
    : undefined;
   const canRetry = available && !!error;
+  const canResume = available && previewCancelled;
+  const inlineActionLabel = canResume ? 'Загрузить изображение' : canRetry ? retryImageLabel : 'Открыть фото';
   const compact = attachment.previewPlaceholder;
   const inlinePreview =
    available && !error && compact && compact.length <= 1368 && /^[A-Za-z0-9+/]+={0,2}$/.test(compact)
@@ -189,6 +192,8 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
       <FileWarning aria-hidden="true" />
       Изображение недоступно
      </>
+    ) : canResume ? (
+     'Загрузка отменена'
     ) : (
      'Загрузка изображения…'
     )}
@@ -210,7 +215,7 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
       setMenuAt({x: event.clientX, y: event.clientY});
      }}
     >
-     <TooltipLabel content={canRetry ? retryImageLabel : 'Открыть фото'}>
+     <TooltipLabel content={inlineActionLabel}>
       <button
        ref={trigger}
        type="button"
@@ -218,11 +223,11 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
         'attachment-preview attachment-image-trigger',
         'relative grid w-full max-w-full place-items-center',
         'text-muted-foreground overflow-hidden rounded-md border-0 bg-transparent p-0 text-center text-xs leading-[normal]',
-        canRetry ? 'attachment-image-retry cursor-pointer' : 'cursor-zoom-in disabled:cursor-default'
+        canRetry || canResume ? 'attachment-image-retry cursor-pointer' : 'cursor-zoom-in disabled:cursor-default'
        )}
        disabled={!available}
-       aria-label={canRetry ? `${retryImageLabel} ${attachment.name}` : `Открыть фото ${attachment.name}`}
-       onClick={canRetry ? actions.retry : () => actions.setOpen(true)}
+       aria-label={`${inlineActionLabel} ${attachment.name}`}
+       onClick={canRetry || canResume ? actions.retry : () => actions.setOpen(true)}
        onKeyDown={event => {
         if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
         event.preventDefault();
@@ -231,6 +236,11 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
        }}
       >
        {inlinePreview && (!preview || painted !== preview) && <BlurredPhoto src={inlinePreview} />}
+       {inlinePreview && canResume && (
+        <span className="absolute grid size-11 place-items-center rounded-full bg-black/80 text-white">
+         <Download size={17} aria-hidden="true" />
+        </span>
+       )}
        {available && preview && !error ? (
         <img
          className={cn(
@@ -251,6 +261,15 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
        )}
       </button>
      </TooltipLabel>
+     {previewProgress && !preview && !error && !canResume && (
+      <AttachmentImageTransfer
+       progress={previewProgress}
+       onCancel={() => {
+        actions.cancelPreview();
+        trigger.current?.focus();
+       }}
+      />
+     )}
     </div>
     {savedActions ? (
      <div className="flex justify-end">{savedActions}</div>
@@ -302,10 +321,19 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
         >
          {fullError || placeholder}
         </button>
-       ) : preview && !error ? (
-        <BlurredPhoto src={preview} inViewer />
        ) : (
-        placeholder
+        <div className="relative max-w-full">
+         {preview && !error ? (
+          <BlurredPhoto src={preview} inViewer />
+         ) : inlinePreview ? (
+          <span className="relative block aspect-4/3 w-80 max-w-full overflow-hidden">
+           <BlurredPhoto src={inlinePreview} />
+          </span>
+         ) : (
+          <span className="relative grid aspect-4/3 w-80 max-w-full place-items-center">{placeholder}</span>
+         )}
+         {fullProgress && <AttachmentImageTransfer progress={fullProgress} onCancel={actions.cancelViewer} />}
+        </div>
        )}
       </AttachmentImageViewer>
      )}

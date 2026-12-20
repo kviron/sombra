@@ -1,3 +1,4 @@
+import {AlertBackdrop, AlertSurface, DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import type {UserChoice} from '@/shared/ui/user-choice-row';
 import {UserChoiceRow} from '@/shared/ui/user-choice-row';
 import {AvatarEdit} from '@/shared/ui/avatar-edit';
@@ -28,9 +29,9 @@ import {
 } from '../model/sticker-library-rules';
 import {StickerImage} from './sticker-image';
 
-export const stickerDialogOverlay = 'fixed inset-0 z-[1050] bg-black/55';
+export const stickerDialogOverlay = 'z-[1050]';
 export const stickerDialogContent =
- 'bg-background text-foreground fixed top-1/2 left-1/2 z-[1051] grid max-h-[calc(100dvh-32px)] w-[min(560px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-xl border p-5 shadow-lg outline-none';
+ 'border-glass-line text-foreground fixed top-1/2 left-1/2 z-[1051] grid max-h-[calc(100dvh-32px)] w-[min(560px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-2xl border p-5 shadow-lg outline-none';
 
 export function StickerConfirmationDialog({
  title,
@@ -61,8 +62,8 @@ export function StickerConfirmationDialog({
    }}
   >
    <AlertDialog.Portal>
-    <AlertDialog.Overlay className={stickerDialogOverlay} />
-    <AlertDialog.Content
+    <AlertBackdrop className={stickerDialogOverlay} />
+    <AlertSurface
      data-sticker-settings-dialog
      className={cn(stickerDialogContent, 'max-w-md')}
      onEscapeKeyDown={event => {
@@ -96,7 +97,7 @@ export function StickerConfirmationDialog({
        {label}
       </Button>
      </div>
-    </AlertDialog.Content>
+    </AlertSurface>
    </AlertDialog.Portal>
   </AlertDialog.Root>
  );
@@ -127,8 +128,8 @@ function EditorDialog({
    }}
   >
    <Dialog.Portal>
-    <Dialog.Overlay className={stickerDialogOverlay} />
-    <Dialog.Content
+    <DialogBackdrop className={stickerDialogOverlay} />
+    <DialogSurface
      data-sticker-settings-dialog
      className={stickerDialogContent}
      onOpenAutoFocus={event => {
@@ -165,7 +166,7 @@ function EditorDialog({
       </Dialog.Close>
      </header>
      {children}
-    </Dialog.Content>
+    </DialogSurface>
    </Dialog.Portal>
   </Dialog.Root>
  );

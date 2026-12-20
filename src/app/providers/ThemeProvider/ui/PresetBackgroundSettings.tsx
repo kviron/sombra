@@ -14,7 +14,7 @@ export function PresetBackgroundSettings() {
      label="Стандартный фон"
      value={background}
      options={[
-      {value: 'mesh', label: 'Градиент группы'},
+      {value: 'mesh', label: 'Встроенный фон Sombra'},
       {value: 'light-beams', label: 'Световые лучи'}
      ]}
      onValueChange={value => {

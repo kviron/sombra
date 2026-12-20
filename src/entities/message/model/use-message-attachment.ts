@@ -1,9 +1,10 @@
 import {useEffect, useRef, useState, type RefObject} from 'react';
 import {useStore} from 'zustand';
+import type {AttachmentProgress} from '@/shared/lib/attachment-transfer';
 import type {AttachmentFile, MessageAttachmentMetadata} from '@/shared/types';
 import {attachmentCategory} from './conversation-materials';
 import {attachmentPreviews, previewScope, syncPreviewScope} from './attachment-preview';
-import {hasImageSize} from './attachment-preview-cache';
+import {hasImageSize, type AttachmentPreviewCache} from './attachment-preview-cache';
 import {observeAttachmentVisibility} from './attachment-preview-observer';
 import {createMessageAttachmentModel} from './message-attachment';
 import {
@@ -29,6 +30,8 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
  const [model] = useState(createMessageAttachmentModel);
  const state = useStore(model.store);
  const alive = useRef(true);
+ const inlineLease = useRef<ReturnType<AttachmentPreviewCache['acquire']> | undefined>(undefined);
+ const viewerLease = useRef<ReturnType<AttachmentPreviewCache['acquire']> | undefined>(undefined);
  const viewportObserver = useRef<ReturnType<typeof observeAttachmentVisibility> | undefined>(undefined);
  const isImage = isImageMime(attachment.mime);
  const isAudio = !isImage && attachmentCategory(attachment.name, attachment.mime) === 'audio';
@@ -38,6 +41,8 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
  const useThumbnail = isImage && attachment.mime !== 'image/gif' && !attachment.expired;
  const previewKey = useThumbnail ? identity + ':thumbnail' : identity;
  const [original, setOriginal] = useState<{identity: string; url?: string; error?: string}>();
+ const [originalProgress, setOriginalProgress] = useState<{identity: string; progress: AttachmentProgress}>();
+ const previewCancelled = state.cancelledPreview === previewKey;
  const samePreview = state.previewIdentity === previewKey;
  const shownPreview = samePreview ? state.preview : undefined;
  const imageSize = hasImageSize(attachment)
@@ -57,7 +62,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
  useEffect(() => {
   syncPreviewScope();
   model.actions.startPreview(previewKey);
-  if (!isImage || !available) return;
+  if (!isImage || !available || previewCancelled) return;
   let current = true;
   const owner = {
    active: false,
@@ -65,17 +70,19 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    notify: (url: string | undefined, reason?: unknown) => {
     if (!current) return;
     model.actions.setPreview(url, reason);
+   },
+   notifyProgress: (progress: AttachmentProgress | undefined) => {
+    if (current) model.actions.setPreviewProgress(progress);
    }
   };
   const handle = attachmentPreviews.acquire(
    previewKey,
    owner,
-   () =>
-    messageService.attachment<AttachmentFile>({
-     message: messageId,
-     attachment_id: attachment.id,
-     ...(useThumbnail && {thumbnail: true})
-    }),
+   transfer =>
+    messageService.attachment<AttachmentFile>(
+     {message: messageId, attachment_id: attachment.id, ...(useThumbnail && {thumbnail: true})},
+     transfer
+    ),
    value => {
     const file = value as AttachmentFile;
     // Растровый MIME проверяется до кэша: SVG, HTML и внешние ссылки не принимаются.
@@ -84,6 +91,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    },
    () => previewScope() === scope
   );
+  inlineLease.current = handle;
   // Proximity starts loading; a visible row keeps its first frame while the image decodes.
   let near = false;
   let visible = false;
@@ -126,6 +134,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    viewportObserver.current?.disconnect();
    viewportObserver.current = undefined;
    handle.release();
+   if (inlineLease.current === handle) inlineLease.current = undefined;
   };
   const reset = () => {
    release();
@@ -139,7 +148,19 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    window.removeEventListener('authchange', reset);
    window.removeEventListener('attachmentcachechange', reset);
   };
- }, [model, root, previewKey, scope, messageId, attachment.id, isImage, available, useThumbnail, state.retry]);
+ }, [
+  model,
+  root,
+  previewKey,
+  scope,
+  messageId,
+  attachment.id,
+  isImage,
+  available,
+  useThumbnail,
+  previewCancelled,
+  state.retry
+ ]);
 
  useEffect(() => {
   if (!available || !useThumbnail || !state.open) return;
@@ -148,6 +169,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    {
     active: true,
     priority: 3,
+    notifyProgress: progress => setOriginalProgress(progress ? {identity, progress} : undefined),
     notify: (url, reason) =>
      setOriginal({
       identity,
@@ -155,7 +177,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
       error: reason instanceof Error ? reason.message : reason ? 'Не удалось открыть изображение.' : undefined
      })
    },
-   () => messageService.attachment<AttachmentFile>({message: messageId, attachment_id: attachment.id}),
+   transfer => messageService.attachment<AttachmentFile>({message: messageId, attachment_id: attachment.id}, transfer),
    value => {
     const file = value as AttachmentFile;
     if (!isImageMime(file.mime) || file.thumbnail) throw new Error('Полное изображение недоступно.');
@@ -163,7 +185,11 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    },
    () => previewScope() === scope
   );
-  return handle.release;
+  viewerLease.current = handle;
+  return () => {
+   handle.release();
+   if (viewerLease.current === handle) viewerLease.current = undefined;
+  };
  }, [identity, useThumbnail, available, state.open, state.retry, messageId, attachment.id, scope]);
 
  useEffect(() => {
@@ -181,6 +207,13 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
   isAudio,
   available,
   preview: shownPreview,
+  previewCancelled,
+  previewProgress: samePreview ? state.previewProgress : undefined,
+  fullProgress: useThumbnail
+   ? originalProgress?.identity === identity
+     ? originalProgress.progress
+     : undefined
+   : state.previewProgress,
   fullPreview: originalPreview?.url,
   fullError: originalPreview?.error,
   error: state.error,
@@ -202,8 +235,25 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
     viewportObserver.current?.recheck();
    },
    setOpen: (open: boolean) => {
-    if (!open) setOriginal(undefined);
+    if (!open) {
+     setOriginal(undefined);
+     setOriginalProgress(undefined);
+    }
     model.actions.setOpen(open);
+   },
+   cancelPreview: () => {
+    inlineLease.current?.cancel();
+    model.actions.cancelPreview(previewKey);
+   },
+   cancelViewer: () => {
+    if (useThumbnail) viewerLease.current?.cancel();
+    else {
+     inlineLease.current?.cancel();
+     model.actions.cancelPreview(previewKey);
+    }
+    setOriginal(undefined);
+    setOriginalProgress(undefined);
+    model.actions.setOpen(false);
    },
    setError: model.actions.setError,
    setViewerError: () => setOriginal({identity, error: 'Не удалось показать полное изображение.'}),

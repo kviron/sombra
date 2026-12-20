@@ -291,7 +291,10 @@ function StickerSession({
       <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 py-2 text-sm">
        {!loading && (
         <ThreadPrimitive.Empty>
-         <div className="text-muted-foreground my-auto grid justify-items-center gap-3 px-3 py-10 text-center">
+         <div
+          data-slot="sticker-agent-empty"
+          className="text-muted-foreground my-auto grid justify-items-center gap-3 px-3 py-10 text-center"
+         >
           <span className="bg-primary/10 text-primary grid size-10 place-items-center rounded-xl">
            <ImagePlus className="size-5" aria-hidden />
           </span>
@@ -436,6 +439,7 @@ export function StickerAgentDialog({
       <div className="flex shrink-0 items-center justify-end border-b pb-2">
        <Button
         ref={clearTrigger}
+        className="glass-paper-control"
         type="button"
         variant="ghost"
         size="sm"

@@ -30,7 +30,7 @@ export function Friends({
     const next = tabs.find(item => item.id === value);
     if (next) actions.setTab(next.id);
    }}
-   className="friends-page border-border/60 bg-background/65 mx-auto my-3 block min-h-0 w-[calc(100%-1.5rem)] max-w-[1000px] overflow-auto rounded-xl border px-5 py-3 backdrop-blur-md"
+   className="friends-page glass-panel border-glass-line mx-auto my-3 block min-h-0 w-[calc(100%-1.5rem)] max-w-[1000px] overflow-auto rounded-xl border px-5 py-3"
   >
    <TabsList className="h-auto max-w-full flex-wrap" aria-label="Список друзей">
     {tabs.map(item => (

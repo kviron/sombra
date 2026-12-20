@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ru" class="dark">
+ <meta charset="utf-8" />
+ <meta name="viewport" content="width=device-width, initial-scale=1" />
+ <title>Статистика обоев в тайтлбаре</title>
+ <div id="app"></div>
+ <output id="result" class="pointer-events-none fixed bottom-2 left-2">Проверка…</output>
+ <script type="module">
+  import '@/app/styles/index.css';
+  import {createElement as h} from 'react';
+  import {flushSync} from 'react-dom';
+  import {createRoot} from 'react-dom/client';
+  import {TitleBarWallpaperStats} from '@/app/layout/title-bar-wallpaper-stats';
+  import {defaultWallpaperPlayback, setWallpaperPlayback} from '@/app/providers/ThemeProvider/lib/wallpaper-playback';
+  import {createWallpaperWebStats} from '@/entities/wallpaper/model/wallpaper-render-stats';
+  import {MainLayout} from '@/shared/layouts/MainLayout/MainLayout';
+  import {TitleBar} from '@/shared/layouts/TitleBar/TitleBar';
+  import {ThemeProvider} from '@/app/providers/ThemeProvider/ui/ThemeProvider';
+  import {useTheme} from '@/app/providers/ThemeProvider/lib/useTheme';
+  import {NavigationSidebarShell} from '@/shared/ui/navigation-sidebar';
+  import {TooltipProvider} from '@/shared/ui/tooltip';
+
+  const settings = enabled => setWallpaperPlayback({...defaultWallpaperPlayback, showRenderStats: enabled});
+  const label = 'Статистика обоев';
+  const trigger = () => document.querySelector(`button[aria-label="${label}"]`);
+  const panel = () => document.querySelector(`section[aria-label="${label}"]`);
+  const value = label =>
+   [...panel().querySelectorAll('dt')].find(term => term.textContent === label)?.nextElementSibling?.textContent;
+  const assert = (okay, description) => {
+   if (!okay) throw Error(description);
+  };
+  const rendered = callback => flushSync(callback);
+  const sceneClicks = [];
+  const background = h('div', {
+   className: 'absolute inset-0',
+   'data-wallpaper-transition': 'presented',
+   style: {
+    backgroundImage:
+     'radial-gradient(ellipse at 86% 22%, #bab4e7, transparent 30%), radial-gradient(ellipse at 68% 28%, #5687bf, transparent 46%), linear-gradient(132deg, #11233f, #283c71 58%, #26213a)'
+   },
+   onClick: event => sceneClicks.push([event.clientX, event.clientY])
+  });
+  const titleBar = h(TitleBar, {
+   inTauri: true,
+   isMaximized: false,
+   canGoBack: false,
+   canGoForward: false,
+   onBack() {},
+   onForward() {},
+   theme: 'dark',
+   onToggleTheme() {},
+   glass: true,
+   wallpaperStats: h(TitleBarWallpaperStats)
+  });
+  function Content() {
+   const {setGlassBlur, setThemeMode} = useTheme();
+   return h('main', {className: 'pointer-events-none flex-1', 'aria-label': 'Интерактивная сцена'},
+    h('aside', {className: 'absolute left-2 top-20 h-40 w-40'},
+     h(NavigationSidebarShell, null, h('span', null, 'Навигация')),
+     h('input', {type: 'range', min: 0, max: 28, defaultValue: 14, 'aria-label': 'Размытие стекла',
+      className: 'pointer-events-auto', onInput: event => setGlassBlur(Number(event.currentTarget.value))}),
+     h('button', {className: 'pointer-events-auto', onClick: () => setThemeMode('light')}, 'Светлая тема')));
+  }
+  const content = h(Content);
+  const timing = {
+   requestUs: 33700,
+   idleUs: 300,
+   captureUs: 17200,
+   postUs: 6800,
+   canvasUs: 3800,
+   ackUs: 4000,
+   pointerUs: 0,
+   alphaUs: 4900,
+   dispatchUs: 600,
+   copyUs: 900,
+   scriptPostUs: 100
+  };
+
+  function update(publisher, start, displayed, startPresented, startSequence) {
+   for (let frame = start === 0 ? 0 : 1; frame <= 2; frame++) {
+    const timestamp = start + frame * 500;
+    publisher.frame(
+     1920,
+     1032,
+     timestamp,
+     {
+      ...timing,
+      producer: {
+       epoch: 1,
+       sequence: startSequence + frame * 72,
+       receivedUs: timestamp * 1000,
+       readbackUs: 2000
+      }
+     },
+     startPresented + Math.round((frame * displayed) / 2)
+    );
+   }
+  }
+
+  try {
+   settings(true);
+   const root = createRoot(document.getElementById('app'));
+   rendered(() => root.render(h(ThemeProvider, null, h(TooltipProvider, null, h(MainLayout, {ambient: background, titleBar, content})))));
+   const surface = document.querySelector('[data-wallpaper-transition="presented"]');
+   const publisher = createWallpaperWebStats(surface, 'WGC');
+   rendered(() => update(publisher, 0, 60, 1, 0));
+   assert(trigger()?.getAttribute('aria-expanded') === 'false' && !panel(), 'The statistics must start closed');
+   assert(
+    trigger().textContent.includes('60 FPS · 1920×1032'),
+    'The title bar must show the live frame count and resolution'
+   );
+   rendered(() => trigger().click());
+   assert(trigger().getAttribute('aria-controls') === panel()?.id, 'The control must identify its open panel');
+   assert(
+    value('Кадры в Sombra') === '60 FPS' && value('Захват WGC') === '144 FPS',
+    'Presented and capture rates differ'
+   );
+   assert(panel().querySelectorAll('dt').length === 16, 'Every existing metric must be shown');
+   assert(
+    value('Чтение GPU → CPU, p95') === '2.0 мс' && value('WebView') === '0.1 мс',
+    'Timing units must be milliseconds'
+   );
+   const bounds = panel().getBoundingClientRect();
+   const x = bounds.left + bounds.width / 2;
+   const y = bounds.top + bounds.height / 2;
+   const hit = document.elementFromPoint(x, y);
+   assert(hit === surface, 'The stats surface must not intercept wallpaper hit-testing');
+   rendered(() => hit.click());
+   assert(sceneClicks.length === 1 && panel(), 'Wallpaper clicks must not dismiss the panel');
+   rendered(() => update(publisher, 1000, 58, 61, 144));
+   assert(value('Кадры в Sombra') === '58 FPS', 'The pinned panel must update without another click');
+   rendered(() => window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'})));
+   assert(!panel() && trigger().getAttribute('aria-expanded') === 'false', 'Escape must close the panel');
+   rendered(() => trigger().click());
+   rendered(() => trigger().click());
+   assert(!panel(), 'A second click must close the panel');
+   rendered(() => publisher.reset());
+   rendered(() => trigger().click());
+   assert(
+    value('Кадры в Sombra') === '— FPS' && panel().querySelectorAll('dt').length === 3,
+    'Stale timings must clear'
+   );
+   rendered(() => settings(false));
+   assert(!trigger() && !panel(), 'Turning statistics off must remove the control and panel');
+   rendered(() => settings(true));
+   assert(trigger().getAttribute('aria-expanded') === 'false', 'Re-enabling statistics must start closed');
+   const cleanPublisher = createWallpaperWebStats(surface, 'WGC');
+   rendered(() => update(cleanPublisher, 0, 60, 1, 0));
+   window.hudFixture = {sceneClicks, refresh: () => rendered(() => update(cleanPublisher, 1000, 58, 61, 144))};
+   document.getElementById('result').textContent = 'OK';
+  } catch (error) {
+   document.getElementById('result').textContent = String(error);
+  }
+ </script>
+</html>

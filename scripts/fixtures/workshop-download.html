@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="ru" class="dark">
+ <meta charset="utf-8" />
+ <title>Проверка загрузки Workshop</title>
+ <main id="app"></main>
+ <output id="result">Проверка…</output>
+ <script type="module">
+  import '@/app/styles/index.css';
+  import {createElement as h, StrictMode, useState} from 'react';
+  import {createRoot} from 'react-dom/client';
+  import {TooltipProvider} from '@/shared/ui/tooltip';
+  import {TitleBar} from '@/shared/layouts/TitleBar/TitleBar';
+  import {WallpaperCatalogPicker, WorkshopSteamIdentityBanner} from '@/entities/wallpaper';
+
+  const root = createRoot(document.querySelector('#app'));
+  const listed = [
+   {id: '44100123', title: 'Волны', kind: 'video', tags: [], previewUrl: null},
+   {id: '44100456', title: 'Рассвет', kind: 'video', tags: [], previewUrl: null},
+   {id: '44100457', title: 'Большое видео', kind: 'video', tags: [], previewUrl: null}
+  ];
+  const complete = {...listed[0], importKind: 'video', previewMime: null, managed: true};
+  const oversized = {
+   ...listed[2],
+   importKind: 'preview',
+   previewMime: null,
+   videoIssue: {reason: 'tooLarge', bytes: 208377344, limit: 32 * 1024 * 1024}
+  };
+  const calls = [];
+  const callbacks = new Map();
+  let inUse = false;
+  let callbackId = 0;
+  let active;
+  let downloaded = false;
+  let initialCatalog = true;
+  let lastQuery;
+  let imports = 0;
+  Object.defineProperty(window, 'isTauri', {value: true, configurable: true});
+  window.__TAURI_INTERNALS__ = {
+   metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main'}},
+   transformCallback(callback) {
+    callbacks.set(++callbackId, callback);
+    return callbackId;
+   },
+   unregisterCallback: id => callbacks.delete(id),
+   invoke: async (name, args) => {
+    calls.push(name);
+    if (name.startsWith('plugin:window|')) return;
+    if (name === 'remote_api' && args.request.op === 'steam_workshop_search') {
+     if (!args.request.status_only) lastQuery = args.request;
+     return {
+      configured: true,
+      catalogFilters: true,
+      items: args.request.status_only ? [] : initialCatalog ? listed : listed.slice(1)
+     };
+    }
+    if (name === 'workshop_downloader_status') return 'ready';
+    if (name === 'read_wallpaper_catalog') return {folder: 'Загрузки Sombra', items: downloaded ? [complete, oversized] : [oversized], external: false, limited: false};
+    if (name === 'download_workshop_item') {
+     if (!listed.some(item => item.id === args.id) || !args.attempt) throw Error('Bad download request');
+     const send = callbacks.get(args.updates.id);
+     return new Promise((resolve, reject) => {
+      active = {args, send, pass: () => { downloaded = true; resolve(complete); }, reject};
+      const qr = Array.from({length: 29}, (_, i) => i > 5 && i < 21 ? '00001111111111111111111110000' : '0'.repeat(29));
+      send({index: 0, message: {state: 'qr', rows: qr}});
+     });
+    }
+    if (name === 'cancel_workshop_download') {
+     if (active?.args.attempt !== args.attempt) throw Error('Wrong cancellation target');
+     active.reject({code: 'canceled', message: 'Загрузка отменена.'});
+     return;
+    }
+    if (name === 'import_wallpaper_catalog') {
+     if (args.id === oversized.id) return {id: (++imports).toString(16).padStart(32, 'f'), mime: 'image/jpeg', source: 'desktop'};
+     if (!downloaded || args.id !== complete.id) throw Error('Only an applicable item may be selected');
+     return {id: (++imports).toString(16).padStart(32, 'a'), mime: 'video/webm', source: 'desktop'};
+    }
+    if (name === 'remove_managed_workshop_item') {
+     if (!downloaded || args.id !== complete.id) throw Error('Wrong removal target');
+     if (inUse) throw 'Сначала смените этот фон или закройте его видеопревью.';
+     downloaded = false;
+     return 'removed';
+    }
+    if (name === 'prune_wallpapers') return 0;
+    if (name === 'remove_wallpaper') return;
+    throw Error('Unexpected mocked command: ' + name);
+   }
+  };
+  function Fixture() {
+   const [chatVisits, setChatVisits] = useState(0);
+   return h(TooltipProvider, null,
+    h(TitleBar, {inTauri: true, isMaximized: false, canGoBack: false, canGoForward: false, theme: 'dark', onToggleTheme() {}}),
+    h('button', {onClick: () => setChatVisits(value => value + 1)}, 'Чат: ' + chatVisits),
+    h(WallpaperCatalogPicker, {
+     scope: 'test-workshop', group: false, disabled: false,
+     beforeCatalog: h(WorkshopSteamIdentityBanner, {identity: {available: true, pending: false}})
+    })
+   );
+  }
+  function assert(value, reason) { if (!value) throw Error(reason); }
+  async function until(predicate, reason) {
+   const deadline = performance.now() + 7000;
+   let value;
+   while (!(value = predicate())) {
+    if (performance.now() > deadline) throw Error('Timed out: ' + reason);
+    await new Promise(resolve => setTimeout(resolve, 20));
+   }
+   return value;
+  }
+  function button(name, container = document) {
+   return [...container.querySelectorAll('button')]
+    .find(el => (el.getAttribute('aria-label') === name || el.textContent.trim() === name) && el.checkVisibility() && !el.disabled);
+  }
+  async function click(name, container = document) {
+   const control = await until(() => button(name, container), name);
+   control.focus();
+   control.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0, pointerType: 'mouse'}));
+   control.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, button: 0}));
+   control.click();
+  }
+  const browserDriven = new URLSearchParams(location.search).has('cdp');
+  async function pointer(name, buttonType = 'left', container = document) {
+   const node = await until(() => button(name, container), name);
+   if (!browserDriven) return click(name, container);
+   return pointerNode(node, buttonType);
+  }
+  async function pointerNode(node, buttonType = 'left') {
+   if (!browserDriven) {
+    node.dispatchEvent(new MouseEvent(buttonType === 'right' ? 'contextmenu' : 'click', {bubbles: true, cancelable: true, button: buttonType === 'right' ? 2 : 0}));
+    return;
+   }
+   node.scrollIntoView({block: 'nearest'});
+   const r = node.getBoundingClientRect();
+   window.workshopFixtureInput = {kind: 'pointer', x: r.left + r.width / 2, y: r.top + r.height / 2, button: buttonType};
+   await until(() => !window.workshopFixtureInput, 'browser pointer');
+  }
+  async function keyboard(node, key, modifiers = 0) {
+   node.focus();
+   if (!browserDriven) {
+    node.dispatchEvent(new KeyboardEvent('keydown', {bubbles: true, key, shiftKey: (modifiers & 8) !== 0}));
+    return;
+   }
+   window.workshopFixtureInput = {kind: 'keyboard', key, modifiers};
+   await until(() => !window.workshopFixtureInput, 'browser keyboard ' + key);
+  }
+  function card(title) { return [...document.querySelectorAll('li')].find(el => el.querySelector('p[title]')?.title === title); }
+  async function select(label, value) {
+   const trigger = await until(() => button(label), label);
+   trigger.focus();
+   trigger.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0, pointerType: 'mouse'}));
+   const option = await until(() => [...document.querySelectorAll('[role="menuitemradio"]')]
+    .find(el => el.textContent.trim() === value && el.checkVisibility()), value);
+   assert(option.closest('[data-sombra-select-portal]'), 'Dropdown must live in the active catalog dialog');
+   await until(() => {
+    const r = option.getBoundingClientRect();
+    const target = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return target && option.contains(target);
+   }, 'dropdown item must be the pointer hit target');
+   option.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse'}));
+   option.dispatchEvent(new PointerEvent('pointerup', {bubbles: true, button: 0, pointerType: 'mouse'}));
+   option.click();
+   await until(() => trigger.textContent.includes(value), 'dropdown selection ' + value);
+  }
+  function titlebarDoesNotHitBackdrop() {
+   const titlebar = document.querySelector('[data-slot="title-bar"]');
+   const r = titlebar.getBoundingClientRect();
+   const target = document.elementFromPoint(r.left + 4, r.top + r.height / 2);
+   const overlays = [...document.querySelectorAll('.sombra-modal-overlay')];
+   assert(overlays.length > 0 && overlays.every(el => el.getBoundingClientRect().top >= r.bottom), 'All modal backdrops below titlebar');
+   assert(target && titlebar.contains(target), 'Native titlebar remains a pointer hit target');
+   const titleMaterial = getComputedStyle(titlebar, '::before');
+   const topBackdrop = overlays.find(el => el.dataset.sombraBackdrop === 'active');
+   assert(titleMaterial.pointerEvents === 'none', 'Titlebar material must never catch clicks');
+   assert(topBackdrop && titleMaterial.backdropFilter === getComputedStyle(topBackdrop, '::before').backdropFilter, 'Titlebar blur matches modal');
+  }
+
+  try {
+   localStorage.setItem('sombra.wallpaper.v1.test-workshop', JSON.stringify({mode: 'off'}));
+   const previous = localStorage.getItem('sombra.wallpaper.v1.test-workshop');
+   root.render(h(StrictMode, null, h(Fixture)));
+   await click('Выбрать фон');
+   await click('Steam Workshop');
+   titlebarDoesNotHitBackdrop();
+   await pointer('Развернуть');
+   await pointer('Свернуть');
+   assert(document.querySelectorAll('[role="dialog"]').length === 1, 'Native window buttons must not dismiss the catalog');
+   await select('Тип обоев Steam', 'Видео');
+   await select('Сортировка Steam', 'Новые');
+   await until(() => lastQuery?.kind === 'video' && lastQuery?.sort === 'recent', 'new filters sent to the catalog');
+   await click('Скачать: Волны');
+   await until(() => document.querySelector('canvas[aria-label="QR-код авторизации Steam"]')?.width === 145, 'QR pixels in authentication dialog');
+   assert(document.querySelectorAll('[role="dialog"]').length === 2, 'Only required QR may raise another modal');
+   titlebarDoesNotHitBackdrop();
+   await pointer('Развернуть');
+   assert(document.querySelectorAll('[role="dialog"]').length === 2, 'Native window buttons must not dismiss catalog or nested QR');
+   await click('Скрыть QR');
+   await until(() => document.querySelectorAll('[role="dialog"]').length === 1, 'QR can be deferred');
+   assert(button('Показать QR', card(complete.title)), 'QR stays on the correct card for manual reopening');
+   assert(!button('Войти через Steam'), 'Direct flow must not show redundant Steam sign-in');
+   assert(!card(oversized.title)?.textContent.includes('198,72 МиБ'), 'Poster description must not fill the card grid');
+   await click('Посмотреть обои: ' + oversized.title, card(oversized.title));
+   await until(() => [...document.querySelectorAll('[role="dialog"]')].some(dialog => dialog.textContent.includes('198,72 МиБ')), 'Actual oversized video reason remains in preview');
+   await click('Закрыть превью');
+   const posterAction = button('Установить статичное превью', card(oversized.title));
+   assert(posterAction && posterAction.querySelector('svg') && !posterAction.textContent.trim(), 'Poster uses just the accessible icon, not a second text button');
+   assert(!button('Установить: Большое видео', card(oversized.title)), 'Poster must not use the normal video Apply hit area');
+   await pointerNode(card(oversized.title).querySelector('.workshop-card'), 'right');
+   const remotePosterMenu = await until(() => document.querySelector('[role="menu"]'), 'remote poster context');
+   assert(remotePosterMenu.textContent.includes('Установить статичное превью'), 'Remote poster has explicitly labeled context action');
+   assert(!remotePosterMenu.textContent.includes('Удалить скачанную копию'), 'External poster is never removable');
+   await keyboard(remotePosterMenu, 'Escape');
+   await until(() => !document.querySelector('[role="menu"]'), 'dismiss remote poster menu');
+   await click('Закрыть каталог');
+   await click('Чат: 0');
+   assert(getComputedStyle(document.querySelector('[data-native-title-bar]'), '::before').content === 'none', 'Temporary titlebar blur ends after the dialog closes');
+   assert(!calls.includes('cancel_workshop_download'), 'Closing the catalog must not cancel the job');
+   active.send({index: 1, message: {state: 'downloading', percent: 45}});
+   initialCatalog = false;
+   await click('Выбрать фон');
+   await click('Steam Workshop');
+   await until(() => card(complete.title)?.querySelector('[role="progressbar"][aria-valuenow="45"]') && !document.querySelector('canvas'), 'same card pinned with progress after returning');
+   await click('Закрыть каталог');
+   await click('Чат: 1');
+   active.pass();
+   await click('Выбрать фон');
+   await click('Steam Workshop');
+   await until(() => card(complete.title) && button('Установить: ' + complete.title, card(complete.title)), 'transfer finished while catalog was closed');
+   assert(localStorage.getItem('sombra.wallpaper.v1.test-workshop') === previous, 'Download must not change wallpaper');
+   assert(!calls.includes('open_steam_workshop_item'), 'Native flow must not hand off to Steam');
+   await click('Скачать: Рассвет');
+   await until(() => active?.args.id === listed[1].id && document.querySelector('canvas'), 'second job started and requests QR');
+   await click('Скрыть QR');
+   await click('Закрыть каталог');
+   await click('Выбрать фон');
+   await click('Steam Workshop');
+   await click('Отменить загрузку: Рассвет');
+   await until(() => card('Рассвет')?.textContent.includes('Загрузка отменена.'), 'cancel active job from reopened card');
+   assert(calls.filter(name => name === 'cancel_workshop_download').length === 1, 'Only explicit cancellation is sent');
+   await click('Повторить загрузку: Рассвет');
+   await until(() => document.querySelector('canvas'), 'retry requested QR');
+   await click('Скрыть QR');
+   active.reject('Тест: не удалось скачать');
+   await until(() => card('Рассвет')?.textContent.includes('Тест: не удалось скачать'), 'download error stays on card');
+   window.dispatchEvent(new Event('authchange'));
+   await until(() => !card('Рассвет')?.textContent.includes('Steam: не удалось скачать'), 'auth transition drops terminal error');
+   assert(!calls.includes('import_wallpaper_catalog'), 'Download, cancel and retry must not import');
+   initialCatalog = true;
+   await click('Установленные');
+   await until(() => card(oversized.title), 'installed poster tile');
+   await pointerNode(card(oversized.title).querySelector('.workshop-card'), 'right');
+   const installedPosterMenu = await until(() => document.querySelector('[role="menu"]'), 'installed poster context');
+   assert(installedPosterMenu.textContent.includes('Установить статичное превью'), 'Installed poster has same context action');
+   await keyboard(installedPosterMenu, 'Escape');
+   await until(() => !document.querySelector('[role="menu"]'), 'dismiss installed poster menu');
+   await until(() => card(complete.title) && button('Установить: Волны', card(complete.title)), 'local wallpaper tile');
+   await pointerNode(card(complete.title).querySelector('.workshop-card'), 'right');
+   await until(() => document.querySelector('[role="menu"]')?.textContent.includes('Добавить в избранное'), 'shared installed context menu');
+   const remove = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.includes('Удалить скачанную копию'));
+   assert(remove, 'Owned download has a remove action');
+   if (browserDriven) await keyboard(remove, 'Enter');
+   else remove.click();
+   const decline = await until(() => document.querySelector('[role="alertdialog"]'), 'deletion confirmation');
+   await pointer('Отмена', 'left', decline);
+   await until(() => !document.querySelector('[role="alertdialog"], [role="menu"]'), 'declined deletion closes confirmation and context menu');
+   assert(!calls.includes('remove_managed_workshop_item'), 'Declining sends no deletion command');
+   await pointerNode(card(complete.title).querySelector('.workshop-card'), 'right');
+   const favorite = await until(() => [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.includes('Добавить в избранное')), 'favorite still available after declining deletion');
+   if (browserDriven) await keyboard(favorite, 'Enter');
+   else favorite.click();
+   assert(!calls.includes('import_wallpaper_catalog'), 'Choosing favorite must not apply');
+   await until(() => !document.querySelector('[role="menu"]'), 'favorite menu closes');
+   const menuAction = (label) => until(() => [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.trim() === label && el.checkVisibility()), label);
+   const assetId = () => JSON.parse(localStorage.getItem('sombra.wallpaper.v1.test-workshop'))?.asset?.id;
+   await pointerNode(card(complete.title).querySelector('.workshop-card'), 'right');
+   const installLocal = await menuAction('Установить');
+   await pointerNode(installLocal);
+   await until(() => imports === 1 && assetId() === '1'.padStart(32, 'a') && document.querySelectorAll('[role="dialog"]').length === 1 && !document.querySelector('[role="menu"]'), 'trusted installed menu click applied exactly one new wallpaper');
+   await click('Steam Workshop');
+   const remote = await until(() => button('Установить: ' + complete.title, card(complete.title)), 'same downloaded tile in Workshop');
+   await keyboard(remote, 'F10', 8);
+   await until(() => document.querySelector('[role="menu"]')?.textContent.includes('Убрать из избранного'), 'shared Workshop context menu and favorite state');
+   assert(document.querySelector('[role="menu"]').textContent.includes('Удалить скачанную копию'), 'Owned download also has remove in Workshop');
+   const installRemote = await menuAction('Установить');
+   if (browserDriven) await keyboard(installRemote, 'Enter');
+   else installRemote.click();
+   await until(() => imports === 2 && assetId() === '2'.padStart(32, 'a') && document.querySelectorAll('[role="dialog"]').length === 1 && !document.querySelector('[role="menu"]'), 'trusted Workshop menu Enter applied exactly one new wallpaper');
+   const temporaryError = 'Сначала смените этот фон или закройте его видеопревью.';
+   const applied = localStorage.getItem('sombra.wallpaper.v1.test-workshop');
+   async function chooseRemove() {
+    const cardNode = await until(() => card(complete.title), 'owned item in Workshop');
+    await pointerNode(cardNode.querySelector('.workshop-card'), 'right');
+    const removeAction = await until(() => [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.includes('Удалить скачанную копию')), 'owned item remove action');
+    if (browserDriven) await keyboard(removeAction, 'Enter');
+    else removeAction.click();
+    const confirmation = await until(() => document.querySelector('[role="alertdialog"]'), 'deletion confirmation');
+    await pointer('Подтвердить', 'left', confirmation);
+   }
+   inUse = true;
+   await chooseRemove();
+   await until(() => document.body.textContent.includes(temporaryError), 'active item refusal shown');
+   assert(!!button('Установить: ' + complete.title, card(complete.title)), 'in-use refusal preserves the item');
+   assert(calls.filter(name => name === 'remove_managed_workshop_item').length === 1, 'one native call for in-use confirmation');
+   inUse = false;
+   await chooseRemove();
+   await until(() => button('Скачать: ' + complete.title, card(complete.title)), 'confirmed deletion returns Workshop card to downloadable');
+   assert(calls.filter(name => name === 'remove_managed_workshop_item').length === 2, 'one native call per confirmed deletion');
+   await click('Установленные');
+   await until(() => button('Установленные')?.getAttribute('aria-selected') === 'true' && !card(complete.title), 'confirmed removal refreshes the installed tab');
+   assert(localStorage.getItem('sombra.wallpaper.v1.test-workshop') === applied, 'removal never changes the active wallpaper');
+   const posterIcon = await until(() => button('Установить статичное превью', card(oversized.title)), 'accessible poster icon');
+   assert(posterIcon.querySelector('svg') && !posterIcon.textContent.trim(), 'poster action is an icon, not duplicate text');
+   await pointerNode(posterIcon);
+   await until(() => imports === 3 && assetId() === '3'.padStart(32, 'f') && document.querySelectorAll('[role="dialog"]').length === 1 && !document.querySelector('[role="menu"]'), 'poster icon explicitly applied an image');
+   await click('Steam Workshop');
+   await until(() => card(oversized.title), 'poster video in Workshop');
+   await pointerNode(card(oversized.title).querySelector('.workshop-card'), 'right');
+   const installPoster = await menuAction('Установить статичное превью');
+   await pointerNode(installPoster);
+   await until(() => imports === 4 && assetId() === '4'.padStart(32, 'f'), 'poster menu explicitly applied an image instead of video');
+   assert(calls.filter(name => name === 'download_workshop_item').length === 3, 'StrictMode and catalog reopening must not spawn extra jobs');
+   document.querySelector('#result').textContent = 'OK';
+  } catch (error) {
+   document.querySelector('#result').textContent = error.message;
+  } finally { root.unmount(); }
+ </script>
+</html>

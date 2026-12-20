@@ -95,7 +95,7 @@ export function ConversationMaterials({
   <aside
    ref={panel}
    id="conversation-materials"
-   className="conversation-materials bg-background/65 backdrop-blur-md"
+   className="conversation-materials glass-raised text-popover-foreground me-1.5 rounded-xl max-[480px]:me-1"
    aria-label="Материалы переписки"
   >
    <header className="materials-heading">
@@ -219,6 +219,7 @@ export function ConversationMaterials({
            key={item.id}
            className={cn(
             'material-card',
+            item.category !== 'photos' && 'glass-paper',
             'border-border relative min-w-0 overflow-hidden rounded-[9px] border',
             'data-[category=photos]:border-transparent data-[category=photos]:bg-transparent'
            )}

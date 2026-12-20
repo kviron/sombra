@@ -1,3 +1,4 @@
+import {AlertBackdrop, AlertSurface, DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {TooltipLabel} from '@/shared/ui/tooltip';
 // Стили раздела одной таблицей: карточка профиля и секции безопасности. Раньше
@@ -168,8 +169,8 @@ export function AccountSecurity({
     }}
    >
     <Dialog.Portal>
-     <Dialog.Overlay className="fixed inset-0 z-[1050] bg-black/60 backdrop-blur-md" />
-     <Dialog.Content
+     <DialogBackdrop className="z-[1050]" />
+     <DialogSurface
       data-profile-editor-dialog
       className="border-border bg-background text-foreground fixed top-1/2 left-1/2 z-[1051] flex max-h-[calc(100dvh-32px)] w-[min(640px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border shadow-lg outline-none"
       aria-describedby={undefined}
@@ -443,8 +444,8 @@ export function AccountSecurity({
        }}
       >
        <AlertDialog.Portal>
-        <AlertDialog.Overlay className="fixed inset-0 z-[1052] bg-black/60" />
-        <AlertDialog.Content className="bg-popover text-popover-foreground fixed top-1/2 left-1/2 z-[1053] grid w-96 -translate-x-1/2 -translate-y-1/2 gap-3 rounded-xl border p-5">
+        <AlertBackdrop className="z-[1052]" />
+        <AlertSurface className="bg-popover text-popover-foreground fixed top-1/2 left-1/2 z-[1053] grid w-96 -translate-x-1/2 -translate-y-1/2 gap-3 rounded-xl border p-5">
          <AlertDialog.Title className="font-semibold">
           {removeAvatar ? 'Удалить аватар?' : 'Закрыть профиль?'}
          </AlertDialog.Title>
@@ -471,10 +472,10 @@ export function AccountSecurity({
            </Button>
           </AlertDialog.Action>
          </div>
-        </AlertDialog.Content>
+        </AlertSurface>
        </AlertDialog.Portal>
       </AlertDialog.Root>
-     </Dialog.Content>
+     </DialogSurface>
     </Dialog.Portal>
    </Dialog.Root>
    <section hidden={section !== 'profile'} aria-labelledby="account-email-heading">

@@ -1,0 +1,7 @@
+.auth-surface {
+ border: 1px solid var(--glass-line);
+}
+
+.auth-surface [data-slot='input'] {
+ background-color: var(--glass-inset-readable);
+}

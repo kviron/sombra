@@ -7,6 +7,22 @@ use tauri::Manager;
 mod screenshot;
 mod updates;
 mod remote;
+mod wallpapers;
+mod workshop_manifest;
+mod wallpaper_catalog;
+mod wallpaper_web;
+mod wallpaper_web_runtime;
+mod wallpaper_steam;
+mod workshop_download;
+mod workshop_file;
+mod workshop_scene;
+mod workshop_scene_copy;
+mod workshop_video;
+mod workshop_removal;
+mod workshop_retry;
+mod workshop_reference;
+mod workshop_ownership;
+mod workshop_tree;
 mod state_events;
 mod attachment_download;
 mod attachment_cache;
@@ -63,10 +79,29 @@ fn main() {
         }
     }
     let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+            wallpaper_catalog::open_wallpaper_library, wallpaper_catalog::pick_wallpaper_catalog, wallpaper_catalog::read_wallpaper_catalog,
+            wallpaper_catalog::forget_wallpaper_catalog, wallpaper_catalog::preview_wallpaper_catalog, wallpaper_catalog::workshop_catalog_video_url,
+            wallpaper_catalog::read_bundled_wallpaper,
+            wallpaper_web_runtime::start_web_wallpaper_runtime, wallpaper_web_runtime::read_web_wallpaper_frame,
+            wallpaper_web_runtime::pause_web_wallpaper_runtime, wallpaper_web_runtime::stop_web_wallpaper_runtime,
+            wallpaper_web_runtime::start_web_wallpaper_wgc, wallpaper_web_runtime::read_web_wallpaper_wgc,
+            wallpaper_web_runtime::ack_web_wallpaper_wgc, wallpaper_web_runtime::pause_web_wallpaper_wgc, wallpaper_web_runtime::set_web_wallpaper_audio,
+            wallpaper_web_runtime::set_workshop_web_media,
+            wallpaper_web_runtime::stop_web_wallpaper_wgc,
+            wallpaper_catalog::import_wallpaper_catalog, wallpaper_catalog::open_steam_workshop_item,
+            wallpapers::cache_shared_wallpaper, wallpapers::import_wallpaper, wallpapers::import_workshop_wallpaper, wallpapers::read_wallpaper, wallpapers::wallpaper_video_url, wallpapers::release_wallpaper_video, wallpapers::wallpaper_workshop_origin, workshop_removal::remove_managed_workshop_item,
+            workshop_scene::open_wallpaper_scene, workshop_scene::read_wallpaper_scene_entry, workshop_scene::keep_wallpaper_scene, workshop_scene::release_wallpaper_scene,
+            workshop_scene_copy::cancel_wallpaper_scene_copy,
+            workshop_removal::prepared::prepare_workshop_removal, workshop_removal::prepared::commit_workshop_removal, workshop_removal::prepared::release_workshop_removal,
+            wallpapers::remove_wallpaper, wallpapers::prune_wallpapers, wallpapers::wallpaper_server_namespace,
+            wallpaper_steam::wallpaper_steam_sign_in, wallpaper_steam::wallpaper_steam_cancel,
+            workshop_download::workshop_downloader_status,
+            workshop_download::download_workshop_item, workshop_download::cancel_workshop_download,
             mcp::mcp_subscribe, mcp::mcp_unsubscribe, mcp::mcp_status, mcp::mcp_set_enabled,
             mcp::mcp_claim, mcp::mcp_reply,
             state_events::start_state_events, state_events::stop_state_events,
             remote::read_network_journal, remote::clear_network_journal,
+            remote::start_attachment_preview, remote::cancel_attachment_preview,
             #[cfg(windows)] sombra_remote::remote_allow,
             #[cfg(windows)] sombra_remote::remote_stop,
             #[cfg(windows)] sombra_remote::remote_wait_stop,
@@ -109,6 +144,16 @@ fn main() {
                 return true;
             }
             dispatch(invoke)
+        })
+        .on_page_load(|window, payload| {
+            if window.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                wallpaper_web_runtime::close_all();
+            }
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                wallpaper_web_runtime::close_all();
+            }
         })
         .setup(move |app| {
             #[cfg(windows)]

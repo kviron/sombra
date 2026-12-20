@@ -1,4 +1,5 @@
 import {authenticate, logout, request} from './transport';
+import type {AttachmentTransfer} from '@/shared/lib/attachment-transfer';
 
 type Payload = Record<string, unknown>;
 type Method = <T = unknown>(payload?: Payload) => Promise<T>;
@@ -59,7 +60,8 @@ export const api = {
   markRead: method('mark_messages_read'),
   page: method('messages_page'),
   uploadAttachment: method('upload_message_attachment'),
-  attachment: method('attachment_file')
+  attachment: <T = unknown>(payload: Payload = {}, transfer?: AttachmentTransfer) =>
+   request<T>('attachment_file', payload, transfer)
  },
  conversation: {
   createDialog: method('create_dialog'),
@@ -91,6 +93,7 @@ export const api = {
   accept: method('friend_accept'),
   remove: method('friend_remove')
  },
+ wallpaper: {searchWorkshop: method('steam_workshop_search')},
  gif: {search: method('gif_search'), resolve: method('gif_resolve')},
  serverSettings: {
   integrations: method('admin_integrations'),

@@ -57,7 +57,7 @@ export function VoiceParticipants({voice, room, title, me, users, presence, volu
       key={id}
       as="li"
       variant="voice"
-      className="rounded-[6px] [&_svg]:shrink-0"
+      className="glass-paper-control rounded-[6px] [&_svg]:shrink-0"
       identity={user?.bot ? {...user, online: true} : (user ?? {id, name})}
       title={name}
       meta={self ? <small>Вы</small> : null}
