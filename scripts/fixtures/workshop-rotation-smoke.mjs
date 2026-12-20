@@ -37,7 +37,7 @@ try {
    timer.fn(...timer.args);
    return true;
   };
-  const entry = (id, title) => ({id, title, kind: 'image', importKind: 'image', rotationKey: id.repeat(64), tags: []});
+  const entry = (id, title) => ({id, title, kind: 'image', importKind: 'image', previewMime: 'image/png', rotationKey: id.repeat(64), tags: []});
   globalThis.rotationRows = [entry('1', 'Первый'), entry('2', 'Второй'), entry('3', 'Третий'), {
    id: '4', title: 'Только превью', kind: 'scene', importKind: 'preview', tags: []
   }];
@@ -70,7 +70,7 @@ try {
    async invoke(name, args) {
     globalThis.rotationCalls.push([name, args]);
     if (name === 'read_wallpaper_catalog') return {folder: 'synthetic', items: globalThis.rotationRows};
-    if (['read_wallpaper', 'read_bundled_wallpaper'].includes(name)) return image();
+    if (['read_wallpaper', 'read_bundled_wallpaper', 'preview_wallpaper_catalog'].includes(name)) return image();
     if (name === 'plugin:window|is_minimized') return false;
     if (name === 'plugin:event|listen') return ++nextCallback;
     if (name.startsWith('plugin:') || name === 'remove_wallpaper') return;
@@ -112,6 +112,8 @@ try {
    const {setWallpaperAccentEnabled, adaptWallpaperAccent} = await import('/src/app/providers/ThemeProvider/lib/wallpaper-accent.ts');
    globalThis.fixtureAccent = enabled => setWallpaperAccentEnabled(profile, enabled);
    globalThis.expectedAccent = input => adaptWallpaperAccent(input, document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+   const {invalidateLocalCatalog} = await import('/src/entities/wallpaper/model/workshop-catalog-cache.ts');
+   globalThis.rotationCatalogChanged = invalidateLocalCatalog;
    const root = createRoot(document.querySelector('#fixture'));
    globalThis.rotationManual = () => setWallpaper('app', {mode: 'custom', asset: {
     id: 'e'.repeat(32), mime: 'image/png', source: 'desktop', workshopId: '9', accent: '#a73b9c'
@@ -133,15 +135,35 @@ try {
  const themeAccent = hex => page.waitForFunction(hex =>
   document.documentElement.style.getPropertyValue('--sombra-accent-color') === (hex === '#41526a' ? hex : globalThis.expectedAccent(hex)), hex);
  const tick = async () => assert(await page.evaluate(() => globalThis.tickRotation()));
+ const choose = page.getByRole('button', {name: 'Установить список'});
+ const picker = page.getByRole('dialog', {name: 'Обои для очереди'});
  await boot();
- await check('Первый').waitFor();
- assert.equal(await check('Только превью').count(), 0);
  assert(await enabled.isDisabled());
- await check('Первый').press('Space');
- await check('Второй').click();
+ await choose.press('Enter');
+ await check('Второй').waitFor();
+ await picker.locator('img').first().waitFor();
+ assert.equal(await check('Только превью').count(), 0);
+ await check('Второй').press('Space');
+ await page.keyboard.press('Escape');
+ await picker.waitFor({state: 'hidden'});
+ assert(await choose.evaluate(node => document.activeElement === node));
+ await choose.click();
+ assert.equal(await check('Второй').getAttribute('aria-checked'), 'false', 'Escape discards the draft');
+ await check('Второй').press('Space');
+ await page.evaluate(() => globalThis.rotationCatalogChanged());
+ await picker.waitFor({state: 'hidden'});
+ await choose.click();
+ await check('Второй').waitFor();
+ assert.equal(await check('Второй').getAttribute('aria-checked'), 'false', 'Catalog revision discards the old draft without saving');
+ await check('Второй').press('Space');
+ await check('Первый').click();
  await check('Третий').click();
- await page.getByRole('button', {name: 'Выше: Второй'}).click();
- await page.getByRole('button', {name: '5 мин', exact: true}).click();
+ await picker.getByText('Выбрано: 3').waitFor();
+ assert.equal(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), null);
+ assert.equal(await page.evaluate(() => globalThis.rotationCalls.some(([name]) => name === 'import_wallpaper_catalog')), false);
+ await picker.getByRole('button', {name: 'Готово'}).click();
+ await picker.waitFor({state: 'hidden'});
+  await page.getByRole('button', {name: '5 мин', exact: true}).click();
  await enabled.click();
  await awaitTimer(300_000);
  assert.equal(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), null);
@@ -201,16 +223,20 @@ try {
  await page.getByRole('button', {name: 'Случайно'}).click();
  await page.getByRole('button', {name: '30 мин', exact: true}).click();
  await boot();
+ await choose.click();
  await check('Второй').waitFor();
  assert.equal(await check('Второй').getAttribute('aria-checked'), 'true');
+ await picker.getByRole('button', {name: 'Отмена'}).click();
  assert.equal(await page.getByRole('button', {name: 'Случайно'}).getAttribute('aria-pressed'), 'true');
  await awaitTimer(1_800_000);
  await page.evaluate(() => globalThis.fixtureAccent(false));
  await themeAccent('#41526a');
  await boot('profile-B');
  await themeAccent('#41526a');
+ await choose.click();
  await check('Второй').waitFor();
  assert.equal(await check('Второй').getAttribute('aria-checked'), 'false');
+ await picker.getByRole('button', {name: 'Отмена'}).click();
  assert.equal(await enabled.getAttribute('aria-checked'), 'false');
  assert.deepEqual(await page.evaluate(() => globalThis.rotationDelays()), []);
  console.log('PASS desktop rotation UI, 5/30 minute schedule, order/reload, staged apply, failure/manual/group guards and no replaced copy or other profile action');
