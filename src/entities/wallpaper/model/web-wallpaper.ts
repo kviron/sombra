@@ -2,6 +2,8 @@ import {parse, type DefaultTreeAdapterTypes as Html} from 'parse5';
 
 export class WorkshopWebRuntimeRequired extends Error {}
 
+export const missingWebFiles = 'Не удалось открыть локальные файлы веб-обоев. Текущий фон не изменён.';
+
 export const workshopWebMime = 'application/x-sombra-workshop-web+json';
 
 const magic = 'SOMBRA-WEB/1\n';
@@ -92,13 +94,43 @@ const policy = (nonce: string) => [
 ].join('; ');
 type Raster = {name: string; mime: string; base64: string};
 type Style = {name: string; text: string};
-type Envelope = {version: 1; html: string; styles: Style[]; images: Raster[]};
+type Envelope = {version: 1; html: string; styles: Style[]; images: Raster[]; scripts?: Style[]; scripts_unavailable?: boolean};
 
 function nameOf(raw: string) {
  const name = raw.replace(/^\.\//, '');
  return /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,253}$/.test(name) && !name.endsWith('.') && !name.endsWith(' ')
   ? name.toLowerCase()
   : undefined;
+}
+
+// Compare declarations to archived resources only. This opens no URLs; a
+// renderer may still reject unserved requests independently of this preflight.
+const nativeOrigin = 'https://sombra-wallpaper.invalid/';
+const nativeEntry = nativeOrigin + '__sombra_entry.html';
+
+function nativeScriptUrl(name: string) {
+ // Package.cs maps one literal basename to the exact escaped virtual URL.
+ if (/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,252}[A-Za-z0-9]$/.test(name) && /\.(?:js|mjs)$/i.test(name))
+  return nativeOrigin + encodeURIComponent(name);
+}
+
+function requiredScriptUrl(source: string) {
+ try { return new URL(source, nativeEntry).href; }
+ catch { return ''; }
+}
+
+function requireBundledScripts(source: Html.Document, project: Envelope) {
+ const urls = new Set(Array.isArray(project.scripts) ? project.scripts.flatMap(item =>
+  typeof item?.name === 'string' && typeof item.text === 'string' ? [nativeScriptUrl(item.name)] : []) : []);
+ const pending: Html.Node[] = [source];
+ while (pending.length) {
+  const node = pending.pop()!;
+  if (element(node) && node.tagName === 'script') {
+   const src = attr(node, 'src');
+   if (src !== undefined && !urls.has(requiredScriptUrl(src))) throw new Error(missingWebFiles);
+  }
+  if ('childNodes' in node) for (const child of node.childNodes) pending.push(child);
+ }
 }
 
 function readEnvelope(text: string): Envelope {
@@ -183,11 +215,16 @@ const textOf = (node: Html.Element) => node.childNodes.flatMap(child => 'value' 
 /** A DOM-free parser sees untrusted source; only allowlisted fresh DOM nodes can be serialized. */
 export function buildWorkshopWebDocument(text: string): string {
  const project = readEnvelope(text);
+ const requireRuntime = (message: string): never => {
+  if (project.scripts_unavailable === true) throw new Error(missingWebFiles);
+  throw new WorkshopWebRuntimeRequired(message);
+ };
  const images = new Map(
   project.images.map(item => [nameOf(item.name)!, 'data:' + item.mime + ';base64,' + item.base64])
  );
  const styles = new Map(project.styles.map(item => [nameOf(item.name)!, item.text]));
  const source = parse(project.html, {scriptingEnabled: false});
+ requireBundledScripts(source, project);
  const root = source.childNodes.find(node => element(node) && node.tagName === 'html') as Html.Element;
  const head = root.childNodes.find(node => element(node) && node.tagName === 'head') as Html.Element;
  const body = root.childNodes.find(node => element(node) && node.tagName === 'body') as Html.Element;
@@ -217,7 +254,7 @@ export function buildWorkshopWebDocument(text: string): string {
   css.push(rewritten.replaceAll('<', '\\3C '));
  };
  const copyAttrs = (from: Html.Element, to: HTMLElement) => {
-  if (from.attrs.some(attribute => attribute.name.startsWith('on'))) throw new WorkshopWebRuntimeRequired(
+  if (from.attrs.some(attribute => attribute.name.startsWith('on'))) requireRuntime(
     'Этот веб-проект требует JavaScript или встроенной страницы. Доступно статичное превью, если оно есть.'
    );
   for (const name of ['id', 'class', 'lang', 'dir', 'title', 'alt']) {
@@ -251,7 +288,7 @@ export function buildWorkshopWebDocument(text: string): string {
   if (!element(child)) return;
   const tag = child.tagName;
   if (tag === 'script' || tag === 'canvas' || child.attrs.some(attribute => attribute.name.startsWith('on'))) {
-   throw new WorkshopWebRuntimeRequired('Этот веб-проект требует JavaScript. Доступно статичное превью, если оно есть.');
+   requireRuntime('Этот веб-проект требует JavaScript. Доступно статичное превью, если оно есть.');
   }
   if (activeTags.has(tag)) throw new Error(
     'Этот веб-проект требует JavaScript или встроенной страницы. Доступно статичное превью, если оно есть.'

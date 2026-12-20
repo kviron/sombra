@@ -1,4 +1,5 @@
 import '../../src/app/styles/index.css';
+import {Toaster} from '../../src/shared/ui';
 import {useCallback} from 'react';
 import {WallpaperCrossfade} from '../../src/app/providers/ThemeProvider/ui/WallpaperCrossfade';
 import {useWallpaper} from '../../src/entities/wallpaper/model/wallpaper';
@@ -40,6 +41,7 @@ function CatalogWallpaper() {
   <WallpaperCrossfade candidate={candidate} keepWhilePending={true} fallback={null} frameRate={0} filter=""
    pauseWhenInactive={false} pauseWhenHidden={false} onError={onError} />
   <WallpaperCatalogPicker scope="app" group={false} disabled={false} />
+  <Toaster />
  </>;
 }
 

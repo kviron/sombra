@@ -124,9 +124,14 @@ try {
    {id: '8001', title: 'CSS Wallpaper', kind: 'web', importKind: 'web', tags: []},
    {id: '8002', title: 'Script Wallpaper', kind: 'web', importKind: 'web', tags: []},
    {id: '8003', title: 'Missing CSS Wallpaper', kind: 'web', importKind: 'web', tags: []},
-   {id: '8004', title: 'Broken Script Wallpaper', kind: 'web', importKind: 'web', tags: []}
+   {id: '8004', title: 'Broken Script Wallpaper', kind: 'web', importKind: 'web', tags: []},
+   {id: '8005', title: 'Nested Web Wallpaper', kind: 'web', importKind: 'web', tags: []},
+   {id: '8006', title: 'Mismatched Web Wallpaper', kind: 'web', importKind: 'web', tags: []},
+   {id: '8007', title: 'Incomplete Web Wallpaper', kind: 'web', importKind: 'web', tags: []},
+   {id: '8008', title: 'Encoded Web Wallpaper', kind: 'web', importKind: 'web', tags: []},
+   {id: '8009', title: 'Unavailable Script Wallpaper', kind: 'web', importKind: 'web', tags: []}
   ];
-  const ids = ['a', 'b', 'c', 'd'].map(letter => letter.repeat(32));
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f', '0', '1', '2'].map(letter => letter.repeat(32));
   globalThis.isTauri = true;
   globalThis.webWallpaperCalls = [];
   window.__TAURI_INTERNALS__ = {async invoke(command, args) {
@@ -135,8 +140,17 @@ try {
    if (command === 'import_wallpaper_catalog')
     return {id: ids[items.findIndex(item => item.id === args.id)], mime, source: 'desktop'};
    if (command === 'read_wallpaper') {
-    const html = args.id === ids[0] ? '<main class="test">Real catalog CSS</main>' : (args.id === ids[1] || args.id === ids[3]) ? '<script src="/never.js"></script>' : '<link rel="stylesheet" href="missing.css"><main>Missing CSS cannot replace active wallpaper</main>';
-    return new TextEncoder().encode('SOMBRA-WEB/1' + String.fromCharCode(10) + JSON.stringify({version: 1, html, styles: [], images: []})).buffer;
+    const script = args.id === ids[1] || args.id === ids[3];
+    const html = args.id === ids[0] ? '<main class="test">Real catalog CSS</main>' :
+     script ? '<script src="paint.js"></script>' :
+     args.id === ids[4] || args.id === ids[6] ? '<script src="js/visualizer.js"></script>' :
+     args.id === ids[5] ? '<script src="Paint.js"></script>' :
+     args.id === ids[7] ? '<script src="%70aint.js"></script>' :
+     args.id === ids[8] ? '<canvas></canvas><script>/* Inline runtime required */</script>' :
+     '<link rel="stylesheet" href="missing.css"><main>Missing CSS cannot replace active wallpaper</main>';
+    const scripts = script || args.id === ids[5] || args.id === ids[7] ? [{name: 'paint.js', text: '// Native fixture'}] :
+     args.id === ids[4] ? [{name: 'js/visualizer.js', text: '// Not served by the current runtime'}] : [];
+    return new TextEncoder().encode('SOMBRA-WEB/1' + String.fromCharCode(10) + JSON.stringify({version: 1, html, styles: [], images: [], scripts, scripts_unavailable: args.id === ids[8]})).buffer;
    }
    if (command === 'remove_wallpaper') return undefined;
    if (['_start','_read','_pause','_stop'].some(prefix => command.startsWith(prefix.slice(1))) && command.includes('web_wallpaper')) {
@@ -155,6 +169,16 @@ try {
  const applied = catalog.frameLocator('[data-wallpaper-transition=presented] [data-wallpaper-web]').locator('.test');
  await applied.waitFor({state: 'attached'});
  assert.equal(await dialog.isVisible(), true);
+ for (const [title, id] of [['Nested Web Wallpaper', 'e'], ['Mismatched Web Wallpaper', 'f'], ['Incomplete Web Wallpaper', '0'], ['Encoded Web Wallpaper', '1'], ['Unavailable Script Wallpaper', '2']]) {
+  await dialog.getByRole('button', {name: 'Установить: '+title, exact: true}).click();
+  await catalog.waitForFunction(id => globalThis.webWallpaperCalls.some(
+   ([command, assetId]) => command === 'remove_wallpaper' && assetId === id.repeat(32)), id);
+  await catalog.getByText('Не удалось открыть локальные файлы веб-обоев. Текущий фон не изменён.').waitFor();
+  assert.equal(await applied.textContent(), 'Real catalog CSS');
+ }
+ assert.equal(await catalog.evaluate(() => globalThis.webWallpaperCalls.some(
+  ([command]) => command === 'start_web_wallpaper_runtime'
+  )), false, 'incomplete project does not start a renderer or replace the selected wallpaper');
  await dialog.getByRole('button', {name: 'Установить: Script Wallpaper'}).click();
  if (realHelper) {
   const rendered = catalog.locator('[data-wallpaper-transition=presented] [data-wallpaper-web-runtime]');
