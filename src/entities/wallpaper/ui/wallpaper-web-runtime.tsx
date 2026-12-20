@@ -1,6 +1,7 @@
 import {useEffect, useRef} from 'react';
 import {tauri} from '@/shared/api';
 
+import {createWallpaperWebStats} from '../model/wallpaper-render-stats';
 import {webWallpaperTimings} from '../model/web-wallpaper-timing';
 import {wallpaperPointer} from '../model/web-wallpaper-pointer';
 
@@ -29,6 +30,7 @@ export function WallpaperWebRuntime({
   const img = image.current;
   const output = raw ? canvas.current : img;
   if (!output) return;
+  const stats = createWallpaperWebStats(output, raw ? 'WGC' : 'PNG');
   const context = raw ? canvas.current?.getContext('2d') : undefined;
   type Handler = (event: {additionalData?: unknown; getBuffer: () => ArrayBuffer}) => void;
   const bridge = (
@@ -176,6 +178,7 @@ export function WallpaperWebRuntime({
       : tauri.commands.wallpapers.pauseWebRuntime(token, pause));
      pausedInBrowser = pause;
      timings?.reset();
+     if (pause) stats.reset();
      if (!alive) return;
     }
     if (!pause && now + 0.5 >= next) {
@@ -229,12 +232,15 @@ export function WallpaperWebRuntime({
       loading = undefined;
      }
      if (!alive) return;
+     if (!current.current.paused)
+      stats.frame(raw ? canvas.current?.width : img?.naturalWidth, raw ? canvas.current?.height : img?.naturalHeight);
      if (!ready) {
       ready = true;
       current.current.onReady();
      }
     }
    } catch (reason) {
+    stats.reset();
     if (alive) current.current.onError(reason instanceof Error ? reason : new Error(String(reason)));
     return;
    } finally {
@@ -255,6 +261,7 @@ export function WallpaperWebRuntime({
   else void frame(performance.now());
   return () => {
    alive = false;
+   stats.reset();
    clearPointer();
    window.removeEventListener('pointermove', move, true);
    window.removeEventListener('click', leftClick);

@@ -18,6 +18,7 @@ type TitleBarProps = {
  onToggleTheme: () => void;
  glass?: boolean;
  wallpaperCatalog?: ReactNode;
+ wallpaperStats?: ReactNode;
  menu?: ReactNode;
 };
 
@@ -32,6 +33,7 @@ export function TitleBar({
  onToggleTheme,
  glass = false,
  wallpaperCatalog,
+ wallpaperStats,
  menu
 }: TitleBarProps) {
  const titleBar = useRef<HTMLElement>(null);
@@ -112,7 +114,8 @@ export function TitleBar({
     {menu}
    </div>
 
-   <div className="flex h-full items-center gap-1 pr-1" data-no-drag>
+   <div className="flex h-full min-w-0 items-center gap-1 pr-1" data-no-drag>
+    {wallpaperStats}
     <ThemeToggle theme={theme} onToggle={onToggleTheme} />
     {wallpaperCatalog}
     <WindowControls inTauri={inTauri} isMaximized={isMaximized} />

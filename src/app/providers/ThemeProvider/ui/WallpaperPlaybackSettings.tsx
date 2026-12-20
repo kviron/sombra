@@ -23,6 +23,7 @@ export function WallpaperPlaybackSettings() {
  const frameRateId = useId();
  const pauseFocusId = useId();
  const pauseHiddenId = useId();
+ const statsId = useId();
  const atDefault = fields.every(([key]) => playback[key] === defaultWallpaperPlayback[key]);
 
  return (
@@ -117,6 +118,18 @@ export function WallpaperPlaybackSettings() {
      </div>
     </div>
     <div className="divide-y">
+     <SettingsField
+      className="py-2"
+      label="FPS и разрешение в строке заголовка"
+      htmlFor={statsId}
+      control={
+       <Switch
+        id={statsId}
+        checked={playback.showRenderStats}
+        onCheckedChange={showRenderStats => setWallpaperPlayback({...playback, showRenderStats})}
+       />
+      }
+     />
      <SettingsField
       className="py-2"
       label="Пауза, когда окно не в фокусе"

@@ -26,3 +26,5 @@ export {workshopWebMime} from './model/web-wallpaper';
 
 export {WallpaperRotationSettings} from './ui/wallpaper-rotation-settings';
 export {requestWallpaperRotationStep, useWallpaperRotation} from './model/use-wallpaper-rotation';
+
+export {subscribeWallpaperWebStats, type WallpaperWebStats} from './model/wallpaper-render-stats';

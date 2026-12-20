@@ -24,6 +24,7 @@ import {
 } from '@/app/providers/ThemeProvider';
 import {useWindowMaximized} from '@/app/lib/use-window-maximized';
 import {TitleBarMenu} from '@/app/layout/title-bar-menu';
+import {TitleBarWallpaperStats} from '@/app/layout/title-bar-wallpaper-stats';
 import {TitleBarWallpaperCatalog} from '@/app/layout/title-bar-wallpaper-catalog';
 
 import './styles/settings.css';
@@ -143,6 +144,7 @@ function AppContent() {
       theme={theme}
       onToggleTheme={toggleTheme}
       glass={showChatMenu && titleBarGlass}
+      wallpaperStats={showChatMenu ? <TitleBarWallpaperStats /> : undefined}
       wallpaperCatalog={showChatMenu ? <TitleBarWallpaperCatalog signInScope={signInScope} /> : undefined}
       menu={
        <TitleBarMenu
