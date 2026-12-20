@@ -146,7 +146,7 @@ try {
  await check('Второй').press('Space');
  await page.keyboard.press('Escape');
  await picker.waitFor({state: 'hidden'});
- assert(await choose.evaluate(node => document.activeElement === node));
+ await page.waitForFunction(node => document.activeElement === node, await choose.elementHandle());
  await choose.click();
  assert.equal(await check('Второй').getAttribute('aria-checked'), 'false', 'Escape discards the draft');
  await check('Второй').press('Space');
@@ -156,8 +156,17 @@ try {
  await check('Второй').waitFor();
  assert.equal(await check('Второй').getAttribute('aria-checked'), 'false', 'Catalog revision discards the old draft without saving');
  await check('Второй').press('Space');
- await check('Первый').click();
+ const firstCard = picker.getByRole('listitem').filter({has: check('Первый')});
+ const firstBounds = await firstCard.boundingBox();
+ assert(firstBounds);
+ await page.mouse.click(firstBounds.x + firstBounds.width / 2, firstBounds.y + firstBounds.height / 2);
+ assert.equal(await check('Первый').getAttribute('aria-checked'), 'true', 'Poster click selects once');
+ await page.mouse.click(firstBounds.x + 12, firstBounds.y + firstBounds.height - 8);
+ assert.equal(await check('Первый').getAttribute('aria-checked'), 'false', 'Title click unselects once');
+ await page.mouse.click(firstBounds.x + 3, firstBounds.y + 3);
+ assert.equal(await check('Первый').getAttribute('aria-checked'), 'true', 'Card edge click selects once');
  await check('Третий').click();
+ assert.equal(await check('Третий').getAttribute('aria-checked'), 'true', 'Direct checkbox click selects once');
  await picker.getByText('Выбрано: 3').waitFor();
  assert.equal(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), null);
  assert.equal(await page.evaluate(() => globalThis.rotationCalls.some(([name]) => name === 'import_wallpaper_catalog')), false);

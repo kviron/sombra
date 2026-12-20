@@ -11,6 +11,20 @@ import type {RotationEntry} from '../model/rotation-policy';
 import {WorkshopCard, WorkshopGrid, WorkshopGridSkeleton} from './workshop-card';
 import {LocalWorkshopPreview} from './workshop-preview';
 
+function RotationCardCheckbox({label, checked, onCheckedChange}: {
+ label: string;
+ checked: boolean;
+ onCheckedChange: (checked: boolean) => void;
+}) {
+ return (
+  <label className="absolute inset-0 z-20 cursor-pointer rounded-lg has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-inset">
+   <Checkbox checked={checked} aria-label={label}
+    className="absolute top-2 right-2 size-5 border-white/60 bg-black/70"
+    onCheckedChange={value => onCheckedChange(value === true)} />
+  </label>
+ );
+}
+
 export function WallpaperRotationPicker({entries, items, error, revision, onSave}: {
  entries: RotationEntry[];
  items?: CatalogItem[];
@@ -68,17 +82,17 @@ export function WallpaperRotationPicker({entries, items, error, revision, onSave
           <WorkshopCard key={item.rotationKey} title={item.title}
            kind={workshopKind(item.kind, item.tags, item.importKind)}
            preview={<LocalWorkshopPreview item={item} passive />}
-           overlay={<Checkbox checked={draft.some(entry => entry.id === item.id && entry.key === item.rotationKey)}
-            aria-label={item.title} className="absolute top-2 right-2 z-20 size-5 border-white/60 bg-black/70"
-            onCheckedChange={checked => { if (item.rotationKey) toggle({id: item.id, key: item.rotationKey}, checked === true); }} />}
+           overlay={<RotationCardCheckbox checked={draft.some(entry => entry.id === item.id && entry.key === item.rotationKey)}
+            label={item.title}
+            onCheckedChange={checked => { if (item.rotationKey) toggle({id: item.id, key: item.rotationKey}, checked); }} />}
           >{null}</WorkshopCard>
          ))}
          {missing.map(entry => (
           <WorkshopCard key={'missing:' + entry.key} title={'Фон №' + entry.id}
            preview={<div className="grid size-full place-items-center"><Images className="text-muted-foreground" /></div>}
            footerMeta={<span className="text-xs text-white/85">Недоступен</span>}
-           overlay={<Checkbox checked aria-label={'Недоступный фон №' + entry.id}
-            className="absolute top-2 right-2 z-20 size-5 border-white/60 bg-black/70" onCheckedChange={() => toggle(entry, false)} />}
+           overlay={<RotationCardCheckbox checked label={'Недоступный фон №' + entry.id}
+            onCheckedChange={() => toggle(entry, false)} />}
           >{null}</WorkshopCard>
          ))}
         </WorkshopGrid>
