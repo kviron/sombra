@@ -11,7 +11,11 @@ internal static class Program
         try {
             if (args is ["--supervise",var envelope,var w,var h]) {
                 var (width,height)=Frame.Dimensions(w,h);
-                return Supervise(envelope,width,height);
+                return Supervise(envelope,width,height,false);
+            }
+            if (args is ["--supervise-wgc-probe",var probeEnvelope,var probeWidth,var probeHeight]) {
+                var (width,height)=Frame.Dimensions(probeWidth,probeHeight);
+                return Supervise(probeEnvelope,width,height,true);
             }
             if (args is ["--worker",var ww,var hh,var inputHandle,var outputHandle]) {
                 var (width,height)=Frame.Dimensions(ww,hh);
@@ -25,7 +29,7 @@ internal static class Program
         } catch { }
         return 2;
     }
-    static int Supervise(string envelope,int width,int height)
+    static int Supervise(string envelope,int width,int height,bool allowWindowIdentity)
     {
         var payload=Package.ReadBounded(envelope);
         _=new Package(payload);
@@ -49,6 +53,7 @@ internal static class Program
         Span<byte> length=stackalloc byte[4];
         while (Command(input) is (int op,int x,int y)) {
             if (op==0) return 0;
+            if (op==6 && !allowWindowIdentity) throw new InvalidDataException();
             commands.WriteByte((byte)op);
             if (op==5) {WriteNumber(commands,x); WriteNumber(commands,y);}
             var reply=Wait(()=>{
@@ -61,14 +66,33 @@ internal static class Program
                     data=new byte[n]; replies.ReadExactly(data);
                     Frame.Validate(data,width,height);
                 }
-                return (roster,data);
+                long window=op==6 ? ReadLong(replies) : 0;
+                return (roster,data,window);
             });
             sandbox.Attest(reply.roster);
+            if(op==6) {
+                var identity=sandbox.VerifyRenderWindow(checked((nint)reply.window),width,height);
+                WriteLong(output,reply.window);
+                WriteNumber(output,checked((int)identity.Pid));
+                WriteLong(output,checked((long)identity.Created));
+                output.Flush();
+                continue;
+            }
             if(reply.data is not byte[] frame) continue;
             BinaryPrimitives.WriteUInt32LittleEndian(length,(uint)frame.Length);
             output.Write(length); output.Write(frame); output.Flush();
         }
         return 0;
+    }
+    internal static long ReadLong(Stream stream) {
+        Span<byte> bytes=stackalloc byte[8];
+        stream.ReadExactly(bytes);
+        return BinaryPrimitives.ReadInt64LittleEndian(bytes);
+    }
+    internal static void WriteLong(Stream stream,long value) {
+        Span<byte> bytes=stackalloc byte[8];
+        BinaryPrimitives.WriteInt64LittleEndian(bytes,value);
+        stream.Write(bytes);
     }
     internal static bool BoundedPointer(int x,int y) => x is >=0 and <=1023 && y is >=0 and <=1023;
     internal static int ReadNumber(Stream stream) {
@@ -90,6 +114,7 @@ internal static class Program
             if (b==10) {
                 string cmd=Encoding.ASCII.GetString(buffer[..i]);
                 if (cmd=="frame") return (2,0,0);
+                if (cmd=="window") return (6,0,0);
                 if (cmd=="pause") return (3,0,0);
                 if (cmd=="resume") return (4,0,0);
                 if (cmd=="stop") return (0,0,0);

@@ -123,6 +123,20 @@ internal sealed class Isolation : IDisposable
             finally { CloseHandle(process); }
         }
     }
+    // Only the supervisor can issue this bound identity, after its normal process attestation.
+    // The pinned process handle supplies the creation time; a PID or title alone never authorizes capture.
+    internal (uint Pid, ulong Created) VerifyRenderWindow(nint hwnd, int width, int height)
+    {
+        Require(hwnd!=0 && Alive && GetAncestor(hwnd,2)==hwnd);
+        uint thread=GetWindowThreadProcessId(hwnd,out uint owner);
+        Require(thread!=0 && owner==proc.Pid && GetProcessId(proc.Process)==owner);
+        Require(IsProcessInJob(proc.Process,job,out bool member) && member && Principal(proc.Process)==Sid);
+        Require(GetProcessTimes(proc.Process,out var created,out _,out _,out _));
+        Require(GetClientRect(hwnd,out var rect) && rect.Right-rect.Left==width && rect.Bottom-rect.Top==height);
+        Require(Alive && GetWindowThreadProcessId(hwnd,out uint stillOwner)==thread && stillOwner==owner);
+        return (owner, ((ulong)created.High<<32)|created.Low);
+    }
+
     internal static string CheckToken(uint pid)
     {
         nint process=OpenProcess(0x1000,false,pid);
@@ -170,6 +184,14 @@ internal sealed class Isolation : IDisposable
         public ushort Show,Reserved2; public nint ReservedPtr,StdIn,StdOut,StdErr;
     }
     [StructLayout(LayoutKind.Sequential)] struct StartupEx { public Startup Startup; public nint List; }
+    [StructLayout(LayoutKind.Sequential)] struct NativeTime { public uint Low,High; }
+    [StructLayout(LayoutKind.Sequential)] struct NativeRect { public int Left,Top,Right,Bottom; }
+    [DllImport("kernel32.dll")] static extern uint GetProcessId(nint process);
+    [DllImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool GetProcessTimes(nint process,out NativeTime created,out NativeTime exited,out NativeTime kernel,out NativeTime user);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd,out uint pid);
+    [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd,uint flags);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool GetClientRect(nint hwnd,out NativeRect rect);
+
     [StructLayout(LayoutKind.Sequential)] struct Proc { public nint Process,Thread; public uint Pid,Tid; }
     [StructLayout(LayoutKind.Sequential)] struct BasicLimits {
         public long ProcessTime,JobTime; public uint Flags; public nuint MinimumWorkingSet,MaximumWorkingSet;

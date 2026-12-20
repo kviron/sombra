@@ -24,14 +24,14 @@ internal static class Renderer
         form.Shown+=async (_,_) => {
             if (ran) return;
             ran=true;
-            try { await RunViewAsync(work,sid,package,view,width,height,input,output); } catch { }
+            try { await RunViewAsync(work,sid,package,view,form.Handle,width,height,input,output); } catch { }
             finally { form.Close(); }
         };
         Application.Run(form);
         return 2;
     }
 
-    static async Task RunViewAsync(string work,string sid,Package pack,WebView2 view,int width,int height,Stream input,Stream output)
+    static async Task RunViewAsync(string work,string sid,Package pack,WebView2 view,nint hostWindow,int width,int height,Stream input,Stream output)
     {
         var options=new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-extensions --mute-audio --no-first-run");
         var environment=await CoreWebView2Environment.CreateAsync(null,Path.Combine(work,"profile"),options);
@@ -124,11 +124,13 @@ internal static class Renderer
                 case 4:
                     core.Resume(); view.Visible=true;
                     break;
+                case 6: break;
                 default: throw new InvalidDataException();
             }
             Isolation.Require(!failed && core.Source==Package.Entry);
             output.WriteByte((byte)command);
             Record();
+            if(command==6) Program.WriteLong(output,hostWindow.ToInt64());
             if(command is 2 or 5) {
                 Program.WriteNumber(output,last!.Length);
                 output.Write(last);
