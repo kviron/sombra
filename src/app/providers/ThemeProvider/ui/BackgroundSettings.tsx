@@ -52,7 +52,7 @@ export function BackgroundSettings({signInScope}: {signInScope?: string}) {
     legacyAction={backgroundImage ? <BackgroundImageSettings /> : undefined}
    />
    {signInScope && (
-    <section className="glass-panel border-glass-line rounded-xl border p-3">
+    <div>
      <SettingsField
       label="Акцент из обоев"
       htmlFor={accentId}
@@ -76,7 +76,7 @@ export function BackgroundSettings({signInScope}: {signInScope?: string}) {
        Не удалось сохранить настройку.
       </p>
      )}
-    </section>
+    </div>
    )}
    <WallpaperPlaybackSettings />
    <SteamWallpaperSettings identity={steamIdentity} />

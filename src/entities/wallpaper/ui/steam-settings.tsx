@@ -31,7 +31,7 @@ export function SteamWallpaperSettings({identity}: {identity: SteamWallpaperIden
  const downloader = useWorkshopDownloaderStatus();
  if (!identity.available || (downloader !== 'unsupported' && !identity.steamId)) return null;
  return (
-  <section aria-labelledby={heading} className="glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3">
+  <section aria-labelledby={heading} className="grid min-w-0 gap-3">
    <h3 id={heading} className="text-sm font-semibold">
     Авторизация в Steam
    </h3>

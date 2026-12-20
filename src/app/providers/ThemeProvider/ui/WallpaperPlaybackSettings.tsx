@@ -15,7 +15,7 @@ const fields = [
 
 const frameRates = [0, 15, 30, 60] as const;
 
-const card = 'glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3';
+const sectionLayout = 'grid min-w-0 gap-3';
 
 export function WallpaperPlaybackSettings() {
  const playback = useWallpaperPlayback();
@@ -32,7 +32,7 @@ export function WallpaperPlaybackSettings() {
 
  return (
   <div className="grid min-w-0 gap-3">
-   <section aria-labelledby={colorHeading} className={card}>
+   <section aria-labelledby={colorHeading} className={sectionLayout}>
     <header className="flex items-center justify-between gap-2">
      <h3 id={colorHeading} className="text-sm font-semibold">
       Цвет обоев
@@ -80,7 +80,7 @@ export function WallpaperPlaybackSettings() {
      </div>
     ))}
    </section>
-   <section aria-labelledby={playbackHeading} className={card}>
+   <section aria-labelledby={playbackHeading} className={sectionLayout}>
     <header className="flex items-center justify-between gap-2">
      <h3 id={playbackHeading} className="text-sm font-semibold">
       Воспроизведение видеообоев

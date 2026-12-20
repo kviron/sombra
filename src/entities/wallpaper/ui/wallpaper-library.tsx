@@ -188,7 +188,7 @@ export function WallpaperLibrary({scope, signInScope}: {scope: string; signInSco
 
  const displayFolder = displayWallpaperFolder(catalog?.folder ?? '');
  return (
-  <section aria-label="Мои обои" className="glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3">
+  <section aria-label="Мои обои" className="grid min-w-0 gap-3">
    {confirmation}
    <header className="flex items-center justify-between gap-2">
     <h3 className="text-sm font-semibold">Мои обои</h3>

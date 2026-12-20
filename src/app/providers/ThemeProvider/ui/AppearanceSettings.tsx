@@ -305,7 +305,7 @@ export function AppearanceSettings({signInScope}: {signInScope?: string}) {
  return (
   <section aria-label="Оформление приложения" className="grid gap-3">
    <Tabs value={activeTab} onValueChange={setActiveTab} className="min-w-0 gap-4">
-    <TabsList aria-label="Внешний вид" className="w-full max-w-72">
+    <TabsList variant="line" aria-label="Внешний вид" className="w-full max-w-72">
      <TabsTrigger value="theme">Тема</TabsTrigger>
      <TabsTrigger data-settings-background-tab value="background" onClick={() => setActiveTab('background')}>
       Фон
