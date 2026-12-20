@@ -16,10 +16,10 @@ function MetricList({rows, columns = false}: {rows: Metric[]; columns?: boolean}
   <dl className={cn('grid gap-x-5 gap-y-0.5', columns && 'min-[440px]:grid-cols-2')}>
    {rows.map(({label, value, unit}) => (
     <div key={label} className="flex min-w-0 items-baseline justify-between gap-2">
-     <dt className="text-popover-foreground/85">{label}</dt>
+     <dt className="text-sidebar-foreground/85">{label}</dt>
      <dd className="text-right font-medium whitespace-nowrap tabular-nums">
       {value}
-      {unit && <span className="text-popover-foreground/75 font-normal"> {unit}</span>}
+      {unit && <span className="text-sidebar-foreground/75 font-normal"> {unit}</span>}
      </dd>
     </div>
    ))}
@@ -46,7 +46,7 @@ function Details({id, stats}: {id: string; stats: WallpaperWebStats | null}) {
   <section
    id={id}
    aria-label={panelLabel}
-   className="glass-raised border-glass-line text-popover-foreground pointer-events-none fixed top-[calc(var(--sombra-titlebar-bottom,var(--title-bar-height))+0.375rem)] right-2 z-30 w-96 max-w-[calc(100vw-1rem)] rounded-xl border bg-[color-mix(in_oklab,var(--glass-raised)_72%,var(--popover))] p-3 text-xs leading-snug shadow-md"
+   className="glass-panel glass-paper-pane border-glass-line text-sidebar-foreground pointer-events-none fixed top-[calc(var(--sombra-titlebar-bottom,var(--title-bar-height))+0.375rem)] right-2 z-30 w-96 max-w-[calc(100vw-1rem)] rounded-xl border p-3 text-xs leading-snug shadow-md"
   >
    <MetricList rows={rows} />
    {timing && (

@@ -15,6 +15,9 @@
   import {createWallpaperWebStats} from '@/entities/wallpaper/model/wallpaper-render-stats';
   import {MainLayout} from '@/shared/layouts/MainLayout/MainLayout';
   import {TitleBar} from '@/shared/layouts/TitleBar/TitleBar';
+  import {ThemeProvider} from '@/app/providers/ThemeProvider/ui/ThemeProvider';
+  import {useTheme} from '@/app/providers/ThemeProvider/lib/useTheme';
+  import {NavigationSidebarShell} from '@/shared/ui/navigation-sidebar';
   import {TooltipProvider} from '@/shared/ui/tooltip';
 
   const settings = enabled => setWallpaperPlayback({...defaultWallpaperPlayback, showRenderStats: enabled});
@@ -49,7 +52,16 @@
    glass: true,
    wallpaperStats: h(TitleBarWallpaperStats)
   });
-  const content = h('main', {className: 'pointer-events-none flex-1', 'aria-label': 'Интерактивная сцена'});
+  function Content() {
+   const {setGlassBlur, setThemeMode} = useTheme();
+   return h('main', {className: 'pointer-events-none flex-1', 'aria-label': 'Интерактивная сцена'},
+    h('aside', {className: 'absolute left-2 top-20 h-40 w-40'},
+     h(NavigationSidebarShell, null, h('span', null, 'Навигация')),
+     h('input', {type: 'range', min: 0, max: 28, defaultValue: 14, 'aria-label': 'Размытие стекла',
+      className: 'pointer-events-auto', onInput: event => setGlassBlur(Number(event.currentTarget.value))}),
+     h('button', {className: 'pointer-events-auto', onClick: () => setThemeMode('light')}, 'Светлая тема')));
+  }
+  const content = h(Content);
   const timing = {
    requestUs: 33700,
    idleUs: 300,
@@ -88,7 +100,7 @@
   try {
    settings(true);
    const root = createRoot(document.getElementById('app'));
-   rendered(() => root.render(h(TooltipProvider, null, h(MainLayout, {ambient: background, titleBar, content}))));
+   rendered(() => root.render(h(ThemeProvider, null, h(TooltipProvider, null, h(MainLayout, {ambient: background, titleBar, content})))));
    const surface = document.querySelector('[data-wallpaper-transition="presented"]');
    const publisher = createWallpaperWebStats(surface, 'WGC');
    rendered(() => update(publisher, 0, 60, 1, 0));
