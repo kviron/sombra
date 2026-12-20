@@ -1,3 +1,4 @@
+/* global document, window, chrome, ImageData, requestAnimationFrame, getComputedStyle */
 const c=document.querySelector('canvas'), g=c.getContext('2d');
 const invoke=window.__TAURI__.core.invoke;
 chrome.webview.addEventListener('sharedbufferreceived',async event=>{

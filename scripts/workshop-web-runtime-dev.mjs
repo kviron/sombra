@@ -73,7 +73,9 @@ export function prepareWorkshopWebDev(
  let versions;
  try {
   versions = run('dotnet.exe', ['--list-sdks'], {cwd: root, encoding: 'utf8', windowsHide: true});
- } catch {}
+ } catch {
+  // An unavailable SDK is reported by the pinned-version check below.
+ }
  if (!(versions ?? '').split(/\r?\n/).some(line => line.startsWith(sdk + ' [')))
   throw Error(
    `Для проверяемой сборки Web-рендерера нужен уже установленный .NET SDK ${sdk}. Ничего не устанавливаю автоматически.`

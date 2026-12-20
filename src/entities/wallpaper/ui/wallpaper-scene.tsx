@@ -50,9 +50,9 @@ export function WallpaperScene({
    const id = readSceneAssetId(url);
    if (!id) throw new Error('Expected a local scene asset');
    const token = await tauri.commands.wallpapers.openScene(id);
-   let ping: number | undefined;
+   const lease: {ping?: number} = {};
    const release = () => {
-    window.clearInterval(ping);
+    window.clearInterval(lease.ping);
     void tauri.commands.wallpapers.releaseScene(token).catch(() => {});
    };
    if (abort.signal.aborted) {
@@ -68,7 +68,7 @@ export function WallpaperScene({
      if (!abort.signal.aborted) notify.current();
     }
    );
-   ping = window.setInterval(() => {
+   lease.ping = window.setInterval(() => {
     void tauri.commands.wallpapers.keepScene(token).catch(() => {
      if (abort.signal.aborted) return;
      mounted?.dispose();

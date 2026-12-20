@@ -1,3 +1,4 @@
+/* global document, window, performance, chrome, ImageData, requestAnimationFrame, getComputedStyle */
 const c=document.querySelector('canvas'), g=c.getContext('2d'), glass=document.querySelector('div');
 const invoke=window.__TAURI__.core.invoke;
 const count=144, arms=[[],[]], unique=[new Set(),new Set()];

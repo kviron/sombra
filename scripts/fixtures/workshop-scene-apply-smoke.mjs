@@ -1,4 +1,4 @@
-/* global document, window, HTMLCanvasElement */
+/* global document, window, HTMLCanvasElement, MutationObserver */
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {mkdtemp, unlink, rmdir} from 'node:fs/promises';

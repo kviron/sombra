@@ -1,4 +1,4 @@
-/* global document, window */
+/* global window */
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {readFile} from 'node:fs/promises';
