@@ -19,12 +19,19 @@ function subscribe(listener: () => void) {
 }
 
 function enabled(profile: string) {
- try { return localStorage.getItem(preference + profile) === 'true'; }
- catch { return false; }
+ try {
+  return localStorage.getItem(preference + profile) === 'true';
+ } catch {
+  return false;
+ }
 }
 
 export function useWallpaperAccentEnabled(profile?: string) {
- return useSyncExternalStore(subscribe, () => !!profile && enabled(profile), () => false);
+ return useSyncExternalStore(
+  subscribe,
+  () => !!profile && enabled(profile),
+  () => false
+ );
 }
 
 export function setWallpaperAccentEnabled(profile: string, enabled: boolean) {
@@ -46,13 +53,18 @@ export function clearPresentedAccent(owner: symbol) {
  }
 }
 
-if (typeof window !== 'undefined') window.addEventListener('authchange', () => {
- presented = undefined;
- notify();
-});
+if (typeof window !== 'undefined')
+ window.addEventListener('authchange', () => {
+  presented = undefined;
+  notify();
+ });
 
 export function useWallpaperAccent() {
- return useSyncExternalStore(subscribe, () => presented && enabled(presented.profile) ? presented.color : undefined, () => undefined);
+ return useSyncExternalStore(
+  subscribe,
+  () => (presented && enabled(presented.profile) ? presented.color : undefined),
+  () => undefined
+ );
 }
 
 export function adaptWallpaperAccent(color: string | undefined, theme: Theme) {
@@ -60,15 +72,23 @@ export function adaptWallpaperAccent(color: string | undefined, theme: Theme) {
  if (!hex) return null;
  let channels = [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16) / 255);
  function luminance(values: number[]) {
-  return values.map(v => v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4))
-   .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+  return values
+   .map(v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)))
+   .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
  }
  // Keep accent text/icons legible against the theme surface without changing the saved swatch.
- const background = theme === 'light' ? .92 : .025;
+ const background = theme === 'light' ? 0.92 : 0.025;
  for (let i = 0; i < 24; i++) {
   const l = luminance(channels);
-  if ((Math.max(background, l) + .05) / (Math.min(background, l) + .05) >= 4.65) break;
-  channels = channels.map(v => theme === 'light' ? v * .9 : v + (1-v) * .1);
+  if ((Math.max(background, l) + 0.05) / (Math.min(background, l) + 0.05) >= 4.65) break;
+  channels = channels.map(v => (theme === 'light' ? v * 0.9 : v + (1 - v) * 0.1));
  }
- return ('#' + channels.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('')) as `#${string}`;
+ return ('#' +
+  channels
+   .map(v =>
+    Math.round(v * 255)
+     .toString(16)
+     .padStart(2, '0')
+   )
+   .join('')) as `#${string}`;
 }

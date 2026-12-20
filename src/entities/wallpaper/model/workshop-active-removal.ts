@@ -3,18 +3,22 @@ import {parseSelection} from './selection.ts';
 type Outcome = 'removed' | 'cleanupPending';
 export type WorkshopRemovalResult = {outcome: Outcome; fallbackNotSaved?: true};
 
-export async function removeWorkshopCopy(item: string, signal: AbortSignal, api: {
- current: () => string | null;
- intent: () => symbol | undefined;
- clear: () => Promise<void>;
- lookup: (assetId: string) => Promise<string | null>;
- prepare: (itemId: string, assetId: string) => Promise<string>;
- suspend: (selection: string, assetId: string) => (() => void) | undefined;
- commit: (ticket: string) => Promise<Outcome>;
- release: (ticket: string) => Promise<void>;
- removeInactive: (itemId: string) => Promise<Outcome>;
- wait: () => Promise<void>;
-}): Promise<WorkshopRemovalResult> {
+export async function removeWorkshopCopy(
+ item: string,
+ signal: AbortSignal,
+ api: {
+  current: () => string | null;
+  intent: () => symbol | undefined;
+  clear: () => Promise<void>;
+  lookup: (assetId: string) => Promise<string | null>;
+  prepare: (itemId: string, assetId: string) => Promise<string>;
+  suspend: (selection: string, assetId: string) => (() => void) | undefined;
+  commit: (ticket: string) => Promise<Outcome>;
+  release: (ticket: string) => Promise<void>;
+  removeInactive: (itemId: string) => Promise<Outcome>;
+  wait: () => Promise<void>;
+ }
+): Promise<WorkshopRemovalResult> {
  const before = api.current();
  const intent = api.intent();
  const sameSelection = () => api.current() === before && api.intent() === intent;
@@ -32,8 +36,10 @@ export async function removeWorkshopCopy(item: string, signal: AbortSignal, api:
  // the UI even temporarily detaches its selected layer.
  const ticket = await api.prepare(item, asset.id);
  let releasing: Promise<void> | undefined;
- const release = () => releasing ??= api.release(ticket).catch(() => {});
- const cancelQueuedCommit = () => { void release(); };
+ const release = () => (releasing ??= api.release(ticket).catch(() => {}));
+ const cancelQueuedCommit = () => {
+  void release();
+ };
  signal.addEventListener('abort', cancelQueuedCommit, {once: true});
  let resume: (() => void) | undefined;
  let keepFallback = false;
@@ -41,7 +47,7 @@ export async function removeWorkshopCopy(item: string, signal: AbortSignal, api:
   check();
   resume = api.suspend(before, asset.id);
   if (!resume) throw new Error('Фон ещё используется в другом окне или вкладке.');
-  for (let attempt = 0;; attempt++) {
+  for (let attempt = 0; ; attempt++) {
    check();
    let outcome: Outcome;
    try {

@@ -45,7 +45,9 @@ let mutating = 0;
 const localListeners = new Set<() => void>();
 const subscribeLocal = (listener: () => void) => {
  localListeners.add(listener);
- return () => { localListeners.delete(listener); };
+ return () => {
+  localListeners.delete(listener);
+ };
 };
 export const getLocalCatalogRevision = () => localRevision;
 export const localCatalogIsChanging = () => mutating > 0;

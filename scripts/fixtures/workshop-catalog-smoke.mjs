@@ -514,7 +514,10 @@ try {
  await page.setViewportSize({width: 355, height: 900});
  await installedTab.focus();
  await page.keyboard.press('End');
- await page.waitForFunction(element => element.getAttribute('aria-selected') === 'true', await favoriteTab.elementHandle());
+ await page.waitForFunction(
+  element => element.getAttribute('aria-selected') === 'true',
+  await favoriteTab.elementHandle()
+ );
  assert(
   await sourceTabs.evaluate(element => {
    const toolbar = element.closest('[data-slot="workshop-toolbar"]').getBoundingClientRect();
@@ -526,7 +529,9 @@ try {
   'every source tab remains within the narrow toolbar'
  );
  await page.keyboard.press('Home');
- await page.waitForFunction(() => document.querySelector('[data-slot="tabs-trigger"][aria-selected="true"]')?.textContent === 'Установленные');
+ await page.waitForFunction(
+  () => document.querySelector('[data-slot="tabs-trigger"][aria-selected="true"]')?.textContent === 'Установленные'
+ );
  await page.setViewportSize({width: 1280, height: 940});
  await page.evaluate(() => document.documentElement.classList.add('dark'));
  const workshopGrid = catalogRegion.locator('[data-workshop-grid]:visible');

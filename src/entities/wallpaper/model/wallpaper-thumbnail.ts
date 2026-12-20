@@ -69,10 +69,15 @@ async function exactWallpaperEntry(rotationKey: string) {
  const revision = getLocalCatalogRevision();
  if (localCatalogIsChanging()) return;
  const catalog = await tauri.commands.wallpapers.readCatalog();
- return revision === getLocalCatalogRevision() ? catalog?.items.find(value => value.rotationKey === rotationKey) : undefined;
+ return revision === getLocalCatalogRevision()
+  ? catalog?.items.find(value => value.rotationKey === rotationKey)
+  : undefined;
 }
 
-async function makeScenePoster(item: NonNullable<Awaited<ReturnType<typeof exactWallpaperEntry>>>, rotationKey: string) {
+async function makeScenePoster(
+ item: NonNullable<Awaited<ReturnType<typeof exactWallpaperEntry>>>,
+ rotationKey: string
+) {
  const revision = getLocalCatalogRevision();
  if (!item?.previewMime || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(item.previewMime)) return;
  const bytes = await tauri.commands.wallpapers.previewCatalog(item.id, false, false, rotationKey);
@@ -83,7 +88,9 @@ async function makeScenePoster(item: NonNullable<Awaited<ReturnType<typeof exact
   image.src = url;
   await image.decode();
   return snapshot(image, image.naturalWidth, image.naturalHeight);
- } finally { URL.revokeObjectURL(url); }
+ } finally {
+  URL.revokeObjectURL(url);
+ }
 }
 
 export function useWallpaperThumbnail(asset?: Asset, identifyInstalled = false) {
@@ -101,9 +108,12 @@ export function useWallpaperThumbnail(asset?: Asset, identifyInstalled = false) 
   if (!pending) {
    pending = (async (): Promise<Thumbnail> => {
     const item = rotationKey ? await exactWallpaperEntry(rotationKey).catch(() => undefined) : undefined;
-    const image = mime === sceneMime
-     ? item?.importKind === 'scene' && rotationKey ? makeScenePoster(item, rotationKey) : undefined
-     : makePreview({id, source, mime, stream});
+    const image =
+     mime === sceneMime
+      ? item?.importKind === 'scene' && rotationKey
+        ? makeScenePoster(item, rotationKey)
+        : undefined
+      : makePreview({id, source, mime, stream});
     const url = await image?.catch(() => undefined);
     return {url, title: item?.title};
    })();

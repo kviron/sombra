@@ -1,8 +1,20 @@
 import {useEffect, useSyncExternalStore} from 'react';
 import {Channel, tauri} from '@/shared/api';
-import type {CatalogItem, WallpaperCatalog, SteamWorkshopItem, WorkshopDownloadEvent, WorkshopDownloaderStatus} from '@/shared/types';
+import type {
+ CatalogItem,
+ WallpaperCatalog,
+ SteamWorkshopItem,
+ WorkshopDownloadEvent,
+ WorkshopDownloaderStatus
+} from '@/shared/types';
 
-import {applyWorkshopProgress, assignTransferState, transferActive, type DownloadState, type WorkshopTransfer} from './workshop-transfer-state';
+import {
+ applyWorkshopProgress,
+ assignTransferState,
+ transferActive,
+ type DownloadState,
+ type WorkshopTransfer
+} from './workshop-transfer-state';
 import {invalidateLocalCatalog} from './workshop-catalog-cache';
 import {forgetObservedWorkshopItems, recordCompletedWorkshopItem} from './workshop-installed';
 export {transferActive, type WorkshopTransfer} from './workshop-transfer-state';
@@ -43,7 +55,11 @@ export function useWorkshopDownloaderStatus() {
 }
 
 export function useWorkshopCompletedItems() {
- return useSyncExternalStore(subscribe, () => completedItems, () => emptyResults);
+ return useSyncExternalStore(
+  subscribe,
+  () => completedItems,
+  () => emptyResults
+ );
 }
 
 export function acknowledgeWorkshopCatalog(snapshot: WallpaperCatalog | null) {
@@ -109,9 +125,12 @@ export async function startWorkshopTransfer(item: SteamWorkshopItem, repair = fa
   else
    advance(attempt, {
     phase: 'error',
-    message: error && 'message' in error && typeof error.message === 'string'
-     ? error.message
-     : typeof reason === 'string' ? reason : 'Не удалось скачать обои.'
+    message:
+     error && 'message' in error && typeof error.message === 'string'
+      ? error.message
+      : typeof reason === 'string'
+        ? reason
+        : 'Не удалось скачать обои.'
    });
  } finally {
   if (activeAttempt === attempt) activeAttempt = undefined;

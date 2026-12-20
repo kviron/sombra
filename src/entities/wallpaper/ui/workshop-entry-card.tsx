@@ -18,7 +18,18 @@ type Remote = {
 type Entry = {local: CatalogItem; remote?: Remote} | {local?: CatalogItem; remote: Remote};
 
 export function WorkshopEntryCard({
- entry, localConfirmed = true, transferring, overlay, applyToSelf, busy, onApply, extra, secondary, favorite, onRemove, repair
+ entry,
+ localConfirmed = true,
+ transferring,
+ overlay,
+ applyToSelf,
+ busy,
+ onApply,
+ extra,
+ secondary,
+ favorite,
+ onRemove,
+ repair
 }: {
  entry: Entry;
  localConfirmed?: boolean;
@@ -36,44 +47,83 @@ export function WorkshopEntryCard({
  const {local, remote} = entry;
  const title = local?.title ?? remote?.item.title ?? '';
  const action = workshopCardAction({local, transferring, awaitingRetry: !!overlay, downloader: remote?.downloader});
- const apply = localConfirmed && local && (action === 'apply' || action === 'poster') ? () => onApply(local) : undefined;
+ const apply =
+  localConfirmed && local && (action === 'apply' || action === 'poster') ? () => onApply(local) : undefined;
  const direct = action === 'download' ? remote?.download : undefined;
- const steam = action === 'steam' && remote ? {href: workshopItem(remote.item.id), onClick: remote.openInSteam} : undefined;
+ const steam =
+  action === 'steam' && remote ? {href: workshopItem(remote.item.id), onClick: remote.openInSteam} : undefined;
  const remove = localConfirmed && local?.managed && onRemove && !transferring ? () => onRemove(local) : undefined;
- const removeReason = localConfirmed && local && !local.managed && onRemove
-  ? local.legacy
-   ? 'Старая копия: Sombra не может удалить её файлы'
-   : 'Внешняя копия: удалить можно в папке источника'
-  : undefined;
+ const removeReason =
+  localConfirmed && local && !local.managed && onRemove
+   ? local.legacy
+     ? 'Старая копия: Sombra не может удалить её файлы'
+     : 'Внешняя копия: удалить можно в папке источника'
+   : undefined;
  const repairAction = localConfirmed && local?.retryDownload && !transferring && !overlay ? repair : undefined;
- const menu = apply || direct || steam || favorite || remove || removeReason || repairAction ? (portal: HTMLElement | null) => (
-  <WorkshopCardMenu action={action} busy={busy || (action === 'download' && !!remote?.disabled)}
-   onApply={apply} onDownload={direct} steam={steam} favorite={favorite} remove={remove} removeReason={removeReason} repair={repairAction} portalContainer={portal} />
- ) : undefined;
- const applyLabel = action === 'poster' ? 'Установить статичное превью' : applyToSelf ? 'Установить для себя' : 'Установить фон';
- const downloadSize = (action === 'download' || action === 'steam') ? workshopSize(remote?.item.publishedFileBytes) : undefined;
+ const menu =
+  apply || direct || steam || favorite || remove || removeReason || repairAction
+   ? (portal: HTMLElement | null) => (
+      <WorkshopCardMenu
+       action={action}
+       busy={busy || (action === 'download' && !!remote?.disabled)}
+       onApply={apply}
+       onDownload={direct}
+       steam={steam}
+       favorite={favorite}
+       remove={remove}
+       removeReason={removeReason}
+       repair={repairAction}
+       portalContainer={portal}
+      />
+     )
+   : undefined;
+ const applyLabel =
+  action === 'poster' ? 'Установить статичное превью' : applyToSelf ? 'Установить для себя' : 'Установить фон';
+ const downloadSize =
+  action === 'download' || action === 'steam' ? workshopSize(remote?.item.publishedFileBytes) : undefined;
  const mediaReason = local && workshopMediaRestriction(local);
  const applyTip = action === 'poster' && mediaReason ? applyLabel + ' · ' + mediaReason : applyLabel;
 
  return (
   <WorkshopCard
    title={title}
-   kind={workshopKind(local?.kind ?? remote?.item.kind ?? undefined, local?.tags ?? remote?.item.tags ?? [], local?.importKind)}
+   kind={workshopKind(
+    local?.kind ?? remote?.item.kind ?? undefined,
+    local?.tags ?? remote?.item.tags ?? [],
+    local?.importKind
+   )}
    onApply={action === 'apply' ? apply : undefined}
    busyApplying={busy}
    extra={extra}
    menu={menu}
-   preview={local && localConfirmed ? <LocalWorkshopPreview item={local} fallback={remote?.item.previewUrl} /> : <WorkshopPreview src={remote?.item.previewUrl} title={title} />}
+   preview={
+    local && localConfirmed ? (
+     <LocalWorkshopPreview item={local} fallback={remote?.item.previewUrl} />
+    ) : (
+     <WorkshopPreview src={remote?.item.previewUrl} title={title} />
+    )
+   }
    overlay={overlay}
-   footerMeta={downloadSize && (
-    <span data-slot="workshop-published-size" className="shrink-0 self-end pb-0.5 text-[0.6875rem] whitespace-nowrap text-white/85 tabular-nums">
-     <span className="sr-only">Размер файла Workshop: </span>{downloadSize}
-    </span>
-   )}
+   footerMeta={
+    downloadSize && (
+     <span
+      data-slot="workshop-published-size"
+      className="shrink-0 self-end pb-0.5 text-[0.6875rem] whitespace-nowrap text-white/85 tabular-nums"
+     >
+      <span className="sr-only">Размер файла Workshop: </span>
+      {downloadSize}
+     </span>
+    )
+   }
   >
    {repairAction && (
-    <WorkshopCardAction label="Скачать заново в Sombra" tip="Скачать новую копию, не трогая старую" download
-     disabled={busy || repairAction.disabled} onClick={repairAction.start}>
+    <WorkshopCardAction
+     label="Скачать заново в Sombra"
+     tip="Скачать новую копию, не трогая старую"
+     download
+     disabled={busy || repairAction.disabled}
+     onClick={repairAction.start}
+    >
      <Download aria-hidden />
     </WorkshopCardAction>
    )}
@@ -88,7 +138,9 @@ export function WorkshopEntryCard({
     </WorkshopCardAction>
    )}
    {action === 'unavailable' && (
-    <span className="text-xs text-white" title="Sombra не поддерживает этот формат или размер">Нет фона</span>
+    <span className="text-xs text-white" title="Sombra не поддерживает этот формат или размер">
+     Нет фона
+    </span>
    )}
    {remote && action === 'download' && (
     <WorkshopCardAction

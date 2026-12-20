@@ -82,16 +82,20 @@ export const commands = {
    measure = false,
    frameRate?: number
   ) =>
-   invoke<{
-    pointerUs: number;
-    captureUs: number;
-    postUs: number;
-    alphaUs: number;
-    dispatchUs: number;
-    copyUs: number;
-    scriptPostUs: number;
-    producer?: {epoch: number; sequence: number; receivedUs: number; readbackUs: number};
-   } | {idle: true} | null>('read_web_wallpaper_wgc', {
+   invoke<
+    | {
+       pointerUs: number;
+       captureUs: number;
+       postUs: number;
+       alphaUs: number;
+       dispatchUs: number;
+       copyUs: number;
+       scriptPostUs: number;
+       producer?: {epoch: number; sequence: number; receivedUs: number; readbackUs: number};
+      }
+    | {idle: true}
+    | null
+   >('read_web_wallpaper_wgc', {
     token,
     seq,
     pointer,

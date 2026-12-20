@@ -11,15 +11,17 @@ function texture(width, height, index) {
  for (let y = 0; y < height; y++) {
   for (let x = 0; x < width; x++) {
    const at = (y * width + x) * 4;
-   payload[at] = 60 + (Math.floor(x / 32) + index * 19) % 77;
-   payload[at + 1] = 24 + Math.floor(y / 16) % 69;
+   payload[at] = 60 + ((Math.floor(x / 32) + index * 19) % 77);
+   payload[at + 1] = 24 + (Math.floor(y / 16) % 69);
    payload[at + 2] = 103;
    payload[at + 3] = 255;
   }
  }
  const head = Buffer.concat([
-  Buffer.from('TEXV0005\0TEXI0001\0'), ...[0, 0, width, height, width, height, 0].map(word),
-  Buffer.from('TEXB0003\0'), ...[1, 0xffffffff, 1, width, height, 0, payload.length, payload.length].map(word)
+  Buffer.from('TEXV0005\0TEXI0001\0'),
+  ...[0, 0, width, height, width, height, 0].map(word),
+  Buffer.from('TEXB0003\0'),
+  ...[1, 0xffffffff, 1, width, height, 0, payload.length, payload.length].map(word)
  ]);
  return [head, payload];
 }
@@ -30,13 +32,29 @@ export async function makeLargeScene(path, original, variants) {
  const [header, sample] = texture(width, height, 0);
  const texSize = header.length + sample.length;
  const live = structuredClone(original);
- const bg = {id: 20, name: 'Sombra texture', image: 'models/background.json',
-  origin: '160 90 0', angles: '0 0 0', scale: '0.105 0.105 1', size: '3072 1728', visible: true};
+ const bg = {
+  id: 20,
+  name: 'Sombra texture',
+  image: 'models/background.json',
+  origin: '160 90 0',
+  angles: '0 0 0',
+  scale: '0.105 0.105 1',
+  size: '3072 1728',
+  visible: true
+ };
  live['scene.json'].objects.unshift(bg);
  live['models/background.json'] = {material: 'materials/background.json'};
- live['materials/background.json'] = {passes: [
-  {shader: 'genericimage2', textures: ['sombra/variant-0'], blending: 'normal', depthtest: 'disabled', depthwrite: 'disabled'}
- ]};
+ live['materials/background.json'] = {
+  passes: [
+   {
+    shader: 'genericimage2',
+    textures: ['sombra/variant-0'],
+    blending: 'normal',
+    depthtest: 'disabled',
+    depthwrite: 'disabled'
+   }
+  ]
+ };
  const entries = new Map(Object.entries(live).map(([name, json]) => [name, Buffer.from(JSON.stringify(json))]));
  // Alternate real texture data kept in the archive; the scene uses variant 0 for its current background.
  for (let i = 0; i < variants; i++) entries.set('materials/sombra/variant-' + i + '.tex', i);

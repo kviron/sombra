@@ -48,8 +48,24 @@ export function WorkshopOnline({
  onToggleFavorite?: (id: string) => void;
  steamHandoff?: (id: string, open: () => Promise<void>) => Promise<void>;
 }) {
- const {availability, supportsFilters, draft, setDraft, expanded, setExpanded, kind, sort, visible, items: listed, pendingFirstPage, cursor, submit, selectKind, selectSort, nextPage} =
-  search;
+ const {
+  availability,
+  supportsFilters,
+  draft,
+  setDraft,
+  expanded,
+  setExpanded,
+  kind,
+  sort,
+  visible,
+  items: listed,
+  pendingFirstPage,
+  cursor,
+  submit,
+  selectKind,
+  selectSort,
+  nextPage
+ } = search;
  const [steamError, setSteamError] = useState('');
  const [steamOpened, setSteamOpened] = useState(false);
  const downloader = useWorkshopDownloaderStatus();
@@ -78,10 +94,14 @@ export function WorkshopOnline({
 
  const showSkeleton = pendingFirstPage && listed.length === 0;
  const localTransfer = installed?.find(project => project.id === transfer?.item.id);
- const shown = transfer && matchesWorkshopTransferKind(kind, transfer.item, localTransfer) && !listed.some(item => item.id === transfer.item.id)
-  ? [transfer.item, ...listed]
-  : listed;
- const showSteamLink = (downloader !== 'checking' && downloader !== 'ready') || availability === 'off' || availability === 'error';
+ const shown =
+  transfer &&
+  matchesWorkshopTransferKind(kind, transfer.item, localTransfer) &&
+  !listed.some(item => item.id === transfer.item.id)
+   ? [transfer.item, ...listed]
+   : listed;
+ const showSteamLink =
+  (downloader !== 'checking' && downloader !== 'ready') || availability === 'off' || availability === 'error';
 
  const controls = (
   <>
@@ -89,25 +109,17 @@ export function WorkshopOnline({
     {supportsFilters && availability === 'ready' && (
      <>
       <div className="max-w-40 min-w-28 flex-1">
-       <FilterOptionsMenu
-        label="Тип обоев Steam"
-        value={kind}
-        options={workshopKinds}
-        onValueChange={selectKind}
-       />
+       <FilterOptionsMenu label="Тип обоев Steam" value={kind} options={workshopKinds} onValueChange={selectKind} />
       </div>
       <div className="max-w-48 min-w-36 flex-1">
-       <FilterOptionsMenu
-        label="Сортировка Steam"
-        value={sort}
-        options={workshopSorts}
-        onValueChange={selectSort}
-       />
+       <FilterOptionsMenu label="Сортировка Steam" value={sort} options={workshopSorts} onValueChange={selectSort} />
       </div>
      </>
     )}
-    {downloader === 'integrityFailed' && <p role="status">Помощник Workshop не прошёл проверку. Доступно скачивание через Steam.</p>}
-   {showSteamLink && (
+    {downloader === 'integrityFailed' && (
+     <p role="status">Помощник Workshop не прошёл проверку. Доступно скачивание через Steam.</p>
+    )}
+    {showSteamLink && (
      <Button type="button" size="sm" variant="outline" asChild>
       <a href={workshopBrowse(draft)} target="_blank" rel="noopener noreferrer" onClick={external}>
        <ExternalLink />
@@ -147,7 +159,11 @@ export function WorkshopOnline({
    />
 
    {toolbar?.controls ? createPortal(controls, toolbar.controls) : controls}
-   {pendingFirstPage && <p role="status" className="sr-only">Загружаю каталог…</p>}
+   {pendingFirstPage && (
+    <p role="status" className="sr-only">
+     Загружаю каталог…
+    </p>
+   )}
    {showSkeleton && <WorkshopGridSkeleton columns={columns} />}
    {availability === 'off' && (
     <p className="text-muted-foreground text-xs">Онлайн-каталог выключен. Для загрузок можно открыть Steam.</p>
@@ -177,16 +193,20 @@ export function WorkshopOnline({
     <WorkshopGrid columns={columns}>
      {shown.map(item => {
       const job = item.id === transfer?.item.id ? transfer : undefined;
-      const match =
-       installed?.find(project => project.id === item.id);
+      const match = installed?.find(project => project.id === item.id);
       return (
        <WorkshopEntryCard
         key={item.id}
-        entry={{local: match, remote: {
-         item, downloader, disabled: activeTransfer,
-         download: () => void startWorkshopTransfer(item),
-         openInSteam: event => openItem(event, item.id)
-        }}}
+        entry={{
+         local: match,
+         remote: {
+          item,
+          downloader,
+          disabled: activeTransfer,
+          download: () => void startWorkshopTransfer(item),
+          openInSteam: event => openItem(event, item.id)
+         }
+        }}
         transferring={transferActive(job)}
         overlay={job && <WorkshopDownloadOverlay transfer={job} />}
         applyToSelf={applyToSelf}
@@ -194,7 +214,11 @@ export function WorkshopOnline({
         onApply={onApply}
         onRemove={onRemove}
         repair={match && onRepair?.(match)}
-        favorite={match && onToggleFavorite ? {selected: !!favorites?.has(match.id), toggle: () => onToggleFavorite(match.id)} : undefined}
+        favorite={
+         match && onToggleFavorite
+          ? {selected: !!favorites?.has(match.id), toggle: () => onToggleFavorite(match.id)}
+          : undefined
+        }
        />
       );
      })}

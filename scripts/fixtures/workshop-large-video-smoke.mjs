@@ -32,45 +32,64 @@ let browser;
 try {
  browser = await chromium.launch({executablePath: process.env.CHROME_PATH, headless: true});
  const page = await browser.newPage();
- const lateRange = page.waitForResponse(response => {
-  const range = response.headers()['content-range'];
-  return response.url() === url.href && response.status() === 206
-   && Number(/^bytes (\d+)-/.exec(range || '')?.[1]) > minimum;
- }, {timeout: 30_000});
- await Promise.all([lateRange, (async () => {
-  await page.goto(url.href, {waitUntil: 'commit'});
-  await page.locator('video').waitFor({state: 'attached'});
-  await page.evaluate(async () => {
-   const video = document.querySelector('video');
-   function wait(name) {
-    return new Promise((resolve, reject) => {
-     const timer = setTimeout(() => reject(new Error('Media timeout: ' + name)), 15_000);
-     video.addEventListener(name, () => { clearTimeout(timer); resolve(); }, {once: true});
-     video.addEventListener('error', () => {
-      clearTimeout(timer); reject(new Error(video.error?.message || 'Media decode error'));
-     }, {once: true});
-    });
-   }
-   if (video.readyState < 2) await wait('loadeddata');
-   video.pause();
-   video.currentTime = 0;
-   if (video.seeking) await wait('seeked');
-   const canvas = document.createElement('canvas');
-   canvas.width = video.videoWidth;
-   canvas.height = video.videoHeight;
-   const ctx = canvas.getContext('2d', {willReadFrequently: true});
-   const pixels = () => {
-    ctx.drawImage(video, 0, 0);
-    return Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
-   };
-   if (!canvas.width || !canvas.height || video.duration < 1.5) throw new Error('Invalid video fixture');
-   const before = pixels();
-   const second = wait('seeked');
-   video.currentTime = 1.25;
-   await second;
-   if (pixels().every((value, index) => value === before[index])) throw new Error('Second frame did not change');
-  });
- })()]);
+ const lateRange = page.waitForResponse(
+  response => {
+   const range = response.headers()['content-range'];
+   return (
+    response.url() === url.href && response.status() === 206 && Number(/^bytes (\d+)-/.exec(range || '')?.[1]) > minimum
+   );
+  },
+  {timeout: 30_000}
+ );
+ await Promise.all([
+  lateRange,
+  (async () => {
+   await page.goto(url.href, {waitUntil: 'commit'});
+   await page.locator('video').waitFor({state: 'attached'});
+   await page.evaluate(async () => {
+    const video = document.querySelector('video');
+    function wait(name) {
+     return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Media timeout: ' + name)), 15_000);
+      video.addEventListener(
+       name,
+       () => {
+        clearTimeout(timer);
+        resolve();
+       },
+       {once: true}
+      );
+      video.addEventListener(
+       'error',
+       () => {
+        clearTimeout(timer);
+        reject(new Error(video.error?.message || 'Media decode error'));
+       },
+       {once: true}
+      );
+     });
+    }
+    if (video.readyState < 2) await wait('loadeddata');
+    video.pause();
+    video.currentTime = 0;
+    if (video.seeking) await wait('seeked');
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d', {willReadFrequently: true});
+    const pixels = () => {
+     ctx.drawImage(video, 0, 0);
+     return Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+    };
+    if (!canvas.width || !canvas.height || video.duration < 1.5) throw new Error('Invalid video fixture');
+    const before = pixels();
+    const second = wait('seeked');
+    video.currentTime = 1.25;
+    await second;
+    if (pixels().every((value, index) => value === before[index])) throw new Error('Second frame did not change');
+   });
+  })()
+ ]);
  const end = await page.request.get(url.href, {headers: {Range: 'bytes=-4'}});
  assert.equal(end.status(), 206);
  assert.equal(end.headers()['content-range'], 'bytes ' + (media.size - 4) + '-' + (media.size - 1) + '/' + media.size);

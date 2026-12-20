@@ -62,9 +62,13 @@ try {
   const changed = await slider.getAttribute('aria-valuenow');
   assert.notEqual(changed, value, name + ' must respond to a trusted pointer drag');
   assert.equal(await page.evaluate(key => localStorage.getItem(key), stored), changed);
-  const css = await page.evaluate(key => document.documentElement.style.getPropertyValue(
-   key === 'sombra-glass-blur' ? '--glass-blur' : '--glass-tint-strength'
-  ), stored);
+  const css = await page.evaluate(
+   key =>
+    document.documentElement.style.getPropertyValue(
+     key === 'sombra-glass-blur' ? '--glass-blur' : '--glass-tint-strength'
+    ),
+   stored
+  );
   assert.equal(css, stored === 'sombra-glass-blur' ? changed + 'px' : String(Number(changed) / 100));
   await slider.press('Home');
   assert.equal(await slider.getAttribute('aria-valuenow'), '0');

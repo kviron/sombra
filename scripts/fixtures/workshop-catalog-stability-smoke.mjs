@@ -145,7 +145,10 @@ try {
   await call(0, {folder: 'synthetic', items: [], limited: false, external: false});
   await absence.waitFor();
   await stable();
-  await catalog.locator('header').first().dblclick({position: {x: 97, y: 8}});
+  await catalog
+   .locator('header')
+   .first()
+   .dblclick({position: {x: 97, y: 8}});
   assert.deepEqual(await commandLog(), [], 'catalog portal must never start titlebar drag or restore the window');
   await catalog.getByRole('button', {name: 'Перейти в каталог'}).press('Enter');
   assert.equal(await workshop.getAttribute('aria-selected'), 'true');
@@ -188,7 +191,10 @@ try {
   assert.equal(await badgeSize.count(), 1);
   assert.match(await badgeSize.innerText(), /198,72 МиБ/);
   const known = await catalog.getByRole('listitem').filter({hasText: 'Результат 0'}).boundingBox();
-  const unknown = await catalog.getByRole('listitem').filter({has: page.getByText('Результат 1', {exact: true})}).boundingBox();
+  const unknown = await catalog
+   .getByRole('listitem')
+   .filter({has: page.getByText('Результат 1', {exact: true})})
+   .boundingBox();
   closeTo(known.height, unknown.height);
   assert.equal(await skeleton.count(), 0);
   assert.equal(await effective(), fourColumns);
@@ -205,8 +211,12 @@ try {
   closeTo(scrollBounds.y, toolbarBounds.y + toolbarBounds.height);
   assert(await toolbar.evaluate(node => ['static', 'relative'].includes(getComputedStyle(node).position)));
   assert.equal(await toolbar.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
-  assert(await scrollBody.evaluate(node => node.previousElementSibling?.getAttribute('data-slot') === 'workshop-toolbar'));
-  await scrollBody.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  assert(
+   await scrollBody.evaluate(node => node.previousElementSibling?.getAttribute('data-slot') === 'workshop-toolbar')
+  );
+  await scrollBody.evaluate(node => {
+   node.scrollTop = node.scrollHeight;
+  });
   assert(await scrollBody.evaluate(node => node.scrollTop > 200), 'fixture must actually scroll the catalog');
   closeTo((await toolbar.boundingBox()).y, toolbarBounds.y);
   assert(await toolbar.getByRole('button', {name: 'Тип обоев Steam'}).isVisible());
@@ -215,7 +225,9 @@ try {
   await page.getByRole('menuitemradio', {name: 'Все типы', exact: true}).click();
   assert.equal(await page.getByRole('menu').count(), 0, 'real filter option remains clickable at scroll end');
   closeTo((await toolbar.boundingBox()).y, toolbarBounds.y);
-  await scrollBody.evaluate(node => { node.scrollTop = 0; });
+  await scrollBody.evaluate(node => {
+   node.scrollTop = 0;
+  });
   await stable();
 
   if (fallback) {
@@ -256,8 +268,15 @@ try {
    const reopen = page.getByRole('button', {name: 'Открыть каталог обоев'});
    await reopen.click();
    await waitCall(7);
-   assert(await catalog.getByText(first[0].title, {exact: true}).isVisible(), 'reopen shows remembered Installed before native refresh returns');
-   assert.equal(await installedSteam.count(), 0, 'a warm projection cannot run an ID-only native Apply before confirmation');
+   assert(
+    await catalog.getByText(first[0].title, {exact: true}).isVisible(),
+    'reopen shows remembered Installed before native refresh returns'
+   );
+   assert.equal(
+    await installedSteam.count(),
+    0,
+    'a warm projection cannot run an ID-only native Apply before confirmation'
+   );
    await page.evaluate(() => window.dispatchEvent(new Event('authchange')));
    await waitCall(8);
    await installedSteam.waitFor({state: 'detached'});
@@ -486,7 +505,12 @@ try {
   await catalog.waitFor({state: 'hidden'});
   await page.getByRole('button', {name: 'Открыть каталог обоев'}).click();
   await waitCall(12);
-  await call(12, {folder: 'synthetic', items: [{...remote('1500', 'Локальный фон'), importKind: 'video'}], limited: false, external: false});
+  await call(12, {
+   folder: 'synthetic',
+   items: [{...remote('1500', 'Локальный фон'), importKind: 'video'}],
+   limited: false,
+   external: false
+  });
   await catalog.getByText('Локальный фон').waitFor();
   assert.equal(await grid.getAttribute('data-workshop-grid'), '3', 'explicit preference survives reopening');
   if (viewport.width === 720) {
@@ -514,7 +538,12 @@ try {
    await page.evaluate(() => window.dispatchEvent(new Event('authchange')));
    await waitCall(15);
    assert.equal((await call(15, 'args')).local, true, 'new account re-opens neutral Installed');
-   await call(15, {folder: 'synthetic', items: [{...remote('1500', 'New account'), importKind: 'video'}], limited: false, external: false});
+   await call(15, {
+    folder: 'synthetic',
+    items: [{...remote('1500', 'New account'), importKind: 'video'}],
+    limited: false,
+    external: false
+   });
    await workshop.click();
    await waitCall(16);
    await showSearch.waitFor();

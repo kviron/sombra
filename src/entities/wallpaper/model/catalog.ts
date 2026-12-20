@@ -25,9 +25,11 @@ export const INSTALLED_PAGE_SIZE = 12;
 const installedTitles = new Intl.Collator('ru', {sensitivity: 'base'});
 
 export function sortInstalledByAdded(items: readonly CatalogItem[]) {
- const time = ({addedAt}: CatalogItem) => typeof addedAt === 'number' && Number.isSafeInteger(addedAt) && addedAt > 0 ? addedAt : 0;
- return [...items].sort((a, b) => time(b) - time(a) ||
-  installedTitles.compare(a.title, b.title) || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1));
+ const time = ({addedAt}: CatalogItem) =>
+  typeof addedAt === 'number' && Number.isSafeInteger(addedAt) && addedAt > 0 ? addedAt : 0;
+ return [...items].sort(
+  (a, b) => time(b) - time(a) || installedTitles.compare(a.title, b.title) || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1)
+ );
 }
 export const workshopKinds = [
  {value: 'all', label: 'Все типы'},
@@ -58,7 +60,10 @@ export function workshopKind(kind: string | null | undefined, tags: string[], im
 }
 /** A transfer can be pinned across searches, but not across contradictory types. */
 export function matchesWorkshopTransferKind(kind: string, remote: SteamWorkshopItem, local?: CatalogItem) {
- return kind === 'all' || ((local && workshopKind(local.kind, local.tags, local.importKind)) ?? workshopKind(remote.kind, remote.tags)) === kind;
+ return (
+  kind === 'all' ||
+  ((local && workshopKind(local.kind, local.tags, local.importKind)) ?? workshopKind(remote.kind, remote.tags)) === kind
+ );
 }
 export function filterCatalog(items: CatalogItem[], query: string, type: string, tag: string, favorites?: Set<string>) {
  const search = query.trim().toLocaleLowerCase();

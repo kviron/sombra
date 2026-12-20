@@ -4,7 +4,10 @@ export type WorkshopCardActionKind = 'apply' | 'poster' | 'download' | 'steam' |
 
 // Catalog source never decides how an installed item is applied.
 export function workshopCardAction({
- local, transferring, awaitingRetry, downloader
+ local,
+ transferring,
+ awaitingRetry,
+ downloader
 }: {
  local?: CatalogItem;
  transferring?: boolean;
@@ -12,7 +15,13 @@ export function workshopCardAction({
  downloader?: WorkshopDownloaderStatus | 'checking';
 }): WorkshopCardActionKind {
  if (transferring) return 'progress';
- if (local?.importKind === 'video' || local?.importKind === 'image' || local?.importKind === 'scene' || local?.importKind === 'web') return 'apply';
+ if (
+  local?.importKind === 'video' ||
+  local?.importKind === 'image' ||
+  local?.importKind === 'scene' ||
+  local?.importKind === 'web'
+ )
+  return 'apply';
  if (local?.importKind === 'preview') return 'poster';
  if (local) return 'unavailable';
  if (awaitingRetry) return 'none';

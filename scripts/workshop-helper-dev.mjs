@@ -58,6 +58,8 @@ export function devWorkshopHelperSha(root, platform = process.platform, arch = p
   return stamp.exe;
  } catch {
   // Never start an unknown or stale executable. Only the explicit build installs it.
-  throw new Error('Помощник Workshop изменился или не проверен. Выполните .\\tools\\workshop-helper\\build.ps1 и запустите Sombra снова.');
+  throw new Error(
+   'Помощник Workshop изменился или не проверен. Выполните .\\tools\\workshop-helper\\build.ps1 и запустите Sombra снова.'
+  );
  }
 }

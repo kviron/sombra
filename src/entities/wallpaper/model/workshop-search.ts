@@ -47,7 +47,11 @@ export function useWorkshopQuery(enabled: boolean) {
  }, [draft, enabled, query]);
 
  return {
-  draft, setDraft, query, expanded, setExpanded,
+  draft,
+  setDraft,
+  query,
+  expanded,
+  setExpanded,
   commit: () => {
    clearTimer();
    setQuery(draft.trim());
@@ -74,7 +78,7 @@ export function useWorkshopSearch(enabled: boolean, cacheScope?: string) {
  const pendingFirstPage = availability === 'checking' || (availability === 'ready' && !visible);
  // Keep the last grid visible while fetching a replacement, but never offer its old page cursor.
  const warm = pendingFirstPage && cacheScope ? remoteCatalogCache.get(remoteKey) : undefined;
- const items = visible?.items ?? (pendingFirstPage ? warm ?? results?.items : undefined) ?? [];
+ const items = visible?.items ?? (pendingFirstPage ? (warm ?? results?.items) : undefined) ?? [];
  useEffect(() => {
   const reset = () => {
    authVersion.current += 1;
@@ -145,7 +149,12 @@ export function useWorkshopSearch(enabled: boolean, cacheScope?: string) {
       if (!stillCurrent()) return;
       setResults(previous => ({
        key: queryKey,
-       items: cursor && previous?.key === queryKey ? previous.items : cacheScope ? remoteCatalogCache.get(remoteKey) ?? [] : [],
+       items:
+        cursor && previous?.key === queryKey
+         ? previous.items
+         : cacheScope
+           ? (remoteCatalogCache.get(remoteKey) ?? [])
+           : [],
        cursor: cursor && previous?.key === queryKey ? cursor : undefined,
        error: reason instanceof Error ? reason.message : String(reason)
       }));
@@ -165,7 +174,19 @@ export function useWorkshopSearch(enabled: boolean, cacheScope?: string) {
  }
 
  return {
-  availability, supportsFilters, draft, setDraft, expanded, setExpanded, kind, sort, visible, items, pendingFirstPage, cursor, submit,
+  availability,
+  supportsFilters,
+  draft,
+  setDraft,
+  expanded,
+  setExpanded,
+  kind,
+  sort,
+  visible,
+  items,
+  pendingFirstPage,
+  cursor,
+  submit,
   selectKind(value: string) {
    if (workshopKinds.some(option => option.value === value)) setKind(value);
   },

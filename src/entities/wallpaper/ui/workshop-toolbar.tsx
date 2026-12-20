@@ -109,7 +109,9 @@ export function WorkshopSearchDisclosure({
     id={id}
     data-workshop-search-field
     hidden={!open}
-    className={open ? 'min-w-0 flex-1 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-right-2' : 'hidden'}
+    className={
+     open ? 'motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-right-2 min-w-0 flex-1' : 'hidden'
+    }
     role="search"
     onSubmit={event => {
      event.preventDefault();

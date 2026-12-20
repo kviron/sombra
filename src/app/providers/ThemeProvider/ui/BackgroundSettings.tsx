@@ -53,13 +53,29 @@ export function BackgroundSettings({signInScope}: {signInScope?: string}) {
    />
    {signInScope && (
     <section className="glass-panel border-glass-line rounded-xl border p-3">
-     <SettingsField label="Акцент из обоев" htmlFor={accentId} control={
-      <Switch id={accentId} checked={accentEnabled} onCheckedChange={enabled => {
-       try { setWallpaperAccentEnabled(signInScope, enabled); setAccentError(false); }
-       catch { setAccentError(true); }
-      }} />
-     } />
-     {accentError && <p role="status" className="text-muted-foreground text-xs">Не удалось сохранить настройку.</p>}
+     <SettingsField
+      label="Акцент из обоев"
+      htmlFor={accentId}
+      control={
+       <Switch
+        id={accentId}
+        checked={accentEnabled}
+        onCheckedChange={enabled => {
+         try {
+          setWallpaperAccentEnabled(signInScope, enabled);
+          setAccentError(false);
+         } catch {
+          setAccentError(true);
+         }
+        }}
+       />
+      }
+     />
+     {accentError && (
+      <p role="status" className="text-muted-foreground text-xs">
+       Не удалось сохранить настройку.
+      </p>
+     )}
     </section>
    )}
    <WallpaperPlaybackSettings />

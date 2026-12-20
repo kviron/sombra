@@ -97,9 +97,12 @@ function SelectedBackground({preview, rotationProfile}: {preview: boolean; rotat
  const shared = useSharedWallpaper(group?.scope, sharedHash, loadShared);
  const [failed, setFailed] = useState<string[]>([]);
  const owner = useRef(Symbol());
- const presented = useCallback((item?: WallpaperCandidate) => {
-  if (!preview && rotationProfile) reportPresentedAccent(owner.current, rotationProfile, item?.accent);
- }, [preview, rotationProfile]);
+ const presented = useCallback(
+  (item?: WallpaperCandidate) => {
+   if (!preview && rotationProfile) reportPresentedAccent(owner.current, rotationProfile, item?.accent);
+  },
+  [preview, rotationProfile]
+ );
  useEffect(() => {
   const token = owner.current;
   return () => clearPresentedAccent(token);
@@ -107,9 +110,26 @@ function SelectedBackground({preview, rotationProfile}: {preview: boolean; rotat
 
  function custom(wallpaper: typeof global, source: string) {
   const {selection, url} = wallpaper;
-  if (selection?.mode !== 'custom' || !url || (preview && (selection.asset.mime.startsWith('video/') || selection.asset.mime === sceneMime || selection.asset.mime === workshopWebMime))) return;
-  return {key: url, url, mime: selection.asset.mime, assetId: selection.asset.source === 'desktop' ? selection.asset.id : undefined, accent: selection.asset.accent, source, retain: wallpaper.retain,
-   confirm: wallpaper.stage?.firstFrame, reject: wallpaper.stage?.fail};
+  if (
+   selection?.mode !== 'custom' ||
+   !url ||
+   (preview &&
+    (selection.asset.mime.startsWith('video/') ||
+     selection.asset.mime === sceneMime ||
+     selection.asset.mime === workshopWebMime))
+  )
+   return;
+  return {
+   key: url,
+   url,
+   mime: selection.asset.mime,
+   assetId: selection.asset.source === 'desktop' ? selection.asset.id : undefined,
+   accent: selection.asset.accent,
+   source,
+   retain: wallpaper.retain,
+   confirm: wallpaper.stage?.firstFrame,
+   reject: wallpaper.stage?.fail
+  };
  }
  const app = custom(global, 'app');
  const active = [
@@ -119,9 +139,11 @@ function SelectedBackground({preview, rotationProfile}: {preview: boolean; rotat
   backgroundImage && {key: backgroundImage, url: backgroundImage, mime: 'image/*', source: 'legacy'}
  ].find(item => item && !failed.includes(item.key));
 
- const pending = (personal.selection?.mode === 'custom' && !personal.url)
-  || (!personal.url && !shared && global.selection?.mode === 'custom' && !global.url);
- const media = active && !pending ? {...active, groupId: active.source.endsWith('-group') ? groupId : undefined} : undefined;
+ const pending =
+  (personal.selection?.mode === 'custom' && !personal.url) ||
+  (!personal.url && !shared && global.selection?.mode === 'custom' && !global.url);
+ const media =
+  active && !pending ? {...active, groupId: active.source.endsWith('-group') ? groupId : undefined} : undefined;
  // Keep the group's priority while a deliberately selected app wallpaper proves its first frame.
  const standby = app?.confirm && active && active.key !== app.key && active.source.endsWith('-group') ? app : undefined;
  return (
@@ -130,7 +152,9 @@ function SelectedBackground({preview, rotationProfile}: {preview: boolean; rotat
    candidate={media || undefined}
    standby={standby}
    onPresented={presented}
-   keepWhilePending={!!pending || !!failed.length && (personal.selection?.mode === 'custom' || global.selection?.mode === 'custom')}
+   keepWhilePending={
+    !!pending || (!!failed.length && (personal.selection?.mode === 'custom' || global.selection?.mode === 'custom'))
+   }
    fallback={<StandardBackground background={background} preview={preview} />}
    filter={`brightness(${playback.brightness}%) saturate(${playback.saturation}%)`}
    frameRate={playback.frameRate}

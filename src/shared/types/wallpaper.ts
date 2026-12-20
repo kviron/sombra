@@ -1,4 +1,12 @@
-export type WallpaperAsset = {id: string; mime: string; source: 'desktop'; stream?: boolean; workshopId?: string; rotationKey?: string; accent?: string};
+export type WallpaperAsset = {
+ id: string;
+ mime: string;
+ source: 'desktop';
+ stream?: boolean;
+ workshopId?: string;
+ rotationKey?: string;
+ accent?: string;
+};
 export type CatalogItem = {
  id: string;
  title: string;
@@ -41,4 +49,7 @@ export type SteamWorkshopResults = {
 
 export type WorkshopDownloaderStatus = 'ready' | 'missing' | 'integrityFailed' | 'unsupported';
 export type WorkshopDownloadEvent =
- {state: 'preparing'} | {state: 'sessionNotSaved'} | {state: 'qr'; rows: string[]} | {state: 'downloading'; percent: number | null};
+ | {state: 'preparing'}
+ | {state: 'sessionNotSaved'}
+ | {state: 'qr'; rows: string[]}
+ | {state: 'downloading'; percent: number | null};

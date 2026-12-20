@@ -116,7 +116,9 @@ export function WallpaperCrossfade({
      return (
       <div
        key={item.key}
-       data-wallpaper-transition={fading ? 'previous' : shown ? 'presented' : item.key === standby?.key ? 'standby' : 'pending'}
+       data-wallpaper-transition={
+        fading ? 'previous' : shown ? 'presented' : item.key === standby?.key ? 'standby' : 'pending'
+       }
        className="pointer-events-none absolute inset-0 transition-opacity duration-[220ms] motion-reduce:transition-none"
        style={{
         opacity: shown || fading ? 1 : 0,

@@ -14,7 +14,15 @@ const previewBox =
  'bg-muted/50 text-muted-foreground grid aspect-video w-full place-items-center overflow-hidden rounded-md';
 const motionPreference = '(prefers-reduced-motion: reduce)';
 
-export function LocalWorkshopPreview({item, fallback, passive = false}: {item: CatalogItem; fallback?: string | null; passive?: boolean}) {
+export function LocalWorkshopPreview({
+ item,
+ fallback,
+ passive = false
+}: {
+ item: CatalogItem;
+ fallback?: string | null;
+ passive?: boolean;
+}) {
  const anchor = useRef<HTMLDivElement>(null);
  const [src, setSrc] = useState<string>();
  useEffect(() => {
@@ -46,13 +54,19 @@ export function LocalWorkshopPreview({item, fallback, passive = false}: {item: C
  }, [item.id, item.previewMime]);
  return (
   <div ref={anchor} className="size-full">
-   {passive ? <div className="grid size-full place-items-center"><Poster src={src ?? fallback} grid /></div> : <WorkshopPreview
-    src={src ?? fallback}
-    title={item.title}
-    hasPoster={!!item.previewMime}
-    reason={workshopMediaRestriction(item)}
-    videoId={item.kind === 'video' && item.importKind === 'video' ? item.id : undefined}
-   />}
+   {passive ? (
+    <div className="grid size-full place-items-center">
+     <Poster src={src ?? fallback} grid />
+    </div>
+   ) : (
+    <WorkshopPreview
+     src={src ?? fallback}
+     title={item.title}
+     hasPoster={!!item.previewMime}
+     reason={workshopMediaRestriction(item)}
+     videoId={item.kind === 'video' && item.importKind === 'video' ? item.id : undefined}
+    />
+   )}
   </div>
  );
 }
@@ -256,7 +270,9 @@ export function WorkshopPreview({
        </Button>
       </Dialog.Close>
      </div>
-     <Dialog.Description className={reason ? 'text-muted-foreground text-xs' : 'sr-only'}>{reason ?? 'Предпросмотр обоев'}</Dialog.Description>
+     <Dialog.Description className={reason ? 'text-muted-foreground text-xs' : 'sr-only'}>
+      {reason ?? 'Предпросмотр обоев'}
+     </Dialog.Description>
      {open && videoId ? <LivePreview key={videoId} id={videoId} poster={src} /> : <Poster src={src} />}
     </DialogSurface>
    </Dialog.Portal>

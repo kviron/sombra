@@ -25,7 +25,8 @@ import {reactionEmojis} from '../model/message-item-rules';
 import type {MessageActionId} from '../model/message-item-rules';
 import './messages.css';
 
-const emojiOnly = /^(?:(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[#*0-9]\uFE0F?\u20E3)[\uFE0F\u200D\p{Emoji_Modifier}\p{White_Space}]*)+$/u;
+const emojiOnly =
+ /^(?:(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|[#*0-9]\uFE0F?\u20E3)[\uFE0F\u200D\p{Emoji_Modifier}\p{White_Space}]*)+$/u;
 
 const menuIcons: Record<MessageActionId, typeof Reply> = {
  reply: Reply,

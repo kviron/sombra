@@ -118,49 +118,58 @@ export function WorkshopCard({
   setPortal(element?.closest<HTMLElement>('[data-sombra-select-portal]') ?? null);
  }, []);
  const previewSurface = (
-   <div className="workshop-card relative aspect-video">
-    <div className="workshop-card-preview absolute inset-0">{preview}</div>
-    {overlay}
-    {onApply && (
-     <Button
-      type="button"
-      variant="ghost"
-      className="workshop-card-apply absolute inset-0 z-[1] size-full rounded-none"
-      aria-label={'Установить: ' + title}
-      disabled={busyApplying}
-      onClick={onApply}
-     />
-    )}
-    <Badge
-     title="Тип проекта; предпросмотр может быть анимированным"
-     className="pointer-events-none absolute top-1.5 left-1.5 z-10 border-white/25 bg-black/70 text-white"
-    >
-     {kind ? workshopKindLabels[kind] : 'Не указан'}
-    </Badge>
-    {extra && (
-     <div className="workshop-card-actions workshop-card-extra absolute top-1.5 right-1.5 z-10 flex gap-1">{extra}</div>
-    )}
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex min-w-0 items-end gap-1.5 bg-linear-to-t from-black/90 via-black/55 to-transparent px-1.5 pt-5 pb-1.5">
-     <p className="min-w-0 flex-1 truncate pb-0.5 text-xs font-medium text-white" title={title}>
-      {title}
-     </p>
-     {footerMeta}
-     <div className="workshop-card-actions pointer-events-auto flex shrink-0 items-center gap-1">{children}</div>
-    </div>
+  <div className="workshop-card relative aspect-video">
+   <div className="workshop-card-preview absolute inset-0">{preview}</div>
+   {overlay}
+   {onApply && (
+    <Button
+     type="button"
+     variant="ghost"
+     className="workshop-card-apply absolute inset-0 z-[1] size-full rounded-none"
+     aria-label={'Установить: ' + title}
+     disabled={busyApplying}
+     onClick={onApply}
+    />
+   )}
+   <Badge
+    title="Тип проекта; предпросмотр может быть анимированным"
+    className="pointer-events-none absolute top-1.5 left-1.5 z-10 border-white/25 bg-black/70 text-white"
+   >
+    {kind ? workshopKindLabels[kind] : 'Не указан'}
+   </Badge>
+   {extra && (
+    <div className="workshop-card-actions workshop-card-extra absolute top-1.5 right-1.5 z-10 flex gap-1">{extra}</div>
+   )}
+   <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex min-w-0 items-end gap-1.5 bg-linear-to-t from-black/90 via-black/55 to-transparent px-1.5 pt-5 pb-1.5">
+    <p className="min-w-0 flex-1 truncate pb-0.5 text-xs font-medium text-white" title={title}>
+     {title}
+    </p>
+    {footerMeta}
+    <div className="workshop-card-actions pointer-events-auto flex shrink-0 items-center gap-1">{children}</div>
    </div>
+  </div>
  );
  const card = (
   <li
    ref={menu ? capturePortal : undefined}
    className="border-glass-line bg-glass-content min-w-0 self-start overflow-hidden rounded-lg border"
-    onKeyDown={menu ? event => {
-     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-     event.preventDefault();
-     const bounds = event.currentTarget.getBoundingClientRect();
-     event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', {
-      bubbles: true, cancelable: true, clientX: bounds.left + 8, clientY: bounds.bottom - 8
-     }));
-    } : undefined}
+   onKeyDown={
+    menu
+     ? event => {
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        event.preventDefault();
+        const bounds = event.currentTarget.getBoundingClientRect();
+        event.currentTarget.dispatchEvent(
+         new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: bounds.left + 8,
+          clientY: bounds.bottom - 8
+         })
+        );
+       }
+     : undefined
+   }
   >
    {previewSurface}
   </li>
@@ -170,5 +179,7 @@ export function WorkshopCard({
    <ContextMenuTrigger asChild>{card}</ContextMenuTrigger>
    {menu(portal)}
   </ContextMenu>
- ) : card;
+ ) : (
+  card
+ );
 }

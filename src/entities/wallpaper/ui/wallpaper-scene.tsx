@@ -59,9 +59,15 @@ export function WallpaperScene({
     release();
     return;
    }
-   mounted = mountWorkshopScene(target, name => tauri.commands.wallpapers.readSceneEntry(token, name), release, frameRate, () => {
-    if (!abort.signal.aborted) notify.current();
-   });
+   mounted = mountWorkshopScene(
+    target,
+    name => tauri.commands.wallpapers.readSceneEntry(token, name),
+    release,
+    frameRate,
+    () => {
+     if (!abort.signal.aborted) notify.current();
+    }
+   );
    ping = window.setInterval(() => {
     void tauri.commands.wallpapers.keepScene(token).catch(() => {
      if (abort.signal.aborted) return;

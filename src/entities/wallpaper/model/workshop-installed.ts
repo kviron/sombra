@@ -1,7 +1,11 @@
 import type {CatalogItem, WallpaperCatalog} from '@/shared/types';
 
-const rank = (item: CatalogItem) => item.importKind === 'image' || item.importKind === 'video' || item.importKind === 'scene' || item.importKind === 'web'
- ? 2 : item.importKind === 'preview' ? 1 : 0;
+const rank = (item: CatalogItem) =>
+ item.importKind === 'image' || item.importKind === 'video' || item.importKind === 'scene' || item.importKind === 'web'
+  ? 2
+  : item.importKind === 'preview'
+    ? 1
+    : 0;
 
 export function mergeCompletedWorkshopItem(catalog: WallpaperCatalog | null, item?: CatalogItem) {
  if (!item) return catalog;
@@ -19,9 +23,12 @@ export function recordCompletedWorkshopItem(items: CatalogItem[], item: CatalogI
 }
 
 export function forgetObservedWorkshopItems(items: CatalogItem[], snapshot: WallpaperCatalog | null) {
- const remaining = items.filter(item => !snapshot?.items.some(entry =>
-  entry.id === item.id && entry.kind === item.kind && entry.title === item.title && rank(entry) >= rank(item)
- ));
+ const remaining = items.filter(
+  item =>
+   !snapshot?.items.some(
+    entry => entry.id === item.id && entry.kind === item.kind && entry.title === item.title && rank(entry) >= rank(item)
+   )
+ );
  return remaining.length === items.length ? items : remaining;
 }
 

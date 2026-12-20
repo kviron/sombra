@@ -54,16 +54,24 @@ function sceneFixture() {
  // Only the first layer draws; a static poster cannot pass the animation assertions.
  entries['scene.json'].objects.push(
   ...Array.from({length: 270}, (_, index) => ({
-   ...entries['scene.json'].objects[0], id: 100 + index, name: 'Hidden layer ' + index, visible: false
+   ...entries['scene.json'].objects[0],
+   id: 100 + index,
+   name: 'Hidden layer ' + index,
+   visible: false
   }))
  );
  return entries;
 }
 
 const large = new Map();
-const directory = process.env.SCENE_LARGE_FIXTURE ? await mkdtemp(path.join(tmpdir(), 'sombra-original-scene-')) : undefined;
+const directory = process.env.SCENE_LARGE_FIXTURE
+ ? await mkdtemp(path.join(tmpdir(), 'sombra-original-scene-'))
+ : undefined;
 if (directory) {
- for (const [id, variants] of [['4', 3], ['5', 10]]) {
+ for (const [id, variants] of [
+  ['4', 3],
+  ['5', 10]
+ ]) {
   const name = path.join(directory, id + '.pkg');
   large.set(id.repeat(32), {name, resource: await makeLargeScene(name, sceneFixture(), variants)});
  }
@@ -115,10 +123,11 @@ try {
     {id: '8004', title: 'Сцена без движения', kind: 'scene', importKind: 'scene', tags: []},
     {id: '8005', title: 'Другая сцена', kind: 'scene', importKind: 'scene', tags: []}
    ];
-   if (largeIds.length) items.push(
-    {id: '8006', title: 'Large 60 MiB', kind: 'scene', importKind: 'scene', tags: []},
-    {id: '8007', title: 'Large 200 MiB', kind: 'scene', importKind: 'scene', tags: []}
-   );
+   if (largeIds.length)
+    items.push(
+     {id: '8006', title: 'Large 60 MiB', kind: 'scene', importKind: 'scene', tags: []},
+     {id: '8007', title: 'Large 200 MiB', kind: 'scene', importKind: 'scene', tags: []}
+    );
    const good = 'c'.repeat(32);
    const bad = 'd'.repeat(32);
    const slow = 'e'.repeat(32);
@@ -142,7 +151,9 @@ try {
       };
      if (command === 'open_wallpaper_scene') {
       if (args.id === slow)
-       await new Promise(resolve => { globalThis.releaseSlowScene = resolve; });
+       await new Promise(resolve => {
+        globalThis.releaseSlowScene = resolve;
+       });
       if (args.id === bad) throw new Error('incompatible scene fixture');
       return args.id;
      }
@@ -154,7 +165,8 @@ try {
       const item = entries[args.name];
       return new TextEncoder().encode(item ? JSON.stringify(item) : '').buffer;
      }
-     if (['release_wallpaper_scene', 'keep_wallpaper_scene', 'cancel_wallpaper_scene_copy'].includes(command)) return undefined;
+     if (['release_wallpaper_scene', 'keep_wallpaper_scene', 'cancel_wallpaper_scene_copy'].includes(command))
+      return undefined;
      if (command === 'read_wallpaper') {
       if (args.id === '1'.repeat(32) || args.id === '2'.repeat(32)) {
        const canvas = document.createElement('canvas');
@@ -203,16 +215,38 @@ try {
    if (kind === 'personal') await setWallpaper(scope, {mode: 'custom', asset: asset('1')});
    else {
     await setWallpaper(scope);
-    localStorage.setItem('sombra.wallpaper.shared.v1.' + scope, JSON.stringify({
-     hash: sharedHash, seen: Date.now(), selection: {mode: 'custom', asset: asset('2')}
-    }));
+    localStorage.setItem(
+     'sombra.wallpaper.shared.v1.' + scope,
+     JSON.stringify({
+      hash: sharedHash,
+      seen: Date.now(),
+      selection: {mode: 'custom', asset: asset('2')}
+     })
+    );
    }
-   enterGroupWallpaper({group: 'test-group', account: 'fixture', scope, sharedHash: kind === 'shared' ? sharedHash : undefined});
+   enterGroupWallpaper({
+    group: 'test-group',
+    account: 'fixture',
+    scope,
+    sharedHash: kind === 'shared' ? sharedHash : undefined
+   });
   };
   globalThis.showSceneCatalog = (opened = true) =>
-   root.render(h(ThemeProvider, null, h(LegacyBackgroundContext.Provider, {
-    value: {backgroundBusy: false, removeBackground: async () => {}}
-   }, h(AppBackground), h(Toaster), opened ? h(WallpaperCatalogPicker, {scope: 'app', group: false, disabled: false}) : null)));
+   root.render(
+    h(
+     ThemeProvider,
+     null,
+     h(
+      LegacyBackgroundContext.Provider,
+      {
+       value: {backgroundBusy: false, removeBackground: async () => {}}
+      },
+      h(AppBackground),
+      h(Toaster),
+      opened ? h(WallpaperCatalogPicker, {scope: 'app', group: false, disabled: false}) : null
+     )
+    )
+   );
   globalThis.showSceneCatalog();
  });
 
@@ -299,7 +333,10 @@ try {
  await dialog.getByRole('tab', {name: 'Установленные'}).click();
  assert.equal(await dialog.getByRole('alert').count(), 0, 'switching tabs does not reveal the Apply error');
  await dialog.getByRole('button', {name: 'Установить: Невалидная сцена'}).click();
- await page.waitForFunction(() => globalThis.sceneCalls.filter(call => call.command === 'remove_wallpaper' && call.id === 'd'.repeat(32)).length === 2);
+ await page.waitForFunction(
+  () =>
+   globalThis.sceneCalls.filter(call => call.command === 'remove_wallpaper' && call.id === 'd'.repeat(32)).length === 2
+ );
  assert.equal(await applyToast.count(), 1, 'repeated explicit failure updates the same toast');
  assert.equal(await selection(), good, 'invalid scene must not overwrite the animated background');
  assert.equal(await frame.count(), 1);
@@ -364,12 +401,27 @@ try {
  assert.equal(await page.locator('[data-wallpaper-transition=previous]').count(), 0);
  assert(await frame.isVisible());
  // Both real AppBackground group priorities must remain on-screen while global Apply completes.
- for (const [kind, title, appliedId] of [['personal', 'Живая сцена', 'c'], ['shared', 'Другая сцена', 'a']]) {
+ for (const [kind, title, appliedId] of [
+  ['personal', 'Живая сцена', 'c'],
+  ['shared', 'Другая сцена', 'a']
+ ]) {
   const target = 'Установить: ' + title;
   await page.evaluate(kind => globalThis.fixtureSetGroup(kind), kind);
   const groupMedia = page.locator(`[data-wallpaper-transition=presented] [data-wallpaper-source="${kind}-group"]`);
   await groupMedia.waitFor({timeout: 6500}).catch(async error => {
-   console.error(JSON.stringify(await page.evaluate(() => ({state: localStorage.getItem('sombra.wallpaper.v1.synthetic-group'), calls: globalThis.sceneCalls.slice(-12), layers: [...document.querySelectorAll('[data-wallpaper-source]')].map(e => [e.dataset.wallpaperSource,e.querySelector('img')?.naturalWidth]), html: document.querySelector('[data-wallpaper-crossfade]')?.outerHTML.slice(0,450)}))));
+   console.error(
+    JSON.stringify(
+     await page.evaluate(() => ({
+      state: localStorage.getItem('sombra.wallpaper.v1.synthetic-group'),
+      calls: globalThis.sceneCalls.slice(-12),
+      layers: [...document.querySelectorAll('[data-wallpaper-source]')].map(e => [
+       e.dataset.wallpaperSource,
+       e.querySelector('img')?.naturalWidth
+      ]),
+      html: document.querySelector('[data-wallpaper-crossfade]')?.outerHTML.slice(0, 450)
+     }))
+    )
+   );
    console.error(consoleErrors.slice(-12));
    throw error;
   });
@@ -383,7 +435,9 @@ try {
  await page.evaluate(() => globalThis.fixtureSetGroup());
  await frame.waitFor();
  for (const [index, [id, {resource}]] of [...large].entries()) {
-  await dialog.getByRole('button', {name: index === 0 ? 'Установить: Large 60 MiB' : 'Установить: Large 200 MiB'}).click();
+  await dialog
+   .getByRole('button', {name: index === 0 ? 'Установить: Large 60 MiB' : 'Установить: Large 200 MiB'})
+   .click();
   await page.waitForFunction(id => localStorage.getItem('sombra.wallpaper.v1.app')?.includes(id), id, {timeout: 22000});
   const painted = await sample();
   await page.waitForTimeout(300);
@@ -393,8 +447,10 @@ try {
   assert(resource.size > (index ? 200 : 60) * 1024 * 1024);
   assert(read.some(entry => entry.name.endsWith('variant-0.tex') && entry.size > 16 * 1024 * 1024));
   assert(total < 24 * 1024 * 1024 && total < resource.size, JSON.stringify(read));
-  assert(painted.lit > 9000 && painted.hash === fixed.hash,
-   'real .tex visible in the first drawn frame, held under reduced motion: ' + JSON.stringify(painted));
+  assert(
+   painted.lit > 9000 && painted.hash === fixed.hash,
+   'real .tex visible in the first drawn frame, held under reduced motion: ' + JSON.stringify(painted)
+  );
   console.log('PASS scene sampled from disk:', resource.size, 'archive bytes,', total, 'entry bytes delivered');
  }
  console.log(

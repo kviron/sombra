@@ -3,7 +3,16 @@ import {ContextMenuContent, ContextMenuItem} from '@/shared/ui/context-menu';
 import type {WorkshopCardActionKind} from '../model/workshop-card-action';
 
 export function WorkshopCardMenu({
- action, busy, onApply, onDownload, steam, favorite, remove, removeReason, repair, portalContainer
+ action,
+ busy,
+ onApply,
+ onDownload,
+ steam,
+ favorite,
+ remove,
+ removeReason,
+ repair,
+ portalContainer
 }: {
  action: WorkshopCardActionKind;
  busy: boolean;
@@ -18,16 +27,26 @@ export function WorkshopCardMenu({
 }) {
  if (!onApply && !onDownload && !steam && !favorite && !remove && !repair && !removeReason) return null;
  return (
-  <ContextMenuContent portalContainer={portalContainer} className="pointer-events-auto z-[159]" aria-label="Действия с обоями">
+  <ContextMenuContent
+   portalContainer={portalContainer}
+   className="pointer-events-auto z-[159]"
+   aria-label="Действия с обоями"
+  >
    {repair && (
-    <ContextMenuItem disabled={busy || repair.disabled} onSelect={repair.start}>Скачать заново в Sombra</ContextMenuItem>
+    <ContextMenuItem disabled={busy || repair.disabled} onSelect={repair.start}>
+     Скачать заново в Sombra
+    </ContextMenuItem>
    )}
    {onDownload && action === 'download' && (
-    <ContextMenuItem disabled={busy} onSelect={onDownload}>Скачать</ContextMenuItem>
+    <ContextMenuItem disabled={busy} onSelect={onDownload}>
+     Скачать
+    </ContextMenuItem>
    )}
    {steam && action === 'steam' && (
     <ContextMenuItem asChild>
-     <a href={steam.href} target="_blank" rel="noopener noreferrer" onClick={steam.onClick}>Скачать через Steam</a>
+     <a href={steam.href} target="_blank" rel="noopener noreferrer" onClick={steam.onClick}>
+      Скачать через Steam
+     </a>
     </ContextMenuItem>
    )}
    {onApply && (action === 'apply' || action === 'poster') && (
