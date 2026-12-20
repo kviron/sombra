@@ -288,7 +288,7 @@ mod win {
         if !cfg!(debug_assertions) || std::env::var("SOMBRA_DEV_WGC_WEB").ok().as_deref()==Some("0") ||
             !trusted_host(&window){return Ok(None);}
         let mut active=raw_slot().await.lock().await;
-        if active.is_some(){return Ok(None);}
+        if active.is_some(){return Err("WGC_SLOT_BUSY".into());}
         let doc=DOCUMENT.load(Ordering::Acquire);
         let size=window.inner_size().map_err(|_|UNAVAILABLE)?;
         let source_window=window.clone();

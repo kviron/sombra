@@ -6,6 +6,8 @@ import {WallpaperWebRuntime} from './wallpaper-web-runtime';
 
 type NativeRuntime = {url: string; token: string; raw: boolean};
 const resizeFailure = 'WGC_WINDOW_RESIZED';
+const slotBusy = 'WGC_SLOT_BUSY';
+const maxBusyRetries = 4;
 
 /** Only the document actually mounted in the backdrop may commit a staged Web candidate. */
 export function WallpaperWeb({
@@ -30,7 +32,8 @@ export function WallpaperWeb({
  const [staging, setStaging] = useState<NativeRuntime>();
  const nativeFailed = useRef<(token: string, reason?: Error) => void>(() => {});
  const nativeReady = useRef<(token: string) => void>(() => {});
- const wakeResizeRetry = useRef<(() => void) | null>(null);
+ const wakeWgcRetry = useRef<(() => void) | null>(null);
+ const retryAnchor = useRef<HTMLDivElement>(null);
  const [pausedState, setPausedState] = useState(false);
  const notify = useRef({onReady, onError});
  const currentFrame = useRef<HTMLIFrameElement>(null);
@@ -113,22 +116,36 @@ export function WallpaperWeb({
   let owned: NativeRuntime | undefined;
   let retry: NativeRuntime | undefined;
   let switching = false;
-  let canRetry = false;
+  let resizeRetry = false;
+  let busyRetries = 0;
+  let pngReady = false;
+  let startingRetry = false;
+  let transitionObserver: MutationObserver | undefined;
   let timer = 0;
   setStaging(undefined);
   const stop = ({token, raw}: {token: string; raw: boolean}) =>
    (raw ? tauri.commands.wallpapers.stopWebWgc(token) : tauri.commands.wallpapers.stopWebRuntime(token)).catch(
     () => undefined
    );
+  const startRaw = (id: string) =>
+   tauri.commands.wallpapers.startWebWgc(id, captureFrameRate.current).then(
+    token => ({token, busy: false}),
+    (reason: unknown) => ({token: null, busy: (reason instanceof Error ? reason.message : reason) === slotBusy})
+   );
   const start = async (tryRaw: boolean) => {
    if (!assetId) return;
-   const raw = tryRaw
-    ? await tauri.commands.wallpapers.startWebWgc(assetId, captureFrameRate.current).catch(() => null)
-    : null;
+   const result = tryRaw ? await startRaw(assetId) : undefined;
+   const raw = result?.token;
    if (controller.signal.aborted) {
     if (raw) await stop({token: raw, raw: true});
     return;
    }
+   if (result?.busy) {
+    busyRetries = maxBusyRetries;
+    wakeWgcRetry.current = armRetry;
+    document.addEventListener('visibilitychange', armRetry);
+   }
+   pngReady = false;
    const next = raw
     ? {token: raw, raw: true}
     : {token: await tauri.commands.wallpapers.startWebRuntime(assetId), raw: false};
@@ -139,23 +156,64 @@ export function WallpaperWeb({
    }
   };
   const disarmRetry = () => {
+   resizeRetry = false;
+   busyRetries = 0;
    window.clearTimeout(timer);
    window.removeEventListener('resize', armRetry);
-   if (wakeResizeRetry.current === armRetry) wakeResizeRetry.current = null;
+   document.removeEventListener('visibilitychange', armRetry);
+   transitionObserver?.disconnect();
+   transitionObserver = undefined;
+   if (wakeWgcRetry.current === armRetry) wakeWgcRetry.current = null;
   };
+  const busyLayerReady = () => {
+   const transition = retryAnchor.current?.closest('[data-wallpaper-transition]');
+   if (!transition || transition.getAttribute('data-wallpaper-transition') === 'presented') return true;
+   // A group standby should not claim the singleton before it is actually shown.
+   if (!transitionObserver) {
+    transitionObserver = new MutationObserver(armRetry);
+    transitionObserver.observe(transition, {attributeFilter: ['data-wallpaper-transition']});
+   }
+   return false;
+  };
+  const canRetry = () =>
+   (resizeRetry || busyRetries > 0) &&
+   pngReady &&
+   !!owned &&
+   !owned.raw &&
+   !startingRetry &&
+   !controller.signal.aborted &&
+   !paused.current &&
+   !document.hidden &&
+   (busyRetries === 0 || busyLayerReady());
   const armRetry = () => {
-   if (!canRetry || !owned || owned.raw || controller.signal.aborted) return;
+   if (!canRetry()) return;
    window.clearTimeout(timer);
    timer = window.setTimeout(async () => {
-    if (!assetId || !canRetry || controller.signal.aborted || !owned || owned.raw || paused.current) return;
-    canRetry = false; // One WGC attempt for this resize, never a fallback loop.
-    disarmRetry();
-    const token = await tauri.commands.wallpapers.startWebWgc(assetId, captureFrameRate.current).catch(() => null);
-    if (!token) return;
+    if (!assetId || !canRetry()) return;
+    // A previous crossfade layer keeps the sole WGC slot until it is removed.
+    // Retry only that transient result; an unsupported stream stays on PNG.
+    const wasBusy = busyRetries > 0;
+    if (wasBusy) busyRetries--;
+    else resizeRetry = false; // One WGC attempt for this resize.
+    startingRetry = true;
+    const {token, busy} = await startRaw(assetId);
+    startingRetry = false;
     if (controller.signal.aborted || !owned || owned.raw || retry) {
+     if (token) void stop({token, raw: true});
+     return;
+    }
+    if (!token) {
+     if (wasBusy && busy && busyRetries > 0) armRetry();
+     else disarmRetry();
+     return;
+    }
+    if (paused.current || document.hidden || (wasBusy && !busyLayerReady())) {
+     if (wasBusy) busyRetries++;
+     else resizeRetry = true;
      void stop({token, raw: true});
      return;
     }
+    disarmRetry();
     retry = {url, token, raw: true};
     setStaging(retry);
    }, 320);
@@ -170,6 +228,7 @@ export function WallpaperWeb({
     setStaging(undefined);
     void stop(former);
    } else if (owned?.token === token) {
+    pngReady = !owned.raw;
     notify.current.onReady?.();
     armRetry();
    }
@@ -191,10 +250,11 @@ export function WallpaperWeb({
     notify.current.onError(reason);
     return;
    }
-   canRetry = reason?.message === resizeFailure;
-   if (canRetry) {
-    wakeResizeRetry.current = armRetry;
+   resizeRetry = reason?.message === resizeFailure;
+   if (resizeRetry) {
+    wakeWgcRetry.current = armRetry;
     window.addEventListener('resize', armRetry);
+    document.addEventListener('visibilitychange', armRetry);
    }
    switching = true;
    void stop(failed)
@@ -243,7 +303,7 @@ export function WallpaperWeb({
   };
  }, [url, assetId]);
  useEffect(() => {
-  if (!pausedState) wakeResizeRetry.current?.();
+  if (!pausedState) wakeWgcRetry.current?.();
  }, [pausedState]);
 
  function ready(event: SyntheticEvent<HTMLIFrameElement>) {
@@ -262,7 +322,11 @@ export function WallpaperWeb({
   return [runtime, staging]
    .filter((slot): slot is NativeRuntime => !!slot && slot.url === url)
    .map(slot => (
-    <div key={slot.token} className={slot === runtime ? 'contents' : 'invisible'}>
+    <div
+     key={slot.token}
+     ref={slot === runtime ? retryAnchor : undefined}
+     className={slot === runtime ? 'contents' : 'invisible'}
+    >
      <WallpaperWebRuntime
       token={slot.token}
       raw={slot.raw}
