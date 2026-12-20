@@ -12,6 +12,7 @@ internal sealed class Package {
     private static readonly Regex NamePattern = new(@"\A[A-Za-z0-9][A-Za-z0-9 ._\-]{0,252}[A-Za-z0-9]\z", RegexOptions.CultureInvariant);
 
     internal IReadOnlyDictionary<string, Asset> Items { get; }
+    internal string? PropertyDefaultsScript { get; }
 
     internal Package(byte[] bytes) {
         if (bytes.Length > MaximumBytes || !bytes.AsSpan().StartsWith("SOMBRA-WEB/1\n"u8)) throw new InvalidDataException();
@@ -53,6 +54,7 @@ internal sealed class Package {
             result.Add(ResourceUrl(name), new Asset(image, mime));
         }
         Items = result;
+        PropertyDefaultsScript = UserPropertyDefaults.Script(json);
     }
 
     private static string ResourceUrl(string name) =>

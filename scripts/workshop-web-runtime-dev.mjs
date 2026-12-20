@@ -10,7 +10,7 @@ const maxExe = 128 * 1024 * 1024;
 const sources = [
  'build.ps1', 'SombraWorkshopWeb.csproj', 'release.packages.lock.json', 'global.json',
  'Frame.cs', 'Isolation.cs', 'Package.cs', 'Program.cs', 'Renderer.cs',
- 'AudioLoopback.cs', 'AudioSpectrum.cs', 'AudioSupervisor.cs', 'RendererAudio.cs'
+ 'AudioLoopback.cs', 'AudioSpectrum.cs', 'AudioSupervisor.cs', 'RendererAudio.cs', 'UserPropertyDefaults.cs'
 ];
 const hash = /^[a-f0-9]{64}$/;
 const invalid = 'Web-рендерер устарел или не проверен. Обычный запуск Tauri попробует пересобрать его.';

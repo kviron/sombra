@@ -123,6 +123,55 @@ function open(binary, args) {
         assert.equal(await current.closed,0);
         assert.equal(connections,1,'bundled Image() defaults grant no external reach');
 
+
+        const seedText = '</script>\n"author data"';
+        const defaults = Object.fromEntries([
+            ['accent','0.1 0.5 0.8'], ['fpsbool',false], ['cmmode',2], ['text',seedText],
+            ['__proto__', 'never passed'], ['constructor', 'never passed'],
+            ['path', {value:'C:/private/not-allowed'}], ['large', 1e20]
+        ]);
+        const prepareProperties = [
+            "const gl=document.querySelector('canvas').getContext('webgl');",
+            'let calls=0;',
+            'const draw=(red,green,blue)=>{gl.clearColor(red,green,blue,1);gl.clear(gl.COLOR_BUFFER_BIT)};',
+            'draw(0,0,0);',
+            'const listener={applyUserProperties(values){',
+            'if(++calls!==1||this!==listener||values.text?.value!==' + JSON.stringify(seedText),
+            '||values.fpsbool?.value!==false||values.cmmode?.value!==2',
+            "||Object.prototype.hasOwnProperty.call(values,'__proto__')",
+            "||Object.prototype.hasOwnProperty.call(values,'constructor')",
+            '||values.path||values.large){draw(1,0,0);return;}',
+            "draw(...values.accent.value.split(' ').map(Number));",
+            '}};'
+        ].join('\n');
+        const propertyFrame = async (tail, properties, wait) => {
+            const project = {
+                ...fixture,
+                scripts:[{name:'animation.js',text:prepareProperties+tail}],
+                ...(properties ? {property_defaults:properties} : {})
+            };
+            fs.writeFileSync(item,'SOMBRA-WEB/1\n'+JSON.stringify(project));
+            const renderer = process = open(executable,['--supervise',item,String(width),String(height)]);
+            const first = await renderer.frame();
+            if (wait) await sleep(wait);
+            const final = wait ? await renderer.frame() : first;
+            renderer.child.stdin.end('stop\n');
+            assert.equal(await renderer.closed,0);
+            return final;
+        };
+        const truth = await propertyFrame('draw(.1,.5,.8)', null, 0);
+        const black = await propertyFrame('window.wallpaperPropertyListener=listener;', null, 0);
+        assert.notDeepEqual(black,truth,'property-driven fixture is black without defaults');
+        const seeded = await propertyFrame('window.wallpaperPropertyListener=listener;', defaults, 0);
+        assert.deepEqual(seeded,truth,'author defaults paint the first frame with the expected color');
+        const late = await propertyFrame(
+            'window.wallpaperPropertyListener={}; setTimeout(()=>{window.wallpaperPropertyListener=listener}, 120);'
+            +'setTimeout(()=>{void window.wallpaperPropertyListener; window.wallpaperPropertyListener=listener},170);',
+            defaults, 240
+        );
+        assert.deepEqual(late,truth,'a late listener initializes once without a host bridge');
+        assert.equal(connections,1,'author defaults do not extend host or network access');
+
         fs.writeFileSync(item,'SOMBRA-WEB/1\n'+JSON.stringify({...fixture,scripts_unavailable:true}));
         current=process=open(executable,['--supervise',item,String(width),String(height)]);
         current.child.stdin.end('frame\n');

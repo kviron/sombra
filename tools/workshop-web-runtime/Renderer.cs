@@ -80,6 +80,8 @@ internal static class Renderer
         Record();
         Isolation.Require(await Task.Run(input.ReadByte).WaitAsync(Program.Deadline)==1);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(RendererAudio.Init);
+        if (pack.PropertyDefaultsScript is { } defaults)
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(defaults);
         core.Navigate(Package.Entry);
         Isolation.Require(await ready.Task.WaitAsync(Program.Deadline));
         await Task.Delay(35);

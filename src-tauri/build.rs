@@ -122,6 +122,7 @@ fn prepare_debug_web_runtime() -> Option<String> {
         "AudioSpectrum.cs",
         "AudioSupervisor.cs",
         "RendererAudio.cs",
+        "UserPropertyDefaults.cs",
     ] {
         println!("cargo:rerun-if-changed=../tools/workshop-web-runtime/{file}");
     }

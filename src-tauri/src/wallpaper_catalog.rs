@@ -1114,12 +1114,16 @@ mod tests {
         let path = std::env::temp_dir().join(format!("sombra-catalog-web-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
         let dir = path.canonicalize().unwrap();
-        fs::write(dir.join("project.json"), br#"{"type":"web","file":"index.html"}"#).unwrap();
+        fs::write(dir.join("project.json"), br#"{"type":"web","file":"index.html","general":{"properties":{"fpsbool":{"type":"bool","value":false},"cmmode":{"type":"combo","value":2}}}}"#).unwrap();
         fs::write(dir.join("index.html"), "<main>CSS wallpaper</main>").unwrap();
         let entry = read_project(&dir, "1234", FILE_LIMIT).unwrap();
         assert_eq!(entry.item.import_kind, Some("web"));
         let bytes = crate::wallpaper_web::bundle(entry.media.as_ref().unwrap()).unwrap();
         assert!(crate::wallpaper_web::has_package_header(&bytes));
+        let envelope: serde_json::Value =
+            serde_json::from_slice(bytes.strip_prefix(b"SOMBRA-WEB/1\n").unwrap()).unwrap();
+        assert_eq!(envelope["property_defaults"]["fpsbool"], false);
+        assert_eq!(envelope["property_defaults"]["cmmode"].as_f64(), Some(2.0));
         crate::wallpapers::save_web(&dir, &bytes).unwrap();
         let cached = fs::read_dir(&dir).unwrap().filter_map(Result::ok).find(|entry| {
             entry.path().extension().is_some_and(|ext| ext == "asset")

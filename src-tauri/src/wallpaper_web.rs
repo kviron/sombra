@@ -2,6 +2,8 @@
 //! original document as a browser page, start a process, or expose a path by IPC.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
+
+mod properties;
 use std::{collections::HashSet, fs, io::Read, path::{Path, PathBuf}};
 
 pub(crate) const MIME: &str = "application/x-sombra-workshop-web+json";
@@ -29,6 +31,8 @@ struct Package {
     #[serde(skip_serializing_if = "is_false")]
     scripts_unavailable: bool,
     images: Vec<Image>,
+    #[serde(skip_serializing_if = "properties::Defaults::is_empty")]
+    property_defaults: properties::Defaults,
 }
 #[derive(Serialize)]
 struct Style {
@@ -224,7 +228,7 @@ pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
         return Err(INVALID.into());
     }
     let html = read_entry_html(dir, path)?;
-    let mut package = Package { version: 1, html, styles: Vec::new(), scripts: Vec::new(), scripts_unavailable: false, images: Vec::new() };
+    let mut package = Package { version: 1, html, styles: Vec::new(), scripts: Vec::new(), scripts_unavailable: false, images: Vec::new(), property_defaults: properties::read(dir) };
     let mut names = HashSet::new();
     let (mut text, mut bytes, mut pixels) = (0u64, 0u64, 0u64);
     let mut script_bytes = 0u64;
@@ -312,6 +316,81 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn bundle_projects_only_bounded_typed_author_defaults() {
+        let temp = Fixture::new();
+        let entry = temp.0.join("index.html");
+        fs::write(&entry, "<canvas></canvas><script>window.wallpaperPropertyListener={};</script>").unwrap();
+        let manifest = serde_json::json!({
+            "type": "web", "file": "index.html",
+            "general": {"properties": {
+                "_accent": {"type": "color", "value": "0.1 0.5 0.8"},
+                "rate": {"value": 4.5, "type": "slider"},
+                "fpsbool": {"type": "bool", "value": false},
+                "variation": {"type": "combo", "value": 0, "options": [{"value": "not passed"}]},
+                "mode": {"type": "combo", "value": "night"},
+                "message": {"type": "textinput", "value": "</script>\n☃"},
+                "bad_value": {"type": "color", "value": "1 2 3"},
+                "wrong_type": {"type": "bool", "value": "false"},
+                "too_large": {"type": "slider", "value": 1.0e20},
+                "too_long": {"type": "textinput", "value": "x".repeat(513)},
+                "nested": {"type": "textinput", "value": ["no"]},
+                "file": {"type": "file", "value": "C:/private/never.txt"},
+                "directory": {"type": "directory", "value": "C:/private/"},
+                "missing": {"type": "slider"},
+                "bad_definition": [1,2,3],
+                "__proto__": {"type": "textinput", "value": "not passed"},
+                "constructor": {"type": "textinput", "value": "not passed"},
+                "question!": {"type": "textinput", "value": "not passed"},
+                "unused_long_subtree": {"type": "group", "children": ["long".repeat(80_000)]}
+            }}
+        });
+        let path = temp.0.join("project.json");
+        let text = manifest.to_string();
+        assert!(text.len() > 256 * 1024);
+        fs::write(&path, &text).unwrap();
+        let encoded = bundle(&entry).unwrap();
+        let package: serde_json::Value = serde_json::from_slice(encoded.strip_prefix(MAGIC).unwrap()).unwrap();
+        assert_eq!(package["property_defaults"], serde_json::json!({
+            "_accent": "0.1 0.5 0.8", "rate": 4.5, "fpsbool": false,
+            "variation": 0.0, "mode": "night", "message": "</script>\n☃"
+        }));
+        assert_eq!(fs::read_to_string(path).unwrap(), text);
+    }
+
+    #[test]
+    fn absent_or_malformed_optional_defaults_do_not_block_the_import() {
+        let temp = Fixture::new();
+        let entry = temp.0.join("index.html");
+        fs::write(&entry, "<main>fixture</main>").unwrap();
+        for malformed in [None, Some(r#"{"general":{"properties":["bad"]}}"#), Some("{")] {
+            if let Some(text) = malformed {
+                fs::write(temp.0.join("project.json"), text).unwrap();
+            }
+            let encoded = bundle(&entry).unwrap();
+            let package: serde_json::Value = serde_json::from_slice(encoded.strip_prefix(MAGIC).unwrap()).unwrap();
+            assert!(package.get("property_defaults").is_none());
+        }
+    }
+
+    #[test]
+    fn property_count_is_bounded_and_linked_manifest_defaults_are_not_read() {
+        let temp = Fixture::new();
+        let mut values = serde_json::Map::new();
+        for i in 0..96 {
+            values.insert(format!("setting_{i}"), serde_json::json!({"type": "slider", "value": i}));
+        }
+        let manifest = serde_json::json!({"general":{"properties":values}}).to_string();
+        let path = temp.0.join("project.json");
+        let other = temp.0.join("other.json");
+        fs::write(&path, &manifest).unwrap();
+        assert_eq!(properties::read(&temp.0).len(), 64);
+        fs::remove_file(&path).unwrap();
+        fs::write(&other, manifest).unwrap();
+        fs::hard_link(&other, &path).unwrap();
+        assert!(properties::read(&temp.0).is_empty());
     }
     #[test]
     fn legacy_entry_mislabeled_as_utf8_imports_without_changing_original() {

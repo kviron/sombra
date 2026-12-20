@@ -38,6 +38,17 @@ Disabling the setting, hiding or pausing the layer, switching wallpapers or
 stopping the helper revokes or expires capture; stale/absent audio becomes silence.
 The visual frame/ACK protocol is unchanged.
 
+## Wallpaper Engine author defaults
+
+On import, Sombra reads scalar author defaults from the project's
+`project.json` and sends them once through
+[`wallpaperPropertyListener.applyUserProperties`](https://docs.wallpaperengine.io/en/web/customization/properties.html#reading-property-values).
+This covers checkboxes, sliders, choices, text, and RGB color triplets. It
+does not request access to a file or directory, recreate the Wallpaper Engine
+settings UI, use host storage, or add network access. Existing installed
+snapshots can be rebuilt with **Install** from their already downloaded Workshop
+package; the download itself does not need to be repeated.
+
 ## Local verification and release
 
 - `dotnet build --source https://api.nuget.org/v3/index.json`, then `node synthetic.mjs` for the Debug staging path.
