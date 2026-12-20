@@ -24,3 +24,13 @@ Dependency licenses: [parse5 MIT](../public/notices/parse5-MIT.txt), [entities B
 ## Measuring scripted Web playback
 
 In a development build only, enter `sessionStorage.setItem('sombra.workshop.webTiming', '1')` in the Sombra DevTools console, then reapply the Web background. The debug console logs an aggregate every 120 decoded frames: decoded frames per second, average helper request-to-response time (includes capture and IPC), and average Blob-to-decoded-image time. This is not a GPU or paint FPS measure. The measurement carries no filenames, IDs, pointer positions or project content and resets on pause. To turn it off, remove the session key and reapply.
+
+## Experimental in-app WGC transport (Windows development builds)
+
+The default remains the isolated PNG renderer. In a Windows development build only, set the process environment variable SOMBRA_DEV_WGC_WEB=1 to try WGC, for example before running the existing npm run tauri:dev:workshop command. This is not a release setting. Remove the variable and restart the developer process to return to the default.
+
+The verified helper attests its own AppContainer render window. The application opens only that window, checks the live process incarnation and matching physical extent, and uses one bounded latest-frame slot and one acknowledged, read-only WebView2 buffer. The receiving canvas is in the existing trusted wallpaper layer, behind the existing CSS glass. Wallpaper HTML remains inside the isolated helper and never sees the buffer, native WebView, or app IPC. Ordinary focus, pause and pointer policies still apply; supported mouse movement crosses a separate bounded control message instead of doing a PNG transfer.
+
+Only one experimental stream may be active. Unsupported WGC, transparency that is not yet verified by this path, incompatible native dimensions, frame failure and window-size changes use PNG. The app does not crop, scale down or silently substitute another capture source. No 4K or displayed FPS is implied by the experimental mode or synthetic canvas metrics.
+
+A Windows smoke using the existing Sombra WallpaperCrossfade components and an isolated synthetic profile verified live WGC at 960×720 under the existing CSS glass, then a live PNG fallback at 864×540 after resizing that test window. The Chromium fixture covers separate inactive/minimized policy and fallback with mocked native IPC. These checks do not certify rendered 4K, physical hit-testing, full Windows activity behavior, or installed-release support.

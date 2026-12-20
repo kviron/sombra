@@ -58,8 +58,11 @@ export const commands = {
   forgetCatalog: (library = false) => invoke<void>('forget_wallpaper_catalog', {library}),
   previewCatalog: (id: string, library = false, live = false, expectedRotationKey?: string) =>
    invoke<ArrayBuffer>('preview_wallpaper_catalog', {id, library, live, expectedRotationKey}),
-  importCatalog: (id: string, library = false, options?: {sceneCopyRequest?: string; poster?: boolean; expectedRotationKey?: string}) =>
-   invoke<WallpaperAsset>('import_wallpaper_catalog', {id, library, ...options}),
+  importCatalog: (
+   id: string,
+   library = false,
+   options?: {sceneCopyRequest?: string; poster?: boolean; expectedRotationKey?: string}
+  ) => invoke<WallpaperAsset>('import_wallpaper_catalog', {id, library, ...options}),
   cancelSceneCopy: (request: string) => invoke<void>('cancel_wallpaper_scene_copy', {request}),
   namespace: () => invoke<string>('wallpaper_server_namespace'),
   importFile: () => invoke<{id: string; mime: string; source: 'desktop'} | null>('import_wallpaper'),
@@ -67,8 +70,15 @@ export const commands = {
   importWorkshop: () => invoke<{id: string; mime: string; source: 'desktop'} | null>('import_workshop_wallpaper'),
   prune: (keep: string[]) => invoke<number>('prune_wallpapers', {keep}),
   read: (id: string) => invoke<ArrayBuffer>('read_wallpaper', {id}),
+  startWebWgc: (id: string) => invoke<string | null>('start_web_wallpaper_wgc', {id}),
+  readWebWgc: (token: string, seq: number, pointer?: {x: number; y: number}) =>
+   invoke<void>('read_web_wallpaper_wgc', {token, seq, pointer}),
+  ackWebWgc: (token: string, seq: number) => invoke<void>('ack_web_wallpaper_wgc', {token, seq}),
+  pauseWebWgc: (token: string, paused: boolean) => invoke<void>('pause_web_wallpaper_wgc', {token, paused}),
+  stopWebWgc: (token: string) => invoke<void>('stop_web_wallpaper_wgc', {token}),
   startWebRuntime: (id: string) => invoke<string>('start_web_wallpaper_runtime', {id}),
-  readWebFrame: (token: string, pointer?: {x: number; y: number}) => invoke<ArrayBuffer>('read_web_wallpaper_frame', {token, pointer}),
+  readWebFrame: (token: string, pointer?: {x: number; y: number}) =>
+   invoke<ArrayBuffer>('read_web_wallpaper_frame', {token, pointer}),
   pauseWebRuntime: (token: string, paused: boolean) => invoke<void>('pause_web_wallpaper_runtime', {token, paused}),
   stopWebRuntime: (token: string) => invoke<void>('stop_web_wallpaper_runtime', {token}),
   openScene: (id: string) => invoke<string>('open_wallpaper_scene', {id}),

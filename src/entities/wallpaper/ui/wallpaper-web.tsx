@@ -6,7 +6,13 @@ import {WallpaperWebRuntime} from './wallpaper-web-runtime';
 
 /** Only the document actually mounted in the backdrop may commit a staged Web candidate. */
 export function WallpaperWeb({
- url, assetId, frameRate = 0, pauseWhenInactive = false, pauseWhenHidden = true, onReady, onError
+ url,
+ assetId,
+ frameRate = 0,
+ pauseWhenInactive = false,
+ pauseWhenHidden = true,
+ onReady,
+ onError
 }: {
  url: string;
  assetId?: string;
@@ -17,7 +23,8 @@ export function WallpaperWeb({
  onError: (reason?: Error) => void;
 }) {
  const [loaded, setLoaded] = useState<{url: string; html: string}>();
- const [runtime, setRuntime] = useState<{url: string; token: string}>();
+ const [runtime, setRuntime] = useState<{url: string; token: string; raw: boolean}>();
+ const nativeFailed = useRef<(reason?: Error) => void>(() => {});
  const [pausedState, setPausedState] = useState(false);
  const notify = useRef({onReady, onError});
  const currentFrame = useRef<HTMLIFrameElement>(null);
@@ -63,13 +70,15 @@ export function WallpaperWeb({
    void refresh();
   };
   if (tauri.isTauri() && (pauseWhenInactive || pauseWhenHidden)) {
-   void tauri.window.onActivityChanged(value => {
-    if (value !== undefined) focused = value;
-    visibility();
-   }, pauseWhenHidden).then(fn => {
-    if (active) detach = fn;
-    else fn();
-   });
+   void tauri.window
+    .onActivityChanged(value => {
+     if (value !== undefined) focused = value;
+     visibility();
+    }, pauseWhenHidden)
+    .then(fn => {
+     if (active) detach = fn;
+     else fn();
+    });
    void refresh();
   }
   window.addEventListener('focus', focus);
@@ -91,8 +100,49 @@ export function WallpaperWeb({
  }, [onReady, onError]);
  useEffect(() => {
   const controller = new AbortController();
-  let token: string | undefined;
-  const stop = (owned: string) => void tauri.commands.wallpapers.stopWebRuntime(owned).catch(() => undefined);
+  let owned: {token: string; raw: boolean} | undefined;
+  let switching = false;
+  const stop = ({token, raw}: {token: string; raw: boolean}) =>
+   (raw ? tauri.commands.wallpapers.stopWebWgc(token) : tauri.commands.wallpapers.stopWebRuntime(token)).catch(
+    () => undefined
+   );
+  const start = async (tryRaw: boolean) => {
+   if (!assetId) return;
+   const raw = tryRaw ? await tauri.commands.wallpapers.startWebWgc(assetId).catch(() => null) : null;
+   if (controller.signal.aborted) {
+    if (raw) await stop({token: raw, raw: true});
+    return;
+   }
+   const next = raw
+    ? {token: raw, raw: true}
+    : {token: await tauri.commands.wallpapers.startWebRuntime(assetId), raw: false};
+   if (controller.signal.aborted) await stop(next);
+   else {
+    owned = next;
+    setRuntime({url, ...next});
+   }
+  };
+  nativeFailed.current = reason => {
+   if (controller.signal.aborted || switching || !owned) return;
+   const failed = owned;
+   owned = undefined;
+   if (!failed.raw) {
+    void stop(failed);
+    notify.current.onError(reason);
+    return;
+   }
+   switching = true;
+   void stop(failed)
+    .then(async () => {
+     if (!controller.signal.aborted) await start(false);
+    })
+    .catch(error => {
+     if (!controller.signal.aborted) notify.current.onError(error instanceof Error ? error : new Error(String(error)));
+    })
+    .finally(() => {
+     switching = false;
+    });
+  };
   if (!url.startsWith('blob:')) {
    notify.current.onError();
    return;
@@ -110,15 +160,11 @@ export function WallpaperWeb({
     if (controller.signal.aborted) return;
     if (reason instanceof WorkshopWebRuntimeRequired && assetId && tauri.isTauri()) {
      try {
-      const started = await tauri.commands.wallpapers.startWebRuntime(assetId);
-      if (controller.signal.aborted) stop(started);
-      else {
-       token = started;
-       setRuntime({url, token: started});
-      }
+      await start(true);
       return;
      } catch (nativeReason) {
-      if (!controller.signal.aborted) notify.current.onError(nativeReason instanceof Error ? nativeReason : new Error(String(nativeReason)));
+      if (!controller.signal.aborted)
+       notify.current.onError(nativeReason instanceof Error ? nativeReason : new Error(String(nativeReason)));
       return;
      }
     }
@@ -126,7 +172,7 @@ export function WallpaperWeb({
    });
   return () => {
    controller.abort();
-   if (token) stop(token);
+   if (owned) void stop(owned);
   };
  }, [url, assetId]);
 
@@ -135,19 +181,25 @@ export function WallpaperWeb({
   syncFrame(frame);
   // The opaque frame sends no messages to the app. Require its
   // completed load plus a presentation opportunity while it is still the mounted frame.
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-   if (currentFrame.current === frame && frame.isConnected) notify.current.onReady?.();
-  }));
+  requestAnimationFrame(() =>
+   requestAnimationFrame(() => {
+    if (currentFrame.current === frame && frame.isConnected) notify.current.onReady?.();
+   })
+  );
  }
 
- if (runtime?.url === url) return <WallpaperWebRuntime
-  key={runtime.token} token={runtime.token} frameRate={frameRate} paused={pausedState}
-  onReady={() => notify.current.onReady?.()}
-  onError={reason => {
-   void tauri.commands.wallpapers.stopWebRuntime(runtime.token).catch(() => undefined);
-   notify.current.onError(reason);
-  }}
- />;
+ if (runtime?.url === url)
+  return (
+   <WallpaperWebRuntime
+    key={runtime.token}
+    token={runtime.token}
+    raw={runtime.raw}
+    frameRate={frameRate}
+    paused={pausedState}
+    onReady={() => notify.current.onReady?.()}
+    onError={reason => nativeFailed.current(reason)}
+   />
+  );
  if (loaded?.url !== url) return null;
  return (
   <iframe

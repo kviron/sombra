@@ -2,6 +2,9 @@
 //! supervisor receives a private copy and never exposes a page-to-app channel.
 use tauri::ipc::Response;
 
+#[cfg(all(windows,target_arch="x86_64"))]
+mod wgc;
+
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebPointer { x: u16, y: u16 }
@@ -12,7 +15,7 @@ impl WebPointer {
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod win {
-    use super::WebPointer;
+    use super::{WebPointer,wgc};
     use crate::{wallpaper_web, wallpapers};
     use std::{collections::HashMap, fs::{self, File, OpenOptions}, io::{Read, Write},
         path::{Path, PathBuf}, process::Stdio, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
@@ -98,6 +101,10 @@ mod win {
     }
 
     fn launch(source: Snapshot, helper: PathBuf, locked_helper: File, width: u32, height: u32) -> Result<Job, String> {
+        launch_mode(source,helper,locked_helper,width,height,false)
+    }
+
+    fn launch_mode(source: Snapshot, helper: PathBuf, locked_helper: File, width: u32, height: u32, raw:bool) -> Result<Job, String> {
         let (width, height) = (width.max(1), height.max(1));
         frame_bound(width, height)?;
         let mut command = tokio::process::Command::new(helper);
@@ -106,7 +113,7 @@ mod win {
         for name in ["SystemRoot", "WINDIR", "LOCALAPPDATA", "TEMP", "TMP", "USERPROFILE"] {
             if let Some(value) = std::env::var_os(name) { command.env(name, value); }
         }
-        command.arg("--supervise").arg(&source.0).arg(width.to_string()).arg(height.to_string())
+        command.arg(if raw{"--supervise-wgc-probe"}else{"--supervise"}).arg(&source.0).arg(width.to_string()).arg(height.to_string())
             .stdout(Stdio::piped()).stdin(Stdio::piped()).stderr(Stdio::null())
             .creation_flags(0x0800_0000).kill_on_drop(true);
         let mut child = command.spawn().map_err(|_| UNAVAILABLE)?;
@@ -210,6 +217,7 @@ mod win {
     /// Invalidate immediately so delayed or in-flight IPC from the old document cannot resurrect jobs.
     pub(super) fn invalidate_document() {
         DOCUMENT.fetch_add(1, Ordering::AcqRel);
+        tauri::async_runtime::spawn(async { close_wgc(None, true).await; });
         tauri::async_runtime::spawn(async {
             let mut active = jobs().await.lock().await;
             prune_documents(&mut active, DOCUMENT.load(Ordering::Acquire));
@@ -228,6 +236,128 @@ mod win {
             };
             // Dropping the child handle trips kill-on-drop if it doesn't stop.
             let _ = tokio::time::timeout(Duration::from_secs(2), graceful).await;
+        }
+    }
+
+    struct RawJob {
+        window:tauri::WebviewWindow,
+        token:String,
+        doc:u64,
+        job:Job,
+        capture:Arc<wgc::Capture>,
+        paused:std::sync::atomic::AtomicBool,
+        pending:std::sync::atomic::AtomicBool,
+    }
+    static RAW:OnceCell<Mutex<Option<Arc<RawJob>>>>=OnceCell::const_new();
+    async fn raw_slot()->&'static Mutex<Option<Arc<RawJob>>>{RAW.get_or_init(||async{Mutex::new(None)}).await}
+
+    pub(super) fn document_matches(doc:u64)->bool{DOCUMENT.load(Ordering::Acquire)==doc}
+    pub(super) fn trusted_host(window:&tauri::WebviewWindow)->bool{
+        window.label()=="main" && window.url().is_ok_and(|url|{
+            url.username().is_empty() && url.password().is_none() && url.query().is_none() && url.path()=="/" &&
+                matches!((url.scheme(),url.host_str(),url.port()),
+                    ("http",Some("tauri.localhost"),None)|("https",Some("tauri.localhost"),None)|
+                    ("tauri",Some("localhost"),None)|("http",Some("127.0.0.1"),Some(1420)))
+        })
+    }
+    pub(super) async fn start_wgc(window:tauri::WebviewWindow,id:String)->Result<Option<String>,String>{
+        if !cfg!(debug_assertions) || std::env::var("SOMBRA_DEV_WGC_WEB").ok().as_deref()!=Some("1") ||
+            !trusted_host(&window){return Ok(None);}
+        let mut active=raw_slot().await.lock().await;
+        if active.is_some(){return Ok(None);}
+        let doc=DOCUMENT.load(Ordering::Acquire);
+        let size=window.inner_size().map_err(|_|UNAVAILABLE)?;
+        let source_window=window.clone();
+        let job=tauri::async_runtime::spawn_blocking(move||{
+            let cache=wallpapers::root(&source_window)?;
+            let (path,locked)=helper(&source_window)?;
+            launch_mode(snapshot(&cache,&id)?,path,locked,size.width,size.height,true)
+        }).await.map_err(|_|UNAVAILABLE)??;
+        let record=tokio::time::timeout(IO_WAIT,async{
+            let mut pipe=job.stream.lock().await;
+            pipe.stdin.write_all(b"window\n").await?;
+            pipe.stdin.flush().await?;
+            let mut record=[0;20];
+            pipe.stdout.read_exact(&mut record).await?;
+            Ok::<_,std::io::Error>(record)
+        }).await.map_err(|_|FRAME_TIMEOUT)?.map_err(|_|FRAME_FAILED)?;
+        if !document_matches(doc)||!trusted_host(&window){return Err(UNAVAILABLE.into());}
+        let capture=tauri::async_runtime::spawn_blocking(move||wgc::Capture::open(&record,size.width,size.height))
+            .await.map_err(|_|UNAVAILABLE)??;
+        if !document_matches(doc)||!trusted_host(&window){return Err(UNAVAILABLE.into());}
+        let token=uuid::Uuid::new_v4().simple().to_string();
+        *active=Some(Arc::new(RawJob{window,token:token.clone(),doc,job,capture:Arc::new(capture),paused:false.into(),pending:false.into()}));
+        Ok(Some(token))
+    }
+    async fn raw_lookup(window:&tauri::WebviewWindow,token:&str)->Result<Arc<RawJob>,String>{
+        if !trusted_host(window){return Err(UNAVAILABLE.into());}
+        let active=raw_slot().await.lock().await;
+        active.as_ref().filter(|raw|raw.token==token&&document_matches(raw.doc)&&!raw.job.stop.is_cancelled())
+            .cloned().ok_or_else(||UNAVAILABLE.into())
+    }
+    pub(super) async fn read_wgc(window:tauri::WebviewWindow,token:String,seq:u32,pointer:Option<WebPointer>)->Result<(),String>{
+        let raw=raw_lookup(&window,&token).await?;
+        if raw.paused.load(Ordering::Acquire) || raw.pending.swap(true,Ordering::AcqRel){
+            return Err(UNAVAILABLE.into());
+        }
+        struct Flight<'a>(&'a std::sync::atomic::AtomicBool,bool);
+        impl Drop for Flight<'_>{fn drop(&mut self){if !self.1 {self.0.store(false,Ordering::Release);}}}
+        let mut flight=Flight(&raw.pending,false);
+        let size=window.inner_size().map_err(|_|UNAVAILABLE)?;
+        if (size.width,size.height)!=(raw.job.width,raw.job.height){return Err("Размер окна изменился.".into());}
+        if let Some(sample)=pointer.filter(|p|p.bounded()&&window.is_visible().unwrap_or(false)&&window.is_focused().unwrap_or(false)){
+            let request=format!("pointer {} {}\n",sample.x,sample.y);
+            write_wgc(&raw,request.as_bytes()).await?;
+        }
+        let capture=raw.capture.clone();
+        let read=tauri::async_runtime::spawn_blocking(move||capture.next());
+        let data=tokio::select!{
+            _=raw.job.stop.cancelled()=>return Err(UNAVAILABLE.into()),
+            value=read=>value.map_err(|_|FRAME_FAILED)??,
+        };
+        let latest=window.inner_size().map_err(|_|UNAVAILABLE)?;
+        if raw.paused.load(Ordering::Acquire)||!raw.capture.current()||
+            (latest.width,latest.height)!=(size.width,size.height){return Err(UNAVAILABLE.into());}
+        wgc::post(window,raw.doc,token,seq,size.width,size.height,data,raw.job.stop.clone()).await?;
+        flight.1=true;
+        Ok(())
+    }
+    pub(super) async fn ack_wgc(window:tauri::WebviewWindow,token:String,seq:u32)->Result<(),String>{
+        let raw=raw_lookup(&window,&token).await?;
+        if !raw.pending.load(Ordering::Acquire){return Err(UNAVAILABLE.into());}
+        wgc::acknowledge(window,raw.doc,token,seq).await?;
+        raw.pending.store(false,Ordering::Release);
+        Ok(())
+    }
+    async fn write_wgc(raw:&RawJob,bytes:&[u8])->Result<(),String>{
+        let write=async{
+            let mut pipe=raw.job.stream.lock().await;
+            pipe.stdin.write_all(bytes).await?;
+            pipe.stdin.flush().await
+        };
+        tokio::select!{
+            _=raw.job.stop.cancelled()=>Err(UNAVAILABLE.into()),
+            value=tokio::time::timeout(IO_WAIT,write)=>value.map_err(|_|FRAME_TIMEOUT)?.map_err(|_|FRAME_FAILED.into()),
+        }
+    }
+    pub(super) async fn pause_wgc(window:tauri::WebviewWindow,token:String,paused:bool)->Result<(),String>{
+        let raw=raw_lookup(&window,&token).await?;
+        if paused {raw.paused.store(true,Ordering::Release);}
+        raw.capture.discard();
+        write_wgc(&raw,if paused{b"pause\n"}else{b"resume\n"}).await?;
+        if !paused {raw.paused.store(false,Ordering::Release);}
+        Ok(())
+    }
+    pub(super) async fn close_wgc(token:Option<String>,stale_only:bool){
+        let raw={
+            let mut active=raw_slot().await.lock().await;
+            let matches=active.as_ref().is_some_and(|raw|
+                token.as_ref().is_none_or(|t|t==&raw.token)&&(!stale_only || !document_matches(raw.doc)));
+            if matches{active.take()}else{None}
+        };
+        if let Some(raw)=raw{
+            raw.job.stop.cancel();
+            wgc::release(&raw.window,raw.token.clone());
         }
     }
 
@@ -370,4 +500,32 @@ pub async fn stop_web_wallpaper_runtime(window: tauri::WebviewWindow, token: Str
     win::stop(token).await;
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     let _ = token;
+}
+
+
+#[tauri::command]
+pub async fn start_web_wallpaper_wgc(window:tauri::WebviewWindow,id:String)->Result<Option<String>,String>{
+    #[cfg(all(windows,target_arch="x86_64"))] {return win::start_wgc(window,id).await;}
+    #[cfg(not(all(windows,target_arch="x86_64")))] {let _=(window,id);Ok(None)}
+}
+#[tauri::command]
+pub async fn read_web_wallpaper_wgc(window:tauri::WebviewWindow,token:String,seq:u32,pointer:Option<WebPointer>)->Result<(),String>{
+    #[cfg(all(windows,target_arch="x86_64"))] {return win::read_wgc(window,token,seq,pointer).await;}
+    #[cfg(not(all(windows,target_arch="x86_64")))] {let _=(window,token,seq,pointer);Err("WGC unavailable".into())}
+}
+#[tauri::command]
+pub async fn ack_web_wallpaper_wgc(window:tauri::WebviewWindow,token:String,seq:u32)->Result<(),String>{
+    #[cfg(all(windows,target_arch="x86_64"))] {return win::ack_wgc(window,token,seq).await;}
+    #[cfg(not(all(windows,target_arch="x86_64")))] {let _=(window,token,seq);Err("WGC unavailable".into())}
+}
+#[tauri::command]
+pub async fn pause_web_wallpaper_wgc(window:tauri::WebviewWindow,token:String,paused:bool)->Result<(),String>{
+    #[cfg(all(windows,target_arch="x86_64"))] {return win::pause_wgc(window,token,paused).await;}
+    #[cfg(not(all(windows,target_arch="x86_64")))] {let _=(window,token,paused);Err("WGC unavailable".into())}
+}
+#[tauri::command]
+pub async fn stop_web_wallpaper_wgc(window:tauri::WebviewWindow,token:String){
+    #[cfg(all(windows,target_arch="x86_64"))]
+    if win::trusted_host(&window){win::close_wgc(Some(token),false).await;}
+    #[cfg(not(all(windows,target_arch="x86_64")))] {let _=(window,token);}
 }

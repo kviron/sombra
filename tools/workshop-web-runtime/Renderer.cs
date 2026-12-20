@@ -95,11 +95,13 @@ internal static class Renderer
             switch(command) {
                 case 2:
                 case 5:
-                    if (command==5) {
+                case 7:
+                    if (command is 5 or 7) {
                         int x=Program.ReadNumber(input), y=Program.ReadNumber(input);
                         Isolation.Require(Program.BoundedPointer(x,y));
                         if (!core.IsSuspended) await MovePointer(core,x,y);
                     }
+                    if (command==7) break;
                     if (!core.IsSuspended) {
                         if (useFastCapture) {
                             try { last=await CaptureFast(core,width,height); }
