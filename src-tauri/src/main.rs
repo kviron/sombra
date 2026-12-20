@@ -9,6 +9,7 @@ mod updates;
 mod remote;
 mod wallpapers;
 mod wallpaper_catalog;
+mod wallpaper_web;
 mod wallpaper_steam;
 mod workshop_download;
 mod workshop_file;

@@ -1,5 +1,5 @@
 import type {MouseEvent, ReactNode} from 'react';
-import {Check, Download} from 'lucide-react';
+import {Check, Download, Image} from 'lucide-react';
 import type {CatalogItem, SteamWorkshopItem, WorkshopDownloaderStatus} from '@/shared/types';
 import {workshopDownloadTip, workshopItem, workshopKind, workshopSize} from '../model/catalog';
 import {workshopCardAction, workshopMediaRestriction} from '../model/workshop-card-action';
@@ -25,7 +25,7 @@ export function WorkshopEntryCard({
  overlay?: ReactNode;
  applyToSelf: boolean;
  busy: boolean;
- onApply: (item: CatalogItem) => void;
+ onApply: (item: CatalogItem, poster?: boolean) => void;
  extra?: ReactNode;
  secondary?: ReactNode;
  favorite?: {selected: boolean; toggle: () => void};
@@ -66,6 +66,11 @@ export function WorkshopEntryCard({
    {apply && (
     <WorkshopCardAction label={applyLabel} tip={applyTip} disabled={busy} onClick={apply}>
      <Check aria-hidden />
+    </WorkshopCardAction>
+   )}
+   {local?.importKind === 'web' && local.previewMime && action === 'apply' && (
+    <WorkshopCardAction label="Установить статичное превью" disabled={busy} onClick={() => onApply(local, true)}>
+     <Image aria-hidden />
     </WorkshopCardAction>
    )}
    {action === 'unavailable' && (

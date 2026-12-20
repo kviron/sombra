@@ -1,0 +1,232 @@
+//! Package only direct, bounded offline HTML/CSS and raster inputs; never load the
+//! original document as a browser page, start a process, or expose a path by IPC.
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde::Serialize;
+use std::{collections::HashSet, fs, io::Read, path::{Path, PathBuf}};
+
+pub(crate) const MIME: &str = "application/x-sombra-workshop-web+json";
+const MAGIC: &[u8] = b"SOMBRA-WEB/1\n";
+const INVALID: &str = "Не удалось прочитать локальный HTML/CSS-проект.";
+pub(crate) const MAX_BYTES: u64 = 12 * 1024 * 1024;
+const MAX_HTML: u64 = 256 * 1024;
+const MAX_CSS: u64 = 512 * 1024;
+const MAX_IMAGE: u64 = 2 * 1024 * 1024;
+const MAX_RASTER_TOTAL: u64 = 8 * 1024 * 1024;
+const MAX_RASTER_PIXELS: u64 = 10_000_000;
+const MAX_FILES: usize = 96;
+
+#[derive(Serialize)]
+struct Package {
+    version: u8,
+    html: String,
+    styles: Vec<Style>,
+    images: Vec<Image>,
+}
+#[derive(Serialize)]
+struct Style {
+    name: String,
+    text: String,
+}
+#[derive(Serialize)]
+struct Image {
+    name: String,
+    mime: &'static str,
+    base64: String,
+}
+
+/// Header/type discrimination only. Imported envelopes are made by this module;
+/// the offline Web sanitizer revalidates the full structure before rendering.
+pub(crate) fn has_package_header(bytes: &[u8]) -> bool {
+    bytes.len() as u64 <= MAX_BYTES && bytes.starts_with(MAGIC)
+}
+
+fn extension(name: &str) -> Option<String> { Some(name.rsplit_once('.')?.1.to_ascii_lowercase()) }
+
+fn plain_name(name: &str) -> bool {
+    name.len() <= 254
+        && name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+        && name.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
+        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'.' | b'_' | b'-'))
+        && crate::wallpapers::direct_file(name)
+}
+
+pub(crate) fn candidate(dir: &Path, name: &str) -> Option<PathBuf> {
+    if !plain_name(name) || !matches!(extension(name)?.as_str(), "html" | "htm") {
+        return None;
+    }
+    let path = dir.join(name);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    (meta.is_file() && meta.len() > 0 && meta.len() <= MAX_HTML).then_some(path)
+}
+
+fn read_direct(dir: &Path, path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    if path.parent() != Some(dir) || path.canonicalize().ok().as_deref() != Some(path) {
+        return Err(INVALID.into());
+    }
+    let file = crate::workshop_file::open(path).map_err(|_| INVALID)?;
+    let len = file.metadata().map_err(|_| INVALID)?.len();
+    if len == 0 || len > limit { return Err(INVALID.into()); }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|_| INVALID)?;
+    if bytes.len() as u64 != len { return Err(INVALID.into()); }
+    Ok(bytes)
+}
+
+fn read_text(dir: &Path, path: &Path, limit: u64) -> Result<String, String> {
+    String::from_utf8(read_direct(dir, path, limit)?)
+        .map(|text| text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text))
+        .map_err(|_| INVALID.into())
+}
+
+fn dims_png(data: &[u8]) -> Option<(u32, u32)> {
+    if data.get(12..16)? != b"IHDR" { return None; }
+    let dimensions = (u32::from_be_bytes(data.get(16..20)?.try_into().ok()?), u32::from_be_bytes(data.get(20..24)?.try_into().ok()?));
+    let mut pos = 8usize;
+    while let Some(header) = data.get(pos..pos.checked_add(8)?) {
+        if &header[4..8] == b"acTL" {
+            return None;
+        }
+        let size = usize::try_from(u32::from_be_bytes(header[..4].try_into().ok()?)).ok()?;
+        pos = pos.checked_add(size)?.checked_add(12)?;
+        if &header[4..8] == b"IEND" {
+            return (size == 0 && pos == data.len()).then_some(dimensions);
+        }
+    }
+    None
+}
+
+fn dims_jpeg(data: &[u8]) -> Option<(u32, u32)> {
+    let mut cursor = 2;
+    while data.get(cursor) == Some(&0xff) {
+        while data.get(cursor) == Some(&0xff) { cursor += 1; }
+        let marker = *data.get(cursor)?;
+        cursor += 1;
+        if matches!(marker, 0xd9 | 0xda) { return None; }
+        let len = usize::from(u16::from_be_bytes(data.get(cursor..cursor + 2)?.try_into().ok()?));
+        if len < 2 || cursor.checked_add(len)? > data.len() { return None; }
+        if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
+            if len < 8 { return None; }
+            let h = u16::from_be_bytes(data.get(cursor + 3..cursor + 5)?.try_into().ok()?);
+            let w = u16::from_be_bytes(data.get(cursor + 5..cursor + 7)?.try_into().ok()?);
+            return Some((u32::from(w), u32::from(h)));
+        }
+        cursor += len;
+    }
+    None
+}
+
+fn dims_webp(data: &[u8]) -> Option<(u32, u32)> {
+    match data.get(12..16)? {
+        b"VP8X" if *data.get(20)? & 0x02 == 0 => {
+            let triple = |at: usize| {
+                let b: &[u8] = data.get(at..at + 3)?;
+                Some(u32::from_le_bytes([b[0], b[1], b[2], 0]) + 1)
+            };
+            Some((triple(24)?, triple(27)?))
+        }
+        b"VP8 " if data.get(23..26)? == [0x9d, 0x01, 0x2a] => {
+            let value = |at: usize| Some(u32::from(u16::from_le_bytes(data.get(at..at + 2)?.try_into().ok()?) & 0x3fff));
+            Some((value(26)?, value(28)?))
+        }
+        b"VP8L" if *data.get(20)? == 0x2f => {
+            let bits = u32::from_le_bytes(data.get(21..25)?.try_into().ok()?);
+            Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+        }
+        _ => None,
+    }
+}
+
+fn raster(data: &[u8]) -> Option<(&'static str, u64)> {
+    let mime = crate::wallpapers::media_type(data)?;
+    let (width, height) = match mime {
+        "image/png" => dims_png(data)?,
+        "image/jpeg" => dims_jpeg(data)?,
+        "image/webp" => dims_webp(data)?,
+        _ => return None,
+    };
+    (width > 0 && height > 0 && width <= 4096 && height <= 4096)
+        .then_some((mime, u64::from(width) * u64::from(height)))
+}
+
+pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
+    let dir = path.parent().ok_or(INVALID)?;
+    let entry = path.file_name().and_then(|name| name.to_str()).ok_or(INVALID)?;
+    if candidate(dir, entry).is_none() || dir.canonicalize().ok().as_deref() != Some(dir) {
+        return Err(INVALID.into());
+    }
+    let html = read_text(dir, path, MAX_HTML)?;
+    let mut package = Package { version: 1, html, styles: Vec::new(), images: Vec::new() };
+    let mut names = HashSet::new();
+    let (mut text, mut bytes, mut pixels) = (0u64, 0u64, 0u64);
+    for (i, entry) in fs::read_dir(dir).map_err(|_| INVALID)?.take(MAX_FILES + 1).enumerate() {
+        if i >= MAX_FILES { return Err(INVALID.into()); }
+        let entry = entry.map_err(|_| INVALID)?;
+        let Ok(name) = entry.file_name().into_string() else { continue; };
+        if !plain_name(&name) { continue; }
+        let Some(ext) = extension(&name) else { continue; };
+        if ext == "css" {
+            if package.styles.len() >= 12 || !names.insert(name.to_ascii_lowercase()) { return Err(INVALID.into()); }
+            let file = read_text(dir, &entry.path(), MAX_CSS.saturating_sub(text))?;
+            text += file.len() as u64;
+            package.styles.push(Style { name, text: file });
+        } else if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+            if package.images.len() >= 24 || !names.insert(name.to_ascii_lowercase()) { return Err(INVALID.into()); }
+            let data = read_direct(dir, &entry.path(), MAX_IMAGE.min(MAX_RASTER_TOTAL.saturating_sub(bytes)))?;
+            let (mime, count) = raster(&data).ok_or(INVALID)?;
+            bytes += data.len() as u64;
+            pixels += count;
+            if pixels > MAX_RASTER_PIXELS { return Err(INVALID.into()); }
+            package.images.push(Image { name, mime, base64: STANDARD.encode(data) });
+        }
+    }
+    package.styles.sort_by(|a, b| a.name.cmp(&b.name));
+    package.images.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut serialized = MAGIC.to_vec();
+    serde_json::to_writer(&mut serialized, &package).map_err(|_| INVALID)?;
+    if !has_package_header(&serialized) { return Err(INVALID.into()); }
+    Ok(serialized)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("sombra-web-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&path).unwrap();
+            Self(path.canonicalize().unwrap())
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    #[test]
+    fn package_refuses_hardlinked_project_files() {
+        let temp = Fixture::new();
+        let dir = &temp.0;
+        fs::write(dir.join("other.txt"), "<p>Other local file</p>").unwrap();
+        fs::hard_link(dir.join("other.txt"), dir.join("index.html")).unwrap();
+        assert!(bundle(&dir.join("index.html")).is_err());
+    }
+    #[test]
+    fn only_direct_html_and_bounded_raster_are_packaged() {
+        let temp = Fixture::new();
+        let dir = &temp.0;
+        fs::write(dir.join("index.html"), "<link rel=stylesheet href=spin.css><main class=spin>Orbit</main>").unwrap();
+        fs::write(dir.join("spin.css"), ".spin{animation:orbit 1s linear infinite}").unwrap();
+        fs::write(dir.join("ignore.js"), "// unsupported, not packaged").unwrap();
+        let package = bundle(&dir.join("index.html")).unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(package.strip_prefix(MAGIC).unwrap()).unwrap();
+        assert_eq!(parsed["styles"][0]["name"], "spin.css");
+        assert_eq!(parsed["images"].as_array().unwrap().len(), 0);
+        assert!(candidate(dir, "../index.html").is_none());
+        assert!(candidate(dir, "ignore.js").is_none());
+        let image = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jC1sAAAAASUVORK5CYII=").unwrap();
+        assert_eq!(raster(&image), Some(("image/png", 1)));
+        assert!(raster(&image[..24]).is_none());
+    }
+}

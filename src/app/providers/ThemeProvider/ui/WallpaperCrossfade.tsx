@@ -9,7 +9,7 @@ export type WallpaperCandidate = {
  groupId?: string;
  retain?: () => (() => void) | undefined;
  confirm?: () => Promise<boolean>;
- reject?: () => void;
+ reject?: (reason?: Error) => void;
 };
 
 type Layers = {shown?: WallpaperCandidate; fading?: WallpaperCandidate};
@@ -90,9 +90,9 @@ export function WallpaperCrossfade({
       }
   );
  }
- function fail(item: WallpaperCandidate) {
+ function fail(item: WallpaperCandidate, reason?: Error) {
   // A candidate may fail before its first frame, while the older layer stays mounted.
-  item.reject?.();
+  item.reject?.(reason);
   onError(item.key);
   setLayers(previous => (previous.shown?.key !== item.key ? previous : {shown: previous.fading}));
  }
@@ -125,7 +125,7 @@ export function WallpaperCrossfade({
         pauseWhenInactive={pauseWhenInactive}
         pauseWhenHidden={pauseWhenHidden}
         onReady={() => void present(item)}
-        onError={() => fail(item)}
+        onError={reason => fail(item, reason)}
        />
       </div>
      );

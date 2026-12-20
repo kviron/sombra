@@ -1,14 +1,14 @@
 import type {Selection} from './selection';
 
-type StagedScene = {
+type StagedWallpaper = {
  raw: string;
  ready: Promise<void>;
  firstFrame: () => Promise<boolean>;
- fail: () => void;
+ fail: (reason?: Error) => void;
  settle: (committed: boolean) => void;
 };
-const pending = new Map<string, StagedScene>();
-const frameError = 'Не удалось воспроизвести сцену на этом устройстве.';
+const pending = new Map<string, StagedWallpaper>();
+const frameError = 'Не удалось показать фон на этом устройстве.';
 
 export function stagedWallpaper(scope?: string) {
  return scope ? pending.get(scope) : undefined;
@@ -20,7 +20,7 @@ export function beginWallpaperStage(
  selection: Selection,
  signal: AbortSignal,
  notify: () => void
-): StagedScene {
+): StagedWallpaper {
  signal.throwIfAborted();
  pending.get(scope)?.fail();
  let resolveReady: () => void = () => {};
@@ -34,18 +34,19 @@ export function beginWallpaperStage(
   report = resolve;
  });
  let ended = false;
- function settle(success: boolean) {
+ const abort = () => settle(false);
+ function settle(success: boolean, reason?: Error) {
   if (ended) return;
   ended = true;
   window.clearTimeout(timeout);
-  signal.removeEventListener('abort', fail);
+  signal.removeEventListener('abort', abort);
   if (pending.get(scope) === stage) pending.delete(scope);
-  if (!success) rejectReady(new Error(frameError));
+  if (!success) rejectReady(reason ?? new Error(frameError));
   report(success);
   notify();
  }
- const fail = () => settle(false);
- const timeout = window.setTimeout(fail, 18_000);
+ const fail = (reason?: Error) => settle(false, reason);
+ const timeout = window.setTimeout(abort, 18_000);
  const stage = {
   raw: JSON.stringify(selection),
   ready,
@@ -56,7 +57,7 @@ export function beginWallpaperStage(
   fail,
   settle
  };
- signal.addEventListener('abort', fail, {once: true});
+ signal.addEventListener('abort', abort, {once: true});
  pending.set(scope, stage);
  notify();
  return stage;

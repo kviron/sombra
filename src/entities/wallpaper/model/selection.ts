@@ -1,4 +1,5 @@
 import {sceneMime} from './scene-format.ts';
+import {workshopWebMime} from './web-wallpaper.ts';
 
 export const assetLimit = 32 * 1024 * 1024;
 export const cacheLimit = 256 * 1024 * 1024;
@@ -19,7 +20,7 @@ export function parseSelection(raw: string | null): Selection | undefined {
    value?.mode === 'custom' &&
    typeof a?.id === 'string' &&
    /^[a-f0-9]{32}$/.test(a.id) &&
-   (media.has(a.mime) || (a.mime === sceneMime && a.source === 'desktop')) &&
+   (media.has(a.mime) || (a.source === 'desktop' && (a.mime === sceneMime || a.mime === workshopWebMime))) &&
    (a.source === 'web' || a.source === 'desktop')
   )
    return {

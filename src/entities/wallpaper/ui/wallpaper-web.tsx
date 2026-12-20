@@ -1,0 +1,133 @@
+import {useEffect, useRef, useState, type SyntheticEvent} from 'react';
+import {tauri} from '@/shared/api';
+import {shouldPauseWallpaper} from '../model/playback-policy';
+import {readWorkshopWebDocument} from '../model/web-wallpaper';
+
+/** Only the document actually mounted in the backdrop may commit a staged Web candidate. */
+export function WallpaperWeb({
+ url, pauseWhenInactive = false, pauseWhenHidden = true, onReady, onError
+}: {
+ url: string;
+ pauseWhenInactive?: boolean;
+ pauseWhenHidden?: boolean;
+ onReady?: () => void;
+ onError: (reason?: Error) => void;
+}) {
+ const [loaded, setLoaded] = useState<{url: string; html: string}>();
+ const notify = useRef({onReady, onError});
+ const currentFrame = useRef<HTMLIFrameElement>(null);
+ const paused = useRef(false);
+ function syncFrame(frame = currentFrame.current) {
+  frame?.contentWindow?.postMessage({type: 'sombra-web-playback', paused: paused.current}, '*');
+ }
+ useEffect(() => {
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  let focused = document.hasFocus();
+  let minimized = false;
+  let active = true;
+  let detach: (() => void) | undefined;
+  let request = 0;
+  const sync = () => {
+   if (!active) return;
+   paused.current = shouldPauseWallpaper(
+    {pauseWhenInactive, pauseWhenHidden},
+    {focused, hidden: document.hidden || minimized, reducedMotion: motion.matches}
+   );
+   syncFrame();
+  };
+  const focus = () => {
+   focused = document.hasFocus();
+   sync();
+  };
+  const blur = () => {
+   focused = false;
+   sync();
+  };
+  const refresh = async () => {
+   if (!pauseWhenHidden || !tauri.isTauri()) return;
+   const version = ++request;
+   const value = await tauri.window.isMinimized();
+   if (active && version === request && value !== undefined) {
+    minimized = value;
+    sync();
+   }
+  };
+  const visibility = () => {
+   sync();
+   void refresh();
+  };
+  if (tauri.isTauri() && (pauseWhenInactive || pauseWhenHidden)) {
+   void tauri.window.onActivityChanged(value => {
+    if (value !== undefined) focused = value;
+    visibility();
+   }, pauseWhenHidden).then(fn => {
+    if (active) detach = fn;
+    else fn();
+   });
+   void refresh();
+  }
+  window.addEventListener('focus', focus);
+  window.addEventListener('blur', blur);
+  document.addEventListener('visibilitychange', visibility);
+  motion.addEventListener('change', sync);
+  sync();
+  return () => {
+   active = false;
+   detach?.();
+   window.removeEventListener('focus', focus);
+   window.removeEventListener('blur', blur);
+   document.removeEventListener('visibilitychange', visibility);
+   motion.removeEventListener('change', sync);
+  };
+ }, [pauseWhenInactive, pauseWhenHidden]);
+ useEffect(() => {
+  notify.current = {onReady, onError};
+ }, [onReady, onError]);
+ useEffect(() => {
+  const controller = new AbortController();
+  if (!url.startsWith('blob:')) {
+   notify.current.onError();
+   return;
+  }
+  void fetch(url, {signal: controller.signal, credentials: 'omit'})
+   .then(response => {
+    if (!response.ok) throw new Error('Веб-проект недоступен.');
+    return response.blob();
+   })
+   .then(readWorkshopWebDocument)
+   .then(html => {
+    if (!controller.signal.aborted) setLoaded({url, html});
+   })
+   .catch(reason => {
+    if (!controller.signal.aborted) notify.current.onError(reason instanceof Error ? reason : undefined);
+   });
+  return () => controller.abort();
+ }, [url]);
+
+ function ready(event: SyntheticEvent<HTMLIFrameElement>) {
+  const frame = event.currentTarget;
+  syncFrame(frame);
+  // The opaque frame sends no messages to the app. Require its
+  // completed load plus a presentation opportunity while it is still the mounted frame.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+   if (currentFrame.current === frame && frame.isConnected) notify.current.onReady?.();
+  }));
+ }
+
+ if (loaded?.url !== url) return null;
+ return (
+  <iframe
+   key={url}
+   ref={currentFrame}
+   aria-hidden="true"
+   data-wallpaper-web
+   title="Локальные веб-обои"
+   className="pointer-events-none absolute inset-0 size-full border-0"
+   tabIndex={-1}
+   sandbox="allow-scripts"
+   referrerPolicy="no-referrer"
+   srcDoc={loaded.html}
+   onLoad={ready}
+  />
+ );
+}

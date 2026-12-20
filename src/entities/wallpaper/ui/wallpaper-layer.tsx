@@ -2,6 +2,8 @@ import {useEffect, useRef, useState} from 'react';
 import {tauri} from '@/shared/api';
 import {sceneMime} from '../model/scene-format';
 import {WallpaperScene} from './wallpaper-scene';
+import {workshopWebMime} from '../model/web-wallpaper';
+import {WallpaperWeb} from './wallpaper-web';
 import {shouldPauseWallpaper} from '../model/playback-policy';
 import {nextWallpaperFrameTime, wallpaperCanvasSize} from '../model/video-frame-pacing';
 
@@ -26,7 +28,7 @@ export function WallpaperLayer({
  pauseWhenInactive?: boolean;
  pauseWhenHidden?: boolean;
  onReady?: () => void;
- onError: () => void;
+ onError: (reason?: Error) => void;
 }) {
  const ref = useRef<HTMLVideoElement>(null);
  const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -191,6 +193,10 @@ export function WallpaperLayer({
       onError={onError}
      />
     </div>
+   ) : mime === workshopWebMime ? (
+    <div style={{filter}} className="relative size-full">
+     <WallpaperWeb url={url} pauseWhenInactive={pauseWhenInactive} pauseWhenHidden={pauseWhenHidden} onReady={onReady} onError={onError} />
+    </div>
    ) : video ? (
     <div style={{filter}} className="relative size-full">
      <video
@@ -202,7 +208,7 @@ export function WallpaperLayer({
       loop
       preload="auto"
       className={ready ? 'size-full object-cover' : 'invisible size-full object-cover'}
-      onError={onError}
+      onError={() => onError()}
       onLoadedData={() => {
        setReady(true);
        onReady?.();
@@ -226,7 +232,7 @@ export function WallpaperLayer({
      draggable={false}
      className="size-full object-cover"
      onLoad={onReady}
-     onError={onError}
+     onError={() => onError()}
     />
    )}
   </div>

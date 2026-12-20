@@ -1,6 +1,7 @@
 import {
  appScope,
  sceneMime,
+ workshopWebMime,
  useActiveGroupWallpaper,
  useBundledWallpaper,
  useSignInWallpaper,
@@ -92,7 +93,7 @@ function SelectedBackground({preview}: {preview: boolean}) {
 
  function custom(wallpaper: typeof global, source: string) {
   const {selection, url} = wallpaper;
-  if (selection?.mode !== 'custom' || !url || (preview && (selection.asset.mime.startsWith('video/') || selection.asset.mime === sceneMime))) return;
+  if (selection?.mode !== 'custom' || !url || (preview && (selection.asset.mime.startsWith('video/') || selection.asset.mime === sceneMime || selection.asset.mime === workshopWebMime))) return;
   return {key: url, url, mime: selection.asset.mime, source, retain: wallpaper.retain,
    confirm: wallpaper.stage?.firstFrame, reject: wallpaper.stage?.fail};
  }

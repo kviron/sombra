@@ -259,6 +259,9 @@ fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
     } else {
         None
     };
+    let web = (kind == "web")
+        .then(|| field("file").and_then(|name| crate::wallpaper_web::candidate(dir, name)))
+        .flatten();
     let import_kind = actual
         .as_ref()
         .map(|(_, mime)| {
@@ -269,11 +272,12 @@ fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
             }
         })
         .or_else(|| scene.as_ref().map(|_| "scene"))
+        .or_else(|| web.as_ref().map(|_| "web"))
         .or_else(|| (image.is_some() || gif.is_some()).then_some("preview"));
     let preview_mime = image.as_ref().map(|(_, mime)| *mime).or_else(|| gif.as_ref().map(|_| "image/jpeg"));
     let gif_preview = gif.is_some();
     let preview = image.map(|(path, _)| path).or(gif);
-    let media = actual.map(|(path, _)| path).or(scene).or_else(|| preview.clone());
+    let media = actual.map(|(path, _)| path).or(scene).or(web).or_else(|| preview.clone());
     Some(Project {
         item: CatalogItem {
             id: id.to_owned(),
@@ -544,7 +548,7 @@ pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str) -> 
 
 fn availability_rank(item: &CatalogItem) -> u8 {
     match item.import_kind {
-        Some("video" | "image" | "scene") => 2,
+        Some("video" | "image" | "scene" | "web") => 2,
         Some("preview") => 1,
         _ => 0,
     }
@@ -722,7 +726,8 @@ fn project_media(entry: &Project) -> Result<Vec<u8>, String> {
 
 fn bundled_media(dir: &Path, still: bool) -> Result<Vec<u8>, String> {
     let entry = bundled_project(dir).ok_or(BAD_ITEM)?;
-    let bytes = if still && entry.item.import_kind == Some("video") {
+    let bytes = if (still && entry.item.import_kind == Some("video"))
+        || matches!(entry.item.import_kind, Some("web" | "scene")) {
         project_preview(&entry, false)?
     } else {
         project_media(&entry)?
@@ -768,11 +773,18 @@ pub async fn preview_wallpaper_catalog(
 }
 
 #[tauri::command]
-pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library: Option<bool>, scene_copy_request: Option<String>) -> Result<Asset, String> {
+pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library: Option<bool>, scene_copy_request: Option<String>, poster: Option<bool>) -> Result<Asset, String> {
     let cache = root(&window)?;
     let control = scene_copy_request.map(crate::workshop_scene_copy::SceneCopy::register).transpose()?;
     tauri::async_runtime::spawn_blocking(move || {
         let entry = catalog_project(&cache, &id, library.unwrap_or(false))?;
+        if poster.unwrap_or(false) {
+            return save_bytes(&cache, &project_preview(&entry, library.unwrap_or(false))?);
+        }
+        if entry.item.import_kind == Some("web") {
+            let path = entry.media.as_deref().ok_or(BAD_ITEM)?;
+            return crate::wallpapers::save_web(&cache, &crate::wallpaper_web::bundle(path)?);
+        }
         if !library.unwrap_or(false) {
             if let Some((_, mime)) = stream_for_project(&cache, &id, &entry) {
                 return crate::wallpapers::save_stream_reference(&cache, &id, mime);
@@ -813,6 +825,25 @@ pub fn open_steam_workshop_item(window: WebviewWindow, id: String) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recognizes_local_web_as_a_project_not_its_poster() {
+        let path = std::env::temp_dir().join(format!("sombra-catalog-web-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&path).unwrap();
+        let dir = path.canonicalize().unwrap();
+        fs::write(dir.join("project.json"), br#"{"type":"web","file":"index.html"}"#).unwrap();
+        fs::write(dir.join("index.html"), "<main>CSS wallpaper</main>").unwrap();
+        let entry = read_project(&dir, "1234", FILE_LIMIT).unwrap();
+        assert_eq!(entry.item.import_kind, Some("web"));
+        let bytes = crate::wallpaper_web::bundle(entry.media.as_ref().unwrap()).unwrap();
+        assert!(crate::wallpaper_web::has_package_header(&bytes));
+        crate::wallpapers::save_web(&dir, &bytes).unwrap();
+        let cached = fs::read_dir(&dir).unwrap().filter_map(Result::ok).find(|entry| {
+            entry.path().extension().is_some_and(|ext| ext == "asset")
+        }).unwrap().path();
+        assert_eq!(crate::wallpapers::read_cached_asset(&cached).unwrap(), bytes);
+        fs::remove_dir_all(&dir).unwrap();
+    }
     #[test]
     fn steam_item_opens_the_client_then_uses_official_https_if_needed() {
         let mut opened = Vec::new();

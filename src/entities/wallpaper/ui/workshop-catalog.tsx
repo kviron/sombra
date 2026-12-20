@@ -1,3 +1,4 @@
+import {workshopWebMime} from '../model/web-wallpaper';
 import {acknowledgeWorkshopCatalog, forgetRemovedWorkshopItem, useWorkshopCompletedItems} from '../model/workshop-download';
 import {overlayCompletedWorkshopItems} from '../model/workshop-installed';
 import {useWorkshopSteamHandoff} from '../model/workshop-steam-handoff';
@@ -207,19 +208,19 @@ export function WorkshopCatalog({
    /* Session-only. */
   }
  }
- function apply(item: CatalogItem) {
+ function apply(item: CatalogItem, poster = false) {
   void run(async () => {
    const initial = currentWallpaperSelection(scope);
    const request = new AbortController();
    applyRequest.current?.abort();
    applyRequest.current = request;
    try {
-    const copyRequest = item.importKind === 'scene' ? crypto.randomUUID().replaceAll('-', '') : undefined;
+    const copyRequest = !poster && item.importKind === 'scene' ? crypto.randomUUID().replaceAll('-', '') : undefined;
     const cancelCopy = () => {
      if (copyRequest) void tauri.commands.wallpapers.cancelSceneCopy(copyRequest).catch(() => {});
     };
     request.signal.addEventListener('abort', cancelCopy, {once: true});
-    const asset = await tauri.commands.wallpapers.importCatalog(item.id, false, copyRequest).catch(error => {
+    const asset = await tauri.commands.wallpapers.importCatalog(item.id, false, {poster, sceneCopyRequest: copyRequest}).catch(error => {
      if (!request.signal.aborted) throw error;
     }).finally(() => request.signal.removeEventListener('abort', cancelCopy));
     if (!asset) return;
@@ -228,7 +229,7 @@ export function WorkshopCatalog({
     let committed = false;
     try {
      request.signal.throwIfAborted();
-     if (asset.mime === sceneMime) {
+     if (asset.mime === sceneMime || asset.mime === workshopWebMime) {
       stage = stageWallpaperApply(scope, selection, request.signal);
       await stage.ready;
      }

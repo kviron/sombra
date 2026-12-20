@@ -196,6 +196,13 @@ pub(crate) fn save_scene(
     Ok(Asset {id, mime: crate::workshop_scene::MIME, source:"desktop", stream:None})
 }
 
+pub(crate) fn save_web(root: &Path, bytes: &[u8]) -> Result<Asset, String> {
+    if !crate::wallpaper_web::has_package_header(bytes) {
+        return Err(UNAVAILABLE.into());
+    }
+    save_typed_bytes(root, bytes, crate::wallpaper_web::MIME)
+}
+
 fn save_typed_bytes(root: &Path, bytes: &[u8], mime: &'static str) -> Result<Asset, String> {
     let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
     if bytes.is_empty() || bytes.len() as u64 > FILE_LIMIT {
@@ -367,7 +374,9 @@ pub async fn import_workshop_wallpaper(
 pub(crate) fn read_cached_asset(path: &Path) -> Result<Vec<u8>, String> {
     let _operation = CACHE.lock().map_err(|_| UNAVAILABLE)?;
     let bytes = read_bounded(path, FILE_LIMIT)?;
-    if media_type(&bytes).is_none() && !crate::workshop_scene::is_package(&bytes) {
+    if media_type(&bytes).is_none()
+        && !crate::workshop_scene::is_package(&bytes)
+        && !crate::wallpaper_web::has_package_header(&bytes) {
         return Err(UNAVAILABLE.into());
     }
     Ok(bytes)
