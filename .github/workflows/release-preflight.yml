@@ -57,6 +57,12 @@ jobs:
             $unpacked = Join-Path $temp 'unpacked'
             & 7z x ("-o" + $unpacked) $installers[0].FullName -y | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'NSIS extraction failed.' }
+            # The 0.1.65 release compiled out WGC startup even with the renderer bundled.
+            # Check its native opt-out flag in the extracted executable (not the JS assets).
+            $app = @(Get-ChildItem -LiteralPath $unpacked -Filter 'sombra.exe' -File -Recurse)
+            if ($app.Count -ne 1 -or ![Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($app[0].FullName)).Contains('SOMBRA_DEV_WGC_WEB')) {
+              throw 'The packaged Windows app is missing the WGC startup path.'
+            }
             $helpers = @(Get-ChildItem -LiteralPath $unpacked -Filter 'SombraWorkshopWeb.exe' -File -Recurse)
             if ($helpers.Count -ne 1 -or (Get-FileHash -LiteralPath $helpers[0].FullName -Algorithm SHA256).Hash -ne $expected) {
               throw 'The packaged Web renderer is missing or does not match the rehearsal input.'
