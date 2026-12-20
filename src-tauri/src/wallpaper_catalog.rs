@@ -2,6 +2,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 use tauri::{ipc::Response, path::BaseDirectory, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -29,6 +30,8 @@ pub struct CatalogItem {
     tags: Vec<String>,
     import_kind: Option<&'static str>,
     preview_mime: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     managed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -189,6 +192,14 @@ fn static_gif_poster(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+// Local creation is a reasonable acquisition date for Steam/DSH folders.
+// Avoid dependency on source asset mtime or Steam's remote publish metadata.
+fn local_added_at(path: &Path) -> Option<u64> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if metadata.file_type().is_symlink() { return None; }
+    u64::try_from(metadata.created().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
+}
+
 fn project(base: &Path, id: &str) -> Option<Project> {
     project_at(base, id, FILE_LIMIT)
 }
@@ -290,6 +301,7 @@ fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
             tags,
             import_kind,
             preview_mime,
+            added_at: local_added_at(dir),
             managed: None,
             legacy: None,
             retry_download: None,
@@ -386,6 +398,7 @@ fn library_project(base: &Path, name: &str) -> Option<Project> {
             tags: vec![],
             import_kind: Some(if image { "image" } else { "video" }),
             preview_mime: Some(mime),
+            added_at: local_added_at(&path),
             managed: None,
             legacy: None,
             retry_download: None,
@@ -493,6 +506,7 @@ fn managed_project(base: &Path, id: &str) -> Option<Project> {
     let mut entry = read_managed_project(target.parent()?, id)?;
     if crate::workshop_retry::confirmed_copy(&target, id) {
         entry.item.managed = Some(true);
+        entry.item.added_at = local_added_at(&target.join(crate::workshop_ownership::MARKER)).or(entry.item.added_at);
     } else {
         entry.item.legacy = Some(true);
         entry.item.retry_download = (availability_rank(&entry.item) < 2).then_some(true);
@@ -549,7 +563,7 @@ fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
         return has_direct_file.then(|| Project {
             item: CatalogItem {
                 id: id.into(), title: id.into(), kind: "unknown".into(),
-                tags: Vec::new(), import_kind: None, preview_mime: None, managed: None, legacy: None, retry_download: None, video_issue: None,
+                tags: Vec::new(), import_kind: None, preview_mime: None, added_at: local_added_at(&dir), managed: None, legacy: None, retry_download: None, video_issue: None,
             },
             media: None, preview: None, gif_preview: false,
         });
@@ -558,7 +572,7 @@ fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
     Some(Project {
         item: CatalogItem {
             id: id.into(), title: tidy(&name, 120), kind: kind.into(), tags: Vec::new(),
-            import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime), managed: None, legacy: None, retry_download: None, video_issue: None,
+            import_kind: Some(kind), preview_mime: preview.as_ref().map(|_| mime), added_at: local_added_at(&dir), managed: None, legacy: None, retry_download: None, video_issue: None,
         },
         media: Some(path), preview, gif_preview: false,
     })
@@ -604,8 +618,11 @@ pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str, ret
     let receipt = crate::workshop_ownership::mark_published(stage, id);
     if retry && receipt.is_err() { return Err("Загруженные файлы не прошли проверку. Исходная копия не изменена.".into()); }
     let marked = receipt.is_ok();
-    fs::rename(stage, target).map_err(|_| "Не удалось сохранить загруженные обои.")?;
+    fs::rename(stage, &target).map_err(|_| "Не удалось сохранить загруженные обои.")?;
     item.managed = marked.then_some(true);
+    if marked {
+        item.added_at = local_added_at(&target.join(crate::workshop_ownership::MARKER)).or(item.added_at);
+    }
     item.legacy = (!marked).then_some(true);
     item.retry_download = (!marked && availability_rank(&item) < 2).then_some(true);
     Ok(item)
@@ -1158,6 +1175,13 @@ mod tests {
         assert_eq!(selected_path(&cache, LINK).unwrap().as_ref(), Some(&external));
         let list = read_workshop_catalog(&cache, Some(external)).unwrap().unwrap();
         assert_eq!(list.external, Some(true));
+        let receipt_date = local_added_at(&base.join("222").join(crate::workshop_ownership::MARKER));
+        let external_date = local_added_at(&tmp.join("external/111"));
+        assert_eq!(item.added_at, receipt_date);
+        assert_eq!(list.items[0].added_at, receipt_date);
+        assert_eq!(list.items[1].added_at, external_date);
+        #[cfg(windows)]
+        assert!(receipt_date.unwrap() >= external_date.unwrap());
         assert_eq!(list.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["222", "111"]);
         let content = catalog_project(&cache, "222", false).unwrap();
         assert_eq!(project_media(&content).unwrap().as_slice(), video);

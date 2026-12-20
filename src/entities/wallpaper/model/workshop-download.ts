@@ -3,6 +3,7 @@ import {Channel, tauri} from '@/shared/api';
 import type {CatalogItem, WallpaperCatalog, SteamWorkshopItem, WorkshopDownloadEvent, WorkshopDownloaderStatus} from '@/shared/types';
 
 import {applyWorkshopProgress, assignTransferState, transferActive, type DownloadState, type WorkshopTransfer} from './workshop-transfer-state';
+import {invalidateLocalCatalog} from './workshop-catalog-cache';
 import {forgetObservedWorkshopItems, recordCompletedWorkshopItem} from './workshop-installed';
 export {transferActive, type WorkshopTransfer} from './workshop-transfer-state';
 
@@ -95,6 +96,9 @@ export async function startWorkshopTransfer(item: SteamWorkshopItem, repair = fa
   updateChannel = new Channel<WorkshopDownloadEvent>();
   updateChannel.onmessage = event => setTransfer(applyWorkshopProgress(current, attempt, event));
   const entry = await tauri.commands.wallpapers.downloadWorkshopItem(item.id, attempt, updateChannel, repair);
+  // Native publication changes the local resolver for every scope. Old scans
+  // become obsolete before an observing scope can acknowledge the overlay.
+  invalidateLocalCatalog();
   if (current?.attempt === attempt) {
    completedItems = recordCompletedWorkshopItem(completedItems, entry);
    advance(attempt, {phase: 'complete', entry});

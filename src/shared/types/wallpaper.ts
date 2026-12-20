@@ -6,6 +6,8 @@ export type CatalogItem = {
  tags: string[];
  importKind: 'video' | 'image' | 'preview' | 'scene' | 'web' | null;
  previewMime: 'image/png' | 'image/jpeg' | 'image/webp' | null;
+ /** Unix milliseconds for a locally present copy, not its remote publication. */
+ addedAt?: number;
  managed?: boolean;
  legacy?: boolean;
  retryDownload?: boolean;

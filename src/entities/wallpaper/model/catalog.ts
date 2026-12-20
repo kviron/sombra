@@ -21,6 +21,14 @@ export function workshopDownloadTip(action: string, publishedFileBytes?: number)
 
 export const FAVORITES = 'sombra.wallpaper.catalog.favorites.v1';
 export const PAGE_SIZE = 8;
+export const INSTALLED_PAGE_SIZE = 12;
+const installedTitles = new Intl.Collator('ru', {sensitivity: 'base'});
+
+export function sortInstalledByAdded(items: readonly CatalogItem[]) {
+ const time = ({addedAt}: CatalogItem) => typeof addedAt === 'number' && Number.isSafeInteger(addedAt) && addedAt > 0 ? addedAt : 0;
+ return [...items].sort((a, b) => time(b) - time(a) ||
+  installedTitles.compare(a.title, b.title) || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1));
+}
 export const workshopKinds = [
  {value: 'all', label: 'Все типы'},
  {value: 'video', label: 'Видео'},
@@ -45,7 +53,7 @@ function asKind(value?: string | null): WorkshopKind | undefined {
  }
 }
 
-export function workshopKind(kind: string | undefined, tags: string[], importKind?: string | null) {
+export function workshopKind(kind: string | null | undefined, tags: string[], importKind?: string | null) {
  return asKind(kind) ?? tags.map(asKind).find(Boolean) ?? asKind(importKind);
 }
 /** A transfer can be pinned across searches, but not across contradictory types. */

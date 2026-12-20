@@ -18,9 +18,10 @@ type Remote = {
 type Entry = {local: CatalogItem; remote?: Remote} | {local?: CatalogItem; remote: Remote};
 
 export function WorkshopEntryCard({
- entry, transferring, overlay, applyToSelf, busy, onApply, extra, secondary, favorite, onRemove, repair
+ entry, localConfirmed = true, transferring, overlay, applyToSelf, busy, onApply, extra, secondary, favorite, onRemove, repair
 }: {
  entry: Entry;
+ localConfirmed?: boolean;
  transferring?: boolean;
  overlay?: ReactNode;
  applyToSelf: boolean;
@@ -35,16 +36,16 @@ export function WorkshopEntryCard({
  const {local, remote} = entry;
  const title = local?.title ?? remote?.item.title ?? '';
  const action = workshopCardAction({local, transferring, awaitingRetry: !!overlay, downloader: remote?.downloader});
- const apply = local && (action === 'apply' || action === 'poster') ? () => onApply(local) : undefined;
+ const apply = localConfirmed && local && (action === 'apply' || action === 'poster') ? () => onApply(local) : undefined;
  const direct = action === 'download' ? remote?.download : undefined;
  const steam = action === 'steam' && remote ? {href: workshopItem(remote.item.id), onClick: remote.openInSteam} : undefined;
- const remove = local?.managed && onRemove && !transferring ? () => onRemove(local) : undefined;
- const removeReason = local && !local.managed && onRemove
+ const remove = localConfirmed && local?.managed && onRemove && !transferring ? () => onRemove(local) : undefined;
+ const removeReason = localConfirmed && local && !local.managed && onRemove
   ? local.legacy
    ? 'Старая копия: Sombra не может удалить её файлы'
    : 'Внешняя копия: удалить можно в папке источника'
   : undefined;
- const repairAction = local?.retryDownload && !transferring && !overlay ? repair : undefined;
+ const repairAction = localConfirmed && local?.retryDownload && !transferring && !overlay ? repair : undefined;
  const menu = apply || direct || steam || favorite || remove || removeReason || repairAction ? (portal: HTMLElement | null) => (
   <WorkshopCardMenu action={action} busy={busy || (action === 'download' && !!remote?.disabled)}
    onApply={apply} onDownload={direct} steam={steam} favorite={favorite} remove={remove} removeReason={removeReason} repair={repairAction} portalContainer={portal} />
@@ -62,7 +63,7 @@ export function WorkshopEntryCard({
    busyApplying={busy}
    extra={extra}
    menu={menu}
-   preview={local ? <LocalWorkshopPreview item={local} fallback={remote?.item.previewUrl} /> : <WorkshopPreview src={remote?.item.previewUrl} title={title} />}
+   preview={local && localConfirmed ? <LocalWorkshopPreview item={local} fallback={remote?.item.previewUrl} /> : <WorkshopPreview src={remote?.item.previewUrl} title={title} />}
    overlay={overlay}
    footerMeta={downloadSize && (
     <span data-slot="workshop-published-size" className="shrink-0 self-end pb-0.5 text-[0.6875rem] whitespace-nowrap text-white/85 tabular-nums">

@@ -253,7 +253,55 @@ try {
    assert(await catalog.isVisible(), 'applying from Installed must keep catalog open');
    await catalog.getByRole('button', {name: 'Закрыть каталог'}).click();
    await catalog.waitFor({state: 'hidden'});
-   console.log('PASS external Steam watcher survives leaving Workshop; Installed Apply followed by explicit close');
+   const reopen = page.getByRole('button', {name: 'Открыть каталог обоев'});
+   await reopen.click();
+   await waitCall(7);
+   assert(await catalog.getByText(first[0].title, {exact: true}).isVisible(), 'reopen shows remembered Installed before native refresh returns');
+   assert.equal(await installedSteam.count(), 0, 'a warm projection cannot run an ID-only native Apply before confirmation');
+   await page.evaluate(() => window.dispatchEvent(new Event('authchange')));
+   await waitCall(8);
+   await installedSteam.waitFor({state: 'detached'});
+   await call(7, {folder: 'synthetic', items: [item], limited: false, external: false});
+   assert.equal(await installedSteam.count(), 0, 'old account scan cannot return after auth change');
+   const local = Array.from({length: 18}, (_, index) => ({
+    ...item,
+    id: String(1500 + index),
+    title: 'Установленный ' + index,
+    addedAt: 100 + index
+   }));
+   await call(8, {folder: 'synthetic', items: local, limited: false, external: false});
+   await catalog.getByText('Установленный 15', {exact: true}).waitFor();
+   assert.equal(await catalog.getByRole('listitem').count(), 12);
+   assert.match(await catalog.getByRole('listitem').first().innerText(), /Установленный 17/);
+   await catalog.getByRole('button', {name: 'Дальше'}).click();
+   await catalog.getByText('Установленный 5', {exact: true}).waitFor();
+   assert.equal(await catalog.getByRole('listitem').count(), 6);
+
+   await workshop.click();
+   await waitCall(9);
+   await call(9, {configured: true, catalogFilters: true, items: []});
+   await waitCall(10);
+   await call(10, {configured: true, items: first, nextCursor: 'page-2'});
+   await firstCard.waitFor();
+   await catalog.getByRole('button', {name: 'Закрыть каталог'}).click();
+   await catalog.waitFor({state: 'hidden'});
+   await reopen.click();
+   await waitCall(11);
+   await call(11, {folder: 'synthetic', items: local, limited: false, external: false});
+   await workshop.click();
+   await waitCall(12);
+   await firstCard.waitFor();
+   assert.equal(await skeleton.count(), 0, 'remote warm reopen does not replace good cards with placeholders');
+   assert.equal(
+    await catalog.getByRole('button', {name: 'Показать ещё'}).count(),
+    0,
+    'stale cached cursor is not used'
+   );
+   await call(12, {configured: true, catalogFilters: true, items: []});
+   await waitCall(13);
+   await call(13, {configured: true, items: [], nextCursor: null});
+   await catalog.getByText('Ничего не найдено.').waitFor();
+   console.log('PASS warm installed/Workshop reopen, account isolation, authoritative refresh and 12 Installed only');
    if (!attachedPage) await page.close();
    continue;
   }
@@ -390,10 +438,12 @@ try {
   const completed = {id: '1300', title: 'Проверка QR', kind: 'video', tags: [], importKind: 'video', managed: true};
   await page.evaluate(item => globalThis.completeWorkshopTransfer(item), completed);
   const installed = catalog.getByRole('button', {name: 'Установить: Проверка QR'});
-  await installed.waitFor();
+  const completedTitle = catalog.getByText(completed.title, {exact: true});
+  await completedTitle.waitFor();
+  assert.equal(await installed.count(), 0, 'completed label shows while awaiting authoritative native scan');
   await waitCall(8);
   await call(7, {folder: 'synthetic', items: [], limited: false, external: false});
-  assert(await installed.isVisible(), 'late empty scan cannot erase completion');
+  assert(await completedTitle.isVisible(), 'late empty scan cannot erase completion');
   await call(8, {folder: 'synthetic', items: [completed], limited: false, external: false});
   await installed.waitFor();
   const localFilter = catalog.getByRole('button', {name: 'Тип обоев', exact: true});
@@ -463,18 +513,22 @@ try {
    assert.equal(await search.inputValue(), 'черновик без запроса', 'switching tabs preserves the online draft');
    await page.evaluate(() => window.dispatchEvent(new Event('authchange')));
    await waitCall(15);
+   assert.equal((await call(15, 'args')).local, true, 'new account re-opens neutral Installed');
+   await call(15, {folder: 'synthetic', items: [{...remote('1500', 'New account'), importKind: 'video'}], limited: false, external: false});
+   await workshop.click();
+   await waitCall(16);
    await showSearch.waitFor();
    await showSearch.click();
    assert.equal(await search.inputValue(), '', 'an account change clears the old search draft');
-   await call(15, {configured: true, catalogFilters: true, items: []});
-   await waitCall(16);
-   assert.equal((await call(16, 'args')).query, '');
-   await call(16, {configured: true, items: []});
+   await call(16, {configured: true, catalogFilters: true, items: []});
+   await waitCall(17);
+   assert.equal((await call(17, 'args')).query, '');
+   await call(17, {configured: true, items: []});
    await search.fill('не отправлять после закрытия');
    await catalog.getByRole('button', {name: 'Закрыть каталог'}).click();
    await catalog.waitFor({state: 'hidden'});
    await page.waitForTimeout(2450);
-   assert.equal(await page.evaluate(() => globalThis.catalogCalls.length), 17);
+   assert.equal(await page.evaluate(() => globalThis.catalogCalls.length), 18);
   }
   console.log(
    'PASS',

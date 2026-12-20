@@ -14,7 +14,8 @@ explicit Steam handoff. No module grants a new Steam entitlement.
 | `model/workshop-transfer-state` | pure attempt- and phase-scoped transition policy | snapshot + attempt/event → new or unchanged snapshot | invoke IPC, manage session credentials or change the wallpaper |
 | `model/workshop-download`, `ui/workshop-download` | one app-lifetime native job, channel, cancel/retry/teardown; centered progress/cancel overlay that cannot grow the card, modal for QR alone | published ID → job snapshots/typed error; state → UI | accept late events from a stale attempt/account, log QR contents, apply after completion, let closing/switching catalog cancel the job |
 | `model/pending-workshop-download`, `model/workshop-steam-handoff` | ordinary external Steam handoff watcher with bounded retries; life of the open catalog, not the online tab | opened item + scoped catalog scan → whether a matching local project appeared | auto-subscribe, reuse a native attempt, scan arbitrary paths, apply |
-| `ui/workshop-catalog`, `model/workshop-installed` | local scan replacement and immediate completion overlay, tabs, installed entry/foreground refresh and confirmed empty state, explicit apply/share | scan snapshots and matching completion → local item list | let an older read overwrite a newer scan/completion, run authentication or serialize whole large videos |
+| `model/workshop-catalog-cache` | 30-second bounded memory warm-start keyed to scope/source/filter; auth change clears entries before the consumer remounts | source change or native download invalidates all local scope keys before the completion overlay can be acknowledged; prior good snapshot → visible list while authoritative refresh runs | persist private catalog/credentials, reuse a paging cursor, override current scanned state |
+| `ui/workshop-catalog`, `model/workshop-installed` | local scan replacement and immediate completion overlay, tabs, installed entry/foreground refresh and confirmed empty state, explicit apply/share | confirmed copy metadata, ordered by local addition in Installed only (12 rows per page); apply failure is one scoped toast and cannot replace the selection; scan snapshots and matching completion → local item list | let an older read overwrite a newer scan/completion, run authentication or serialize whole large videos |
 | `ui/wallpaper-catalog-picker`, shared dialog surface, TitleBar | viewport-bounded catalog height across all states, actual titlebar height, a temporary same-material blur painted behind crisp titlebar controls and exclusion from dismissal/backdrop hit area; native drag only for DOM descendants of the titlebar, never React portal descendants | pointer/focus/escape and app bounds → controlled open/close state | close on native titlebar window actions, block titlebar, keep download work alive itself |
 | `src-tauri/src/workshop_download.rs` | native owner/argument validation, project-local resource paths, typed IPC result | main window + valid ID/attempt → helper status/job/cancel | process raw helper text, read a user-provided arbitrary file, grant download privilege or wallpaper apply implicitly |
 | `workshop_download/win.rs` | verified executable, process permit, timeout, cancellation and staging lifecycle, then publication call | app-owned roots + verified config + bounded request → recognized local item | use stock helper, send raw stdout/credentials, interpret wallpaper project format itself |
@@ -31,6 +32,12 @@ completion; installed empty CTA, initial skeleton and stable height through filt
 credentials in logs; backend schema absent/old-compatible; no Desktop sign-in
 or real Steam QR in automated fixtures. Stable branch/release responsibilities
 are outside this feature.
+
+## Catalog cache and Apply method checklist
+
+- `changeLocalCatalog` invalidates at mutation boundaries; `startWorkshopTransfer` invalidates on native publication before advertising completion. Every scope rejects obsolete reads; merely warm rows cannot trigger local operations.
+- `local_added_at` uses receipt creation for owned copies and filesystem creation for validated external files/directories. `sortInstalledByAdded` only sorts Installed, after filter and before paging; missing dates use title/ID, never Steam publish time.
+- `WorkshopCatalogContent.apply` stages and commits only the latest valid request. `workshopApplyFailureDetail` lets only fixed display-safe reasons reach the existing toast; canceled or superseded intents have no failure UI. Scans keep their own error state.
 
 ## Two-pass method review
 

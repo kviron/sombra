@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'react';
 import type {SteamWorkshopItem, SteamWorkshopSort, WorkshopKind} from '@/shared/types';
 import {workshopService} from './workshop-service';
 import {workshopKinds} from './catalog';
+import {remoteCatalogCache, scopedCatalogKey} from './workshop-catalog-cache';
 
 export const workshopSorts = [
  {value: 'relevance', label: 'По умолчанию'},
@@ -54,7 +55,7 @@ export function useWorkshopQuery(enabled: boolean) {
  };
 }
 
-export function useWorkshopSearch(enabled: boolean) {
+export function useWorkshopSearch(enabled: boolean, cacheScope?: string) {
  const [availability, setAvailability] = useState<'checking' | 'ready' | 'off' | 'error'>('checking');
  const [supportsFilters, setSupportsFilters] = useState(false);
  const {draft, setDraft, query, expanded, setExpanded, commit} = useWorkshopQuery(enabled);
@@ -69,9 +70,11 @@ export function useWorkshopSearch(enabled: boolean) {
  const queryKey = JSON.stringify([query, kind, sort, epoch]);
  const cursor = page?.key === queryKey ? page.cursor : undefined;
  const visible = results?.key === queryKey ? results : undefined;
+ const remoteKey = scopedCatalogKey('remote', cacheScope ?? '', query, kind, sort);
  const pendingFirstPage = availability === 'checking' || (availability === 'ready' && !visible);
  // Keep the last grid visible while fetching a replacement, but never offer its old page cursor.
- const items = visible?.items ?? (pendingFirstPage ? results?.items : undefined) ?? [];
+ const warm = pendingFirstPage && cacheScope ? remoteCatalogCache.get(remoteKey) : undefined;
+ const items = visible?.items ?? (pendingFirstPage ? warm ?? results?.items : undefined) ?? [];
  useEffect(() => {
   const reset = () => {
    authVersion.current += 1;
@@ -126,6 +129,7 @@ export function useWorkshopSearch(enabled: boolean) {
        setAvailability('off');
        return;
       }
+      if (cacheScope && !cursor) remoteCatalogCache.set(remoteKey, result.items.slice(0, MAX_RESULTS));
       setResults(previous => {
        const items = cursor && previous?.key === queryKey ? previous.items : [];
        const distinct = new Map([...items, ...result.items].map(item => [item.id, item]));
@@ -141,7 +145,7 @@ export function useWorkshopSearch(enabled: boolean) {
       if (!stillCurrent()) return;
       setResults(previous => ({
        key: queryKey,
-       items: cursor && previous?.key === queryKey ? previous.items : [],
+       items: cursor && previous?.key === queryKey ? previous.items : cacheScope ? remoteCatalogCache.get(remoteKey) ?? [] : [],
        cursor: cursor && previous?.key === queryKey ? cursor : undefined,
        error: reason instanceof Error ? reason.message : String(reason)
       }));
@@ -153,7 +157,7 @@ export function useWorkshopSearch(enabled: boolean) {
    active = false;
    window.clearTimeout(timer);
   };
- }, [availability, cursor, enabled, epoch, kind, query, queryKey, retry, sort, supportsFilters]);
+ }, [availability, cacheScope, cursor, enabled, epoch, kind, query, queryKey, remoteKey, retry, sort, supportsFilters]);
 
  function submit() {
   commit();

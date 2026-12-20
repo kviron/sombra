@@ -129,6 +129,10 @@ try {
    window.__TAURI_INTERNALS__ = {
     async invoke(command, args) {
      globalThis.sceneCalls.push({command, id: args?.id});
+     if (command === 'remote_api' && args.request.op === 'steam_workshop_search') {
+      return {configured: true, items: items.map(item => ({...item, previewUrl: null}))};
+     }
+     if (command === 'workshop_downloader_status') return 'missing';
      if (command === 'read_wallpaper_catalog') return {folder: 'synthetic', items, limited: false, external: false};
      if (command === 'import_wallpaper_catalog')
       return {
@@ -183,6 +187,7 @@ try {
   const {setWallpaper} = await import('/src/entities/wallpaper/model/wallpaper.ts');
   const {AppBackground} = await import('/src/app/providers/ThemeProvider/ui/AppBackground.tsx');
   const {ThemeProvider} = await import('/src/app/providers/ThemeProvider/ui/ThemeProvider.tsx');
+  const {Toaster} = await import('/src/shared/ui/sonner.tsx');
   const {LegacyBackgroundContext} = await import('/src/app/providers/ThemeProvider/lib/legacy-background-context.ts');
   const h = react.createElement;
   const root = createRoot(document.querySelector('#fixture'));
@@ -207,7 +212,7 @@ try {
   globalThis.showSceneCatalog = (opened = true) =>
    root.render(h(ThemeProvider, null, h(LegacyBackgroundContext.Provider, {
     value: {backgroundBusy: false, removeBackground: async () => {}}
-   }, h(AppBackground), opened ? h(WallpaperCatalogPicker, {scope: 'app', group: false, disabled: false}) : null)));
+   }, h(AppBackground), h(Toaster), opened ? h(WallpaperCatalogPicker, {scope: 'app', group: false, disabled: false}) : null)));
   globalThis.showSceneCatalog();
  });
 
@@ -283,8 +288,19 @@ try {
  const selection = () => page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app'));
  const good = await selection();
  assert.equal(JSON.parse(good).asset.mime, mime);
+ const applyToast = page.locator('[data-sonner-toast]').filter({hasText: 'Не удалось установить фон'});
+ await dialog.getByRole('tab', {name: 'Steam Workshop'}).click();
+ const height = (await dialog.boundingBox()).height;
  await dialog.getByRole('button', {name: 'Установить: Невалидная сцена'}).click();
- await dialog.getByRole('alert').waitFor({timeout: 18000});
+ await applyToast.waitFor({timeout: 18000});
+ assert.equal(await applyToast.count(), 1);
+ assert.equal(await dialog.getByRole('alert').count(), 0, 'no deferred catalog banner');
+ assert.equal((await dialog.boundingBox()).height, height, 'toast does not resize the catalog');
+ await dialog.getByRole('tab', {name: 'Установленные'}).click();
+ assert.equal(await dialog.getByRole('alert').count(), 0, 'switching tabs does not reveal the Apply error');
+ await dialog.getByRole('button', {name: 'Установить: Невалидная сцена'}).click();
+ await page.waitForFunction(() => globalThis.sceneCalls.filter(call => call.command === 'remove_wallpaper' && call.id === 'd'.repeat(32)).length === 2);
+ assert.equal(await applyToast.count(), 1, 'repeated explicit failure updates the same toast');
  assert.equal(await selection(), good, 'invalid scene must not overwrite the animated background');
  assert.equal(await frame.count(), 1);
  assert(
@@ -303,6 +319,7 @@ try {
   globalThis.sceneCalls.some(call => call.command === 'remove_wallpaper' && call.id === 'e'.repeat(32))
  );
  assert.equal(await selection(), good, 'a dismissed selection cannot replace the current scene');
+ await applyToast.waitFor({state: 'detached'});
  await page.evaluate(() => {
   globalThis.releaseSlowScene = undefined;
   globalThis.showSceneCatalog();
@@ -347,12 +364,8 @@ try {
  assert.equal(await page.locator('[data-wallpaper-transition=previous]').count(), 0);
  assert(await frame.isVisible());
  // Both real AppBackground group priorities must remain on-screen while global Apply completes.
- for (const [kind, titleIndex, appliedId] of [['personal', 0, 'c'], ['shared', 4, 'a']]) {
-  const localButtonNames = await dialog.getByRole('button').evaluateAll(nodes =>
-   nodes.map(node => node.getAttribute('aria-label')).filter(label => label?.includes(':'))
-  );
-  const target = localButtonNames.filter(label => label.startsWith('Установить:'))[titleIndex];
-  assert(target, 'locate applicable scene through its accessible button');
+ for (const [kind, title, appliedId] of [['personal', 'Живая сцена', 'c'], ['shared', 'Другая сцена', 'a']]) {
+  const target = 'Установить: ' + title;
   await page.evaluate(kind => globalThis.fixtureSetGroup(kind), kind);
   const groupMedia = page.locator(`[data-wallpaper-transition=presented] [data-wallpaper-source="${kind}-group"]`);
   await groupMedia.waitFor({timeout: 6500}).catch(async error => {
