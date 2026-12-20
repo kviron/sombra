@@ -500,6 +500,35 @@ try {
   [...document.querySelectorAll('li img')].every(img => img.complete && img.naturalWidth === 600)
  );
  const catalogRegion = page.getByRole('region', {name: 'Каталог обоев Wallpaper Engine'});
+ const sourceTabs = catalogRegion.getByRole('tablist', {name: 'Источник обоев'});
+ const installedTab = sourceTabs.getByRole('tab', {name: 'Установленные', exact: true});
+ const favoriteTab = sourceTabs.getByRole('tab', {name: 'Избранное', exact: true});
+ const assertTabMaterial = async () => {
+  assert.equal(await sourceTabs.getAttribute('data-variant'), 'line');
+  for (const candidate of [sourceTabs, installedTab, favoriteTab])
+   assert.equal(await candidate.evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
+ };
+ await assertTabMaterial();
+ await page.evaluate(() => document.documentElement.classList.remove('dark'));
+ await assertTabMaterial();
+ await page.setViewportSize({width: 355, height: 900});
+ await installedTab.focus();
+ await page.keyboard.press('End');
+ await page.waitForFunction(element => element.getAttribute('aria-selected') === 'true', await favoriteTab.elementHandle());
+ assert(
+  await sourceTabs.evaluate(element => {
+   const toolbar = element.closest('[data-slot="workshop-toolbar"]').getBoundingClientRect();
+   return [...element.querySelectorAll('[role=tab]')].every(tab => {
+    const bounds = tab.getBoundingClientRect();
+    return bounds.left >= toolbar.left && bounds.right <= toolbar.right;
+   });
+  }),
+  'every source tab remains within the narrow toolbar'
+ );
+ await page.keyboard.press('Home');
+ await page.waitForFunction(() => document.querySelector('[data-slot="tabs-trigger"][aria-selected="true"]')?.textContent === 'Установленные');
+ await page.setViewportSize({width: 1280, height: 940});
+ await page.evaluate(() => document.documentElement.classList.add('dark'));
  const workshopGrid = catalogRegion.locator('[data-workshop-grid]:visible');
  const columns = catalogRegion.getByRole('button', {name: 'Колонки каталога'});
  const gridColumns = async () =>

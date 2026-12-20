@@ -627,10 +627,11 @@ function WorkshopCatalogContent({
    {open && (
     <Tabs value={tab} onValueChange={selectTab} className={embedded ? 'min-h-0 min-w-0 flex-1 gap-0' : 'min-w-0'}>
      <div data-slot="workshop-toolbar" className="border-glass-line grid shrink-0 gap-2 border-b px-3 py-2">
-      <div className="flex min-w-0 items-center justify-between gap-1.5">
+      <div className="flex min-w-0 items-center justify-between gap-1.5 max-[480px]:flex-wrap">
        <TabsList
+        variant="line"
         aria-label="Источник обоев"
-        className="h-auto w-fit max-w-full min-w-0 flex-wrap gap-y-1 [&_[role=tab]]:shrink-0"
+        className="h-auto w-fit max-w-full min-w-0 flex-wrap gap-y-1 max-[480px]:flex-none [&_[role=tab]]:shrink-0"
        >
         {native && <TabsTrigger value="installed">Установленные</TabsTrigger>}
         <TabsTrigger ref={workshopTab} value="online">
