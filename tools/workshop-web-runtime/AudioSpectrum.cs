@@ -56,8 +56,13 @@ internal sealed class AudioSpectrum
             double peak = 0;
             for (int bin = ends[band]; bin < Math.Max(ends[band] + 1, ends[band + 1]); bin++)
                 peak = Math.Max(peak, work[bin].Magnitude);
-            // Correct for the Hann window and two-sided FFT, then clamp only at the IPC boundary.
-            var encoded = (ushort)Math.Round(Math.Min(1, 4 * peak / Window) * ushort.MaxValue);
+            // Correct the Hann window and two-sided FFT, then calibrate for a visualizer.
+            // Linear amplitudes can quantize to black inside older wallpaper shaders.
+            double amplitude = 4 * peak / Window;
+            double level = double.IsFinite(amplitude) && amplitude > 0
+                ? Math.Clamp(1 + 20 * Math.Log10(amplitude) / 70, 0, 1)
+                : 0;
+            var encoded = (ushort)Math.Round(level * ushort.MaxValue);
             BinaryPrimitives.WriteUInt16LittleEndian(destination[(band * 2)..], encoded);
         }
     }
