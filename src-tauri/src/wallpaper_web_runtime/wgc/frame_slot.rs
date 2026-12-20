@@ -2,14 +2,27 @@
 use super::WgcProducerSample;
 use std::{
     sync::{Arc, Condvar, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const MAX_BUFFERS: usize = 2;
+pub(super) const FRAME_IDLE: Duration = Duration::from_millis(120);
+
+struct Queued {
+    pixels: Vec<u8>,
+    producer: Option<WgcProducerSample>,
+    lookahead_at: Option<Instant>,
+}
+
+impl Queued {
+    fn expired(&self) -> bool {
+        self.lookahead_at.is_some_and(|at| at.elapsed() >= FRAME_IDLE)
+    }
+}
 
 #[derive(Default)]
 struct State {
-    latest: Option<(Vec<u8>, Option<WgcProducerSample>)>,
+    latest: Option<Queued>,
     spare: Option<Vec<u8>>,
     allocated: usize,
     closed: bool,
@@ -26,16 +39,16 @@ impl FrameSlot {
     /// even if a WebView callback is still holding a lease during cancellation.
     #[cfg(test)]
     pub(super) fn publish(&self, pixels: &[u8], producer: Option<WgcProducerSample>) -> Result<bool, String> {
-        self.publish_if(pixels, producer, || true)
+        self.publish_if(pixels, producer, None, || true)
     }
 
-    pub(super) fn publish_if(&self, pixels: &[u8], producer: Option<WgcProducerSample>, current: impl FnOnce() -> bool) -> Result<bool, String> {
+    pub(super) fn publish_if(&self, pixels: &[u8], producer: Option<WgcProducerSample>, lookahead_at: Option<Instant>, current: impl FnOnce() -> bool) -> Result<bool, String> {
         let mut state = self.state.lock().map_err(|_| "frame lock")?;
         if state.closed {
             return Ok(false);
         }
         if !current() { return Ok(true); }
-        let mut buffer = if let Some(buffer) = state.latest.take().map(|(bytes, _)| bytes).or_else(|| state.spare.take()) {
+        let mut buffer = if let Some(buffer) = state.latest.take().map(|item| item.pixels).or_else(|| state.spare.take()) {
             buffer
         } else if state.allocated < MAX_BUFFERS {
             state.allocated += 1;
@@ -45,7 +58,7 @@ impl FrameSlot {
         };
         buffer.clear();
         buffer.extend_from_slice(pixels);
-        state.latest = Some((buffer, producer));
+        state.latest = Some(Queued { pixels: buffer, producer, lookahead_at });
         self.changed.notify_one();
         Ok(true)
     }
@@ -55,8 +68,26 @@ impl FrameSlot {
         self.take_or_idle(timeout)?.ok_or_else(|| "WGC frame timeout".into())
     }
 
+    #[cfg(test)]
     pub(super) fn take_or_idle(self: &Arc<Self>, timeout: Duration) -> Result<Option<FrameLease>, String> {
-        let state = self.state.lock().map_err(|_| "frame lock")?;
+        self.take_or_request(timeout, || {})
+    }
+
+    pub(super) fn take_or_request(
+        self: &Arc<Self>, timeout: Duration, request: impl FnOnce(),
+    ) -> Result<Option<FrameLease>, String> {
+        let mut state = self.state.lock().map_err(|_| "frame lock")?;
+        // Never show an old speculative frame after a stopped/slow browser.
+        // Lock the slot across this decision and arming; a queued frame means
+        // there is already a readback for this request.
+        if state.latest.as_ref().is_some_and(Queued::expired) {
+            if let Some(item) = state.latest.take() {
+                Self::recycle(&mut state, item.pixels);
+            }
+        }
+        if state.latest.is_none() && !state.closed {
+            request();
+        }
         let (mut state, _) = self
             .changed
             .wait_timeout_while(state, timeout, |state| {
@@ -66,7 +97,12 @@ impl FrameSlot {
         if state.closed {
             return Err("WGC source stopped".into());
         }
-        let Some((pixels, producer)) = state.latest.take() else { return Ok(None); };
+        let Some(item) = state.latest.take() else { return Ok(None); };
+        if item.expired() {
+            Self::recycle(&mut state, item.pixels);
+            return Ok(None);
+        }
+        let Queued { pixels, producer, .. } = item;
         Ok(Some(FrameLease {
             pixels: Some(pixels),
             producer,
@@ -76,8 +112,8 @@ impl FrameSlot {
 
     pub(super) fn discard(&self) {
         if let Ok(mut state) = self.state.lock() {
-            if let Some((buffer, _)) = state.latest.take() {
-                Self::recycle(&mut state, buffer);
+            if let Some(item) = state.latest.take() {
+                Self::recycle(&mut state, item.pixels);
             }
         }
     }
@@ -131,6 +167,19 @@ mod tests {
     const NOW: Duration = Duration::ZERO;
 
     #[test]
+    fn ready_lookahead_uses_no_extra_request_and_old_lookahead_is_dropped() {
+        let slot = Arc::new(FrameSlot::default());
+        slot.publish_if(&[7; 8], None, Some(Instant::now()), || true).unwrap();
+        let lease = slot.take_or_request(NOW, || panic!("ready frame must not rearm")).unwrap().unwrap();
+        assert_eq!(lease.pixels(), &[7; 8]);
+        drop(lease);
+        slot.publish_if(&[8; 8], None, Some(Instant::now() - FRAME_IDLE), || true).unwrap();
+        let mut requested = false;
+        assert!(slot.take_or_request(NOW, || requested = true).unwrap().is_none());
+        assert!(requested);
+    }
+
+    #[test]
     fn reuses_two_allocations_without_overwriting_in_flight_pixels() {
         let slot = Arc::new(FrameSlot::default());
         slot.publish(&[1; 16], None).unwrap();
@@ -172,7 +221,7 @@ mod tests {
     fn idle_is_not_a_lease_and_cannot_replay_an_old_frame() {
         let slot = Arc::new(FrameSlot::default());
         assert!(slot.take_or_idle(NOW).unwrap().is_none());
-        slot.publish_if(&[3; 16], None, || false).unwrap();
+        slot.publish_if(&[3; 16], None, None, || false).unwrap();
         assert!(slot.take_or_idle(NOW).unwrap().is_none());
         slot.publish(&[4; 16], None).unwrap();
         drop(slot.take_or_idle(NOW).unwrap().unwrap());

@@ -5,15 +5,38 @@ const FREE: u64 = 0;
 const WAITING: u64 = 1;
 const ARMED: u64 = 2;
 const SUSPENDED: u64 = 3;
-const STATE: u64 = 3;
+const COPYING: u64 = 4;
+const LOOKAHEAD: u64 = 5;
+const STATE: u64 = 7;
 
-pub(super) struct Permit(u64);
-impl Permit {
+pub(super) struct Permit<'a> {
+    admission: &'a ReadbackAdmission,
+    state: u64,
+}
+impl Permit<'_> {
     pub(super) fn producer(&self) -> bool {
-        self.0 & STATE == FREE
+        self.state & STATE == FREE
     }
     pub(super) fn generation(&self) -> u64 {
-        self.0 & !STATE
+        self.state & !STATE
+    }
+    pub(super) fn lookahead(&self) -> bool {
+        self.state & STATE == LOOKAHEAD
+    }
+}
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        if !self.producer() {
+            let generation = self.generation();
+            // A pause or mode reset owns the new generation, never a delayed copy.
+            let _ = self.admission.0.compare_exchange(
+                generation | COPYING,
+                generation | WAITING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
     }
 }
 
@@ -60,25 +83,39 @@ impl ReadbackAdmission {
         );
     }
 
-    pub(super) fn admit(&self) -> Option<Permit> {
+    /// At most one extra read when an Auto frame was posted to the browser.
+    /// A suspended, already armed, or currently copying generation cannot arm.
+    pub(super) fn prepare_lookahead(&self) {
+        let state = self.0.load(Ordering::Acquire);
+        if state & STATE == WAITING {
+            let _ = self.0.compare_exchange(
+                state,
+                (state & !STATE) | LOOKAHEAD,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+    }
+
+    pub(super) fn admit(&self) -> Option<Permit<'_>> {
         let state = self.0.load(Ordering::Acquire);
         match state & STATE {
-            FREE => Some(Permit(state)),
-            ARMED => self
+            FREE => Some(Permit { admission: self, state }),
+            ARMED | LOOKAHEAD => self
                 .0
                 .compare_exchange(
                     state,
-                    (state & !STATE) | WAITING,
+                    (state & !STATE) | COPYING,
                     Ordering::AcqRel,
                     Ordering::Acquire,
                 )
                 .ok()
-                .map(|_| Permit(state)),
+                .map(|_| Permit { admission: self, state }),
             _ => None,
         }
     }
 
-    pub(super) fn current(&self, permit: &Permit) -> bool {
+    pub(super) fn current(&self, permit: &Permit<'_>) -> bool {
         self.0.load(Ordering::Acquire) & !STATE == permit.generation()
     }
 }
@@ -106,6 +143,24 @@ mod tests {
             }
             assert_eq!(copies, 10 * rate);
         }
+    }
+
+    #[test]
+    fn lookahead_is_single_and_demand_reuses_a_copy_in_flight() {
+        let gate = ReadbackAdmission::new();
+        gate.reset(false);
+        gate.prepare_lookahead();
+        gate.prepare_lookahead();
+        let permit = gate.admit().unwrap();
+        assert!(permit.lookahead());
+        gate.prepare(false);
+        gate.prepare_lookahead();
+        assert!(gate.admit().is_none());
+        drop(permit);
+        assert!(gate.admit().is_none());
+        gate.suspend();
+        gate.prepare_lookahead();
+        assert!(gate.admit().is_none());
     }
 
     #[test]

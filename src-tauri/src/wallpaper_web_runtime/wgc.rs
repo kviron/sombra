@@ -15,7 +15,7 @@ mod identity;
 mod opacity;
 mod readback_admission;
 use copy_budget::CopyBudget;
-use frame_slot::{FrameLease, FrameSlot};
+use frame_slot::{FrameLease, FrameSlot, FRAME_IDLE};
 use identity::{Identity,VerifiedWindow};
 use readback_admission::ReadbackAdmission;
 type Queue=Arc<FrameSlot>;
@@ -60,6 +60,7 @@ impl GraphicsCaptureApiHandler for Sink {
             }
         });
         let Some(permit) = self.admission.admit() else { return Ok(()); };
+        let lookahead_at = permit.lookahead().then(Instant::now);
         if !self.source.is_current(self.width,self.height) ||
             frame.width()!=self.width as u32 || frame.height()!=self.height as u32 {
             self.queue.close();control.stop();return Err("unexpected source identity or extent".into());
@@ -81,7 +82,7 @@ impl GraphicsCaptureApiHandler for Sink {
         }
         let pixels=buffer.as_nopadding_buffer(&mut self.scratch);
         if pixels.len()!=self.bytes {self.queue.close();control.stop();return Err("unexpected source bytes".into());}
-        if !self.queue.publish_if(pixels, producer, || self.admission.current(&permit))? {control.stop();}
+        if !self.queue.publish_if(pixels, producer, lookahead_at, || self.admission.current(&permit))? {control.stop();}
         Ok(())
     }
     fn on_closed(&mut self)->Result<(),String>{self.queue.close();Ok(())}
@@ -104,8 +105,10 @@ impl Capture {
         if self.frame_rate.swap(frame_rate, Ordering::AcqRel) != frame_rate {
             self.discard();
         }
-        self.admission.prepare(frame_rate == 60);
-        let frame=self.queue.take_or_idle(if first { Duration::from_secs(3) } else { Duration::from_millis(120) })?;
+        let frame = self.queue.take_or_request(
+            if first { Duration::from_secs(3) } else { FRAME_IDLE },
+            || self.admission.prepare(frame_rate == 60),
+        )?;
         if !self.current(){return Err("WGC source stopped".into());}
         if frame.is_none() && (first || self.control.as_ref().is_none_or(|control| control.is_finished())) {
             return Err("WGC first-frame timeout or capture closed".into());
@@ -146,6 +149,12 @@ impl Capture {
         })?;
         Ok(Self{control:Some(control),queue,source,width,height,measurement,admission,frame_rate: frame_rate.into()})
     }
+    pub(super) fn prefetch_auto(&self) {
+        if self.frame_rate.load(Ordering::Acquire) == 0 {
+            self.admission.prepare_lookahead();
+        }
+    }
+
     /// The low bit enables clocks; a new epoch prevents a pending pre-toggle frame from being reported.
     pub(super) fn set_measurement(&self, measure: bool) -> u64 {
         match self.measurement.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |epoch| {

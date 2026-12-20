@@ -378,6 +378,8 @@ mod win {
         // Capture belongs to the isolated helper, not the resizable host viewport.
         // The browser covers the viewport with this fixed source without restarting it.
         let host=wgc::post(window,raw.doc,token,seq,raw.job.width,raw.job.height,data,raw.job.stop.clone(),measure).await?;
+        // Permit one newer Auto frame while the trusted browser releases and ACKs this one.
+        if !raw.paused.load(Ordering::Acquire) { raw.capture.prefetch_auto(); }
         flight.1=true;
         let post_us=stage();
         Ok(WgcReadResult::Frame(measure.then_some(WgcStageTiming{pointer_us,capture_us,post_us,
