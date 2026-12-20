@@ -22,8 +22,8 @@
 .server.active:before {
  content: '';
  position: absolute;
- left: calc((40px - var(--chat-rail-width)) / 2 + 2px);
- width: 4px;
+ left: calc((40px - var(--chat-rail-width)) / 2 + 1px);
+ width: 3px;
  height: 34px;
  border-radius: 4px;
 }
@@ -31,6 +31,7 @@
 .server-rail {
  width: var(--chat-rail-width);
  padding-inline: calc((var(--chat-rail-width) - 40px) / 2);
+ padding-block-start: 5px;
 }
 
 /* Клик по каналу: общий .chat-shell button задаёт justify-content и gap, поэтому

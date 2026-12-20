@@ -23,7 +23,11 @@ function read(profile?: string) {
 }
 
 export function useRotationConfig(profile?: string) {
- const raw = useSyncExternalStore(subscribe, () => read(profile), () => null);
+ const raw = useSyncExternalStore(
+  subscribe,
+  () => read(profile),
+  () => null
+ );
  return {raw, config: raw ? parseRotation(raw) : defaultRotation};
 }
 
@@ -65,24 +69,31 @@ export function setRotationConfig(profile: string, value: RotationConfig, activa
 }
 
 /** Capture the queue the user actually agreed to stop, not a later edited/profile queue. */
-export function prepareRotationOverride(profile: string | undefined, confirm: () => boolean) {
+export async function prepareRotationOverride(profile: string | undefined, confirm: () => Promise<boolean>) {
  const raw = read(profile);
  const config = parseRotation(raw);
  if (!profile || !config.enabled) return {requiresFrame: false, stop: () => {}};
  const epoch = authEpoch;
  const version = revision(profile);
- if (!confirm()) return;
- return {requiresFrame: true, stop: () => {
-  if (epoch !== authEpoch || version !== revision(profile) || read(profile) !== raw) return;
-  setRotationConfig(profile, {...config, enabled: false});
- }};
+ if (!(await confirm()) || epoch !== authEpoch || version !== revision(profile) || read(profile) !== raw) return;
+ return {
+  requiresFrame: true,
+  stop: () => {
+   if (epoch !== authEpoch || version !== revision(profile) || read(profile) !== raw) return;
+   setRotationConfig(profile, {...config, enabled: false});
+  }
+ };
 }
 
 type RotationStatus = 'unavailable' | 'failed';
 const statuses = new Map<string, RotationStatus>();
 
 export function useRotationStatus(profile?: string) {
- return useSyncExternalStore(subscribe, () => profile ? statuses.get(profile) : undefined, () => undefined);
+ return useSyncExternalStore(
+  subscribe,
+  () => (profile ? statuses.get(profile) : undefined),
+  () => undefined
+ );
 }
 
 export function setRotationStatus(profile: string, value: RotationStatus | undefined) {

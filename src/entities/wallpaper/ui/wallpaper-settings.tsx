@@ -1,3 +1,4 @@
+import {useWallpaperConfirmation} from './use-wallpaper-confirmation';
 import {useRef, useState, type ReactNode} from 'react';
 import {AppWindow, FolderOpen, ImagePlus, Trash2, Undo2} from 'lucide-react';
 import {tauri} from '@/shared/api';
@@ -83,10 +84,11 @@ export function WallpaperSettings({
  const [message, setMessage] = useState('');
  const current = useSelection(scope);
  const appWallpaper = useSelection(group ? appScope : undefined);
+ const {confirm, confirmation} = useWallpaperConfirmation();
  const native = tauri.isTauri();
  const rotationProfile = showRotation && !group && scope === appScope && native ? signInScope : undefined;
  const {config: rotation} = useRotationConfig(rotationProfile);
- const confirmFile = () => scope ? confirmPersonalWallpaperOverride(scope, signInScope) : undefined;
+ const confirmFile = () => (scope ? confirmPersonalWallpaperOverride(scope, signInScope, confirm) : undefined);
  const custom = current?.mode === 'custom';
  const usesShared = group && !current && shared?.configured;
  const asset = custom
@@ -108,8 +110,13 @@ export function WallpaperSettings({
   if (native) void run(() => importWallpaper(scope, undefined, false, signInScope, confirmFile));
   else ref.current?.click();
  };
- const mediaLabel = video ? 'Видео' : asset?.mime === sceneMime ? 'Сцена' :
-  asset?.mime === workshopWebMime ? 'Веб-обои' : 'Изображение';
+ const mediaLabel = video
+  ? 'Видео'
+  : asset?.mime === sceneMime
+    ? 'Сцена'
+    : asset?.mime === workshopWebMime
+      ? 'Веб-обои'
+      : 'Изображение';
  const selection = custom
   ? (thumbnail?.title ?? mediaLabel) + (group ? ' · Только для тебя' : '')
   : usesShared
@@ -158,6 +165,7 @@ export function WallpaperSettings({
    }
    actions={
     <>
+     {confirmation}
      {scope && !native && (
       <input
        ref={ref}
@@ -216,10 +224,12 @@ export function WallpaperSettings({
       <WallpaperAction
        label={group ? 'Сбросить личный фон группы' : 'Сбросить обои'}
        disabled={actionBusy}
-       onClick={() => {
-        if (custom && !window.confirm(group ? 'Сбросить личный фон группы?' : 'Сбросить выбранные обои?')) return;
-        void run(() => setWallpaper(scope, undefined, signInScope));
-       }}
+       onClick={() =>
+        void run(async () => {
+         if (custom && !(await confirm(group ? 'Сбросить личный фон группы?' : 'Сбросить выбранные обои?'))) return;
+         await setWallpaper(scope, undefined, signInScope);
+        })
+       }
       >
        <Undo2 aria-hidden="true" />
       </WallpaperAction>
@@ -228,15 +238,15 @@ export function WallpaperSettings({
       <WallpaperAction
        label="Очистить кэш"
        disabled={actionBusy}
-       onClick={() => {
-        if (!window.confirm('Очистить кэш обоев? Будут удалены только неиспользуемые файлы старше суток.')) return;
+       onClick={() =>
         void run(async () => {
+         if (!(await confirm('Очистить кэш обоев? Будут удалены только неиспользуемые файлы старше суток.'))) return;
          const count = await pruneWallpapers();
          setMessage(
           count ? 'Неиспользуемых файлов удалено: ' + count + '.' : 'Неиспользуемых файлов старше суток нет.'
          );
-        });
-       }}
+        })
+       }
       >
        <Trash2 aria-hidden="true" />
       </WallpaperAction>

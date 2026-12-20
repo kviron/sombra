@@ -409,7 +409,7 @@ export function ChatServerRail({state, nav, panels, calls}: Pick<Props, 'state' 
           {unread > 0 && (
            <span
             aria-hidden="true"
-            className="bg-background pointer-events-none absolute -end-1.5 -top-1.5 rounded-full p-px"
+            className="bg-background pointer-events-none absolute -end-1 -top-1.5 rounded-full p-px"
            >
             <Badge className="h-4 min-w-4 px-0.5 py-0 text-[10px] leading-none font-semibold tabular-nums">
              {unreadBadge(unread)}

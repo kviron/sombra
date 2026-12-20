@@ -7,6 +7,7 @@ use std::{collections::HashSet, fs, io::Read, path::{Path, PathBuf}};
 pub(crate) const MIME: &str = "application/x-sombra-workshop-web+json";
 const MAGIC: &[u8] = b"SOMBRA-WEB/1\n";
 const INVALID: &str = "Не удалось прочитать локальный HTML/CSS-проект.";
+const RASTER_UNAVAILABLE: &str = "Веб-проект содержит изображение, которое не удалось загрузить в изолированный рендерер.";
 pub(crate) const MAX_BYTES: u64 = 12 * 1024 * 1024;
 const MAX_HTML: u64 = 256 * 1024;
 const MAX_CSS: u64 = 512 * 1024;
@@ -205,12 +206,14 @@ pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
                 Err(_) => package.scripts_unavailable = true,
             }
         } else if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
-            if package.images.len() >= 24 || !names.insert(name.to_ascii_lowercase()) { return Err(INVALID.into()); }
-            let data = read_direct(dir, &path, MAX_IMAGE.min(MAX_RASTER_TOTAL.saturating_sub(bytes)))?;
-            let (mime, count) = raster(&data).ok_or(INVALID)?;
+            if !names.insert(name.to_ascii_lowercase()) { return Err(INVALID.into()); }
+            if package.images.len() >= 24 { return Err(RASTER_UNAVAILABLE.into()); }
+            let data = read_direct(dir, &path, MAX_IMAGE.min(MAX_RASTER_TOTAL.saturating_sub(bytes)))
+                .map_err(|_| RASTER_UNAVAILABLE)?;
+            let (mime, count) = raster(&data).ok_or(RASTER_UNAVAILABLE)?;
             bytes += data.len() as u64;
             pixels += count;
-            if pixels > MAX_RASTER_PIXELS { return Err(INVALID.into()); }
+            if pixels > MAX_RASTER_PIXELS { return Err(RASTER_UNAVAILABLE.into()); }
             package.images.push(Image { name, mime, base64: STANDARD.encode(data) });
         }
         Ok(())
@@ -278,6 +281,15 @@ mod tests {
         assert!(!std::str::from_utf8(&data).unwrap().contains("opaque fixture bytes"));
         assert!(root.join("extra/inert.exe").exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn oversized_raster_reports_a_sanitized_compatibility_failure() {
+        let temp = Fixture::new();
+        let dir = &temp.0;
+        fs::write(dir.join("index.html"), "<img src=art.png>").unwrap();
+        fs::File::create(dir.join("art.png")).unwrap().set_len(MAX_IMAGE + 1).unwrap();
+        assert_eq!(bundle(&dir.join("index.html")).unwrap_err(), RASTER_UNAVAILABLE);
     }
 
     #[test]

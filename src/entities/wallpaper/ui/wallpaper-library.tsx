@@ -1,3 +1,4 @@
+import {useWallpaperConfirmation} from './use-wallpaper-confirmation';
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react';
 import {Dialog} from 'radix-ui';
 import {ArrowUpRight, FolderOpen, RefreshCw, Undo2, X} from 'lucide-react';
@@ -93,6 +94,7 @@ function LibraryPreview({item}: {item: CatalogItem}) {
 }
 
 export function WallpaperLibrary({scope, signInScope}: {scope: string; signInScope?: string}) {
+ const {confirm, confirmation} = useWallpaperConfirmation();
  const native = tauri.isTauri();
  const [catalog, setCatalog] = useState<WallpaperCatalog | null>(null);
  const [query, setQuery] = useState('');
@@ -170,7 +172,7 @@ export function WallpaperLibrary({scope, signInScope}: {scope: string; signInSco
   </Tooltip>
  );
  const applyItem = (item: CatalogItem) => async () => {
-  const stopQueue = confirmPersonalWallpaperOverride(scope, signInScope);
+  const stopQueue = await confirmPersonalWallpaperOverride(scope, signInScope, confirm);
   if (!stopQueue) return;
   const intent = beginWallpaperSelection(scope);
   try {
@@ -185,6 +187,7 @@ export function WallpaperLibrary({scope, signInScope}: {scope: string; signInSco
 
  return (
   <section aria-label="Мои обои" className="glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3">
+   {confirmation}
    <header className="flex items-center justify-between gap-2">
     <h3 className="text-sm font-semibold">Мои обои</h3>
     {folderAction(

@@ -21,6 +21,8 @@ mod win {
     use tokio_util::sync::CancellationToken;
 
     const UNAVAILABLE: &str = "Изолированный рендерер JavaScript-обоев недоступен. Можно выбрать статичное превью.";
+    const FRAME_FAILED: &str = "Изолированный веб-рендерер не выдал кадр.";
+    const FRAME_TIMEOUT: &str = "Истекло время ожидания кадра от изолированного веб-рендерера.";
     const IO_WAIT: Duration = Duration::from_secs(14);
     const MAX_TICKETS: usize = 32; // same native ticket bound as the video transport
     const HELPER: &str = "workshop-web-runtime/SombraWorkshopWeb.exe";
@@ -163,18 +165,18 @@ mod win {
         let job = lookup(&token).await?;
         let read = async {
             let mut stream = job.stream.lock().await;
-            stream.stdin.write_all(command.as_bytes()).await.map_err(|_| UNAVAILABLE)?;
-            stream.stdin.flush().await.map_err(|_| UNAVAILABLE)?;
-            let n = stream.stdout.read_u32_le().await.map_err(|_| UNAVAILABLE)? as usize;
-            if n < 45 || n > frame_bound(job.width, job.height)? { return Err(UNAVAILABLE); }
+            stream.stdin.write_all(command.as_bytes()).await.map_err(|_| FRAME_FAILED)?;
+            stream.stdin.flush().await.map_err(|_| FRAME_FAILED)?;
+            let n = stream.stdout.read_u32_le().await.map_err(|_| FRAME_FAILED)? as usize;
+            if n < 45 || n > frame_bound(job.width, job.height)? { return Err(FRAME_FAILED); }
             let mut bytes = vec![0u8; n];
-            stream.stdout.read_exact(&mut bytes).await.map_err(|_| UNAVAILABLE)?;
-            if !valid_png(&bytes, job.width, job.height) { return Err(UNAVAILABLE); }
+            stream.stdout.read_exact(&mut bytes).await.map_err(|_| FRAME_FAILED)?;
+            if !valid_png(&bytes, job.width, job.height) { return Err(FRAME_FAILED); }
             Ok(bytes)
         };
         let result = tokio::select! {
-            _ = job.stop.cancelled() => Err(UNAVAILABLE),
-            value = tokio::time::timeout(IO_WAIT, read) => value.unwrap_or(Err(UNAVAILABLE)),
+            _ = job.stop.cancelled() => Err(FRAME_FAILED),
+            value = tokio::time::timeout(IO_WAIT, read) => value.unwrap_or(Err(FRAME_TIMEOUT)),
         };
         if result.is_err() { stop(token).await; }
         result.map_err(|error| error.to_owned())

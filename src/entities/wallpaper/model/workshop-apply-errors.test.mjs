@@ -10,3 +10,14 @@ test('Apply toast admits fixed reasons only, never raw native errors or paths', 
   assert.equal(workshopApplyFailureDetail(reason), undefined);
  }
 });
+
+test('Reports bounded Web package and native renderer failures separately', () => {
+ for (const detail of [
+  'Не удалось прочитать локальный HTML/CSS-проект.',
+  'Веб-проект содержит изображение, которое не удалось загрузить в изолированный рендерер.',
+  'Изолированный рендерер JavaScript-обоев недоступен. Можно выбрать статичное превью.'
+ ]) {
+  assert.equal(workshopApplyFailureDetail(new Error(detail)), detail);
+  assert.equal(workshopApplyFailureDetail(detail + ' /workshop/asset'), undefined);
+ }
+});

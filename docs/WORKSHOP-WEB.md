@@ -1,9 +1,26 @@
 # Local Workshop Web wallpapers
 
-Web playback supports offline HTML and CSS, including animation and direct passive raster resources. It does not execute project JavaScript, WebGL pages, media, navigation, external styles, fonts or other fetches. Steam may label both supported and unsupported projects as Web. Use the existing explicit poster action when playback is unavailable.
+Web playback has two paths. Offline HTML/CSS and supported local raster resources run in the app’s opaque CSS-only frame, without project JavaScript. On Windows x64, compatible scripted or WebGL projects can instead run in the separately packaged, isolated WebView2 helper. Steam labels projects of both kinds as Web; a static poster does not establish that the live project is compatible. Use the explicit poster action when live playback is unavailable.
+
+| Workshop type | Live Sombra path | Main compatibility gap |
+| --- | --- | --- |
+| Video | Native video playback from the validated managed asset | Codec support follows the platform; the format label alone is insufficient. |
+| Scene | Pinned WebWallGL in the opaque frame, with indexed local resource reads | SceneScript and host access are disabled; advanced effects can be incomplete. |
+| Web, CSS only | Sanitized local HTML/CSS in the opaque frame | No project JavaScript, media, network fetch, fonts or navigation. |
+| Web, scripted | Windows x64 offline WebView2 helper | Supported bundled styles/scripts/rasters only. No workers, external fetch or real audio. |
+| Application | No live path | Sombra never runs a Workshop executable. |
+
+For scripted Web, the Windows helper carries only validated PNG frames out of the separately isolated renderer. A frame crosses the helper and Tauri boundary and is decoded in the app before the next request. This is not the direct browser composition used in [DeepSeek Harness Wallpaper Engine](https://github.com/elysia395/dsh-wallpaper-engine/blob/main/docs/HOW-IT-WORKS.md). A direct composition change must preserve the separate trust boundary, not run Workshop scripts in the main Tauri webview. A WE audio-listener callback currently receives silence. Successful live load does not imply audio reactivity.
+
+Apply retains the previous wallpaper until the new selection renders its first usable frame. Offline bundle, raster, renderer start, frame receipt, timeout and decode failures expose fixed descriptions rather than raw paths or untrusted project strings.
 
 The native packager opens only the project-authorized local files and builds a typed bounded envelope. Its header probe is not a validation decision; the frontend checks the envelope, parses markup as inert data with pinned parse5, and builds only fresh allowed nodes and CSS, preserving safe HTML/body classes and styles. Missing local CSS or a project with no supported content is rejected before changing the selected wallpaper.
 
-The renderer is a sandbox iframe with an opaque origin, restrictive offline CSP, and neither app IPC nor credential/storage access. The only generated script has a fresh CSP nonce and reads one boolean playback message from its parent to pause the existing CSS animations. It never evaluates Project JavaScript or sends events back. The default motion policy, reduced motion and activity/pause controls are applied without restarting a running document.
+The CSS-only renderer is a sandbox iframe with an opaque origin, restrictive offline CSP, and neither app IPC nor credential/storage access. The only generated script has a fresh CSP nonce and reads one boolean playback message from its parent to pause the existing CSS animations. It never evaluates Project JavaScript or sends events back. The default motion policy, reduced motion and activity/pause controls are applied without restarting a running document.
 
 Dependency licenses: [parse5 MIT](../public/notices/parse5-MIT.txt), [entities BSD-2-Clause](../public/notices/parse5-entities-BSD-2-Clause.txt).
+
+
+## Measuring scripted Web playback
+
+In a development build only, enter `sessionStorage.setItem('sombra.workshop.webTiming', '1')` in the Sombra DevTools console, then reapply the Web background. The debug console logs an aggregate every 120 decoded frames: decoded frames per second, average helper request-to-response time (includes capture and IPC), and average Blob-to-decoded-image time. This is not a GPU or paint FPS measure. The measurement carries no filenames, IDs, pointer positions or project content and resets on pause. To turn it off, remove the session key and reapply.

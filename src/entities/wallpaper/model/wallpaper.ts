@@ -241,8 +241,13 @@ async function saveBrowser(file: File): Promise<Asset> {
 }
 type WallpaperOverride = {requiresFrame: boolean; onCommitted: () => void};
 
-export async function commitImportedWallpaper(scope: string, intent: symbol, asset: Asset, signInScope?: string,
- override?: WallpaperOverride) {
+export async function commitImportedWallpaper(
+ scope: string,
+ intent: symbol,
+ asset: Asset,
+ signInScope?: string,
+ override?: WallpaperOverride
+) {
  if (override?.requiresFrame) {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -281,8 +286,13 @@ export async function commitImportedWallpaper(scope: string, intent: symbol, ass
  return true;
 }
 
-export async function importWallpaper(scope: string, file?: File, workshop = false, signInScope?: string,
- beforeCommit?: () => WallpaperOverride | undefined) {
+export async function importWallpaper(
+ scope: string,
+ file?: File,
+ workshop = false,
+ signInScope?: string,
+ beforeCommit?: () => Promise<WallpaperOverride | undefined> | undefined
+) {
  const intent = beginWallpaperSelection(scope);
  try {
   const asset = tauri.isTauri()
@@ -295,8 +305,8 @@ export async function importWallpaper(scope: string, file?: File, workshop = fal
    await remove(asset).catch(() => {});
    return;
   }
-  const override = beforeCommit?.();
-  if (beforeCommit && !override) {
+  const override = await beforeCommit?.();
+  if ((beforeCommit && !override) || currentWallpaperIntent(scope) !== intent) {
    await remove(asset).catch(() => {});
    return;
   }
@@ -452,7 +462,7 @@ export function useWallpaper(scope?: string) {
   () => null
  );
  const stage = typeof current === 'object' && current ? current : undefined;
- const resolved = useResolvedWallpaper(typeof current === 'string' ? current : stage?.raw ?? null);
+ const resolved = useResolvedWallpaper(typeof current === 'string' ? current : (stage?.raw ?? null));
  return {...resolved, stage};
 }
 

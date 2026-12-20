@@ -1,11 +1,25 @@
+import {useWallpaperConfirmation} from './use-wallpaper-confirmation';
 import {workshopWebMime} from '../model/web-wallpaper';
-import {acknowledgeWorkshopCatalog, forgetRemovedWorkshopItem, startWorkshopTransfer, transferActive, useWorkshopCompletedItems, useWorkshopDownloaderStatus, useWorkshopTransfer} from '../model/workshop-download';
+import {
+ acknowledgeWorkshopCatalog,
+ forgetRemovedWorkshopItem,
+ startWorkshopTransfer,
+ transferActive,
+ useWorkshopCompletedItems,
+ useWorkshopDownloaderStatus,
+ useWorkshopTransfer
+} from '../model/workshop-download';
 import {removeWorkshopCopy} from '../model/workshop-active-removal';
 import {overlayCompletedWorkshopItems} from '../model/workshop-installed';
 import {useWorkshopSteamHandoff} from '../model/workshop-steam-handoff';
 import {
- changeLocalCatalog, getLocalCatalogRevision, localCatalogCache, localCatalogIsChanging,
- scopedCatalogKey, useCatalogCacheEpoch, useLocalCatalogRevision
+ changeLocalCatalog,
+ getLocalCatalogRevision,
+ localCatalogCache,
+ localCatalogIsChanging,
+ scopedCatalogKey,
+ useCatalogCacheEpoch,
+ useLocalCatalogRevision
 } from '../model/workshop-catalog-cache';
 import {useCallback, useEffect, useId, useRef, useState, type ReactNode} from 'react';
 import {FolderOpen, Images, RefreshCw, Share2, Star, Unplug} from 'lucide-react';
@@ -18,8 +32,25 @@ import {Input} from '@/shared/ui/input';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
 import {FilterOptionsMenu} from '@/shared/ui/dropdown-menu/options-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
-import {FAVORITES, filterCatalog, INSTALLED_PAGE_SIZE, PAGE_SIZE, readFavorites, sortInstalledByAdded, workshopKind, workshopKinds} from '../model/catalog';
-import {beginWallpaperSelection, finishWallpaperSelection, currentWallpaperIntent, currentWallpaperSelection, setWallpaper, stageWallpaperApply, suspendWallpaperForRemoval} from '../model/wallpaper';
+import {
+ FAVORITES,
+ filterCatalog,
+ INSTALLED_PAGE_SIZE,
+ PAGE_SIZE,
+ readFavorites,
+ sortInstalledByAdded,
+ workshopKind,
+ workshopKinds
+} from '../model/catalog';
+import {
+ beginWallpaperSelection,
+ finishWallpaperSelection,
+ currentWallpaperIntent,
+ currentWallpaperSelection,
+ setWallpaper,
+ stageWallpaperApply,
+ suspendWallpaperForRemoval
+} from '../model/wallpaper';
 import {sceneMime} from '../model/scene-format';
 import {confirmPersonalWallpaperOverride} from '../model/workshop-manual-override';
 import {workshopApplyFailureDetail} from '../model/workshop-apply-errors';
@@ -88,6 +119,7 @@ function WorkshopCatalogContent({
  applyToSelf = false,
  signInScope
 }: WorkshopCatalogProps) {
+ const {confirm, confirmation} = useWallpaperConfirmation();
  const native = tauri.isTauri();
  const applyToastId = 'workshop-apply-' + useId();
  const [open, setOpen] = useState(initiallyOpen);
@@ -109,7 +141,7 @@ function WorkshopCatalogContent({
 
  const cacheKey = scopedCatalogKey('local', scope, signInScope ?? '');
  const localRevision = useLocalCatalogRevision();
- const [catalogSnapshot, setCatalog] = useState(() => native ? localCatalogCache.get(cacheKey) : undefined);
+ const [catalogSnapshot, setCatalog] = useState(() => (native ? localCatalogCache.get(cacheKey) : undefined));
  const [confirmedRevision, setConfirmedRevision] = useState<number>();
  const localConfirmed = confirmedRevision === localRevision && !localCatalogIsChanging();
  const localActionsAllowed = () => confirmedRevision === getLocalCatalogRevision() && !localCatalogIsChanging();
@@ -136,10 +168,13 @@ function WorkshopCatalogContent({
    window.removeEventListener('authchange', cancel);
   };
  }, [open, scope, signInScope, applyToastId]);
- useEffect(() => () => {
-  reads.current += 1;
-  shareRequest.current?.abort();
- }, []);
+ useEffect(
+  () => () => {
+   reads.current += 1;
+   shareRequest.current?.abort();
+  },
+  []
+ );
  const [error, setError] = useState('');
  const [catalogError, setCatalogError] = useState('');
  const visibleError = error || catalogError;
@@ -160,7 +195,8 @@ function WorkshopCatalogContent({
   setPage(0);
   if (catalogScroller.current) catalogScroller.current.scrollTop = 0;
  }
- const installedEmpty = tab === 'installed' && catalogSnapshot !== undefined && !catalog?.items.length && !busy && !visibleError;
+ const installedEmpty =
+  tab === 'installed' && catalogSnapshot !== undefined && !catalog?.items.length && !busy && !visibleError;
  const [favorites, setFavorites] = useState(() => {
   try {
    return readFavorites(localStorage.getItem(FAVORITES));
@@ -194,14 +230,17 @@ function WorkshopCatalogContent({
   },
   [onBusyChange]
  );
- const commitCatalogRead = useCallback((snapshot: WallpaperCatalog | null, revision: number) => {
-  if (revision !== getLocalCatalogRevision() || localCatalogIsChanging()) return;
-  localCatalogCache.set(cacheKey, snapshot);
-  setCatalog(snapshot);
-  setConfirmedRevision(revision);
-  setCatalogError('');
-  acknowledgeWorkshopCatalog(snapshot);
- }, [cacheKey]);
+ const commitCatalogRead = useCallback(
+  (snapshot: WallpaperCatalog | null, revision: number) => {
+   if (revision !== getLocalCatalogRevision() || localCatalogIsChanging()) return;
+   localCatalogCache.set(cacheKey, snapshot);
+   setCatalog(snapshot);
+   setConfirmedRevision(revision);
+   setCatalogError('');
+   acknowledgeWorkshopCatalog(snapshot);
+  },
+  [cacheKey]
+ );
  const readCatalog = useCallback(async () => {
   if (localCatalogIsChanging()) return;
   const revision = getLocalCatalogRevision();
@@ -210,7 +249,8 @@ function WorkshopCatalogContent({
    const snapshot = await tauri.commands.wallpapers.readCatalog();
    if (request === reads.current) commitCatalogRead(snapshot, revision);
   } catch (reason) {
-   if (request === reads.current && revision === getLocalCatalogRevision()) setCatalogError(reason instanceof Error ? reason.message : String(reason));
+   if (request === reads.current && revision === getLocalCatalogRevision())
+    setCatalogError(reason instanceof Error ? reason.message : String(reason));
   }
  }, [commitCatalogRead]);
  useEffect(() => {
@@ -245,11 +285,11 @@ function WorkshopCatalogContent({
    /* Session-only. */
   }
  }
- function apply(item: CatalogItem, poster = false) {
+ async function apply(item: CatalogItem, poster = false) {
   if (!localActionsAllowed()) return;
-  const stopQueue = confirmPersonalWallpaperOverride(scope, signInScope);
-  if (!stopQueue) return;
   const revision = getLocalCatalogRevision();
+  const stopQueue = await confirmPersonalWallpaperOverride(scope, signInScope, confirm);
+  if (!stopQueue || !localActionsAllowed() || revision !== getLocalCatalogRevision()) return;
   void run(async () => {
    const initial = currentWallpaperSelection(scope);
    const intent = beginWallpaperSelection(scope);
@@ -263,9 +303,12 @@ function WorkshopCatalogContent({
      if (copyRequest) void tauri.commands.wallpapers.cancelSceneCopy(copyRequest).catch(() => {});
     };
     request.signal.addEventListener('abort', cancelCopy, {once: true});
-    const asset = await tauri.commands.wallpapers.importCatalog(item.id, false, {poster, sceneCopyRequest: copyRequest}).catch(error => {
-     if (!request.signal.aborted) throw error;
-    }).finally(() => request.signal.removeEventListener('abort', cancelCopy));
+    const asset = await tauri.commands.wallpapers
+     .importCatalog(item.id, false, {poster, sceneCopyRequest: copyRequest})
+     .catch(error => {
+      if (!request.signal.aborted) throw error;
+     })
+     .finally(() => request.signal.removeEventListener('abort', cancelCopy));
     if (!asset) return;
     const selection = {mode: 'custom', asset} as const;
     let stage: ReturnType<typeof stageWallpaperApply> | undefined;
@@ -293,8 +336,12 @@ function WorkshopCatalogContent({
      stage?.settle(committed);
     }
    } catch (reason) {
-    if (!request.signal.aborted && applyRequest.current === request &&
-      revision === getLocalCatalogRevision() && stillCurrent()) {
+    if (
+     !request.signal.aborted &&
+     applyRequest.current === request &&
+     revision === getLocalCatalogRevision() &&
+     stillCurrent()
+    ) {
      toast.error('Не удалось установить фон', {id: applyToastId, description: workshopApplyFailureDetail(reason)});
     }
    } finally {
@@ -303,12 +350,12 @@ function WorkshopCatalogContent({
    }
   });
  }
- function share(item: CatalogItem) {
+ async function share(item: CatalogItem) {
   if (!onShare || !localActionsAllowed()) return;
   if (
-   !window.confirm(
+   !(await confirm(
     'Это заменит общий фон группы. Подтверди, что у тебя есть право делиться этим изображением с её участниками.'
-   )
+   ))
   )
    return;
   if (!localActionsAllowed()) return;
@@ -348,7 +395,14 @@ function WorkshopCatalogContent({
    const revision = getLocalCatalogRevision();
    const startedAfter = reads.current;
    const fresh = await tauri.commands.wallpapers.readCatalog();
-   if (signal.aborted || lock.current || revision !== getLocalCatalogRevision() || startedAfter !== reads.current || fresh?.folder !== folder) return false;
+   if (
+    signal.aborted ||
+    lock.current ||
+    revision !== getLocalCatalogRevision() ||
+    startedAfter !== reads.current ||
+    fresh?.folder !== folder
+   )
+    return false;
    if (!fresh.items.some(item => item.id === id && item.importKind)) return false;
    // This confirmed scan is now authoritative. Older full reads must not erase the found download.
    reads.current += 1;
@@ -357,7 +411,10 @@ function WorkshopCatalogContent({
   },
   [catalog?.folder, commitCatalogRead, localConfirmed]
  );
- const steamHandoff = useWorkshopSteamHandoff(native && open && localConfirmed && catalog?.folder ? scanPendingDownload : undefined, generation);
+ const steamHandoff = useWorkshopSteamHandoff(
+  native && open && localConfirmed && catalog?.folder ? scanPendingDownload : undefined,
+  generation
+ );
  const pick = () =>
   void run(async () => {
    const next = await changeLocalCatalog(() => tauri.commands.wallpapers.pickCatalog());
@@ -370,13 +427,32 @@ function WorkshopCatalogContent({
  const repairStatus = useWorkshopDownloaderStatus();
  const transfer = useWorkshopTransfer();
  function repair(item: CatalogItem) {
-  return item.retryDownload ? {
-   disabled: transferActive(transfer) || repairStatus !== 'ready',
-   start: () => void startWorkshopTransfer({id: item.id, title: item.title, kind: workshopKind(item.kind, item.tags, item.importKind), tags: item.tags, previewUrl: null}, true)
-  } : undefined;
+  return item.retryDownload
+   ? {
+      disabled: transferActive(transfer) || repairStatus !== 'ready',
+      start: () =>
+       void startWorkshopTransfer(
+        {
+         id: item.id,
+         title: item.title,
+         kind: workshopKind(item.kind, item.tags, item.importKind),
+         tags: item.tags,
+         previewUrl: null
+        },
+        true
+       )
+     }
+   : undefined;
  }
- function removeDownloaded(item: CatalogItem) {
-  if (!localActionsAllowed() || !item.managed || !window.confirm('Удалить скачанную в Sombra копию «' + item.title + '»?')) return;
+ async function removeDownloaded(item: CatalogItem) {
+  if (!localActionsAllowed() || !item.managed) return;
+  const revision = getLocalCatalogRevision();
+  if (
+   !(await confirm('Удалить скачанную в Sombra копию «' + item.title + '»?')) ||
+   !localActionsAllowed() ||
+   revision !== getLocalCatalogRevision()
+  )
+   return;
   void run(async () => {
    const request = new AbortController();
    removeRequest.current = request;
@@ -395,19 +471,29 @@ function WorkshopCatalogContent({
     });
     forgetRemovedWorkshopItem(item.id);
     return outcome;
-   }).catch(reason => {
-    if (request.signal.aborted) return undefined;
-    if (reason === 'workshop-in-use') throw new Error('Фон используется в другом окне или вкладке. Закройте его предпросмотр и попробуйте снова.');
-    if (reason === 'workshop-origin-unconfirmed') throw new Error('Не удалось подтвердить, что установлен именно этот экземпляр. Выберите другой фон и повторите удаление.');
-    throw reason;
-   }).finally(() => {
-    if (removeRequest.current === request) removeRequest.current = null;
-   });
+   })
+    .catch(reason => {
+     if (request.signal.aborted) return undefined;
+     if (reason === 'workshop-in-use')
+      throw new Error('Фон используется в другом окне или вкладке. Закройте его предпросмотр и попробуйте снова.');
+     if (reason === 'workshop-origin-unconfirmed')
+      throw new Error(
+       'Не удалось подтвердить, что установлен именно этот экземпляр. Выберите другой фон и повторите удаление.'
+      );
+     throw reason;
+    })
+    .finally(() => {
+     if (removeRequest.current === request) removeRequest.current = null;
+    });
    if (!result || request.signal.aborted) return;
-   setCatalog(current => current ? {...current, items: current.items.filter(entry => entry.id !== item.id)} : current);
+   setCatalog(current =>
+    current ? {...current, items: current.items.filter(entry => entry.id !== item.id)} : current
+   );
    await readCatalog();
-   if (result.fallbackNotSaved) setStatus('Копия убрана из каталога, но не удалось сохранить стандартный фон. Выберите фон снова.');
-   else if (result.outcome === 'cleanupPending') setStatus('Копия скрыта из каталога. Занятые файлы будут удалены позже, если они освободятся.');
+   if (result.fallbackNotSaved)
+    setStatus('Копия убрана из каталога, но не удалось сохранить стандартный фон. Выберите фон снова.');
+   else if (result.outcome === 'cleanupPending')
+    setStatus('Копия скрыта из каталога. Занятые файлы будут удалены позже, если они освободятся.');
   });
  }
  const card = (item: CatalogItem) => (
@@ -423,18 +509,22 @@ function WorkshopCatalogContent({
    onApply={apply}
    onRemove={removeDownloaded}
    favorite={localConfirmed ? {selected: favorites.has(item.id), toggle: () => toggleFavorite(item.id)} : undefined}
-   extra={localConfirmed && (
-    <WorkshopCardAction
-     label={'Избранное: ' + item.title}
-     tip="Избранное"
-     pressed={favorites.has(item.id)}
-     onClick={() => toggleFavorite(item.id)}
-    >
-     <Star className={favorites.has(item.id) ? 'fill-current' : undefined} />
-    </WorkshopCardAction>
-   )}
+   extra={
+    localConfirmed && (
+     <WorkshopCardAction
+      label={'Избранное: ' + item.title}
+      tip="Избранное"
+      pressed={favorites.has(item.id)}
+      onClick={() => toggleFavorite(item.id)}
+     >
+      <Star className={favorites.has(item.id) ? 'fill-current' : undefined} />
+     </WorkshopCardAction>
+    )
+   }
    secondary={
-    localConfirmed && onShare && (item.importKind === 'image' || item.previewMime) && (
+    localConfirmed &&
+    onShare &&
+    (item.importKind === 'image' || item.previewMime) && (
      <WorkshopCardAction
       label={item.importKind === 'image' ? 'Установить для группы' : 'Установить превью для группы'}
       disabled={busy}
@@ -456,14 +546,20 @@ function WorkshopCatalogContent({
    {installedEmpty && (
     <Empty className="min-h-36 content-center">
      <EmptyHeader>
-      <EmptyMedia><Images aria-hidden="true" /></EmptyMedia>
+      <EmptyMedia>
+       <Images aria-hidden="true" />
+      </EmptyMedia>
       <EmptyTitle>Нет установленных фонов</EmptyTitle>
      </EmptyHeader>
      <EmptyContent>
-      <Button type="button" size="sm" onClick={() => {
-       selectTab('online');
-       workshopTab.current?.focus();
-      }}>
+      <Button
+       type="button"
+       size="sm"
+       onClick={() => {
+        selectTab('online');
+        workshopTab.current?.focus();
+       }}
+      >
        Перейти в каталог
       </Button>
      </EmptyContent>
@@ -501,9 +597,12 @@ function WorkshopCatalogContent({
   <section
    aria-label="Каталог обоев Wallpaper Engine"
    className={
-    embedded ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3'
+    embedded
+     ? 'flex min-h-0 min-w-0 flex-1 flex-col'
+     : 'glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3'
    }
   >
+   {confirmation}
    {!embedded && (
     <header className="flex flex-wrap items-center justify-between gap-2">
      <h3 className="text-sm font-semibold">Каталог Wallpaper Engine</h3>
@@ -526,19 +625,17 @@ function WorkshopCatalogContent({
     </header>
    )}
    {open && (
-    <Tabs
-     value={tab}
-     onValueChange={selectTab}
-     className={embedded ? 'min-h-0 min-w-0 flex-1 gap-0' : 'min-w-0'}
-    >
-     <div
-      data-slot="workshop-toolbar"
-      className="border-glass-line grid shrink-0 gap-2 border-b px-3 py-2"
-     >
+    <Tabs value={tab} onValueChange={selectTab} className={embedded ? 'min-h-0 min-w-0 flex-1 gap-0' : 'min-w-0'}>
+     <div data-slot="workshop-toolbar" className="border-glass-line grid shrink-0 gap-2 border-b px-3 py-2">
       <div className="flex min-w-0 items-center justify-between gap-1.5">
-       <TabsList aria-label="Источник обоев" className="h-auto min-w-0 w-fit max-w-full flex-wrap gap-y-1 [&_[role=tab]]:shrink-0">
+       <TabsList
+        aria-label="Источник обоев"
+        className="h-auto w-fit max-w-full min-w-0 flex-wrap gap-y-1 [&_[role=tab]]:shrink-0"
+       >
         {native && <TabsTrigger value="installed">Установленные</TabsTrigger>}
-        <TabsTrigger ref={workshopTab} value="online">Steam Workshop</TabsTrigger>
+        <TabsTrigger ref={workshopTab} value="online">
+         Steam Workshop
+        </TabsTrigger>
         {native && <TabsTrigger value="favorites">Избранное</TabsTrigger>}
        </TabsList>
        <div className="flex min-w-0 flex-[0_1_17rem] items-center justify-end gap-1 [&>button]:shrink-0">
@@ -577,7 +674,9 @@ function WorkshopCatalogContent({
      <div
       ref={catalogScroller}
       data-slot="workshop-catalog-scroll"
-      className={embedded ? 'min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-3 [scrollbar-gutter:stable]' : 'min-w-0 space-y-3'}
+      className={
+       embedded ? 'min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] space-y-3 overflow-y-auto p-3' : 'min-w-0 space-y-3'
+      }
      >
       <TabsContent value="online" className="min-w-0">
        <WorkshopOnline
@@ -599,7 +698,14 @@ function WorkshopCatalogContent({
       <TabsContent value="installed" className="min-w-0">
        <div className="grid gap-3">
         {!catalog && (
-         <Button type="button" size="sm" variant="outline" disabled={busy} className="justify-self-start" onClick={pick}>
+         <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          className="justify-self-start"
+          onClick={pick}
+         >
           <FolderOpen />
           Выбрать папку Workshop или DSH
          </Button>

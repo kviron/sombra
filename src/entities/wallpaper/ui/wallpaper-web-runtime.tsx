@@ -1,10 +1,17 @@
 import {useEffect, useRef} from 'react';
 import {tauri} from '@/shared/api';
 
+import {webWallpaperTimings} from '../model/web-wallpaper-timing';
 import {wallpaperPointer} from '../model/web-wallpaper-pointer';
 
 /** PNG output; movement only is sampled while this backdrop is presented in the focused app. */
-export function WallpaperWebRuntime({token, frameRate, paused, onReady, onError}: {
+export function WallpaperWebRuntime({
+ token,
+ frameRate,
+ paused,
+ onReady,
+ onError
+}: {
  token: string;
  frameRate: number;
  paused: boolean;
@@ -18,6 +25,14 @@ export function WallpaperWebRuntime({token, frameRate, paused, onReady, onError}
  useEffect(() => {
   const img = image.current;
   if (!img) return;
+  let timings: ReturnType<typeof webWallpaperTimings> | undefined;
+  if (import.meta.env.DEV) {
+   try {
+    if (sessionStorage.getItem('sombra.workshop.webTiming') === '1') timings = webWallpaperTimings();
+   } catch {
+    // Metrics are optional even when the browser denies session storage.
+   }
+  }
   let alive = true;
   let scheduled = 0;
   let ready = false;
@@ -26,20 +41,27 @@ export function WallpaperWebRuntime({token, frameRate, paused, onReady, onError}
   let next = -Infinity;
   let shown: string | undefined;
   let loading: string | undefined;
-  let pointer: {x: number; y: number} | undefined;
-  const clearPointer = () => { pointer = undefined; };
+  let pointer: PointerEvent | undefined;
+  const clearPointer = () => {
+   pointer = undefined;
+  };
   const presented = () => !!img.closest('[data-wallpaper-transition="presented"]');
-  const inputVisible = () => presented() && document.hasFocus() && !document.hidden &&
+  const inputVisible = () =>
+   presented() &&
+   document.hasFocus() &&
+   !document.hidden &&
    !document.querySelector('[role="dialog"], [role="alertdialog"]');
   const move = (event: PointerEvent) => {
    if (current.current.paused || !inputVisible()) return clearPointer();
-   pointer = wallpaperPointer(event, img.getBoundingClientRect(), {width: img.naturalWidth, height: img.naturalHeight});
+   pointer = event;
   };
   window.addEventListener('pointermove', move, {capture: true, passive: true});
   document.documentElement.addEventListener('pointerleave', clearPointer);
   window.addEventListener('blur', clearPointer);
   document.addEventListener('visibilitychange', clearPointer);
-  const revoke = (url?: string) => {if (url) URL.revokeObjectURL(url);};
+  const revoke = (url?: string) => {
+   if (url) URL.revokeObjectURL(url);
+  };
   const frame = async (now: number) => {
    if (!alive || working) return;
    working = true;
@@ -50,19 +72,31 @@ export function WallpaperWebRuntime({token, frameRate, paused, onReady, onError}
     if (pausedInBrowser !== pause) {
      await tauri.commands.wallpapers.pauseWebRuntime(token, pause);
      pausedInBrowser = pause;
+     timings?.reset();
      if (!alive) return;
     }
     if (!pause && now >= next) {
      next = now + (policy.frameRate ? 1000 / policy.frameRate : 0);
-     const sample = pointer && inputVisible() ? pointer : undefined;
+     const sample =
+      pointer && inputVisible()
+       ? wallpaperPointer(pointer, img.getBoundingClientRect(), {width: img.naturalWidth, height: img.naturalHeight})
+       : undefined;
      clearPointer();
      // Piggyback on the single frame already in flight; unfinished events are never queued.
+     const requestAt = timings ? performance.now() : 0;
      const bytes = await tauri.commands.wallpapers.readWebFrame(token, sample);
+     const receivedAt = timings ? performance.now() : 0;
      if (!alive) return;
      loading = URL.createObjectURL(new Blob([bytes], {type: 'image/png'}));
      img.src = loading;
-     await img.decode();
+     await img.decode().catch(() => {
+      throw new Error('Веб-рендерер вернул кадр, который не удалось декодировать.');
+     });
      if (!alive) return;
+     if (timings) {
+      const report = timings.frame(requestAt, receivedAt, performance.now());
+      if (report) console.debug('[sombra:workshop-web] frame timing', report);
+     }
      revoke(shown);
      shown = loading;
      loading = undefined;
@@ -102,8 +136,18 @@ export function WallpaperWebRuntime({token, frameRate, paused, onReady, onError}
    revoke(shown);
   };
  }, [token]);
- useEffect(() => {wake.current?.();}, [paused]);
+ useEffect(() => {
+  wake.current?.();
+ }, [paused]);
 
- return <img ref={image} alt="" draggable={false} aria-hidden="true" data-wallpaper-web-runtime
-  className="pointer-events-none absolute inset-0 size-full select-none object-cover"/>;
+ return (
+  <img
+   ref={image}
+   alt=""
+   draggable={false}
+   aria-hidden="true"
+   data-wallpaper-web-runtime
+   className="pointer-events-none absolute inset-0 size-full object-cover select-none"
+  />
+ );
 }
