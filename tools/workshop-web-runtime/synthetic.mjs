@@ -1,4 +1,3 @@
-/* global process, Buffer */
 import fs from 'node:fs';
 import cp from 'node:child_process';
 import net from 'node:net';
