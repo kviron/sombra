@@ -24,11 +24,17 @@ pub(super) struct FrameSlot {
 impl FrameSlot {
     /// Overwrite a pending frame rather than queueing it. Never allocate a third buffer,
     /// even if a WebView callback is still holding a lease during cancellation.
+    #[cfg(test)]
     pub(super) fn publish(&self, pixels: &[u8], producer: Option<WgcProducerSample>) -> Result<bool, String> {
+        self.publish_if(pixels, producer, || true)
+    }
+
+    pub(super) fn publish_if(&self, pixels: &[u8], producer: Option<WgcProducerSample>, current: impl FnOnce() -> bool) -> Result<bool, String> {
         let mut state = self.state.lock().map_err(|_| "frame lock")?;
         if state.closed {
             return Ok(false);
         }
+        if !current() { return Ok(true); }
         let mut buffer = if let Some(buffer) = state.latest.take().map(|(bytes, _)| bytes).or_else(|| state.spare.take()) {
             buffer
         } else if state.allocated < MAX_BUFFERS {
@@ -44,7 +50,12 @@ impl FrameSlot {
         Ok(true)
     }
 
+    #[cfg(test)]
     pub(super) fn take(self: &Arc<Self>, timeout: Duration) -> Result<FrameLease, String> {
+        self.take_or_idle(timeout)?.ok_or_else(|| "WGC frame timeout".into())
+    }
+
+    pub(super) fn take_or_idle(self: &Arc<Self>, timeout: Duration) -> Result<Option<FrameLease>, String> {
         let state = self.state.lock().map_err(|_| "frame lock")?;
         let (mut state, _) = self
             .changed
@@ -55,12 +66,12 @@ impl FrameSlot {
         if state.closed {
             return Err("WGC source stopped".into());
         }
-        let (pixels, producer) = state.latest.take().ok_or("WGC first-frame timeout")?;
-        Ok(FrameLease {
+        let Some((pixels, producer)) = state.latest.take() else { return Ok(None); };
+        Ok(Some(FrameLease {
             pixels: Some(pixels),
             producer,
             slot: self.clone(),
-        })
+        }))
     }
 
     pub(super) fn discard(&self) {
@@ -155,6 +166,19 @@ mod tests {
         drop(latest);
         slot.publish(&[4; 16], None).unwrap();
         assert!(slot.take(NOW).unwrap().producer().is_none());
+    }
+
+    #[test]
+    fn idle_is_not_a_lease_and_cannot_replay_an_old_frame() {
+        let slot = Arc::new(FrameSlot::default());
+        assert!(slot.take_or_idle(NOW).unwrap().is_none());
+        slot.publish_if(&[3; 16], None, || false).unwrap();
+        assert!(slot.take_or_idle(NOW).unwrap().is_none());
+        slot.publish(&[4; 16], None).unwrap();
+        drop(slot.take_or_idle(NOW).unwrap().unwrap());
+        assert!(slot.take_or_idle(NOW).unwrap().is_none());
+        slot.close();
+        assert!(slot.take_or_idle(NOW).is_err());
     }
 
     #[test]

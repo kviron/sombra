@@ -23,6 +23,8 @@ try {
   let nextPng;
   let finishLatePng;
   const acknowledgements = [];
+  const requests = [];
+  let idleNext = false;
   window.chrome ??= {};
   window.chrome.webview = {
    addEventListener: (...args) => eventTarget.addEventListener(...args),
@@ -34,7 +36,14 @@ try {
   };
   window.__TAURI_INTERNALS__ = {
    invoke: async (name, args) => {
-    if (name === 'read_web_wallpaper_wgc') return null;
+    if (name === 'read_web_wallpaper_wgc') {
+     requests.push([args.seq, args.frameRate]);
+     if (idleNext) {
+      idleNext = false;
+      return {idle: true};
+     }
+     return null;
+    }
     if (name === 'ack_web_wallpaper_wgc') acknowledgements.push([args.seq, released]);
     if (name === 'read_web_wallpaper_frame') {
      if (args.token === 'late-png')
@@ -68,9 +77,14 @@ try {
   emit('active', 0, 4, 4, 64);
   await paint;
   const pixel = canvas.getContext('2d').getImageData(0, 0, 1, 1).data[3];
+  idleNext = true;
+  const idle = await raw.draw(undefined, true, 0);
+  const resumed = raw.draw(undefined, false, 30);
+  emit('active', 1, 4, 4, 64);
+  await resumed;
   const pending = outcome(raw.draw());
   raw.dispose();
-  emit('active', 1, 8, 8, 256);
+  emit('active', 2, 8, 8, 256);
   const stopped = await pending;
   const malformed = createWgcFrameTransport('malformed', document.createElement('canvas'));
   const invalid = outcome(malformed.draw());
@@ -106,6 +120,8 @@ try {
   png.dispose();
   return {
    acknowledgements,
+   requests,
+   idle,
    released,
    revoked,
    stopped,
@@ -121,8 +137,16 @@ try {
    pngCleared: !image.hasAttribute('src')
   };
  });
- assert.deepEqual(result.acknowledgements, [[0, 2]]);
- assert.equal(result.released, 3);
+ assert.deepEqual(result.acknowledgements, [
+  [0, 2],
+  [1, 3]
+ ]);
+ assert.deepEqual(result.requests.slice(1, 3), [
+  [1, 0],
+  [1, 30]
+ ]);
+ assert.deepEqual(result.idle, {idle: true});
+ assert.equal(result.released, 4);
  assert.equal(result.revoked, 2);
  assert.match(result.stopped, /отменён/);
  assert.match(result.badSize, /неожиданного размера/);

@@ -1,12 +1,13 @@
 import {tauri} from '@/shared/api';
 import {webWallpaperTimings} from './web-wallpaper-timing';
 
-type NativeWgcTiming = NonNullable<Awaited<ReturnType<typeof tauri.commands.wallpapers.readWebWgc>>>;
+type IdleFrame = {idle: true};
+type NativeWgcTiming = Exclude<Awaited<ReturnType<typeof tauri.commands.wallpapers.readWebWgc>>, IdleFrame | null>;
 export type WebPointerInput = {x: number; y: number; click?: boolean};
 type FrameTiming = NativeWgcTiming & {canvasUs: number; ackUs: number};
 
 export interface WebWallpaperTransport {
- draw(sample?: WebPointerInput, measure?: boolean): Promise<FrameTiming | undefined>;
+ draw(sample?: WebPointerInput, measure?: boolean, frameRate?: number): Promise<FrameTiming | IdleFrame | undefined>;
  extent(): {width: number; height: number};
  pause(value: boolean): Promise<void>;
  dispose(): void;
@@ -32,7 +33,12 @@ export function createWgcFrameTransport(token: string, canvas: HTMLCanvasElement
  let alive = true;
  let sequence = 0;
  let waitFrame:
-  | {sequence: number; resolve: (canvasUs: number) => void; measure: boolean; reject: (error: unknown) => void}
+  | {
+     sequence: number;
+     resolve: (canvasUs: number | undefined) => void;
+     measure: boolean;
+     reject: (error: unknown) => void;
+    }
   | undefined;
 
  const shared: Handler = event => {
@@ -84,23 +90,29 @@ export function createWgcFrameTransport(token: string, canvas: HTMLCanvasElement
   if (matches) pending.resolve(canvasUs);
  };
  bridge.addEventListener('sharedbufferreceived', shared);
- async function draw(sample?: WebPointerInput, measure = false) {
+ async function draw(sample?: WebPointerInput, measure = false, frameRate?: number) {
   if (!alive) return;
   if (waitFrame) throw new Error('Кадр веб-обоев уже обрабатывается.');
-  const nextSeq = sequence++;
+  const nextSeq = sequence;
   let timer = 0;
   try {
-   const painted = new Promise<number>((resolve, reject) => {
+   const painted = new Promise<number | undefined>((resolve, reject) => {
     waitFrame = {sequence: nextSeq, resolve, reject, measure};
     timer = window.setTimeout(() => reject(new Error('Истекло время ожидания кадра веб-обоев.')), 5000);
    });
    const [native, canvasUs] = await Promise.all([
-    tauri.commands.wallpapers.readWebWgc(token, nextSeq, sample, measure),
+    tauri.commands.wallpapers.readWebWgc(token, nextSeq, sample, measure, frameRate).then(result => {
+     if (result && 'idle' in result) waitFrame?.resolve(undefined);
+     return result;
+    }),
     painted
    ]);
    if (!alive) return;
+   if (native && 'idle' in native) return native;
+   if (canvasUs === undefined) throw new Error('Веб-рендерер не подтвердил кадр.');
    const ackStart = measure ? performance.now() : 0;
    await tauri.commands.wallpapers.ackWebWgc(token, nextSeq);
+   sequence++;
    if (measure && native) return {...native, canvasUs, ackUs: (performance.now() - ackStart) * 1000};
   } finally {
    window.clearTimeout(timer);

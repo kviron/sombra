@@ -1,7 +1,7 @@
 //! Experimental WGC data path. Not an authority for choosing a window.
 use super::WgcProducerSample;
 use std::{
-    sync::{atomic::{AtomicU64, Ordering}, Arc},
+    sync::{atomic::{AtomicU32, AtomicU64, Ordering}, Arc},
     time::{Duration, Instant},
 };
 use windows_capture::{capture::{CaptureControl,Context,GraphicsCaptureApiHandler},
@@ -13,9 +13,11 @@ mod copy_budget;
 mod frame_slot;
 mod identity;
 mod opacity;
+mod readback_admission;
 use copy_budget::CopyBudget;
 use frame_slot::{FrameLease, FrameSlot};
 use identity::{Identity,VerifiedWindow};
+use readback_admission::ReadbackAdmission;
 type Queue=Arc<FrameSlot>;
 struct Sink {
     queue: Queue,
@@ -26,26 +28,24 @@ struct Sink {
     bytes: usize,
     measurement: Arc<AtomicU64>,
     cadence: Option<(u64, Instant, u64)>,
-    copy_budget: Option<CopyBudget>,
+    copy_budget: Option<(u64, CopyBudget)>,
+    budget_enabled: bool,
+    admission: Arc<ReadbackAdmission>,
 }
 impl GraphicsCaptureApiHandler for Sink {
-    type Flags=(Queue,Arc<VerifiedWindow>,i32,i32,usize,Arc<AtomicU64>,bool);
+    type Flags=(Queue,Arc<VerifiedWindow>,i32,i32,usize,Arc<AtomicU64>,bool,Arc<ReadbackAdmission>);
     type Error=String;
     fn new(ctx:Context<Self::Flags>)->Result<Self,String>{
-        let (queue, source, width, height, bytes, measurement, limit_copies) = ctx.flags;
+        let (queue, source, width, height, bytes, measurement, budget_enabled, admission) = ctx.flags;
         Ok(Self {
             queue, source, scratch: Vec::new(), width, height, bytes, measurement, cadence: None,
-            copy_budget: limit_copies.then(CopyBudget::new),
+            copy_budget: None, budget_enabled, admission,
         })
     }
     fn on_frame_arrived(&mut self,frame:&mut Frame,control:InternalCaptureControl)->Result<(),String>{
-        if !self.source.is_current(self.width,self.height) ||
-            frame.width()!=self.width as u32 || frame.height()!=self.height as u32 {
-            self.queue.close();control.stop();return Err("unexpected source identity or extent".into());
-        }
         let epoch = self.measurement.load(Ordering::Relaxed);
         let received = (epoch & 1 != 0).then(Instant::now);
-        // Keep counting verified source callbacks even if the copy budget drops one.
+        // Count source callbacks independently of demand and copy admission.
         let mut producer = received.map(|received| {
             let cadence = self.cadence.get_or_insert((epoch, received, 0));
             if cadence.0 != epoch {
@@ -59,7 +59,16 @@ impl GraphicsCaptureApiHandler for Sink {
                 readback_us: 0,
             }
         });
-        if let Some(budget) = self.copy_budget.as_mut() {
+        let Some(permit) = self.admission.admit() else { return Ok(()); };
+        if !self.source.is_current(self.width,self.height) ||
+            frame.width()!=self.width as u32 || frame.height()!=self.height as u32 {
+            self.queue.close();control.stop();return Err("unexpected source identity or extent".into());
+        }
+        if permit.producer() && self.budget_enabled {
+            if self.copy_budget.as_ref().is_none_or(|(generation, _)| *generation != permit.generation()) {
+                self.copy_budget = Some((permit.generation(), CopyBudget::new()));
+            }
+            let (_, budget) = self.copy_budget.as_mut().expect("copy budget initialized");
             let timestamp = frame.timestamp().ok().map(|value| value.Duration);
             if !budget.admit(timestamp, received.unwrap_or_else(Instant::now)) {
                 return Ok(());
@@ -72,7 +81,7 @@ impl GraphicsCaptureApiHandler for Sink {
         }
         let pixels=buffer.as_nopadding_buffer(&mut self.scratch);
         if pixels.len()!=self.bytes {self.queue.close();control.stop();return Err("unexpected source bytes".into());}
-        if !self.queue.publish(pixels, producer)? {control.stop();}
+        if !self.queue.publish_if(pixels, producer, || self.admission.current(&permit))? {control.stop();}
         Ok(())
     }
     fn on_closed(&mut self)->Result<(),String>{self.queue.close();Ok(())}
@@ -81,12 +90,26 @@ pub(super) struct Capture {
     control:Option<CaptureControl<Sink,String>>,
     queue:Queue, source:Arc<VerifiedWindow>, width:i32, height:i32,
     measurement: Arc<AtomicU64>,
+    admission: Arc<ReadbackAdmission>,
+    frame_rate: AtomicU32,
 }
 impl Capture {
-    pub(super) fn next(&self)->Result<FrameLease,String>{
-        if !self.source.is_current(self.width,self.height){return Err("WGC identity changed".into());}
-        let frame=self.queue.take(Duration::from_secs(3))?;
-        if !self.source.is_current(self.width,self.height){return Err("WGC source stopped".into());}
+    pub(super) fn next(&self, desired: Option<u32>, first: bool)->Result<Option<FrameLease>,String>{
+        if !self.current(){return Err("WGC identity changed".into());}
+        let frame_rate = match desired {
+            Some(rate @ (15 | 30 | 60)) => rate,
+            Some(_) => 0,
+            None => self.frame_rate.load(Ordering::Acquire),
+        };
+        if self.frame_rate.swap(frame_rate, Ordering::AcqRel) != frame_rate {
+            self.discard();
+        }
+        self.admission.prepare(frame_rate == 60);
+        let frame=self.queue.take_or_idle(if first { Duration::from_secs(3) } else { Duration::from_millis(120) })?;
+        if !self.current(){return Err("WGC source stopped".into());}
+        if frame.is_none() && (first || self.control.as_ref().is_none_or(|control| control.is_finished())) {
+            return Err("WGC first-frame timeout or capture closed".into());
+        }
         Ok(frame)
     }
 }
@@ -95,7 +118,7 @@ impl Drop for Capture {
 }
 
 impl Capture {
-    pub(super) fn open(record:&[u8;20],width:u32,height:u32,prefer_high_cadence:bool)->Result<Self,String>{
+    pub(super) fn open(record:&[u8;20],width:u32,height:u32,frame_rate:u32)->Result<Self,String>{
         let width=i32::try_from(width).map_err(|_|"WGC width")?;
         let height=i32::try_from(height).map_err(|_|"WGC height")?;
         let bytes=usize::try_from(i64::from(width)*i64::from(height)*4).map_err(|_|"WGC size")?;
@@ -103,26 +126,25 @@ impl Capture {
         let identity=Identity::from_record(record).ok_or("invalid helper record")?;
         let source=Arc::new(VerifiedWindow::new(identity,width,height).ok_or("source identity or extent unverified")?);
         let measurement = Arc::new(AtomicU64::new(0));
-        let start = |interval, limit_copies| {
+        let admission = Arc::new(ReadbackAdmission::new());
+        admission.reset(frame_rate == 60);
+        let start = |interval, budget_enabled| {
             let queue = Queue::default();
             let control = Sink::start_free_threaded(Settings::new(Window::from_raw_hwnd(source.raw_hwnd()),
                 CursorCaptureSettings::WithoutCursor,DrawBorderSettings::Default,SecondaryWindowSettings::Exclude,
                 interval,DirtyRegionSettings::Default,ColorFormat::Rgba8,
-                (queue.clone(),source.clone(),width,height,bytes,measurement.clone(),limit_copies))).map_err(|e|e.to_string())?;
+                (queue.clone(),source.clone(),width,height,bytes,measurement.clone(),budget_enabled,admission.clone()))).map_err(|e|e.to_string())?;
             Ok::<_, String>((control, queue))
         };
-        // A fixed minimum can discard clustered source frames at high refresh rates.
-        // For the 60 FPS preference, accept native delivery and budget the expensive copies instead.
-        // The capture crate checks support on its own initialized Windows thread.
-        let (control, queue) = if prefer_high_cadence {
-            start(MinimumUpdateIntervalSettings::Custom(Duration::ZERO), true).or_else(|_| {
-                if !source.is_current(width,height) { return Err("WGC identity changed".into()); }
-                start(MinimumUpdateIntervalSettings::Default, false)
-            })?
-        } else {
-            start(MinimumUpdateIntervalSettings::Default, false)?
-        };
-        Ok(Self{control:Some(control),queue,source,width,height,measurement})
+        // A single native session spans all FPS choices. Auto needs Zero to
+        // avoid stacking a native throttle on its demand-driven reads; older
+        // Windows keeps Default. Explicit 60 retains its proven copy budget
+        // only when Zero is available. The gate runs before GPU readback.
+        let (control, queue) = start(MinimumUpdateIntervalSettings::Custom(Duration::ZERO), true).or_else(|_| {
+            if !source.is_current(width,height) { return Err("WGC identity changed".into()); }
+            start(MinimumUpdateIntervalSettings::Default, false)
+        })?;
+        Ok(Self{control:Some(control),queue,source,width,height,measurement,admission,frame_rate: frame_rate.into()})
     }
     /// The low bit enables clocks; a new epoch prevents a pending pre-toggle frame from being reported.
     pub(super) fn set_measurement(&self, measure: bool) -> u64 {
@@ -136,6 +158,7 @@ impl Capture {
 
     pub(super) fn current(&self)->bool {self.source.is_current(self.width,self.height)}
     pub(super) fn discard(&self) {
+        self.admission.suspend();
         self.queue.discard();
     }
 }

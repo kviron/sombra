@@ -39,6 +39,11 @@ try {
     if (name === 'start_web_wallpaper_runtime') return 'mock-png';
     if (name === 'read_web_wallpaper_wgc') {
      if (globalThis.breakWgc) throw Error('Generic capture failure');
+     if (globalThis.idleWgc) {
+      await new Promise(resolve => setTimeout(resolve, 120));
+      return {idle: true};
+     }
+     await new Promise(resolve => setTimeout(resolve, 5));
      const rgba = new Uint8ClampedArray(32 * 32 * 4);
      for (let i = 0; i < rgba.length; i += 4) {
       rgba[i] = ++c % 200;
@@ -78,7 +83,12 @@ try {
   const DOM = await import('/node_modules/.vite/deps/react-dom_client.js');
   const {createRoot} = DOM.default ?? DOM;
   const {WallpaperCrossfade} = await import('/src/app/providers/ThemeProvider/ui/WallpaperCrossfade.tsx');
+  const {WallpaperPlaybackSettings} = await import('/src/app/providers/ThemeProvider/ui/WallpaperPlaybackSettings.tsx');
+  const {defaultWallpaperPlayback, setWallpaperPlayback, useWallpaperPlayback} =
+   await import('/src/app/providers/ThemeProvider/lib/wallpaper-playback.ts');
+  const {TooltipProvider} = await import('/src/shared/ui/tooltip.tsx');
   await import('/src/app/styles/index.css');
+  setWallpaperPlayback({...defaultWallpaperPlayback, frameRate: 30});
   const mime = 'application/x-sombra-workshop-web+json';
   const content = {
    version: 1,
@@ -89,8 +99,9 @@ try {
   };
   const url = URL.createObjectURL(new Blob(['SOMBRA-WEB/1\n' + JSON.stringify(content)], {type: mime}));
   const root = createRoot(document.querySelector('#fixture'));
-  root.render(
-   h(
+  function Layout() {
+   const {frameRate} = useWallpaperPlayback();
+   return h(
     'main',
     {className: 'relative isolate min-h-dvh'},
     h(WallpaperCrossfade, {
@@ -100,7 +111,7 @@ try {
      filter: '',
      pauseWhenInactive: true,
      pauseWhenHidden: true,
-     frameRate: 30,
+     frameRate,
      onError: () => {
       globalThis.fallbackFailed = true;
      }
@@ -121,9 +132,15 @@ try {
       },
       'Trusted UI action'
      )
+    ),
+    h(
+     'aside',
+     {style: {position: 'fixed', right: 0, bottom: 0, width: '340px'}},
+     h(TooltipProvider, null, h(WallpaperPlaybackSettings))
     )
-   )
-  );
+   );
+  }
+  root.render(h(Layout));
  });
  const presented = '[data-wallpaper-transition="presented"]';
  await page.locator(presented + ' canvas[data-wallpaper-web-runtime]').waitFor();
@@ -133,6 +150,48 @@ try {
   255
  );
  const count = name => page.evaluate(name => globalThis.calls.filter(c => c.name === name).length, name);
+ const measurements = {};
+ for (const [mode, label] of [
+  [15, '15 кадров/с'],
+  [30, '30 кадров/с'],
+  [60, '60 кадров/с'],
+  [0, 'Авто, как в файле']
+ ]) {
+  const button = page.getByRole('button', {name: label});
+  await button.click();
+  await page.waitForFunction(
+   mode => globalThis.calls.some(c => c.name === 'read_web_wallpaper_wgc' && c.args.frameRate === mode),
+   mode
+  );
+  await page.waitForTimeout(100);
+  const before = await count('ack_web_wallpaper_wgc');
+  const start = Date.now();
+  await page.waitForTimeout(750);
+  measurements[mode] = (((await count('ack_web_wallpaper_wgc')) - before) * 1000) / (Date.now() - start);
+  assert.equal(await count('start_web_wallpaper_wgc'), 1);
+  assert.equal(await count('stop_web_wallpaper_wgc'), 0);
+ }
+ assert.ok(Math.abs(measurements[15] - 15) <= 4, JSON.stringify(measurements));
+ assert.ok(Math.abs(measurements[30] - 30) <= 5, JSON.stringify(measurements));
+ assert.ok(Math.abs(measurements[60] - 60) <= 8, JSON.stringify(measurements));
+ assert.ok(measurements[0] > 70, JSON.stringify(measurements));
+ await page.evaluate(() => {
+  globalThis.idleWgc = true;
+ });
+ await page.waitForTimeout(200);
+ const beforeIdle = await count('ack_web_wallpaper_wgc');
+ await page.waitForTimeout(350);
+ assert.equal(await count('ack_web_wallpaper_wgc'), beforeIdle);
+ assert.equal(await count('start_web_wallpaper_runtime'), 0);
+ await page.evaluate(() => {
+  globalThis.idleWgc = false;
+ });
+ await page.waitForFunction(
+  before => globalThis.calls.filter(c => c.name === 'ack_web_wallpaper_wgc').length > before,
+  beforeIdle
+ );
+ await page.getByRole('button', {name: '30 кадров/с'}).click();
+ console.log('Mock-native Chromium rates (real Appearance setting, one WGC token, no ACK while idle):', measurements);
  // Match the narrow, maximized, restored and rapidly changing host sizes while
  // the mocked native helper keeps sending the same 32×32 source extent.
  async function keepDrawingAcrossResize(element, frameCommand) {

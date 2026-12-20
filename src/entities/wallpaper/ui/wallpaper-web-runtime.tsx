@@ -101,8 +101,8 @@ export function WallpaperWebRuntime({
   window.addEventListener('click', leftClick, {passive: true});
   document.documentElement.addEventListener('pointerleave', clearPointer);
   window.addEventListener('blur', clearPointer);
-  const shouldScheduleByDeadline = () =>
-   raw && ready && current.current.frameRate === 60 && !document.hidden && presented();
+  const shouldPumpWgc = () => raw && ready && !document.hidden && presented();
+  const shouldScheduleByDeadline = () => shouldPumpWgc() && current.current.frameRate > 0;
   const cancelScheduled = () => {
    cancelAnimationFrame(scheduled);
    if (deadlineTimer !== undefined) window.clearTimeout(deadlineTimer);
@@ -153,11 +153,13 @@ export function WallpaperWebRuntime({
      // Piggyback on the single frame already in flight; unfinished events are never queued.
      const measure = raw && stats.enabled() && !document.hidden && presented();
      const requestAt = measure ? performance.now() : undefined;
-     const timing = await transport.draw(sample, measure);
+     const timing = await transport.draw(sample, measure, policy.frameRate);
      const ackAt = measure ? performance.now() : undefined;
      if (!alive) return;
+     const fresh = !timing || !('idle' in timing);
      const measured =
       timing &&
+      fresh &&
       requestAt !== undefined &&
       ackAt !== undefined &&
       !current.current.paused &&
@@ -170,11 +172,11 @@ export function WallpaperWebRuntime({
        ? {...timing, requestUs: (ackAt - requestAt) * 1000, idleUs: (requestAt - lastMeasuredAckAt) * 1000}
        : undefined;
      lastMeasuredAckAt = measured ? ackAt : undefined;
-     if (!current.current.paused && current.current.presentedByRenderer) {
+     if (fresh && !current.current.paused && current.current.presentedByRenderer) {
       const {width, height} = transport.extent();
       stats.frame(width, height, ackAt, measuredTiming);
      }
-     if (!ready) {
+     if (fresh && !ready) {
       ready = true;
       current.current.onReady();
      }
@@ -189,7 +191,11 @@ export function WallpaperWebRuntime({
    if (!alive) return;
    if (ready && current.current.paused !== pausedInBrowser) void frame(performance.now());
    else if (!pausedInBrowser) {
-    if (shouldScheduleByDeadline()) {
+    if (shouldPumpWgc() && current.current.frameRate === 0) {
+     // Auto asks for the next new native frame immediately after release + ACK.
+     // No second display tick, timer clamp, duplicate paint or artificial FPS cap.
+     void frame(performance.now());
+    } else if (shouldScheduleByDeadline()) {
      // A serial draw can finish after the next refresh. Wake at its cap deadline
      // instead of waiting for an additional refresh after ACK.
      deadlineTimer = window.setTimeout(
@@ -237,7 +243,7 @@ export function WallpaperWebRuntime({
  }, [token, raw]);
  useEffect(() => {
   wake.current?.();
- }, [paused]);
+ }, [paused, frameRate]);
 
  if (raw)
   return (

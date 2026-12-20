@@ -21,16 +21,23 @@ async function simulate({
  pauseAt,
  resumeAt,
  hideAt,
- showAt
+ showAt,
+ drawMs = 17,
+ transitions = [],
+ idleAt
 } = {}) {
  const tick = 1000 / 60;
  const events = new Map();
  const listeners = new Map();
  const starts = [];
+ const rates = [];
+ const stats = [];
  const pauses = [];
  const errors = [];
  const refs = [];
  const effects = [];
+ let currentRate = frameRate;
+ let paused = false;
  let now = 0,
   id = 0,
   ref = 0,
@@ -57,13 +64,15 @@ async function simulate({
   return schedule(at, () => callback(at));
  };
  const transport = {
-  draw: () => {
+  draw: (_pointer, _measure, rate) => {
    starts.push(now);
+   rates.push(rate);
    peak = Math.max(peak, ++inFlight);
+   const idle = idleAt && now >= idleAt;
    return new Promise(resolve =>
-    schedule(now + 17, () => {
+    schedule(now + (idle ? 120 : drawMs), () => {
      inFlight--;
-     resolve();
+     resolve(idle ? {idle: true} : undefined);
     })
    );
   },
@@ -94,7 +103,15 @@ async function simulate({
   },
   '../model/video-frame-pacing': pacing,
   '../model/use-wallpaper-web-audio': {useWallpaperWebAudio() {}},
-  '../model/wallpaper-render-stats': {createWallpaperWebStats: () => ({reset() {}, enabled: () => false, frame() {}})},
+  '../model/wallpaper-render-stats': {
+   createWallpaperWebStats: () => ({
+    reset() {},
+    enabled: () => false,
+    frame() {
+     stats.push(now);
+    }
+   })
+  },
   '../model/web-frame-transport': {createWgcFrameTransport: () => transport, createPngFrameTransport: () => transport},
   '../model/web-wallpaper-pointer': {}
  };
@@ -108,20 +125,26 @@ async function simulate({
   requestAnimationFrame,
   cancelAnimationFrame: cancel
  });
- function render(paused) {
+ function render(isPaused) {
+  paused = isPaused;
   ref = effect = 0;
   flush = [];
   exports.WallpaperWebRuntime({
    token: 'wallpaper',
    raw,
-   frameRate,
-   paused,
+   frameRate: currentRate,
+   paused: isPaused,
    onReady() {},
    onError: error => errors.push(error)
   });
   for (const callback of flush) callback();
  }
  render(false);
+ for (const [at, rate] of transitions)
+  schedule(at, () => {
+   currentRate = rate;
+   render(paused);
+  });
  if (pauseAt) schedule(pauseAt, () => render(true));
  if (resumeAt) schedule(resumeAt, () => render(false));
  for (const [at, hidden] of [
@@ -144,7 +167,7 @@ async function simulate({
  }
  assert.deepEqual(errors, []);
  assert.equal(peak, 1);
- return {starts, pauses, tick};
+ return {starts, pauses, tick, rates, stats};
 }
 
 test('explicit 60 FPS WGC does not wait a second display tick after a 17 ms draw', async () => {
@@ -153,8 +176,22 @@ test('explicit 60 FPS WGC does not wait a second display tick after a 17 ms draw
  assert.ok(starts.slice(1).every((time, index) => time - starts[index] >= 17 - 1e-8));
 });
 
-test('Auto, 30 FPS, PNG, hidden and non-presented layers keep the old cadence', async () => {
- for (const options of [{frameRate: 0}, {frameRate: 30}, {raw: false}, {visible: false}, {presented: false}]) {
+test('visible Auto immediately consumes fresh WGC frames above 60 without duplicate requests', async () => {
+ const {starts} = await simulate({frameRate: 0, drawMs: 1000 / 144});
+ assert.ok(starts.length >= 137 && starts.length <= 145, String(starts.length));
+ assert.ok(starts.slice(1).every((time, index) => time - starts[index] >= 1000 / 144 - 1e-8));
+});
+
+test('visible explicit WGC limits remain close to 15/30/60 with a fast source', async () => {
+ for (const rate of [15, 30, 60]) {
+  const {starts, rates} = await simulate({frameRate: rate, drawMs: 7});
+  assert.ok(Math.abs(starts.length - rate) <= 1, `requested=${rate}, observed=${starts.length}`);
+  assert.ok(rates.every(value => value === rate));
+ }
+});
+
+test('PNG, hidden and non-presented layers keep display-tick pacing', async () => {
+ for (const options of [{raw: false}, {visible: false}, {presented: false}]) {
   const {starts, tick} = await simulate(options);
   assert.ok(starts.length <= 31);
   assert.ok(starts.slice(options.raw === false ? 1 : 0).every(t => Math.abs(t / tick - Math.round(t / tick)) < 1e-8));
@@ -169,4 +206,23 @@ test('pause during a draw and restore the old cadence while hidden', async () =>
   starts.filter(time => time >= 420 && time < 700).every(t => Math.abs(t / tick - Math.round(t / tick)) < 1e-8)
  );
  assert.ok(starts.filter(time => time >= 730).length >= 14);
+});
+
+test('same transport hot-switches from 60 through 15/30 to uncapped Auto', async () => {
+ const {rates, starts} = await simulate({
+  drawMs: 7,
+  transitions: [
+   [250, 15],
+   [400, 30],
+   [600, 0]
+  ]
+ });
+ assert.deepEqual([...new Set(rates)], [60, 15, 30, 0]);
+ assert.ok(starts.filter((time, index) => time > 610 && rates[index] === 0).length > 45);
+});
+
+test('an idle WGC read is not reported as a displayed frame and retries without restarting', async () => {
+ const {starts, stats} = await simulate({frameRate: 0, drawMs: 7, idleAt: 350});
+ assert.ok(starts.filter(time => time >= 350).length >= 5);
+ assert.equal(stats.filter(time => time >= 480).length, 0);
 });

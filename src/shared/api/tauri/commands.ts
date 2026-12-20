@@ -73,7 +73,13 @@ export const commands = {
   setWebAudio: (token: string, raw: boolean, enabled: boolean, revision: number) =>
    invoke<void>('set_web_wallpaper_audio', {token, raw, enabled, revision}),
   startWebWgc: (id: string, frameRate?: number) => invoke<string | null>('start_web_wallpaper_wgc', {id, frameRate}),
-  readWebWgc: (token: string, seq: number, pointer?: {x: number; y: number; click?: boolean}, measure = false) =>
+  readWebWgc: (
+   token: string,
+   seq: number,
+   pointer?: {x: number; y: number; click?: boolean},
+   measure = false,
+   frameRate?: number
+  ) =>
    invoke<{
     pointerUs: number;
     captureUs: number;
@@ -83,11 +89,12 @@ export const commands = {
     copyUs: number;
     scriptPostUs: number;
     producer?: {epoch: number; sequence: number; receivedUs: number; readbackUs: number};
-   } | null>('read_web_wallpaper_wgc', {
+   } | {idle: true} | null>('read_web_wallpaper_wgc', {
     token,
     seq,
     pointer,
-    measure
+    measure,
+    frameRate
    }),
   ackWebWgc: (token: string, seq: number) => invoke<void>('ack_web_wallpaper_wgc', {token, seq}),
   pauseWebWgc: (token: string, paused: boolean) => invoke<void>('pause_web_wallpaper_wgc', {token, paused}),

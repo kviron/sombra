@@ -1,6 +1,6 @@
 import type {tauri} from '@/shared/api';
 
-type NativeWgcTiming = NonNullable<Awaited<ReturnType<typeof tauri.commands.wallpapers.readWebWgc>>>;
+type NativeWgcTiming = Exclude<Awaited<ReturnType<typeof tauri.commands.wallpapers.readWebWgc>>, {idle: true} | null>;
 type ProducerSample = NonNullable<NativeWgcTiming['producer']>;
 type WgcTiming = {
  pointerUs: number;
