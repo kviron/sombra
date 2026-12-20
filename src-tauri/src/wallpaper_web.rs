@@ -376,18 +376,37 @@ mod tests {
     }
 
     #[test]
-    fn property_count_is_bounded_and_linked_manifest_defaults_are_not_read() {
+    fn large_manifest_defaults_keep_case_and_are_atomic_at_the_byte_budget() {
         let temp = Fixture::new();
+        let entry = temp.0.join("index.html");
+        fs::write(&entry, "<canvas></canvas>").unwrap();
         let mut values = serde_json::Map::new();
-        for i in 0..96 {
-            values.insert(format!("setting_{i}"), serde_json::json!({"type": "slider", "value": i}));
+        for i in 0..398 {
+            values.insert(format!("Setting_{i}"), serde_json::json!({"type": "slider", "value": i}));
         }
-        let manifest = serde_json::json!({"general":{"properties":values}}).to_string();
+        values.insert("date_isDate".into(), serde_json::json!({"type": "bool", "value": true}));
+        values.insert("date_isdate".into(), serde_json::json!({"type": "bool", "value": false}));
+        values.insert("ToString".into(), serde_json::json!({"type": "textinput", "value": "skip"}));
         let path = temp.0.join("project.json");
-        let other = temp.0.join("other.json");
+        let encode = |values| serde_json::json!({"general":{"properties":values}}).to_string();
+        let manifest = encode(values.clone());
         fs::write(&path, &manifest).unwrap();
-        assert_eq!(properties::read(&temp.0).len(), 64);
+        let encoded = bundle(&entry).unwrap();
+        let package: serde_json::Value = serde_json::from_slice(encoded.strip_prefix(MAGIC).unwrap()).unwrap();
+        let defaults = package["property_defaults"].as_object().unwrap();
+        assert_eq!(defaults.len(), 400);
+        assert_eq!(defaults["date_isDate"], true);
+        assert_eq!(defaults["date_isdate"], false);
+        assert_eq!(defaults["Setting_397"], 397.0);
+        for i in 0..128 {
+            values.insert(format!("long_{i}"), serde_json::json!({"type": "textinput", "value": "☃".repeat(170)}));
+        }
+        fs::write(&path, encode(values)).unwrap();
+        let encoded = bundle(&entry).unwrap();
+        let package: serde_json::Value = serde_json::from_slice(encoded.strip_prefix(MAGIC).unwrap()).unwrap();
+        assert!(package.get("property_defaults").is_none());
         fs::remove_file(&path).unwrap();
+        let other = temp.0.join("other.json");
         fs::write(&other, manifest).unwrap();
         fs::hard_link(&other, &path).unwrap();
         assert!(properties::read(&temp.0).is_empty());

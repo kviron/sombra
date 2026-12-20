@@ -126,6 +126,8 @@ function open(binary, args) {
 
         const seedText = '</script>\n"author data"';
         const defaults = Object.fromEntries([
+            ...Array.from({length:398},(_,i)=>['Setting_'+i,i]),
+            ['date_isDate',true], ['date_isdate',false], ['ToString','never passed'],
             ['accent','0.1 0.5 0.8'], ['fpsbool',false], ['cmmode',2], ['text',seedText],
             ['__proto__', 'never passed'], ['constructor', 'never passed'],
             ['path', {value:'C:/private/not-allowed'}], ['large', 1e20]
@@ -138,6 +140,8 @@ function open(binary, args) {
             'const listener={applyUserProperties(values){',
             'if(++calls!==1||this!==listener||values.text?.value!==' + JSON.stringify(seedText),
             '||values.fpsbool?.value!==false||values.cmmode?.value!==2',
+            '||values.date_isDate?.value!==true||values.date_isdate?.value!==false||values.Setting_397?.value!==397',
+            "||Object.prototype.hasOwnProperty.call(values,'ToString')",
             "||Object.prototype.hasOwnProperty.call(values,'__proto__')",
             "||Object.prototype.hasOwnProperty.call(values,'constructor')",
             '||values.path||values.large){draw(1,0,0);return;}',
@@ -164,6 +168,11 @@ function open(binary, args) {
         assert.notDeepEqual(black,truth,'property-driven fixture is black without defaults');
         const seeded = await propertyFrame('window.wallpaperPropertyListener=listener;', defaults, 0);
         assert.deepEqual(seeded,truth,'author defaults paint the first frame with the expected color');
+        const overBudget = {...defaults,...Object.fromEntries(
+            Array.from({length:128},(_,i)=>['long_'+i,'☃'.repeat(170)])
+        )};
+        assert.deepEqual(await propertyFrame('window.wallpaperPropertyListener=listener;', overBudget, 0),black,
+            'an oversized derived map does not initialize a partial set');
         const late = await propertyFrame(
             'window.wallpaperPropertyListener={}; setTimeout(()=>{window.wallpaperPropertyListener=listener}, 120);'
             +'setTimeout(()=>{void window.wallpaperPropertyListener; window.wallpaperPropertyListener=listener},170);',

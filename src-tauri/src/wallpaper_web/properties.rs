@@ -6,7 +6,10 @@ use serde::{
 };
 use std::{collections::BTreeMap, fmt, path::Path};
 
-const COUNT: usize = 64;
+// Budget for the derived map, not the source manifest. The entry charge also
+// bounds allocations for short values; JSON/JS escaping has bounded expansion.
+const MAP_BYTES: usize = 64 * 1024;
+const ENTRY_BYTES: usize = 32;
 const STRING_BYTES: usize = 512;
 const NUMBER_BOUND: f64 = 1_000_000_000.0;
 
@@ -78,10 +81,12 @@ fn allowed_key(key: &str) -> bool {
         && key.len() <= 64
         && key
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            .all(|b| b.is_ascii_alphabetic() || b.is_ascii_digit() || b == b'_')
         && !matches!(
-            key,
-            "__proto__" | "constructor" | "prototype" | "hasownproperty"
+            key.to_ascii_lowercase().as_str(),
+            "__proto__" | "constructor" | "prototype" | "hasownproperty" | "tostring"
+                | "tolocalestring" | "valueof" | "isprototypeof" | "propertyisenumerable"
+                | "__definegetter__" | "__definesetter__" | "__lookupgetter__" | "__lookupsetter__"
         )
 }
 
@@ -175,12 +180,24 @@ impl<'de> Deserialize<'de> for PropertyMap {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<PropertyMap, A::Error> {
                 let mut defaults = Defaults::new();
+                let mut remaining = Some(MAP_BYTES);
                 while let Some(key) = a.next_key::<String>()? {
-                    if defaults.len() >= COUNT || !allowed_key(&key) || defaults.contains_key(&key)
-                    {
+                    if remaining.is_none() || !allowed_key(&key) || defaults.contains_key(&key) {
                         a.next_value::<IgnoredAny>()?;
                     } else if let Some(value) = a.next_value::<Definition>()?.0 {
-                        defaults.insert(key, value);
+                        let text_bytes = match &value {
+                            Scalar::Text(text) => text.len(),
+                            _ => 0,
+                        };
+                        remaining = remaining.and_then(|budget| {
+                            budget.checked_sub(ENTRY_BYTES + key.len() + text_bytes)
+                        });
+                        if remaining.is_some() {
+                            defaults.insert(key, value);
+                        } else {
+                            // Partial initialization can leave a scene inconsistent.
+                            defaults.clear();
+                        }
                     }
                 }
                 Ok(PropertyMap(defaults))
