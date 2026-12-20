@@ -1,7 +1,7 @@
 import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {devWorkshopHelperSha} from './workshop-helper-dev.mjs';
-import {devWebRuntimeSha, prepareWorkshopWebDev} from './workshop-web-runtime-dev.mjs';
+import {prepareWorkshopWebDev} from './workshop-web-runtime-dev.mjs';
 
 export function prepareWorkshopDev(
  root,
@@ -59,7 +59,7 @@ export function planTauriDev(root, argv, env, dependencies = {}) {
  const dryRun = workshop && flags.includes('--workshop-dry-run');
  const sha = workshop ? prepareWorkshopDev(root, dependencies) : devWorkshopHelperSha(root);
  const webSha = workshop ? (dependencies.prepareWeb ?? prepareWorkshopWebDev)(root, dependencies)
-  : devWebRuntimeSha(root);
+  : undefined; // Ordinary Windows debug preparation is shared with direct `tauri dev` in build.rs.
  const childEnv = {...env};
  for (const key of Object.keys(childEnv)) {
   if (['sombra_workshop_helper_sha256', 'sombra_workshop_web_sha256'].includes(key.toLowerCase())) delete childEnv[key];

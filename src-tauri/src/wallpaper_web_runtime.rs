@@ -261,7 +261,7 @@ mod win {
         })
     }
     pub(super) async fn start_wgc(window:tauri::WebviewWindow,id:String)->Result<Option<String>,String>{
-        if !cfg!(debug_assertions) || std::env::var("SOMBRA_DEV_WGC_WEB").ok().as_deref()!=Some("1") ||
+        if !cfg!(debug_assertions) || std::env::var("SOMBRA_DEV_WGC_WEB").ok().as_deref()==Some("0") ||
             !trusted_host(&window){return Ok(None);}
         let mut active=raw_slot().await.lock().await;
         if active.is_some(){return Ok(None);}

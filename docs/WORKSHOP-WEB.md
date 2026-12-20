@@ -10,7 +10,7 @@ Web playback has two paths. Offline HTML/CSS and supported local raster resource
 | Web, scripted | Windows x64 offline WebView2 helper | Supported bundled styles/scripts/rasters only. No workers, external fetch or real audio. |
 | Application | No live path | Sombra never runs a Workshop executable. |
 
-For scripted Web, the Windows helper carries only validated PNG frames out of the separately isolated renderer. A frame crosses the helper and Tauri boundary and is decoded in the app before the next request. This is not the direct browser composition used in [DeepSeek Harness Wallpaper Engine](https://github.com/elysia395/dsh-wallpaper-engine/blob/main/docs/HOW-IT-WORKS.md). A direct composition change must preserve the separate trust boundary, not run Workshop scripts in the main Tauri webview. A WE audio-listener callback currently receives silence. Successful live load does not imply audio reactivity.
+By default in release builds, the scripted Web helper carries only validated PNG frames out of the separately isolated renderer. A frame crosses the helper and Tauri boundary and is decoded in the app before the next request. This is not the direct browser composition used in [DeepSeek Harness Wallpaper Engine](https://github.com/elysia395/dsh-wallpaper-engine/blob/main/docs/HOW-IT-WORKS.md). A direct composition change must preserve the separate trust boundary, not run Workshop scripts in the main Tauri webview. A WE audio-listener callback currently receives silence. Successful live load does not imply audio reactivity.
 
 Apply retains the previous wallpaper until the new selection renders its first usable frame. Offline bundle, raster, renderer start, frame receipt, timeout and decode failures expose fixed descriptions rather than raw paths or untrusted project strings.
 
@@ -27,7 +27,7 @@ In a development build only, enter `sessionStorage.setItem('sombra.workshop.webT
 
 ## Experimental in-app WGC transport (Windows development builds)
 
-The default remains the isolated PNG renderer. In a Windows development build only, set the process environment variable SOMBRA_DEV_WGC_WEB=1 to try WGC, for example before running the existing npm run tauri:dev:workshop command. This is not a release setting. Remove the variable and restart the developer process to return to the default.
+Windows x64 development builds try WGC automatically with the normal `npm run tauri:dev` or `tauri dev` launch. Cargo prepares the verified local Web renderer using the pinned .NET SDK, if already available, without installing anything or enabling the optional Steam downloader. Release builds still use the isolated PNG renderer. Set `SOMBRA_DEV_WGC_WEB=0` and restart the development build to compare against PNG.
 
 The verified helper attests its own AppContainer render window. The application opens only that window, checks the live process incarnation and matching physical extent, and uses one bounded latest-frame slot and one acknowledged, read-only WebView2 buffer. The receiving canvas is in the existing trusted wallpaper layer, behind the existing CSS glass. Wallpaper HTML remains inside the isolated helper and never sees the buffer, native WebView, or app IPC. Ordinary focus, pause and pointer policies still apply; supported mouse movement crosses a separate bounded control message instead of doing a PNG transfer.
 

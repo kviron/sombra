@@ -121,3 +121,19 @@ test('falls back to Windows PowerShell only if PowerShell 7 is unavailable', () 
  );
  assert.deepEqual(calls, ['dotnet.exe', 'pwsh.exe', 'powershell.exe']);
 });
+
+test('ordinary dev leaves Web setup to Cargo and does not request the optional Steam build', () => {
+ const plan = planTauriDev(
+  root,
+  [],
+  {SOMBRA_WORKSHOP_WEB_SHA256: 'untrusted'},
+  {
+   ...windows,
+   prepareWeb: () => assert.fail('Cargo prepares ordinary dev'),
+   run: () => assert.fail('ordinary dev must not build the optional downloader')
+  }
+ );
+ assert.deepEqual(plan.argv, ['node_modules/@tauri-apps/cli/tauri.js', 'dev']);
+ assert.equal(plan.env.SOMBRA_WORKSHOP_WEB_SHA256, undefined);
+ assert.equal(plan.env.SOMBRA_WORKSHOP_HELPER_SHA256, undefined);
+});

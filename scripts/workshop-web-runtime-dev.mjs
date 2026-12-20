@@ -2,6 +2,7 @@ import {createHash, randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {workshopBuildDigest} from './workshop-helper-dev.mjs';
 
 const exeName = 'SombraWorkshopWeb.exe';
@@ -11,7 +12,7 @@ const sources = [
  'Frame.cs', 'Isolation.cs', 'Package.cs', 'Program.cs', 'Renderer.cs'
 ];
 const hash = /^[a-f0-9]{64}$/;
-const invalid = 'Web-рендерер устарел или не проверен. Запусти npm run tauri:dev:workshop для пересборки.';
+const invalid = 'Web-рендерер устарел или не проверен. Обычный запуск Tauri попробует пересобрать его.';
 const supported = (platform, arch) => platform === 'win32' && arch === 'x64';
 
 function paths(root) {
@@ -49,7 +50,7 @@ export function prepareWorkshopWebDev(root,
   const cached = verifyWeb(root, platform, arch);
   if (cached) return cached;
  } catch {
-  // A stale binary is never launched; only this explicit opt-in may replace it.
+  // A stale binary is never launched; the verified build can replace it.
  }
  const {dev, resources, exe, stamp} = paths(root);
  const sdk = JSON.parse(readFileSync(join(dev, 'global.json'), 'utf8')).sdk.version;
@@ -93,5 +94,15 @@ export function prepareWorkshopWebDev(root,
  } finally {
   for (const path of [staged, stagedStamp, lock]) rmSync(path, {force:true});
   // Build output stays in this repository's ignored development folder for inspection.
+ }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+ try {
+  const sha = prepareWorkshopWebDev(fileURLToPath(new URL('../', import.meta.url)));
+  if (sha) console.log('SOMBRA_VERIFIED_WEB_RUNTIME=' + sha);
+ } catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
  }
 }
