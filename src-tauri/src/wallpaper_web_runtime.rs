@@ -20,6 +20,10 @@ pub struct WgcStageTiming {
     pointer_us: u32,
     capture_us: u32,
     post_us: u32,
+    alpha_us: u32,
+    dispatch_us: u32,
+    copy_us: u32,
+    script_post_us: u32,
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -336,10 +340,11 @@ mod win {
         let latest=window.inner_size().map_err(|_|UNAVAILABLE)?;
         if (latest.width,latest.height)!=(size.width,size.height){return Err("WGC_WINDOW_RESIZED".into());}
         if raw.paused.load(Ordering::Acquire)||!raw.capture.current(){return Err(UNAVAILABLE.into());}
-        wgc::post(window,raw.doc,token,seq,size.width,size.height,data?,raw.job.stop.clone()).await?;
+        let host=wgc::post(window,raw.doc,token,seq,size.width,size.height,data?,raw.job.stop.clone(),measure).await?;
         flight.1=true;
         let post_us=stage();
-        Ok(measure.then_some(WgcStageTiming{pointer_us,capture_us,post_us}))
+        Ok(measure.then_some(WgcStageTiming{pointer_us,capture_us,post_us,
+            alpha_us:host.alpha_us,dispatch_us:host.dispatch_us,copy_us:host.copy_us,script_post_us:host.script_post_us}))
     }
     pub(super) async fn ack_wgc(window:tauri::WebviewWindow,token:String,seq:u32)->Result<(),String>{
         let raw=raw_lookup(&window,&token).await?;

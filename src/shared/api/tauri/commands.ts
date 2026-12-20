@@ -72,7 +72,15 @@ export const commands = {
   read: (id: string) => invoke<ArrayBuffer>('read_wallpaper', {id}),
   startWebWgc: (id: string) => invoke<string | null>('start_web_wallpaper_wgc', {id}),
   readWebWgc: (token: string, seq: number, pointer?: {x: number; y: number; click?: boolean}, measure = false) =>
-   invoke<{pointerUs: number; captureUs: number; postUs: number} | null>('read_web_wallpaper_wgc', {
+   invoke<{
+    pointerUs: number;
+    captureUs: number;
+    postUs: number;
+    alphaUs: number;
+    dispatchUs: number;
+    copyUs: number;
+    scriptPostUs: number;
+   } | null>('read_web_wallpaper_wgc', {
     token,
     seq,
     pointer,

@@ -32,7 +32,17 @@ test('WGC timing reports p95 from the active sample and excludes invalid values'
  try {
   assert.equal(stats.enabled(), true);
   for (let i = 0; i <= 20; i++) {
-   const sample = {pointerUs: i, captureUs: i * 10, postUs: i * 20, canvasUs: i * 30, ackUs: i * 40};
+   const sample = {
+    pointerUs: i,
+    captureUs: i * 10,
+    postUs: i * 20,
+    alphaUs: i * 5,
+    dispatchUs: i * 6,
+    copyUs: i * 7,
+    scriptPostUs: i * 8,
+    canvasUs: i * 30,
+    ackUs: i * 40
+   };
    stats.frame(960, 720, i * 45, i === 4 ? {...sample, ackUs: -1} : sample);
   }
   assert.deepEqual(events.at(-1), {
@@ -40,7 +50,17 @@ test('WGC timing reports p95 from the active sample and excludes invalid values'
    width: 960,
    height: 720,
    backend: 'WGC',
-   p95: {pointerUs: 20, captureUs: 200, postUs: 400, canvasUs: 600, ackUs: 800}
+   p95: {
+    pointerUs: 20,
+    captureUs: 200,
+    postUs: 400,
+    alphaUs: 100,
+    dispatchUs: 120,
+    copyUs: 140,
+    scriptPostUs: 160,
+    canvasUs: 600,
+    ackUs: 800
+   }
   });
   stats.reset();
   assert.equal(events.at(-1), null);

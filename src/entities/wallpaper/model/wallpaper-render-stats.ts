@@ -1,4 +1,14 @@
-type WgcTiming = {pointerUs: number; captureUs: number; postUs: number; canvasUs: number; ackUs: number};
+type WgcTiming = {
+ pointerUs: number;
+ captureUs: number;
+ postUs: number;
+ alphaUs: number;
+ dispatchUs: number;
+ copyUs: number;
+ scriptPostUs: number;
+ canvasUs: number;
+ ackUs: number;
+};
 export type WallpaperWebStats = {
  fps: number;
  width: number;
@@ -6,7 +16,17 @@ export type WallpaperWebStats = {
  backend: 'WGC' | 'PNG' | 'Video' | 'Scene';
  p95?: WgcTiming;
 };
-const stages = ['pointerUs', 'captureUs', 'postUs', 'canvasUs', 'ackUs'] as const;
+const stages = [
+ 'pointerUs',
+ 'captureUs',
+ 'postUs',
+ 'alphaUs',
+ 'dispatchUs',
+ 'copyUs',
+ 'scriptPostUs',
+ 'canvasUs',
+ 'ackUs'
+] as const;
 const maxTimingSamples = 144;
 
 function percentiles(samples: WgcTiming[]): WgcTiming | undefined {

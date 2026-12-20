@@ -1,5 +1,5 @@
 //! Experimental WGC data path. Not an authority for choosing a window.
-use std::{sync::Arc,time::Duration};
+use std::{sync::Arc,time::{Duration,Instant}};
 use windows_capture::{capture::{CaptureControl,Context,GraphicsCaptureApiHandler},
     frame::Frame,graphics_capture_api::InternalCaptureControl,
     settings::{ColorFormat,CursorCaptureSettings,DirtyRegionSettings,DrawBorderSettings,
@@ -7,6 +7,7 @@ use windows_capture::{capture::{CaptureControl,Context,GraphicsCaptureApiHandler
 
 mod frame_slot;
 mod identity;
+mod opacity;
 use frame_slot::{FrameLease, FrameSlot};
 use identity::{Identity,VerifiedWindow};
 type Queue=Arc<FrameSlot>;
@@ -84,8 +85,8 @@ impl Drop for FrameBuffer {
 thread_local! {
     static BUFFER:RefCell<Option<FrameBuffer>>=const{RefCell::new(None)};
 }
-async fn in_host<F>(window:tauri::WebviewWindow,doc:u64, f:F)->Result<(),String>
-where F:FnOnce(tauri::webview::PlatformWebview)->Result<(),String>+Send+'static{
+async fn in_host<T,F>(window:tauri::WebviewWindow,doc:u64, f:F)->Result<T,String>
+where T:Send+'static, F:FnOnce(tauri::webview::PlatformWebview)->Result<T,String>+Send+'static{
     if !super::win::trusted_host(&window) || !super::win::document_matches(doc){return Err("stale WGC document".into());}
     let current=window.clone();
     let (send,recv)=tokio::sync::oneshot::channel();
@@ -98,14 +99,28 @@ where F:FnOnce(tauri::webview::PlatformWebview)->Result<(),String>+Send+'static{
     tokio::time::timeout(Duration::from_secs(3),recv).await.map_err(|_|"WGC host timeout")?
         .map_err(|_|"WGC host closed")?
 }
+#[derive(Default)]
+pub(super) struct WgcHostTiming {
+    pub(super) alpha_us:u32,
+    pub(super) dispatch_us:u32,
+    pub(super) copy_us:u32,
+    pub(super) script_post_us:u32,
+}
+fn elapsed_us(start:Option<Instant>)->u32 {
+    start.map_or(0, |time|time.elapsed().as_micros().min(60_000_000) as u32)
+}
 pub(super) async fn post(window:tauri::WebviewWindow,doc:u64,token:String,seq:u32,width:u32,height:u32,
-    data:FrameLease,active:tokio_util::sync::CancellationToken)->Result<(),String>{
+    data:FrameLease,active:tokio_util::sync::CancellationToken,measure:bool)->Result<WgcHostTiming,String>{
     let count=u64::from(width).checked_mul(u64::from(height)).and_then(|n|n.checked_mul(4)).ok_or("WGC size")?;
     let bytes=usize::try_from(count).map_err(|_|"WGC size")?;
-    if bytes!=data.pixels().len() || active.is_cancelled() || data.pixels().chunks_exact(4).any(|p|p[3]!=255){
+    let alpha_start=measure.then(Instant::now);
+    if bytes!=data.pixels().len() || active.is_cancelled() || !opacity::all_opaque(data.pixels()){
         return Err("unsupported WGC extent or opacity".into());
     }
+    let alpha_us=elapsed_us(alpha_start);
+    let dispatch_start=measure.then(Instant::now);
     in_host(window,doc,move|platform|BUFFER.with_borrow_mut(|current|{
+        let mut timing=WgcHostTiming{alpha_us,dispatch_us:elapsed_us(dispatch_start),..Default::default()};
         if active.is_cancelled(){return Err("stale WGC stream".into());}
         let result:windows::core::Result<bool>=(||unsafe{
             let core=platform.controller().CoreWebView2()?;
@@ -122,16 +137,20 @@ pub(super) async fn post(window:tauri::WebviewWindow,doc:u64,token:String,seq:u3
             frame.buffer.Size(&mut size)?;
             frame.buffer.Buffer(&mut ptr)?;
             if size!=bytes as u64 || ptr.is_null(){return Ok(false);}
+            let copy_start=measure.then(Instant::now);
             std::slice::from_raw_parts_mut(ptr,bytes).copy_from_slice(data.pixels());
+            timing.copy_us=elapsed_us(copy_start);
             let meta=serde_json::json!({"kind":"sombra-wallpaper-rgba","token":token,"sequence":seq,"width":width,"height":height});
             let wide:Vec<u16>=format!("{meta}\0").encode_utf16().collect();
+            let script_post_start=measure.then(Instant::now);
             core.cast::<ICoreWebView2_17>()?.PostSharedBufferToScript(&frame.buffer,
                 COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,PCWSTR(wide.as_ptr()))?;
+            timing.script_post_us=elapsed_us(script_post_start);
             frame.pending=true;
             Ok(true)
         })();
         match result {
-            Ok(true)=>Ok(()),
+            Ok(true)=>Ok(timing),
             Ok(false)=>Err("unexpected WGC buffer state".into()),
             Err(e)=>{*current=None;Err(e.to_string())},
         }
