@@ -1,24 +1,33 @@
 import {spawn, spawnSync} from 'node:child_process';
 import {once} from 'node:events';
-import {cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const [flag, ...extra] = process.argv.slice(2);
-if (flag !== '--run-synthetic' || extra.length || process.platform !== 'win32' || process.arch !== 'x64') {
+const canvas = flag === '--run-synthetic-canvas';
+if ((!canvas && flag !== '--run-synthetic') || extra.length || process.platform !== 'win32' || process.arch !== 'x64') {
  console.error('Use an x64 Visual Studio Native Tools prompt: node tools/workshop-web-runtime/probes/synthetic-wgc.mjs --run-synthetic');
  process.exit(2);
 }
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const presenterSource = fileURLToPath(new URL('./wgc-present.cpp', import.meta.url));
+const fixture = name => fileURLToPath(new URL(name, import.meta.url));
+const presenterSource = fixture('./wgc-present.cpp');
 const scratch = mkdtempSync(join(tmpdir(), 'sombra-synthetic-wgc-'));
 const width = 1920;
 const height = 1080;
-function build(program, args, timeout) {
- const result = spawnSync(program, args, {cwd: scratch, stdio: 'inherit', windowsHide: true, timeout});
+function build(program, args, timeout, cwd = scratch) {
+ const result = spawnSync(program, args, {cwd, stdio: 'inherit', windowsHide: true, timeout});
  if (result.error || result.status !== 0) throw result.error ?? new Error(program + ' failed: ' + result.status);
+}
+function publish(cwd) {
+ build('dotnet.exe', ['publish', 'SombraWorkshopWeb.csproj', '-c', 'Release', '-r', 'win-x64',
+  '--self-contained', 'true', '-p:RestoreLockedMode=true',
+  '-p:NuGetLockFilePath=' + join(cwd, 'release.packages.lock.json'),
+  '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
+  '-p:DebugType=none', '-p:DebugSymbols=false', '-o', 'bin-probe'], 180_000, cwd);
 }
 function inject(path, anchor, after) {
  const source = readFileSync(path, 'utf8');
@@ -31,21 +40,38 @@ let child;
 let closed;
 let deadline;
 try {
+ const helper = join(scratch, 'isolated-helper');
+ mkdirSync(helper);
  for (const name of ['Frame.cs', 'Isolation.cs', 'Package.cs', 'Program.cs', 'Renderer.cs',
   'SombraWorkshopWeb.csproj', 'global.json', 'release.packages.lock.json'])
-  cpSync(join(root, name), join(scratch, name));
- inject(join(scratch, 'Renderer.cs'), 'using var form=new Form{', ' Text="SombraWgcSyntheticProbe",');
- inject(join(scratch, 'Isolation.cs'), 'Require(ResumeThread(proc.Thread)!=uint.MaxValue);',
+  cpSync(join(root, name), join(helper, name));
+ inject(join(helper, 'Renderer.cs'), 'using var form=new Form{', ' Text="SombraWgcSyntheticProbe",');
+ inject(join(helper, 'Isolation.cs'), 'Require(ResumeThread(proc.Thread)!=uint.MaxValue);',
   '\n            Console.Error.WriteLine($"WGC_WORKER_PID={proc.Pid}");');
- build('cl.exe', ['/nologo', '/std:c++20', '/EHsc', presenterSource,
-  'd3d11.lib', 'dcomp.lib', 'windowsapp.lib', 'user32.lib', '/Fe:presentprobe.exe'], 60_000);
- build('dotnet.exe', ['publish', 'SombraWorkshopWeb.csproj', '-c', 'Release', '-r', 'win-x64',
-  '--self-contained', 'true', '-p:RestoreLockedMode=true',
-  '-p:NuGetLockFilePath=' + join(scratch, 'release.packages.lock.json'),
-  '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
-  '-p:DebugType=none', '-p:DebugSymbols=false', '-o', 'bin-probe'], 180_000);
+ let probeExe;
+ if (canvas) {
+  const host = join(scratch, 'trusted-host');
+  mkdirSync(host);
+  for (const name of ['SombraWorkshopWeb.csproj', 'global.json', 'release.packages.lock.json'])
+   cpSync(join(root, name), join(host, name));
+  cpSync(fixture('./wgc-canvas-host.cs'), join(host, 'Program.cs'));
+  publish(host);
+  build('cl.exe', ['/nologo', '/std:c++20', '/EHsc', '/O2', '/LD', fixture('./wgc-capture.cpp'),
+   'd3d11.lib', 'windowsapp.lib', 'user32.lib', '/Fe:' + join(host, 'bin-probe', 'capture-probe.dll')],
+   60_000, host);
+  probeExe = join(host, 'bin-probe', 'SombraWorkshopWeb.exe');
+ } else {
+  build('cl.exe', ['/nologo', '/std:c++20', '/EHsc', presenterSource,
+   'd3d11.lib', 'dcomp.lib', 'windowsapp.lib', 'user32.lib', '/Fe:presentprobe.exe'], 60_000);
+  probeExe = join(scratch, 'presentprobe.exe');
+ }
+ publish(helper);
  const envelope = join(scratch, 'synthetic.bin');
- const script = "const c=document.querySelector('canvas'),g=c.getContext('2d');c.width=1280;c.height=720;" +
+ const script = canvas ? "const c=document.querySelector('canvas'),g=c.getContext('2d');c.width=1280;c.height=720;" +
+  "function f(t){const rev=Math.floor(t/700)%2;g.fillStyle=rev?'white':'black';g.fillRect(0,0,640,720);" +
+  "g.fillStyle=rev?'black':'white';g.fillRect(640,0,640,720);" +
+  "g.fillStyle='hsl('+Math.floor(t/10)%360+' 90% 50%)';g.fillRect(24,24,24,24);requestAnimationFrame(f)}requestAnimationFrame(f);" :
+  "const c=document.querySelector('canvas'),g=c.getContext('2d');c.width=1280;c.height=720;" +
   "function f(t){const a=g.createLinearGradient(0,0,c.width,c.height);" +
   "a.addColorStop(0,'hsl('+Math.floor(t/14)%360+' 90% 50%)');a.addColorStop(1,'#000');" +
   "g.fillStyle=a;g.fillRect(0,0,c.width,c.height);requestAnimationFrame(f)}requestAnimationFrame(f);";
@@ -55,13 +81,13 @@ try {
   styles: [], images: [], scripts: [{name: 'animation.js', text: script}]
  }), {flag: 'wx'});
 
- child = spawn(join(scratch, 'bin-probe', 'SombraWorkshopWeb.exe'),
+ child = spawn(join(helper, 'bin-probe', 'SombraWorkshopWeb.exe'),
   ['--supervise', envelope, String(width), String(height)], {cwd: scratch, windowsHide: true});
  child.stdin.on('error', () => {});
  closed = once(child, 'close');
  // Install the rejection handler now even when a different async read is pending.
  void closed.catch(() => {});
- deadline = setTimeout(() => child.kill(), 30_000);
+ deadline = setTimeout(() => child.kill(), 36_000);
  let diagnostic = '';
  child.stderr.on('data', data => {
   diagnostic += data.toString();
@@ -100,7 +126,7 @@ try {
  const pid = Number(markers[0][1]);
  if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid || pid === child.pid)
   throw new Error('Invalid isolated worker PID');
- build(join(scratch, 'presentprobe.exe'), [String(pid)], 12_000);
+ build(probeExe, [String(pid)], canvas ? 28_000 : 12_000);
 } finally {
  clearTimeout(deadline);
  if (child) {
