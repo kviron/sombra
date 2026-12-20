@@ -100,15 +100,17 @@ export function ChatTranscript(props: Props) {
   );
  if (nav.home && !channel)
   return (
-   <div className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center">
-    <MessageCirclePlus className="text-primary size-10" aria-hidden="true" />
-    <h2 className="text-lg font-semibold">Личные сообщения</h2>
-    <p className="text-muted-foreground text-sm">
-     {state.dialogs.length
-      ? 'Откройте переписку слева или начните новую.'
-      : 'Начните разговор с другом или участником общей группы.'}
-    </p>
-    <Button onClick={props.onNewDialog}>Новый чат</Button>
+   <div className="flex min-h-0 flex-1" data-wallpaper-click-surface>
+    <div className="m-auto flex max-w-sm flex-col items-center gap-3 p-6 text-center">
+     <MessageCirclePlus className="text-primary size-10" aria-hidden="true" />
+     <h2 className="text-lg font-semibold">Личные сообщения</h2>
+     <p className="text-muted-foreground text-sm">
+      {state.dialogs.length
+       ? 'Откройте переписку слева или начните новую.'
+       : 'Начните разговор с другом или участником общей группы.'}
+     </p>
+     <Button onClick={props.onNewDialog}>Новый чат</Button>
+    </div>
    </div>
   );
  const key = JSON.stringify([state?.me.id, channel?.id, search]);
