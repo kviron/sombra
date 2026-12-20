@@ -183,7 +183,7 @@ function GlassSliderField({
    label={label}
    description={description}
    control={
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex w-full min-w-0 items-center gap-2">
      <Slider
       id={id}
       className="h-6 min-w-0 flex-1"

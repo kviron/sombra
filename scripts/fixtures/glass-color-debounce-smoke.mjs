@@ -50,6 +50,22 @@ try {
   assert.equal(await slider.getAttribute('data-slot'), 'slider-thumb');
   assert.equal(await slider.getAttribute('aria-valuemin'), '0');
   assert.equal(await slider.getAttribute('aria-valuemax'), max);
+  const track = slider.locator('xpath=ancestor::*[@data-slot="slider"][1]').locator('[data-slot=slider-track]');
+  const rect = await track.boundingBox();
+  assert(rect && rect.width > 24, name + ' needs a usable pointer track');
+  const thumb = await slider.boundingBox();
+  const y = thumb.y + thumb.height / 2;
+  await page.mouse.move(thumb.x + thumb.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width * 0.18, y, {steps: 6});
+  await page.mouse.up();
+  const changed = await slider.getAttribute('aria-valuenow');
+  assert.notEqual(changed, value, name + ' must respond to a trusted pointer drag');
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), stored), changed);
+  const css = await page.evaluate(key => document.documentElement.style.getPropertyValue(
+   key === 'sombra-glass-blur' ? '--glass-blur' : '--glass-tint-strength'
+  ), stored);
+  assert.equal(css, stored === 'sombra-glass-blur' ? changed + 'px' : String(Number(changed) / 100));
   await slider.press('Home');
   assert.equal(await slider.getAttribute('aria-valuenow'), '0');
   await slider.press('End');
