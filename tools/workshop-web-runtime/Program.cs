@@ -1,5 +1,5 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
+using System.IO.Pipes;
 using System.Globalization;
 using System.Text;
 
@@ -13,9 +13,14 @@ internal static class Program
                 var (width,height)=Frame.Dimensions(w,h);
                 return Supervise(envelope,width,height);
             }
-            if (args is ["--worker",var ww,var hh]) {
+            if (args is ["--worker",var ww,var hh,var inputHandle,var outputHandle]) {
                 var (width,height)=Frame.Dimensions(ww,hh);
-                return Renderer.Run(Isolation.WorkerFolder(),width,height);
+                string work=Isolation.WorkerFolder();
+                using var input=new AnonymousPipeClientStream(PipeDirection.In,inputHandle);
+                using var output=new AnonymousPipeClientStream(PipeDirection.Out,outputHandle);
+                Isolation.DisableInheritance(input.SafePipeHandle.DangerousGetHandle());
+                Isolation.DisableInheritance(output.SafePipeHandle.DangerousGetHandle());
+                return Renderer.Run(work,width,height,input,output);
             }
         } catch { }
         return 2;
@@ -24,33 +29,56 @@ internal static class Program
     {
         var payload=Package.ReadBounded(envelope);
         _=new Package(payload);
+        using var commands=new AnonymousPipeServerStream(PipeDirection.Out,HandleInheritability.Inheritable);
+        using var replies=new AnonymousPipeServerStream(PipeDirection.In,HandleInheritability.Inheritable);
         using var sandbox=new Isolation();
-        string work=sandbox.Work;
-        File.WriteAllBytes(Path.Combine(work,"package.bin"),payload);
-        sandbox.Start(width,height);
-        WaitFor(sandbox,()=>File.Exists(Path.Combine(work,"ready.proof")));
-        sandbox.Attest(ReadPids(work,"ready.proof"));
-        File.WriteAllBytes(Path.Combine(work,"approved"),[]);
+        File.WriteAllBytes(Path.Combine(sandbox.Work,"package.bin"),payload);
+        sandbox.Start(width,height,commands.ClientSafePipeHandle.DangerousGetHandle(),replies.ClientSafePipeHandle.DangerousGetHandle());
+        commands.DisposeLocalCopyOfClientHandle();
+        replies.DisposeLocalCopyOfClientHandle();
         using var input=Console.OpenStandardInput();
         using var output=Console.OpenStandardOutput();
-        long sequence=0;
+        uint[] ReadRoster() {
+            int count=ReadNumber(replies);
+            if(count is <1 or >4096) throw new InvalidDataException();
+            return Enumerable.Range(0,count).Select(_=>checked((uint)ReadNumber(replies))).ToArray();
+        }
+        T Wait<T>(Func<T> read)=>Task.Run(read).WaitAsync(Deadline).GetAwaiter().GetResult();
+        sandbox.Attest(Wait(ReadRoster));
+        commands.WriteByte(1);
         Span<byte> length=stackalloc byte[4];
         while (Command(input) is string command) {
             if (command=="stop") return 0;
-            string seq=checked(++sequence).ToString(CultureInfo.InvariantCulture);
-            Put(work,"command.txt",Encoding.ASCII.GetBytes(seq+" "+command));
-            WaitFor(sandbox,()=>TryGet(work,"ack.txt",32)==seq);
-            sandbox.Attest(ReadPids(work,"processes.txt"));
-            if (command!="frame") continue;
-            using var png=File.OpenRead(Path.Combine(work,"frame.png"));
-            if (png.Length>Frame.Bound(width,height) || png.Length<45) throw new InvalidDataException();
-            byte[] data=new byte[(int)png.Length];
-            png.ReadExactly(data);
-            Frame.Validate(data,width,height);
-            BinaryPrimitives.WriteUInt32LittleEndian(length,(uint)data.Length);
-            output.Write(length); output.Write(data); output.Flush();
+            int op=command=="frame"?2:command=="pause"?3:4;
+            commands.WriteByte((byte)op);
+            var reply=Wait(()=>{
+                if(replies.ReadByte()!=op) throw new InvalidDataException();
+                uint[] roster=ReadRoster();
+                byte[]? data=null;
+                if(op==2) {
+                    int n=ReadNumber(replies);
+                    if(n<45 || n>Frame.Bound(width,height)) throw new InvalidDataException();
+                    data=new byte[n]; replies.ReadExactly(data);
+                    Frame.Validate(data,width,height);
+                }
+                return (roster,data);
+            });
+            sandbox.Attest(reply.roster);
+            if(reply.data is not byte[] frame) continue;
+            BinaryPrimitives.WriteUInt32LittleEndian(length,(uint)frame.Length);
+            output.Write(length); output.Write(frame); output.Flush();
         }
         return 0;
+    }
+    internal static int ReadNumber(Stream stream) {
+        Span<byte> bytes=stackalloc byte[4];
+        stream.ReadExactly(bytes);
+        return BinaryPrimitives.ReadInt32LittleEndian(bytes);
+    }
+    internal static void WriteNumber(Stream stream,int value) {
+        Span<byte> bytes=stackalloc byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(bytes,value);
+        stream.Write(bytes);
     }
     static string? Command(Stream input)
     {
@@ -66,32 +94,5 @@ internal static class Program
             buffer[i]=(byte)b;
         }
         throw new InvalidDataException();
-    }
-    static void WaitFor(Isolation sandbox,Func<bool> predicate)
-    {
-        var clock=Stopwatch.StartNew();
-        while (clock.Elapsed<Deadline && sandbox.Alive) {
-            if (predicate()) return;
-            Thread.Sleep(15);
-        }
-        throw new TimeoutException();
-    }
-    static uint[] ReadPids(string root,string name) => (TryGet(root,name,65536) ?? throw new InvalidDataException())
-        .Split('\n',StringSplitOptions.RemoveEmptyEntries).Select(x=>uint.Parse(x,CultureInfo.InvariantCulture)).ToArray();
-    internal static string? TryGet(string root,string name,int max)
-    {
-        string path=Path.Combine(root,name);
-        if (!File.Exists(path)) return null;
-        using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
-        if (file.Length>max) throw new InvalidDataException();
-        byte[] bytes=new byte[(int)file.Length];
-        file.ReadExactly(bytes);
-        return Encoding.ASCII.GetString(bytes);
-    }
-    internal static void Put(string root,string name,byte[] bytes)
-    {
-        string path=Path.Combine(root,name), scratch=path+".tmp";
-        File.WriteAllBytes(scratch,bytes);
-        File.Move(scratch,path,true);
     }
 }

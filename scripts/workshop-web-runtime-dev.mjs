@@ -7,7 +7,7 @@ import {workshopBuildDigest} from './workshop-helper-dev.mjs';
 const exeName = 'SombraWorkshopWeb.exe';
 const maxExe = 128 * 1024 * 1024;
 const sources = [
- 'build.ps1', 'SombraWorkshopWeb.csproj', 'packages.lock.json', 'global.json',
+ 'build.ps1', 'SombraWorkshopWeb.csproj', 'release.packages.lock.json', 'global.json',
  'Frame.cs', 'Isolation.cs', 'Package.cs', 'Program.cs', 'Renderer.cs'
 ];
 const hash = /^[a-f0-9]{64}$/;

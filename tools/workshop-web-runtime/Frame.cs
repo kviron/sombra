@@ -5,7 +5,8 @@ internal static class Frame {
 
     internal static (int Width, int Height) Dimensions(string width, string height) {
         if (!int.TryParse(width, out int w) || !int.TryParse(height, out int h) ||
-            w is <= 0 or > 4096 || h is <= 0 or > 4096) throw new InvalidDataException();
+            w <= 0 || h <= 0) throw new InvalidDataException();
+        _ = Bound(w, h); // checked .NET buffer representation, not a monitor-side cap
         return (w, h);
     }
 

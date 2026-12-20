@@ -11,7 +11,7 @@ const executable = path.resolve(process.argv[2] || 'bin/Debug/net10.0-windows/So
 const item = path.resolve('synthetic-package-'+process.pid+'.bin');
 let connections = 0;
 const canary = net.createServer(socket => { connections++; socket.end(); });
-const width=96,height=64;
+const width=Number(process.argv[3] ?? 96),height=Number(process.argv[4] ?? 64);
 
 function open(binary, args) {
     const child = cp.spawn(binary,args,{windowsHide:true});

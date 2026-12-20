@@ -139,6 +139,11 @@ fn main() {
             }
             dispatch(invoke)
         })
+        .on_page_load(|window, payload| {
+            if window.label() == "main" && payload.event() == tauri::webview::PageLoadEvent::Started {
+                wallpaper_web_runtime::close_all();
+            }
+        })
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 wallpaper_web_runtime::close_all();

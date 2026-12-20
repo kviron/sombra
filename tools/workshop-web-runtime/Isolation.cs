@@ -39,7 +39,7 @@ internal sealed class Isolation : IDisposable
         string principal = Principal(current.Handle);
         return Path.Combine(Folder(principal),WorkName);
     }
-    internal void Start(int width, int height)
+    internal void Start(int width, int height, nint input, nint output)
     {
         string own = Environment.ProcessPath ?? throw new InvalidOperationException();
         Require(Path.GetFileName(own) == "SombraWorkshopWeb.exe");
@@ -67,26 +67,29 @@ internal sealed class Isolation : IDisposable
             ["DOTNET_ROOT"]=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"dotnet"),
 #endif
         };
-        nint block=0, list=0, capability=0;
+        nint block=0, list=0, capability=0, handles=0;
         bool initialized=false, assigned=false;
         try {
             block=Marshal.StringToHGlobalUni(string.Join('\0',variables.Select(p=>p.Key+"="+p.Value))+"\0\0");
             nuint size=0;
-            InitializeProcThreadAttributeList(0,1,0,ref size);
+            InitializeProcThreadAttributeList(0,2,0,ref size);
             Require(size!=0);
             list=Marshal.AllocHGlobal((nint)size);
-            Require(InitializeProcThreadAttributeList(list,1,0,ref size));
+            Require(InitializeProcThreadAttributeList(list,2,0,ref size));
             initialized=true;
             capability=Marshal.AllocHGlobal(Marshal.SizeOf<SecurityCaps>());
             Marshal.StructureToPtr(new SecurityCaps{Sid=sid},capability,false);
             Require(UpdateProcThreadAttribute(list,0,0x20009,capability,(nuint)Marshal.SizeOf<SecurityCaps>(),0,0));
+            handles=Marshal.AllocHGlobal(IntPtr.Size*2);
+            Marshal.Copy(new nint[]{input,output},0,handles,2);
+            Require(UpdateProcThreadAttribute(list,0,0x20002,handles,(nuint)(IntPtr.Size*2),0,0));
             var startup=new StartupEx{Startup=new Startup{Size=(uint)Marshal.SizeOf<StartupEx>()},List=list};
-            var cmd=new StringBuilder(FormattableString.Invariant($"\"{exe}\" --worker {width} {height}"));
+            var cmd=new StringBuilder(FormattableString.Invariant($"\"{exe}\" --worker {width} {height} {input} {output}"));
             job=CreateJobObjectW(0,null);
             Require(job!=0);
             JobLimits limits = new() { Basic = new BasicLimits { Flags=0x2000 }};
             Require(SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf<JobLimits>()));
-            Require(CreateProcessW(exe,cmd,0,0,false,0x08080404,block,Work,ref startup,out proc));
+            Require(CreateProcessW(exe,cmd,0,0,true,0x08080404,block,Work,ref startup,out proc));
             Require(Principal(proc.Process)==Sid);
             Require(AssignProcessToJobObject(job,proc.Process));
             assigned=true;
@@ -96,7 +99,7 @@ internal sealed class Isolation : IDisposable
             throw;
         } finally {
             if (initialized) DeleteProcThreadAttributeList(list);
-            Marshal.FreeHGlobal(list); Marshal.FreeHGlobal(block); Marshal.FreeHGlobal(capability);
+            Marshal.FreeHGlobal(handles); Marshal.FreeHGlobal(list); Marshal.FreeHGlobal(block); Marshal.FreeHGlobal(capability);
         }
     }
     internal void Attest(uint[] observed)
@@ -134,11 +137,7 @@ internal sealed class Isolation : IDisposable
             string principal=ReadToken(token,31,(data,n)=> new SecurityIdentifier(Marshal.ReadIntPtr(data)).Value);
             ReadToken(token,30,(data,n)=> {
                 int count=Marshal.ReadInt32(data);
-                Require(count>=0 && count<=1024 && (count==0 || IntPtr.Size+count*2*IntPtr.Size<=n));
-                for (int i=0;i<count;i++) {
-                    var cap=new SecurityIdentifier(Marshal.ReadIntPtr(data,IntPtr.Size+i*2*IntPtr.Size)).Value;
-                    Require(cap is not ("S-1-15-3-1" or "S-1-15-3-2" or "S-1-15-3-3" or "S-1-15-3-8"));
-                }
+                Require(count==0);
                 return 0;
             });
             return principal;
@@ -152,6 +151,7 @@ internal sealed class Isolation : IDisposable
         try { Require(ReadTokenBuffer(token,kind,value,n,out _)); return get(value,(int)n); }
         finally { Marshal.FreeHGlobal(value); }
     }
+    internal static void DisableInheritance(nint handle) => Require(SetHandleInformation(handle,1,0));
     internal static void Require(bool good) { if (!good) throw new InvalidOperationException(); }
     public void Dispose()
     {
@@ -193,6 +193,7 @@ internal sealed class Isolation : IDisposable
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(nint job,nint process);
     [DllImport("kernel32.dll")] static extern bool TerminateJobObject(nint job,uint code);
     [DllImport("kernel32.dll")] static extern bool TerminateProcess(nint process,uint code);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetHandleInformation(nint handle,uint mask,uint flags);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(nint handle);
     [DllImport("kernel32.dll")] static extern uint ResumeThread(nint thread);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(nint handle,uint ms);

@@ -9,7 +9,7 @@ internal static class Renderer
     const string ContentPolicy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https://sombra-wallpaper.invalid; " +
         "style-src 'unsafe-inline' https://sombra-wallpaper.invalid; img-src https://sombra-wallpaper.invalid data:; " +
         "connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
-    internal static int Run(string work,int width,int height)
+    internal static int Run(string work,int width,int height,Stream input,Stream output)
     {
         string sid=Isolation.CheckToken((uint)Environment.ProcessId);
         Package package=new(Package.ReadBounded(Path.Combine(work,"package.bin")));
@@ -22,14 +22,14 @@ internal static class Renderer
         form.Shown+=async (_,_) => {
             if (ran) return;
             ran=true;
-            try { await RunViewAsync(work,sid,package,view,width,height); } catch { }
+            try { await RunViewAsync(work,sid,package,view,width,height,input,output); } catch { }
             finally { form.Close(); }
         };
         Application.Run(form);
         return 2;
     }
 
-    static async Task RunViewAsync(string work,string sid,Package pack,WebView2 view,int width,int height)
+    static async Task RunViewAsync(string work,string sid,Package pack,WebView2 view,int width,int height,Stream input,Stream output)
     {
         var options=new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-extensions --mute-audio --no-first-run");
         var environment=await CoreWebView2Environment.CreateAsync(null,Path.Combine(work,"profile"),options);
@@ -69,48 +69,46 @@ internal static class Renderer
                 args.Response=environment.CreateWebResourceResponse(new MemoryStream(asset.Bytes,false),200,"OK",headers);
             } else args.Response=environment.CreateWebResourceResponse(new MemoryStream(),403,"Forbidden","Cache-Control: no-store");
         };
-        void Record(string name) {
-            var processes=environment.GetProcessInfos().Select(p=>(uint)p.ProcessId).Append(browser).Distinct().Order().ToArray();
-            Program.Put(work,name,Encoding.ASCII.GetBytes(string.Join('\n',processes)));
+        void Record() {
+            var processes=environment.GetProcessInfos().Select(p=>p.ProcessId).Append(checked((int)browser)).Distinct().Order().ToArray();
+            Program.WriteNumber(output,processes.Length);
+            foreach(int process in processes) Program.WriteNumber(output,process);
         }
-        Record("ready.proof");
-        var clock=Stopwatch.StartNew();
-        while (!File.Exists(Path.Combine(work,"approved")) && clock.Elapsed<Program.Deadline) await Task.Delay(20);
-        Isolation.Require(File.Exists(Path.Combine(work,"approved")));
+        Record();
+        Isolation.Require(await Task.Run(input.ReadByte).WaitAsync(Program.Deadline)==1);
         core.Navigate(Package.Entry);
         Isolation.Require(await ready.Task.WaitAsync(Program.Deadline));
         await Task.Delay(35);
-        long seq=0;
         byte[]? last=null;
         while (!failed) {
-            var line=Program.TryGet(work,"command.txt",64);
-            if (line is null || !line.StartsWith((seq+1).ToString(CultureInfo.InvariantCulture)+" ",StringComparison.Ordinal)) {
-                await Task.Delay(15); continue;
-            }
-            seq++;
-            string command=line[(line.IndexOf(' ')+1)..];
+            int command=await Task.Run(input.ReadByte);
+            if(command<0) return;
             switch(command) {
-                case "frame":
+                case 2:
                     if (!core.IsSuspended) {
                         using var pixels=new CappedMemoryStream(Frame.Bound(width,height));
                         await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,pixels).WaitAsync(Program.Deadline);
                         last=pixels.ToArray();
                         Frame.Validate(last,width,height);
                     }
-                    Program.Put(work,"frame.png",last??throw new InvalidDataException());
+                    Isolation.Require(last is not null);
                     break;
-                case "pause":
+                case 3:
                     view.Visible=false;
                     Isolation.Require(await core.TrySuspendAsync().WaitAsync(Program.Deadline) && core.IsSuspended);
                     break;
-                case "resume":
+                case 4:
                     core.Resume(); view.Visible=true;
                     break;
                 default: throw new InvalidDataException();
             }
             Isolation.Require(!failed && core.Source==Package.Entry);
-            Record("processes.txt");
-            Program.Put(work,"ack.txt",Encoding.ASCII.GetBytes(seq.ToString(CultureInfo.InvariantCulture)));
+            output.WriteByte((byte)command);
+            Record();
+            if(command==2) {
+                Program.WriteNumber(output,last!.Length);
+                output.Write(last);
+            }
         }
     }
 

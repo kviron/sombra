@@ -6,17 +6,18 @@ use tauri::ipc::Response;
 mod win {
     use crate::{wallpaper_web, wallpapers};
     use std::{collections::HashMap, fs::{self, File, OpenOptions}, io::{Read, Write},
-        path::{Path, PathBuf}, process::Stdio, sync::Arc, time::Duration};
+        path::{Path, PathBuf}, process::Stdio, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
     use tauri::Manager;
     use tokio::{io::{AsyncReadExt, AsyncWriteExt}, process::{Child, ChildStdin, ChildStdout}, sync::{Mutex, OnceCell}};
     use tokio_util::sync::CancellationToken;
 
     const UNAVAILABLE: &str = "Изолированный рендерер JavaScript-обоев недоступен. Можно выбрать статичное превью.";
     const IO_WAIT: Duration = Duration::from_secs(14);
-    const MAX_RENDER_SIDE: u32 = 4096;
     const MAX_TICKETS: usize = 32; // same native ticket bound as the video transport
     const HELPER: &str = "workshop-web-runtime/SombraWorkshopWeb.exe";
-    static JOBS: OnceCell<Mutex<HashMap<String, Arc<Job>>>> = OnceCell::const_new();
+    type Registry = HashMap<String, (u64, Arc<Job>)>;
+    static JOBS: OnceCell<Mutex<Registry>> = OnceCell::const_new();
+    static DOCUMENT: AtomicU64 = AtomicU64::new(0);
 
     struct Snapshot(PathBuf);
     impl Drop for Snapshot {
@@ -37,7 +38,7 @@ mod win {
         height: u32,
     }
 
-    async fn jobs() -> &'static Mutex<HashMap<String, Arc<Job>>> {
+    async fn jobs() -> &'static Mutex<Registry> {
         JOBS.get_or_init(|| async { Mutex::new(HashMap::new()) }).await
     }
 
@@ -79,15 +80,6 @@ mod win {
         Ok(owned)
     }
 
-    fn fit_size(width: u32, height: u32) -> (u32, u32) {
-        let max_side = width.max(height).max(1);
-        let fit = |n: u32| {
-            if max_side <= MAX_RENDER_SIDE { n.max(1) }
-            else { ((u64::from(n) * u64::from(MAX_RENDER_SIDE) / u64::from(max_side)) as u32).max(1) }
-        };
-        (fit(width), fit(height))
-    }
-
     fn candidate(window: &tauri::WebviewWindow, id: &str, width: u32, height: u32) -> Result<Job, String> {
         let cache = wallpapers::root(window)?;
         let (helper, locked_helper) = helper(window)?;
@@ -95,7 +87,8 @@ mod win {
     }
 
     fn launch(source: Snapshot, helper: PathBuf, locked_helper: File, width: u32, height: u32) -> Result<Job, String> {
-        let (width, height) = fit_size(width, height);
+        let (width, height) = (width.max(1), height.max(1));
+        frame_bound(width, height)?;
         let mut command = tokio::process::Command::new(helper);
         // The helper inherits no arbitrary app/session/environment variables.
         command.env_clear();
@@ -114,27 +107,37 @@ mod win {
 
     pub(super) async fn start(window: tauri::WebviewWindow, id: String) -> Result<String, String> {
         if window.label() != "main" { return Err(UNAVAILABLE.into()); }
+        let document = DOCUMENT.load(Ordering::Acquire);
         let size = window.inner_size().map_err(|_| UNAVAILABLE)?;
         let job = tauri::async_runtime::spawn_blocking(move || candidate(&window, &id, size.width, size.height))
             .await.map_err(|_| UNAVAILABLE)??;
-        register(job).await
+        register(job, document).await
     }
 
-    async fn register(job: Job) -> Result<String, String> {
+    async fn register(job: Job, document: u64) -> Result<String, String> {
         let mut active = jobs().await.lock().await;
-        if active.len() >= MAX_TICKETS { return Err(UNAVAILABLE.into()); }
+        let current = DOCUMENT.load(Ordering::Acquire);
+        prune_documents(&mut active, current);
+        if document != current || active.len() >= MAX_TICKETS { return Err(UNAVAILABLE.into()); }
         let token = uuid::Uuid::new_v4().simple().to_string();
-        active.insert(token.clone(), Arc::new(job));
+        active.insert(token.clone(), (document, Arc::new(job)));
         Ok(token)
     }
 
     async fn lookup(token: &str) -> Result<Arc<Job>, String> {
-        jobs().await.lock().await.get(token).cloned().ok_or_else(|| UNAVAILABLE.to_owned())
+
+        let active = jobs().await.lock().await;
+        active.get(token).filter(|(document, _)| *document == DOCUMENT.load(Ordering::Acquire))
+            .map(|(_, job)| job.clone()).ok_or_else(|| UNAVAILABLE.to_owned())
     }
 
-    fn frame_bound(width: u32, height: u32) -> usize {
-        // Max uncompressed RGBA + row/filter/PNG overhead for the actual fitted surface.
-        width as usize * height as usize * 5 + 64 * 1024
+    fn frame_bound(width: u32, height: u32) -> Result<usize, &'static str> {
+        // Same checked signed buffer limit as .NET. No fixed monitor-side cutoff.
+        let width = i32::try_from(width).map_err(|_| UNAVAILABLE)?;
+        let height = i32::try_from(height).map_err(|_| UNAVAILABLE)?;
+        if width <= 0 || height <= 0 { return Err(UNAVAILABLE); }
+        width.checked_mul(height).and_then(|pixels| pixels.checked_mul(8))
+            .and_then(|bytes| bytes.checked_add(64 * 1024)).map(|n| n as usize).ok_or(UNAVAILABLE)
     }
 
     fn valid_png(frame: &[u8], width: u32, height: u32) -> bool {
@@ -152,7 +155,7 @@ mod win {
             stream.stdin.write_all(b"frame\n").await.map_err(|_| UNAVAILABLE)?;
             stream.stdin.flush().await.map_err(|_| UNAVAILABLE)?;
             let n = stream.stdout.read_u32_le().await.map_err(|_| UNAVAILABLE)? as usize;
-            if n < 45 || n > frame_bound(job.width, job.height) { return Err(UNAVAILABLE); }
+            if n < 45 || n > frame_bound(job.width, job.height)? { return Err(UNAVAILABLE); }
             let mut bytes = vec![0u8; n];
             stream.stdout.read_exact(&mut bytes).await.map_err(|_| UNAVAILABLE)?;
             if !valid_png(&bytes, job.width, job.height) { return Err(UNAVAILABLE); }
@@ -181,14 +184,28 @@ mod win {
         Ok(())
     }
 
-    pub(super) async fn stop_all() {
-        let drained = jobs().await.lock().await.drain().map(|(_, job)| job).collect::<Vec<_>>();
-        for job in drained { job.stop.cancel(); }
+
+    fn prune_documents(active: &mut Registry, current: u64) {
+        active.retain(|_, (document, job)| {
+            if *document < current {
+                job.stop.cancel();
+                false
+            } else { true }
+        });
+    }
+
+    /// Invalidate immediately so delayed or in-flight IPC from the old document cannot resurrect jobs.
+    pub(super) fn invalidate_document() {
+        DOCUMENT.fetch_add(1, Ordering::AcqRel);
+        tauri::async_runtime::spawn(async {
+            let mut active = jobs().await.lock().await;
+            prune_documents(&mut active, DOCUMENT.load(Ordering::Acquire));
+        });
     }
 
     pub(super) async fn stop(token: String) {
         let job = jobs().await.lock().await.remove(&token);
-        if let Some(job) = job {
+        if let Some((_, job)) = job {
             job.stop.cancel();
             let graceful = async {
                 let mut stream = job.stream.lock().await;
@@ -222,7 +239,7 @@ mod win {
             fs::write(&path, format!("SOMBRA-WEB/1\n{project}")).unwrap();
             let input = snapshot(&cache, &id).unwrap();
             let input_path = input.0.clone();
-            let token = register(launch(input, runtime, guard, 96, 64).unwrap()).await.unwrap();
+            let token = register(launch(input, runtime, guard, 96, 64).unwrap(), DOCUMENT.load(Ordering::Acquire)).await.unwrap();
             let a = frame(token.clone()).await.unwrap();
             tokio::time::sleep(Duration::from_millis(320)).await;
             let b = frame(token.clone()).await.unwrap();
@@ -233,17 +250,35 @@ mod win {
             pause(token.clone(), false).await.unwrap();
             tokio::time::sleep(Duration::from_millis(320)).await;
             assert_ne!(b, frame(token.clone()).await.unwrap());
-            stop(token.clone()).await;
+
+            // Leaving the owning document while paused must cancel the process and its snapshot
+            // even when the old WebView did not execute React cleanup.
+            pause(token.clone(), true).await.unwrap();
+            let generation = DOCUMENT.fetch_add(1, Ordering::AcqRel) + 1;
+            {
+                let mut active = jobs().await.lock().await;
+                prune_documents(&mut active, generation);
+            }
             assert!(lookup(&token).await.is_err());
             assert!(!input_path.exists());
+            let late_input = snapshot(&cache, &id).unwrap();
+            let late_path = late_input.0.clone();
+            let guard = crate::workshop_file::open(&PathBuf::from(std::env::var_os("SOMBRA_WEB_TEST_HELPER").unwrap()).canonicalize().unwrap()).unwrap();
+            let runtime = PathBuf::from(std::env::var_os("SOMBRA_WEB_TEST_HELPER").unwrap()).canonicalize().unwrap();
+            assert!(register(launch(late_input, runtime, guard, 96, 64).unwrap(), generation - 1).await.is_err());
+            assert!(!late_path.exists());
             fs::remove_file(path).unwrap();
             fs::remove_dir(folder).unwrap();
         }
         #[test]
         fn frame_bounds_follow_viewport_and_never_require_a_smaller_monitor() {
-            assert_eq!(fit_size(1920, 1080), (1920, 1080));
-            assert_eq!(fit_size(5120, 1440), (4096, 1152));
-            assert!(frame_bound(4096, 1152) < 24 * 1024 * 1024);
+
+            assert_eq!(frame_bound(1920, 1080), Ok(1920 * 1080 * 8 + 65536));
+            assert_eq!(frame_bound(5120, 2880), Ok(5120 * 2880 * 8 + 65536));
+            assert_eq!(frame_bound(7680, 4320), Ok(7680 * 4320 * 8 + 65536));
+            assert!(frame_bound(0, 4096).is_err());
+            assert!(frame_bound(u32::MAX, 4096).is_err());
+            assert!(frame_bound(50_000, 50_000).is_err());
         }
         #[test]
         fn requires_png_framing_and_exact_renderer_dimensions() {
@@ -262,7 +297,7 @@ mod win {
 
 pub(crate) fn close_all() {
     #[cfg(all(windows, target_arch = "x86_64"))]
-    tauri::async_runtime::spawn(win::stop_all());
+    win::invalidate_document();
 }
 
 #[tauri::command]
