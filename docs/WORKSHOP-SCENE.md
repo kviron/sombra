@@ -4,6 +4,7 @@ Sombra recognizes a manifest-declared direct, unencrypted Wallpaper Engine packa
 up to 16 MiB, containing scene.json and at most 1,024 bounded package entries.
 The renderer is WebWallGL 3.3.0, used by Deep Sea Harvest and now pinned here.
 Sources and bundled licenses: [renderer notices](../public/notices/workshop-scene-source.txt).
+Vite resolves the dependency through its exported package manifest and embeds its declared standalone script as inert text for the opaque render frame. The app does not fetch files out of a raw `node_modules` path. After pulling an updated dependency lock, run `npm ci` before starting dev.
 
 Supported: packaged visual scenes that WebWallGL can render with package-local
 resources and built-in assets. SceneScript, host filesystem/network, Steam asset

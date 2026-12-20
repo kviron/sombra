@@ -1,4 +1,5 @@
 import {backendPreview} from './backend-preview.ts';
+import {sceneEngineAsset} from './scene-engine-vite.ts';
 import {defineConfig} from 'vite';
 import {fileURLToPath} from 'node:url';
 import react from '@vitejs/plugin-react';
@@ -10,7 +11,7 @@ export default defineConfig({
   proxy: {'/api': 'http://127.0.0.1:3847'}
  },
  preview: {proxy: {'/api': 'http://127.0.0.1:3847'}},
- plugins: [backendPreview(), react(), tailwindcss()],
+ plugins: [backendPreview(), sceneEngineAsset(), react(), tailwindcss()],
  resolve: {
   // Keep asset URLs inside this worktree when node_modules is a Windows junction.
   preserveSymlinks: true,

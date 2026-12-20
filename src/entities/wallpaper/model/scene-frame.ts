@@ -2,7 +2,7 @@ import {sceneByteLimit} from './scene-format';
 import runtime from './scene-runtime.js?raw';
 
 const errorMessage = 'Не удалось воспроизвести сцену на этом устройстве.';
-const engine = () => import('/node_modules/webwallgl/webwallgl.global.min.js?raw').then(bundle => bundle.default);
+const engine = () => import('virtual:sombra-scene-engine').then(bundle => bundle.default);
 const escapeScript = (text: string) => text.replace(/<\/script/gi, '<\\/script');
 
 function frameMarkup(bundle: string) {
