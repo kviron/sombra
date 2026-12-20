@@ -189,7 +189,9 @@ try {
   await catalog.close();
   console.log('Single-click catalog Apply with real isolated helper frames and rejected playback preserves the previous selection: PASS');
  } else {
- await dialog.getByText('Этот веб-проект требует JavaScript', {exact: false}).waitFor();
+ await catalog.waitForFunction(() => globalThis.webWallpaperCalls.some(
+  ([command, id]) => command === "remove_wallpaper" && id === "b".repeat(32)
+ ));
  assert.equal(await applied.textContent(), 'Real catalog CSS');
  assert.ok(await catalog.evaluate(() => globalThis.webWallpaperCalls.some(
   ([command, id]) => command === 'remove_wallpaper' && id === 'b'.repeat(32)

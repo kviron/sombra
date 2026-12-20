@@ -87,7 +87,10 @@ mod win {
     fn candidate(window: &tauri::WebviewWindow, id: &str, width: u32, height: u32) -> Result<Job, String> {
         let cache = wallpapers::root(window)?;
         let (helper, locked_helper) = helper(window)?;
-        let source = snapshot(&cache, id)?;
+        launch(snapshot(&cache, id)?, helper, locked_helper, width, height)
+    }
+
+    fn launch(source: Snapshot, helper: PathBuf, locked_helper: File, width: u32, height: u32) -> Result<Job, String> {
         let (width, height) = fit_size(width, height);
         let mut command = tokio::process::Command::new(helper);
         // The helper inherits no arbitrary app/session/environment variables.
@@ -110,6 +113,10 @@ mod win {
         let size = window.inner_size().map_err(|_| UNAVAILABLE)?;
         let job = tauri::async_runtime::spawn_blocking(move || candidate(&window, &id, size.width, size.height))
             .await.map_err(|_| UNAVAILABLE)??;
+        register(job).await
+    }
+
+    async fn register(job: Job) -> Result<String, String> {
         let mut active = jobs().await.lock().await;
         if active.len() >= MAX_TICKETS { return Err(UNAVAILABLE.into()); }
         let token = uuid::Uuid::new_v4().simple().to_string();
@@ -193,6 +200,41 @@ mod win {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[tokio::test]
+        #[ignore = "Requires the locally built isolated Windows helper and Evergreen WebView2"]
+        async fn native_pipe_reads_real_isolated_webgl_and_releases_the_snapshot() {
+            let runtime = PathBuf::from(std::env::var_os("SOMBRA_WEB_TEST_HELPER").expect("test helper")).canonicalize().unwrap();
+            let guard = crate::workshop_file::open(&runtime).unwrap();
+            let folder = std::env::temp_dir().join(format!("sombra-test-web-{}", uuid::Uuid::new_v4().simple()));
+            fs::create_dir(&folder).unwrap();
+            let cache = folder.canonicalize().unwrap();
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            let project = serde_json::json!({
+                "version": 1, "styles": [], "images": [],
+                "html": "<style>body{margin:0}canvas{display:block;width:100vw;height:100vh}</style><canvas width='96' height='64'></canvas><script src='paint.js'></script>",
+                "scripts": [{"name":"paint.js","text":"const gl=document.querySelector('canvas').getContext('webgl');let x=0;setInterval(()=>{gl.clearColor(((++x)%200)/200,.25,.75,1);gl.clear(gl.COLOR_BUFFER_BIT)},40);"}]
+            });
+            let path = wallpapers::path_in_cache(&cache, &id).unwrap();
+            fs::write(&path, format!("SOMBRA-WEB/1\n{project}")).unwrap();
+            let input = snapshot(&cache, &id).unwrap();
+            let input_path = input.0.clone();
+            let token = register(launch(input, runtime, guard, 96, 64).unwrap()).await.unwrap();
+            let a = frame(token.clone()).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(320)).await;
+            let b = frame(token.clone()).await.unwrap();
+            assert_ne!(a, b);
+            pause(token.clone(), true).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(160)).await;
+            assert_eq!(b, frame(token.clone()).await.unwrap());
+            pause(token.clone(), false).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(320)).await;
+            assert_ne!(b, frame(token.clone()).await.unwrap());
+            stop(token.clone()).await;
+            assert!(lookup(&token).await.is_err());
+            assert!(!input_path.exists());
+            fs::remove_file(path).unwrap();
+            fs::remove_dir(folder).unwrap();
+        }
         #[test]
         fn frame_bounds_follow_viewport_and_never_require_a_smaller_monitor() {
             assert_eq!(fit_size(1920, 1080), (1920, 1080));
