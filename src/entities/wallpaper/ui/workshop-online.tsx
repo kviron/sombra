@@ -1,15 +1,16 @@
 import {useState, type MouseEvent} from 'react';
-import {ExternalLink, RefreshCw, Search} from 'lucide-react';
+import {ExternalLink, RefreshCw} from 'lucide-react';
+import {createPortal} from 'react-dom';
 import {tauri} from '@/shared/api';
 import type {CatalogItem} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
-import {Input} from '@/shared/ui/input';
 import {FilterOptionsMenu} from '@/shared/ui/dropdown-menu/options-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {workshopBrowse, workshopKinds} from '../model/catalog';
 import {useWorkshopSearch, workshopSorts} from '../model/workshop-search';
 import {WorkshopGrid, WorkshopGridSkeleton, type WorkshopColumns} from './workshop-card';
 import {WorkshopEntryCard} from './workshop-entry-card';
+import {WorkshopSearchDisclosure, type WorkshopToolbarSlots} from './workshop-toolbar';
 import {WorkshopDownloadOverlay} from './workshop-download';
 import {
  startWorkshopTransfer,
@@ -19,6 +20,7 @@ import {
 } from '../model/workshop-download';
 
 export function WorkshopOnline({
+ toolbar,
  installed,
  columns,
  onApply,
@@ -30,6 +32,7 @@ export function WorkshopOnline({
  onToggleFavorite,
  steamHandoff
 }: {
+ toolbar?: WorkshopToolbarSlots;
  installed?: CatalogItem[];
  columns: WorkshopColumns;
  onApply: (item: CatalogItem) => void;
@@ -73,29 +76,18 @@ export function WorkshopOnline({
  const shown = transfer && !listed.some(item => item.id === transfer.item.id) ? [transfer.item, ...listed] : listed;
  const showSteamLink = (downloader !== 'checking' && downloader !== 'ready') || availability === 'off' || availability === 'error';
 
- return (
-  <div className="grid min-w-0 gap-3">
-   <form
-    className="flex min-w-0 flex-wrap items-center gap-2"
-    onSubmit={event => {
-     event.preventDefault();
-     submit();
-    }}
-   >
-    <Input
-     type="search"
-     aria-label="Поиск в Steam Workshop"
-     placeholder="Название обоев"
-     value={draft}
-     maxLength={100}
-     onChange={event => setDraft(event.currentTarget.value)}
-     className="min-w-32 flex-1"
-    />
-    <Button type="submit" size="sm" disabled={availability !== 'ready'}>
-     <Search />
-     Найти
-    </Button>
-   </form>
+ const controls = (
+  <>
+   <WorkshopSearchDisclosure
+    triggerContainer={toolbar?.actions}
+    label="Поиск в Steam Workshop"
+    placeholder="Название обоев"
+    value={draft}
+    applied={!!draft.trim()}
+    onChange={setDraft}
+    onSubmit={submit}
+    submitDisabled={availability !== 'ready'}
+   />
    <div className="flex min-w-0 flex-wrap items-center gap-2">
     {supportsFilters && availability === 'ready' && (
      <>
@@ -140,6 +132,11 @@ export function WorkshopOnline({
      </Tooltip>
     )}
    </div>
+  </>
+ );
+ return (
+  <div className="grid min-w-0 gap-3">
+   {toolbar?.controls ? createPortal(controls, toolbar.controls) : controls}
    {pendingFirstPage && <p role="status" className="sr-only">Загружаю каталог…</p>}
    {showSkeleton && <WorkshopGridSkeleton columns={columns} />}
    {availability === 'off' && (

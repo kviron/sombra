@@ -44,7 +44,7 @@ export function FilterOptionsMenu({
     portalContainer={portal}
     align="start"
     collisionPadding={12}
-    className="min-w-(--radix-dropdown-menu-trigger-width)"
+    className="min-w-(--radix-dropdown-menu-trigger-width) animate-none!"
    >
     <DropdownMenuRadioGroup value={value} onValueChange={onValueChange}>
      {options.map(option => (

@@ -18,6 +18,7 @@ import {sceneMime} from '../model/scene-format';
 import {WorkshopCardAction, WorkshopGrid, type WorkshopColumns} from './workshop-card';
 import {WorkshopOnline} from './workshop-online';
 import {WorkshopEntryCard} from './workshop-entry-card';
+import {WorkshopColumnsMenu, WorkshopSearchDisclosure} from './workshop-toolbar';
 
 const columnsKey = 'sombra.wallpaper.catalog.columns.v1';
 
@@ -73,9 +74,9 @@ export function WorkshopCatalog({
  const [open, setOpen] = useState(initiallyOpen);
  const [columns, setColumns] = useState<WorkshopColumns>(() => {
   try {
-   return localStorage.getItem(columnsKey) === '4' ? 4 : 3;
+   return localStorage.getItem(columnsKey) === '3' ? 3 : 4;
   } catch {
-   return 3;
+   return 4;
   }
  });
  function chooseColumns(value: WorkshopColumns) {
@@ -117,6 +118,8 @@ export function WorkshopCatalog({
  const [page, setPage] = useState(0);
  const [tab, setTab] = useState(native ? 'installed' : 'online');
  const workshopTab = useRef<HTMLButtonElement>(null);
+ const [toolbarActions, setToolbarActions] = useState<HTMLDivElement | null>(null);
+ const [toolbarControls, setToolbarControls] = useState<HTMLDivElement | null>(null);
  function selectTab(value: string) {
   setTab(value);
   setPage(0);
@@ -341,33 +344,6 @@ export function WorkshopCatalog({
  );
  const localItems = (
   <>
-   {catalog && (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-     <Input
-      type="search"
-      aria-label="Поиск обоев"
-      placeholder="Название, ID или тег"
-      value={query}
-      maxLength={100}
-      onChange={event => {
-       setQuery(event.currentTarget.value);
-       setPage(0);
-      }}
-      className="min-w-32 flex-1"
-     />
-     <div className="max-w-40 min-w-28 flex-1">
-      <FilterOptionsMenu
-       label="Тип обоев"
-       value={kind}
-       options={workshopKinds}
-       onValueChange={value => {
-        setKind(value);
-        setPage(0);
-       }}
-      />
-     </div>
-    </div>
-   )}
    {catalog && !installedEmpty && found.length === 0 && (
     <p className="text-muted-foreground text-xs">
      {tab === 'favorites' && favorites.size === 0 ? 'Пока нет избранных обоев.' : 'Ничего не найдено.'}
@@ -451,29 +427,52 @@ export function WorkshopCatalog({
      onValueChange={selectTab}
      className="min-w-0"
     >
-     <div className="flex flex-wrap items-center justify-between gap-2">
-      <TabsList aria-label="Источник обоев" className="h-auto w-fit max-w-full flex-wrap gap-y-1">
-       {native && <TabsTrigger value="installed">Установленные</TabsTrigger>}
-       <TabsTrigger ref={workshopTab} value="online">Steam Workshop</TabsTrigger>
-       {native && <TabsTrigger value="favorites">Избранное</TabsTrigger>}
-      </TabsList>
-      <div role="group" aria-label="Колонки каталога" className="flex items-center gap-1">
-       {([3, 4] as const).map(value => (
-        <CatalogAction
-         key={value}
-         label={value === 3 ? '3 колонки' : '4 колонки'}
-         pressed={columns === value}
-         onClick={() => chooseColumns(value)}
-        >
-         <span aria-hidden className="text-xs tabular-nums">
-          {value}
-         </span>
-        </CatalogAction>
-       ))}
+     <header
+      data-slot="workshop-toolbar"
+      className="bg-popover sticky top-0 z-30 -mx-3 grid gap-2 border-b px-3 py-2"
+     >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+       <TabsList aria-label="Источник обоев" className="h-auto w-fit max-w-full flex-wrap gap-y-1">
+        {native && <TabsTrigger value="installed">Установленные</TabsTrigger>}
+        <TabsTrigger ref={workshopTab} value="online">Steam Workshop</TabsTrigger>
+        {native && <TabsTrigger value="favorites">Избранное</TabsTrigger>}
+       </TabsList>
+       <div className="flex shrink-0 items-center gap-1">
+        <div ref={setToolbarActions} className="flex empty:hidden" />
+        <WorkshopColumnsMenu columns={columns} onChange={chooseColumns} />
+       </div>
       </div>
-     </div>
+      <div ref={setToolbarControls} className="grid min-w-0 gap-2 empty:hidden" />
+      {tab !== 'online' && catalog && (
+       <>
+        <WorkshopSearchDisclosure
+         triggerContainer={toolbarActions}
+         label="Поиск обоев"
+         placeholder="Название, ID или тег"
+         value={query}
+         applied={!!query.trim()}
+         onChange={value => {
+          setQuery(value);
+          setPage(0);
+         }}
+        />
+        <div className="max-w-40 min-w-28">
+         <FilterOptionsMenu
+          label="Тип обоев"
+          value={kind}
+          options={workshopKinds}
+          onValueChange={value => {
+           setKind(value);
+           setPage(0);
+          }}
+         />
+        </div>
+       </>
+      )}
+     </header>
      <TabsContent value="online" className="min-w-0">
       <WorkshopOnline
+       toolbar={{actions: toolbarActions, controls: toolbarControls}}
        installed={catalog?.items}
        columns={columns}
        onApply={apply}

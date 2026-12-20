@@ -145,13 +145,30 @@ try {
   await call(0, {folder: 'synthetic', items: [], limited: false, external: false});
   await absence.waitFor();
   await stable();
-  await catalog.locator('header').dblclick({position: {x: 97, y: 8}});
+  await catalog.locator('header').first().dblclick({position: {x: 97, y: 8}});
   assert.deepEqual(await commandLog(), [], 'catalog portal must never start titlebar drag or restore the window');
   await catalog.getByRole('button', {name: 'Перейти в каталог'}).press('Enter');
   assert.equal(await workshop.getAttribute('aria-selected'), 'true');
   assert(await workshop.evaluate(tab => document.activeElement === tab));
   await skeleton.first().waitFor();
+  const toolbar = catalog.locator('[data-slot=workshop-toolbar]');
+  const grid = catalog.locator('[data-workshop-grid]');
+  const effective = () => grid.evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length);
+  assert.equal(await grid.getAttribute('data-workshop-grid'), '4');
+  assert.equal(await skeleton.count(), 8);
+  const columns = toolbar.getByRole('button', {name: 'Колонки каталога'});
+  await columns.press('ArrowDown');
+  await page.getByRole('menuitemradio', {name: '3 колонки'}).press('Enter');
+  assert.equal(await grid.getAttribute('data-workshop-grid'), '3');
   assert.equal(await skeleton.count(), 6);
+  const threeColumns = await effective();
+  await columns.click();
+  await page.getByRole('menuitemradio', {name: '4 колонки'}).click();
+  assert.equal(await grid.getAttribute('data-workshop-grid'), '4');
+  assert.equal(await skeleton.count(), 8);
+  const fourColumns = await effective();
+  assert.equal(threeColumns, 3);
+  assert.equal(fourColumns, viewport.width === 720 ? 3 : 4);
   assert.equal(await skeleton.first().evaluate(node => getComputedStyle(node).animationName), 'none');
   assert.equal(await catalog.getByRole('listitem').count(), 0, 'skeleton is hidden from the accessibility tree');
   await stable();
@@ -161,7 +178,7 @@ try {
   await call(1, {configured: true, catalogFilters: true, items: []});
   await waitCall(2);
   assert.equal((await call(2, 'args')).status_only, undefined);
-  const first = Array.from({length: 8}, (_, index) => remote(String(1100 + index), 'Результат ' + index));
+  const first = Array.from({length: 24}, (_, index) => remote(String(1100 + index), 'Результат ' + index));
   first[0].publishedFileBytes = 208377344;
   first[1].publishedFileBytes = 0;
   await call(2, {configured: true, items: first, nextCursor: 'page-2'});
@@ -171,9 +188,23 @@ try {
   assert.equal(await badgeSize.count(), 1);
   assert.match(await badgeSize.innerText(), /198,72 МиБ/);
   const known = await catalog.getByRole('listitem').filter({hasText: 'Результат 0'}).boundingBox();
-  const unknown = await catalog.getByRole('listitem').filter({hasText: 'Результат 1'}).boundingBox();
+  const unknown = await catalog.getByRole('listitem').filter({has: page.getByText('Результат 1', {exact: true})}).boundingBox();
   closeTo(known.height, unknown.height);
   assert.equal(await skeleton.count(), 0);
+  assert.equal(await effective(), fourColumns);
+  await columns.click();
+  await page.getByRole('menuitemradio', {name: '3 колонки'}).click();
+  assert.equal(await effective(), threeColumns);
+  await columns.click();
+  await page.getByRole('menuitemradio', {name: '4 колонки'}).click();
+  const stickyTop = (await toolbar.boundingBox()).y;
+  const scrollBody = catalog.locator('header').first().locator('xpath=following-sibling::div[1]');
+  await scrollBody.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  assert(await scrollBody.evaluate(node => node.scrollTop > 200), 'fixture must actually scroll the catalog');
+  assert((await toolbar.boundingBox()).y >= stickyTop - 14, 'tabs, search, columns and filters stay at the top');
+  assert(await toolbar.getByRole('button', {name: 'Тип обоев Steam'}).isVisible());
+  assert(await toolbar.getByRole('button', {name: 'Открыть поиск обоев'}).isVisible());
+  await scrollBody.evaluate(node => { node.scrollTop = 0; });
   await stable();
 
   if (fallback) {
@@ -241,8 +272,18 @@ try {
   assert.equal(await skeleton.count(), 0);
   await stable();
 
+  const showSearch = toolbar.getByRole('button', {name: 'Открыть поиск обоев'});
   const search = catalog.getByRole('searchbox', {name: 'Поиск в Steam Workshop'});
+  assert.equal(await search.count(), 0);
+  await showSearch.press('Enter');
+  assert(await search.evaluate(node => node === document.activeElement));
   await search.fill('ошибка');
+  await search.press('Escape');
+  assert.equal(await search.count(), 0);
+  assert(await catalog.isVisible());
+  assert(await showSearch.evaluate(node => node === document.activeElement));
+  await showSearch.click();
+  assert.equal(await search.inputValue(), 'ошибка');
   await search.press('Enter');
   await waitCall(5);
   await call(5, {error: 'Синтетическая ошибка поиска'});
@@ -371,10 +412,20 @@ try {
   await waitCall(11);
   assert.equal((await call(11, 'args')).sort, 'trending');
   await call(11, {configured: true, items: []});
+  await columns.click();
+  await page.getByRole('menuitemradio', {name: '3 колонки'}).click();
+  assert.equal(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.catalog.columns.v1')), '3');
+  await catalog.getByRole('button', {name: 'Закрыть каталог'}).click();
+  await catalog.waitFor({state: 'hidden'});
+  await page.getByRole('button', {name: 'Открыть каталог обоев'}).click();
+  await waitCall(12);
+  await call(12, {folder: 'synthetic', items: [{...remote('1500', 'Локальный фон'), importKind: 'video'}], limited: false, external: false});
+  await catalog.getByText('Локальный фон').waitFor();
+  assert.equal(await grid.getAttribute('data-workshop-grid'), '3', 'explicit preference survives reopening');
   console.log(
    'PASS',
    viewport,
-   'installed empty/CTA, skeleton and reduced motion, pagination, filter, empty/error, stable dialog and transfer card, progress/cancel and nested QR/titlebar'
+   'sticky toolbar/filters, search focus and retained draft, preserved 3/4 columns and matching skeleton/card breakpoints, stable taller dialog, progress/cancel and nested QR/titlebar'
   );
   if (!attachedPage) await page.close();
  }

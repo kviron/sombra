@@ -505,11 +505,15 @@ try {
  );
  const catalogRegion = page.getByRole('region', {name: 'Каталог обоев Wallpaper Engine'});
  const workshopGrid = catalogRegion.locator('[data-workshop-grid]:visible');
- const columns = catalogRegion.getByRole('group', {name: 'Колонки каталога'});
+ const columns = catalogRegion.getByRole('button', {name: 'Колонки каталога'});
  const gridColumns = async () =>
   (await workshopGrid.evaluate(el => getComputedStyle(el).gridTemplateColumns)).split(' ').length;
+ assert.equal(await gridColumns(), 4);
+ await columns.press('ArrowDown');
+ await page.getByRole('menuitemradio', {name: '3 колонки'}).press('Enter');
  assert.equal(await gridColumns(), 3);
- await columns.getByRole('button', {name: '4 колонки'}).press('Space');
+ await columns.click();
+ await page.getByRole('menuitemradio', {name: '4 колонки'}).click();
  assert.equal(await gridColumns(), 4);
  assert.equal(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.catalog.columns.v1')), '4');
  await page.setViewportSize({width: 485, height: 900});
@@ -525,6 +529,7 @@ try {
    const eye = document.querySelector('[aria-label="Посмотреть обои: Полярная ночь"]');
    return eye && getComputedStyle(eye).opacity === expected;
   }, expected);
+ await page.getByRole('button', {name: 'Открыть поиск обоев'}).click();
  await page.getByRole('searchbox', {name: 'Поиск обоев'}).focus();
  await page.mouse.move(0, 0);
  await eyeOpacity('0');
@@ -588,6 +593,7 @@ try {
  await page.getByText('Установлены обои: Полярная ночь.', {exact: true}).waitFor();
  assert.match(await page.evaluate(() => localStorage.getItem('sombra.wallpaper.v1.app')), /video\/mp4/);
  await page.getByRole('tab', {name: 'Steam Workshop', exact: true}).click();
+ await page.getByRole('button', {name: 'Открыть поиск обоев'}).click();
  await page.getByRole('searchbox', {name: 'Поиск в Steam Workshop'}).fill('сияние');
  await page.getByRole('button', {name: 'Найти', exact: true}).click();
  const downloadable = catalogRegion.getByRole('listitem').filter({hasText: 'Тестовая карточка Steam'});
@@ -609,7 +615,7 @@ try {
  assert.equal(await page.evaluate(() => sessionStorage.getItem('test-opened-steam-item')), '9007199254740993');
  assert.equal(await page.evaluate(() => sessionStorage.getItem('test-last-installed-workshop')), '2345678917');
  const onlineTab = catalogRegion.getByRole('tabpanel', {name: 'Steam Workshop'});
- const verifyFiles = onlineTab.getByRole('button', {name: 'Проверить загрузки'});
+ const verifyFiles = catalogRegion.getByRole('button', {name: 'Проверить загрузки'});
  await verifyFiles.click();
  await steam.waitFor();
  assert.equal(await downloadable.getByRole('button', {name: /Установить/}).count(), 0);
@@ -658,6 +664,7 @@ try {
  await page.getByText('Тестовая карточка Steam', {exact: true}).waitFor();
  assert.equal(await page.getByRole('combobox', {name: 'Сортировка Steam'}).count(), 0);
  assert.equal(await page.getByRole('combobox', {name: 'Тип обоев Steam'}).count(), 0);
+ await page.getByRole('button', {name: 'Открыть поиск обоев'}).click();
  await page.getByRole('searchbox', {name: 'Поиск в Steam Workshop'}).fill('старый сервер');
  await page.getByRole('button', {name: 'Найти', exact: true}).click();
  await page.waitForFunction(() => {
