@@ -1,4 +1,4 @@
-// Skip output frames without changing the source video's playback speed.
+// Shared presentation cadence: cap output without changing the source's playback speed.
 export function nextWallpaperFrameTime(now: number, due: number, interval: number): number | undefined {
  // Small tolerance keeps nominal 30/60 Hz stable despite compositor clock jitter.
  if (due === Number.NEGATIVE_INFINITY) return now + interval;

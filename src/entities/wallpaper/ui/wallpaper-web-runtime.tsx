@@ -1,6 +1,7 @@
 import {useEffect, useRef} from 'react';
 import {tauri} from '@/shared/api';
 
+import {nextWallpaperFrameTime} from '../model/video-frame-pacing';
 import {createWallpaperWebStats} from '../model/wallpaper-render-stats';
 import {webWallpaperTimings} from '../model/web-wallpaper-timing';
 import {wallpaperPointer} from '../model/web-wallpaper-pointer';
@@ -83,8 +84,8 @@ export function WallpaperWebRuntime({
    !document.hidden &&
    !document.querySelector('[role="dialog"], [role="alertdialog"]');
   const move = (event: PointerEvent) => {
-   if (current.current.paused || !inputVisible()) return clearPointer();
-   pointer = event;
+   if (current.current.paused || document.hidden) return clearPointer();
+   if (event.isTrusted && event.isPrimary && event.pointerType === 'mouse') pointer = event;
   };
   const leftClick = (event: MouseEvent) => {
    if (
@@ -184,15 +185,13 @@ export function WallpaperWebRuntime({
      if (pause) stats.reset();
      if (!alive) return;
     }
-    if (!pause && now + 0.5 >= next) {
-     const period = policy.frameRate ? 1000 / policy.frameRate : 0;
-     // Keep the cadence on the same phase despite fractional rAF timestamps.
-     // A late capture never schedules a burst to catch up.
-     next = (period && now - next < period ? next : now) + period;
+    const due = pause ? undefined : nextWallpaperFrameTime(now, next, policy.frameRate ? 1000 / policy.frameRate : 0);
+    if (due !== undefined) {
+     next = due;
      const pressed = click && performance.now() - click.timeStamp <= 1000 ? click : undefined;
      const event = pressed ?? pointer;
      const position =
-      event && inputVisible()
+      event && event.target instanceof Element && event.target.isConnected && inputVisible()
        ? wallpaperPointer(
           pressed
            ? {
@@ -235,7 +234,7 @@ export function WallpaperWebRuntime({
       loading = undefined;
      }
      if (!alive) return;
-     if (!current.current.paused && presented())
+     if (!current.current.paused && current.current.presentedByRenderer)
       stats.frame(raw ? canvas.current?.width : img?.naturalWidth, raw ? canvas.current?.height : img?.naturalHeight);
      if (!ready) {
       ready = true;

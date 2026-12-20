@@ -30,6 +30,7 @@ export function WallpaperWeb({
  const [staging, setStaging] = useState<NativeRuntime>();
  const nativeFailed = useRef<(token: string, reason?: Error) => void>(() => {});
  const nativeReady = useRef<(token: string) => void>(() => {});
+ const wakeResizeRetry = useRef<(() => void) | null>(null);
  const [pausedState, setPausedState] = useState(false);
  const notify = useRef({onReady, onError});
  const currentFrame = useRef<HTMLIFrameElement>(null);
@@ -131,12 +132,18 @@ export function WallpaperWeb({
     setRuntime(owned);
    }
   };
+  const disarmRetry = () => {
+   window.clearTimeout(timer);
+   window.removeEventListener('resize', armRetry);
+   if (wakeResizeRetry.current === armRetry) wakeResizeRetry.current = null;
+  };
   const armRetry = () => {
    if (!canRetry || !owned || owned.raw || controller.signal.aborted) return;
    window.clearTimeout(timer);
    timer = window.setTimeout(async () => {
     if (!assetId || !canRetry || controller.signal.aborted || !owned || owned.raw || paused.current) return;
     canRetry = false; // One WGC attempt for this resize, never a fallback loop.
+    disarmRetry();
     const token = await tauri.commands.wallpapers.startWebWgc(assetId).catch(() => null);
     if (!token) return;
     if (controller.signal.aborted || !owned || owned.raw || retry) {
@@ -147,7 +154,6 @@ export function WallpaperWeb({
     setStaging(retry);
    }, 320);
   };
-  window.addEventListener('resize', armRetry);
   nativeReady.current = token => {
    if (controller.signal.aborted) return;
    if (retry?.token === token && owned && !owned.raw) {
@@ -174,11 +180,16 @@ export function WallpaperWeb({
    const failed = owned;
    owned = undefined;
    if (!failed.raw) {
+    disarmRetry();
     void stop(failed);
     notify.current.onError(reason);
     return;
    }
    canRetry = reason?.message === resizeFailure;
+   if (canRetry) {
+    wakeResizeRetry.current = armRetry;
+    window.addEventListener('resize', armRetry);
+   }
    switching = true;
    void stop(failed)
     .then(async () => {
@@ -192,7 +203,6 @@ export function WallpaperWeb({
     });
   };
   if (!url.startsWith('blob:')) {
-   window.removeEventListener('resize', armRetry);
    notify.current.onError();
    return;
   }
@@ -221,12 +231,14 @@ export function WallpaperWeb({
    });
   return () => {
    controller.abort();
-   window.clearTimeout(timer);
-   window.removeEventListener('resize', armRetry);
+   disarmRetry();
    if (retry) void stop(retry);
    if (owned) void stop(owned);
   };
  }, [url, assetId]);
+ useEffect(() => {
+  if (!pausedState) wakeResizeRetry.current?.();
+ }, [pausedState]);
 
  function ready(event: SyntheticEvent<HTMLIFrameElement>) {
   const frame = event.currentTarget;

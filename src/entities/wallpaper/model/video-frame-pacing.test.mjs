@@ -22,6 +22,11 @@ test('wallpaper output skips frames when the source exceeds the chosen maximum',
  assert.equal(samples(60, 30), 120);
 });
 
+test('a 60 FPS cap keeps its phase with fractional refresh ticks', () => {
+ for (const refresh of [60, 120, 144]) assert.equal(samples(refresh, 60), 240);
+ assert.equal(nextWallpaperFrameTime(16, 0, 0), 16);
+});
+
 test('a late callback does not lead to catch-up repaints', () => {
  const afterStall = nextWallpaperFrameTime(1000, 50, 1000 / 30);
  assert.equal(nextWallpaperFrameTime(1008, afterStall, 1000 / 30), undefined);

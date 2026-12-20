@@ -177,6 +177,19 @@ try {
  );
  assert.equal(await clickCount(), 2);
  if (retryResize) {
+  await page.evaluate(() => {
+   globalThis.minimized = true;
+   document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForFunction(() =>
+   globalThis.calls.some(c => c.name === 'pause_web_wallpaper_runtime' && c.args.paused)
+  );
+  await page.waitForTimeout(420);
+  assert.equal(await page.evaluate(() => globalThis.calls.filter(c => c.name === 'start_web_wallpaper_wgc').length), 1);
+  await page.evaluate(() => {
+   globalThis.minimized = false;
+   document.dispatchEvent(new Event('visibilitychange'));
+  });
   await page.waitForFunction(() =>
    globalThis.calls.some(c => c.name === 'read_web_wallpaper_wgc' && c.args.token === 'mock-wgc-resized')
   );
