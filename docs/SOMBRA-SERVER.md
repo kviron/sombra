@@ -10,6 +10,16 @@
 
 При развёртывании проверены публичный HTTPS, ответ 401 для запроса без сессии, вход, авторизованный запрос `me` и выход.
 
+## Sombra 0.1.65 — 20 декабря 2026 года
+
+[PR №39](https://github.com/kviron/sombra/pull/39) прошёл CI и пробную упаковку. Тег [v0.1.65](https://github.com/kviron/sombra/releases/tag/v0.1.65) стоит на коммите слияния 1eb7fe3. [Сборка и публикация](https://github.com/kviron/sombra/actions/runs/50665904102) прошли успешно.
+
+На VPS заменён только /usr/local/bin/sombra-server из Linux-архива выпуска. SHA-256 работающего процесса — 345f06189d6aac3769fa05dddd9a42d6ee5b1fc649d7a81ebac1d1c64de8dc3d. В /root/sombra-backups/release-0.1.65-DFUwEtCF/ сохранены предыдущий бинарник, настройки, unit и проверенный список файлов data.tar остановленной службы (264 МиБ). Для отката остановить sombra, вернуть сохранённый sombra-server с правами 755 и запустить службу. Миграций базы нет.
+
+После запуска активны sombra, nginx, coturn и roxy-hermes. Публичный /health вернул Mines ready, steam_workshop_search без сессии вернул HTTP 401. Ключ Workshop настроен. Загрузка через реальный аккаунт Steam в установленном клиенте не проверялась.
+
+GitHub Latest и /updates/latest.json отдают 0.1.65. SHA-256 обоих установщиков — 40384d0013a33e493727291c860242a14068a9bec670e747e5fca58cc6cf8b18. Ключом Tauri проверены подписи установщика и модуля веб-обоев. После распаковки хеши обоих помощников Workshop совпали со встроенными в клиент. Предыдущий манифест сохранён в /root/sombra-backups/release-manifest-20261220T190905Z/. Канал preview не менялся.
+
 ## Голосовые комнаты и предварительная версия 0.1.64-beta.3 — 18 декабря 2026 (МСК)
 
 Выпуск [v0.1.64-beta.3](https://github.com/kviron/sombra/releases/tag/v0.1.64-beta.3) из коммита 666719d обновил обработку сигналов WebRTC, восстановление микрофона и очистку голосовых подключений. CI для [PR №37](https://github.com/kviron/sombra/pull/37) и [сборка выпуска](https://github.com/kviron/sombra/actions/runs/50170717753) прошли.
