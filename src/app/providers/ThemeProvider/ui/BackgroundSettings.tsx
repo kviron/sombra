@@ -7,7 +7,6 @@ import {
  SteamWallpaperSettings,
  useSteamWallpaperIdentity,
  WallpaperLibrary,
- WallpaperRotationSettings,
  WallpaperSettings,
  WorkshopSteamIdentityBanner
 } from '@/entities/wallpaper';
@@ -48,6 +47,7 @@ export function BackgroundSettings({signInScope}: {signInScope?: string}) {
     fallbackLabel={fallback}
     fallbackControl={<PresetBackgroundSettings />}
     showCatalog
+    showRotation
     beforeCatalog={<WorkshopSteamIdentityBanner identity={steamIdentity} />}
     legacyAction={backgroundImage ? <BackgroundImageSettings /> : undefined}
    />
@@ -62,7 +62,6 @@ export function BackgroundSettings({signInScope}: {signInScope?: string}) {
      {accentError && <p role="status" className="text-muted-foreground text-xs">Не удалось сохранить настройку.</p>}
     </section>
    )}
-   <WallpaperRotationSettings profile={signInScope} />
    <WallpaperPlaybackSettings />
    <SteamWallpaperSettings identity={steamIdentity} />
   </section>

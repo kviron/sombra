@@ -70,13 +70,14 @@ try {
    async invoke(name, args) {
     globalThis.rotationCalls.push([name, args]);
     if (name === 'read_wallpaper_catalog') return {folder: 'synthetic', items: globalThis.rotationRows};
+    if (name === 'import_wallpaper_file') return null;
     if (['read_wallpaper', 'read_bundled_wallpaper', 'preview_wallpaper_catalog'].includes(name)) return image();
     if (name === 'plugin:window|is_minimized') return false;
     if (name === 'plugin:event|listen') return ++nextCallback;
     if (name.startsWith('plugin:') || name === 'remove_wallpaper') return;
     if (name === 'import_wallpaper_catalog') {
      const next = globalThis.rotationRows.find(item => item.id === args.id);
-     if (!next?.rotationKey || next.rotationKey !== args.expectedRotationKey || args.poster)
+     if (!next?.rotationKey || (args.expectedRotationKey && next.rotationKey !== args.expectedRotationKey) || args.poster)
       throw new Error('Unbound source or a poster was requested');
      const asset = {id: (args.id + (++idSerial).toString(16)).padEnd(32, '0'), mime: 'image/png',
       source: 'desktop', workshopId: args.id, rotationKey: args.expectedRotationKey, accent: ({'1':'#0058d0','2':'#ca4f20','3':'#16854c'})[args.id]};
@@ -107,13 +108,25 @@ try {
    const {AppBackground} = await import('/src/app/providers/ThemeProvider/ui/AppBackground.tsx');
    const {ThemeProvider} = await import('/src/app/providers/ThemeProvider/ui/ThemeProvider.tsx');
    const {LegacyBackgroundContext} = await import('/src/app/providers/ThemeProvider/lib/legacy-background-context.ts');
-   const {WallpaperRotationSettings, enterGroupWallpaper} = await import('/src/entities/wallpaper/index.ts');
+   const {WallpaperSettings, enterGroupWallpaper} = await import('/src/entities/wallpaper/index.ts');
    const {setWallpaper} = await import('/src/entities/wallpaper/model/wallpaper.ts');
    const {setWallpaperAccentEnabled, adaptWallpaperAccent} = await import('/src/app/providers/ThemeProvider/lib/wallpaper-accent.ts');
    globalThis.fixtureAccent = enabled => setWallpaperAccentEnabled(profile, enabled);
    globalThis.expectedAccent = input => adaptWallpaperAccent(input, document.documentElement.classList.contains('dark') ? 'dark' : 'light');
    const {invalidateLocalCatalog} = await import('/src/entities/wallpaper/model/workshop-catalog-cache.ts');
    globalThis.rotationCatalogChanged = invalidateLocalCatalog;
+   const {prepareRotationOverride, setRotationConfig, currentRotationConfig} =
+    await import('/src/entities/wallpaper/model/rotation-store.ts');
+   globalThis.rotationConsentSurvivesConfigABA = () => {
+    const other = 'consent-revision-fixture';
+    const config = {enabled: true, entries: [], interval: 5, mode: 'cycle'};
+    setRotationConfig(other, config);
+    const oldConsent = prepareRotationOverride(other, () => true);
+    setRotationConfig(other, {...config, enabled: false});
+    setRotationConfig(other, config);
+    oldConsent();
+    return JSON.parse(currentRotationConfig(other)).enabled;
+   };
    const root = createRoot(document.querySelector('#fixture'));
    globalThis.rotationExternal = () => setWallpaper('app', {mode: 'custom', asset: {
     id: 'c'.repeat(32), mime: 'image/png', source: 'desktop',
@@ -129,7 +142,8 @@ try {
    };
    root.render(h(ThemeProvider, null, h(LegacyBackgroundContext.Provider, {
     value: {backgroundBusy: false, removeBackground: async () => {}}
-   }, h(AppBackground, {rotationProfile: profile}), h(WallpaperRotationSettings, {profile}))));
+   }, h(AppBackground, {rotationProfile: profile}), h(WallpaperSettings, {scope: 'app', signInScope: profile, showCatalog: true, showRotation: true}),
+    h(WallpaperSettings, {scope: 'group-widget', group: true, signInScope: profile, showRotation: true}))));
   }, profile);
  };
  const check = title => page.getByRole('checkbox', {name: title, exact: true});
@@ -143,6 +157,10 @@ try {
  const picker = page.getByRole('dialog', {name: 'Обои для очереди'});
  await boot();
  assert(await enabled.isDisabled());
+ assert(await page.evaluate(() => globalThis.rotationConsentSurvivesConfigABA()));
+ const widget = page.getByRole('region', {name: 'Текущий фон', exact: true});
+ assert.equal(await widget.getByRole('switch', {name: 'Менять обои автоматически'}).count(), 1);
+ assert.equal(await page.getByRole('region', {name: 'Текущий фон группы'}).getByRole('switch').count(), 0);
  await choose.press('Enter');
  await check('Второй').waitFor();
  await picker.locator('img').first().waitFor();
@@ -192,6 +210,7 @@ try {
  await awaitTimer(300_000);
  await tick();
  await picked('1');
+ await widget.getByText('Первый · Очередь включена').waitFor();
  await themeAccent('#0058d0');
  await awaitTimer(300_000);
  await page.evaluate(() => {globalThis.failNextRotation = true;});
@@ -248,6 +267,33 @@ try {
  await awaitTimer(1_800_000);
  await page.evaluate(() => globalThis.fixtureAccent(false));
  await themeAccent('#41526a');
+ await widget.getByText(/Очередь включена/).waitFor();
+ await widget.locator('img').first().waitFor();
+ await widget.getByRole('button', {name: 'Заменить обои'}).click();
+ assert.equal(await enabled.getAttribute('aria-checked'), 'true', 'Canceling a file picker retains the queue');
+ await widget.getByRole('button', {name: 'Выбрать фон'}).click();
+ const catalog = page.getByRole('dialog', {name: 'Каталог обоев'});
+ const manual = catalog.getByRole('button', {name: 'Установить: Третий'});
+ await manual.waitFor();
+ assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sombra.wallpaper.rotation.v1.profile-A')).enabled), true, 'Browsing does not stop the queue');
+ let prompt = '';
+ page.once('dialog', async dialog => {prompt = dialog.message(); await dialog.dismiss();});
+ await manual.click();
+ assert.match(prompt, /Остановить очередь/);
+ assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sombra.wallpaper.rotation.v1.profile-A')).enabled), true);
+ await picked('9');
+ await page.evaluate(() => {globalThis.failNextRotation = true;});
+ page.once('dialog', async dialog => {await dialog.accept();});
+ await manual.click();
+ await page.waitForFunction(() => globalThis.failNextRotation === false);
+ await picked('9');
+ assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('sombra.wallpaper.rotation.v1.profile-A')).enabled), true, 'Failed apply retains queue');
+ page.once('dialog', async dialog => {await dialog.accept();});
+ await manual.click();
+ await picked('3');
+ await page.waitForFunction(() => JSON.parse(localStorage.getItem('sombra.wallpaper.rotation.v1.profile-A')).enabled === false);
+ await page.getByRole('button', {name: 'Закрыть каталог'}).click();
+ assert.equal(await widget.getByText(/Очередь включена/).count(), 0);
  await boot('profile-B');
  await themeAccent('#41526a');
  await choose.click();

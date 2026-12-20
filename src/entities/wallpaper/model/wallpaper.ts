@@ -248,7 +248,8 @@ export async function commitImportedWallpaper(scope: string, intent: symbol, ass
  return true;
 }
 
-export async function importWallpaper(scope: string, file?: File, workshop = false, signInScope?: string) {
+export async function importWallpaper(scope: string, file?: File, workshop = false, signInScope?: string,
+ beforeCommit?: () => (() => void) | undefined) {
  const intent = beginWallpaperSelection(scope);
  try {
   const asset = tauri.isTauri()
@@ -256,7 +257,17 @@ export async function importWallpaper(scope: string, file?: File, workshop = fal
    : file
      ? await saveBrowser(file)
      : undefined;
-  if (asset) await commitImportedWallpaper(scope, intent, asset, signInScope);
+  if (!asset) return;
+  if (currentWallpaperIntent(scope) !== intent) {
+   await remove(asset).catch(() => {});
+   return;
+  }
+  const afterCommit = beforeCommit ? beforeCommit() : () => {};
+  if (!afterCommit) {
+   await remove(asset).catch(() => {});
+   return;
+  }
+  if (await commitImportedWallpaper(scope, intent, asset, signInScope)) afterCommit();
  } finally {
   finishWallpaperSelection(scope, intent);
  }

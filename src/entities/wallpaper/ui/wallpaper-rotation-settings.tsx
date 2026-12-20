@@ -13,7 +13,7 @@ import {appScope} from '../model/selection';
 import {currentWallpaperIntent} from '../model/wallpaper';
 import {getLocalCatalogRevision, localCatalogIsChanging, useLocalCatalogRevision} from '../model/workshop-catalog-cache';
 
-export function WallpaperRotationSettings({profile}: {profile?: string}) {
+export function WallpaperRotationSettings({profile, embedded = false}: {profile?: string; embedded?: boolean}) {
  const titleId = useId();
  const switchId = useId();
  const {config} = useRotationConfig(profile);
@@ -51,7 +51,7 @@ export function WallpaperRotationSettings({profile}: {profile?: string}) {
   }
  }
  return (
-  <section aria-labelledby={titleId} className="glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3">
+  <section aria-labelledby={titleId} className={embedded ? "grid min-w-0 gap-3 pt-2" : "glass-panel border-glass-line grid min-w-0 gap-3 rounded-xl border p-3"}>
    <div className="flex items-center justify-between gap-2">
     <h3 id={titleId} className="flex min-w-0 items-center gap-2 text-sm font-semibold">
      <ListRestart className="size-4 shrink-0" aria-hidden="true" />

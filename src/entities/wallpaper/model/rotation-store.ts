@@ -33,7 +33,21 @@ export function currentRotationConfig(profile: string) {
 
 type Activation = {intent: symbol | undefined};
 const activations = new Map<string, Activation>();
-if (typeof window !== 'undefined') window.addEventListener('authchange', () => activations.clear());
+let authEpoch = 0;
+const revisions = new Map<string, number>();
+const revision = (profile: string) => revisions.get(profile) ?? 0;
+const advance = (profile: string) => revisions.set(profile, revision(profile) + 1);
+if (typeof window !== 'undefined') {
+ window.addEventListener('authchange', () => {
+  authEpoch += 1;
+  activations.clear();
+ });
+ window.addEventListener('storage', event => {
+  if (event.storageArea !== localStorage) return;
+  if (event.key === null) authEpoch += 1;
+  else if (event.key.startsWith(prefix)) advance(event.key.slice(prefix.length));
+ });
+}
 
 export function takeRotationActivation(profile: string) {
  const activation = activations.get(profile);
@@ -44,9 +58,24 @@ export function takeRotationActivation(profile: string) {
 export function setRotationConfig(profile: string, value: RotationConfig, activation?: Activation) {
  const enabling = value.enabled && !parseRotation(read(profile)).enabled;
  localStorage.setItem(keyFor(profile), JSON.stringify(value));
+ advance(profile);
  if (!value.enabled) activations.delete(profile);
  else if (enabling && activation) activations.set(profile, activation);
  window.dispatchEvent(new Event(change));
+}
+
+/** Capture the queue the user actually agreed to stop, not a later edited/profile queue. */
+export function prepareRotationOverride(profile: string | undefined, confirm: () => boolean) {
+ const raw = read(profile);
+ const config = parseRotation(raw);
+ if (!profile || !config.enabled) return () => {};
+ const epoch = authEpoch;
+ const version = revision(profile);
+ if (!confirm()) return;
+ return () => {
+  if (epoch !== authEpoch || version !== revision(profile) || read(profile) !== raw) return;
+  setRotationConfig(profile, {...config, enabled: false});
+ };
 }
 
 type RotationStatus = 'unavailable' | 'failed';

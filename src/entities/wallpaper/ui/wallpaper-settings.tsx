@@ -3,8 +3,13 @@ import {AppWindow, FolderOpen, ImagePlus, Trash2, Undo2} from 'lucide-react';
 import {tauri} from '@/shared/api';
 import {Button} from '@/shared/ui/button';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
+import {sceneMime} from '../model/scene-format';
+import {workshopWebMime} from '../model/web-wallpaper';
 import {accept, appScope} from '../model/selection';
 import {importWallpaper, pruneWallpapers, setWallpaper, useSelection} from '../model/wallpaper';
+import {useRotationConfig} from '../model/rotation-store';
+import {confirmPersonalWallpaperOverride} from '../model/workshop-manual-override';
+import {WallpaperRotationSettings} from './wallpaper-rotation-settings';
 import {useWallpaperThumbnail} from '../model/wallpaper-thumbnail';
 import {WallpaperSettingsCard} from './wallpaper-settings-card';
 import {WallpaperCatalogPicker, type WallpaperCatalogState} from './wallpaper-catalog-picker';
@@ -55,6 +60,7 @@ export function WallpaperSettings({
  beforeCatalog,
  catalogState,
  legacyAction,
+ showRotation = false,
  signInScope
 }: {
  scope?: string;
@@ -67,6 +73,7 @@ export function WallpaperSettings({
  beforeCatalog?: ReactNode;
  catalogState?: WallpaperCatalogState;
  legacyAction?: ReactNode;
+ showRotation?: boolean;
  signInScope?: string;
 }) {
  const ref = useRef<HTMLInputElement>(null);
@@ -77,6 +84,9 @@ export function WallpaperSettings({
  const current = useSelection(scope);
  const appWallpaper = useSelection(group ? appScope : undefined);
  const native = tauri.isTauri();
+ const rotationProfile = showRotation && !group && scope === appScope && native ? signInScope : undefined;
+ const {config: rotation} = useRotationConfig(rotationProfile);
+ const confirmFile = () => scope ? confirmPersonalWallpaperOverride(scope, signInScope) : undefined;
  const custom = current?.mode === 'custom';
  const usesShared = group && !current && shared?.configured;
  const asset = custom
@@ -84,7 +94,7 @@ export function WallpaperSettings({
   : group && !usesShared && appWallpaper?.mode === 'custom'
     ? appWallpaper.asset
     : undefined;
- const thumbnail = useWallpaperThumbnail(asset);
+ const thumbnail = useWallpaperThumbnail(asset, !!rotationProfile);
  const video = asset?.mime.startsWith('video/');
  const chooseFileLabel = group
   ? custom
@@ -95,11 +105,13 @@ export function WallpaperSettings({
     : 'Выбрать файл';
  const pickFile = () => {
   if (!scope) return;
-  if (native) void run(() => importWallpaper(scope, undefined, false, signInScope));
+  if (native) void run(() => importWallpaper(scope, undefined, false, signInScope, confirmFile));
   else ref.current?.click();
  };
+ const mediaLabel = video ? 'Видео' : asset?.mime === sceneMime ? 'Сцена' :
+  asset?.mime === workshopWebMime ? 'Веб-обои' : 'Изображение';
  const selection = custom
-  ? (video ? 'Видео' : 'Изображение') + (group ? ' · Только для тебя' : '')
+  ? (thumbnail?.title ?? mediaLabel) + (group ? ' · Только для тебя' : '')
   : usesShared
     ? 'Общий фон · Изображение'
     : group
@@ -129,17 +141,18 @@ export function WallpaperSettings({
  return (
   <WallpaperSettingsCard
    title={group ? 'Текущий фон группы' : 'Текущий фон'}
-   selection={selection}
-   thumbnail={usesShared ? shared?.thumbnail : thumbnail}
+   selection={rotation.enabled ? selection + ' · Очередь включена' : selection}
+   thumbnail={usesShared ? shared?.thumbnail : thumbnail?.url}
    video={video}
    busy={actionBusy}
    error={error || shared?.error}
    message={message}
    details={
-    fallbackControl || legacyAction ? (
+    fallbackControl || legacyAction || rotationProfile ? (
      <>
       {fallbackControl}
       {legacyAction}
+      {rotationProfile && <WallpaperRotationSettings profile={rotationProfile} embedded />}
      </>
     ) : undefined
    }
@@ -154,7 +167,7 @@ export function WallpaperSettings({
        onChange={event => {
         const f = event.currentTarget.files?.[0];
         event.currentTarget.value = '';
-        if (f) void run(() => importWallpaper(scope, f, false, signInScope));
+        if (f) void run(() => importWallpaper(scope, f, false, signInScope, confirmFile));
        }}
       />
      )}
@@ -185,7 +198,7 @@ export function WallpaperSettings({
       <WallpaperAction
        label={group ? 'Импорт проекта для себя' : 'Импорт одного проекта'}
        disabled={actionBusy}
-       onClick={() => void run(() => importWallpaper(scope, undefined, true, signInScope))}
+       onClick={() => void run(() => importWallpaper(scope, undefined, true, signInScope, confirmFile))}
       >
        <FolderOpen aria-hidden="true" />
       </WallpaperAction>

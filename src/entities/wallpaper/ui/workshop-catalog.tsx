@@ -21,6 +21,7 @@ import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {FAVORITES, filterCatalog, INSTALLED_PAGE_SIZE, PAGE_SIZE, readFavorites, sortInstalledByAdded, workshopKind, workshopKinds} from '../model/catalog';
 import {beginWallpaperSelection, finishWallpaperSelection, currentWallpaperIntent, currentWallpaperSelection, setWallpaper, stageWallpaperApply, suspendWallpaperForRemoval} from '../model/wallpaper';
 import {sceneMime} from '../model/scene-format';
+import {confirmPersonalWallpaperOverride} from '../model/workshop-manual-override';
 import {workshopApplyFailureDetail} from '../model/workshop-apply-errors';
 
 import {WorkshopDownloadOverlay} from './workshop-download';
@@ -246,6 +247,8 @@ function WorkshopCatalogContent({
  }
  function apply(item: CatalogItem, poster = false) {
   if (!localActionsAllowed()) return;
+  const stopQueue = confirmPersonalWallpaperOverride(scope, signInScope);
+  if (!stopQueue) return;
   const revision = getLocalCatalogRevision();
   void run(async () => {
    const initial = currentWallpaperSelection(scope);
@@ -281,6 +284,7 @@ function WorkshopCatalogContent({
      }
      await setWallpaper(scope, selection, signInScope);
      committed = true;
+     stopQueue();
      setStatus('Установлены обои: ' + item.title + '.');
     } catch (reason) {
      await tauri.commands.wallpapers.remove(asset.id).catch(() => {});

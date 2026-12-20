@@ -7,6 +7,7 @@ import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
+import {confirmPersonalWallpaperOverride} from '../model/workshop-manual-override';
 import {beginWallpaperSelection, commitImportedWallpaper, finishWallpaperSelection} from '../model/wallpaper';
 
 const pageSize = 12;
@@ -169,10 +170,15 @@ export function WallpaperLibrary({scope, signInScope}: {scope: string; signInSco
   </Tooltip>
  );
  const applyItem = (item: CatalogItem) => async () => {
+  const stopQueue = confirmPersonalWallpaperOverride(scope, signInScope);
+  if (!stopQueue) return;
   const intent = beginWallpaperSelection(scope);
   try {
    const asset = await tauri.commands.wallpapers.importCatalog(item.id, true);
-   if (await commitImportedWallpaper(scope, intent, asset, signInScope)) setMessage('Установлены обои: ' + item.title + '.');
+   if (await commitImportedWallpaper(scope, intent, asset, signInScope)) {
+    stopQueue();
+    setMessage('Установлены обои: ' + item.title + '.');
+   }
   } finally {
    finishWallpaperSelection(scope, intent);
   }

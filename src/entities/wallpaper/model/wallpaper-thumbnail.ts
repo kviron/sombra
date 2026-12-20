@@ -1,11 +1,14 @@
 import {useEffect, useState} from 'react';
+import {tauri} from '@/shared/api';
 import type {Asset} from './selection';
 import {sceneMime} from './scene-format';
 import {workshopWebMime} from './web-wallpaper';
 import {acquireWallpaperSource} from './wallpaper-media';
 import {readWallpaperAsset} from './wallpaper';
+import {getLocalCatalogRevision, localCatalogIsChanging} from './workshop-catalog-cache';
 
-const previews = new Map<string, Promise<string | undefined>>();
+type Thumbnail = {url?: string; title?: string};
+const previews = new Map<string, Promise<Thumbnail>>();
 const previewLimit = 12;
 const maxEdge = 160;
 
@@ -62,31 +65,60 @@ async function makePreview(asset: Asset) {
  }
 }
 
-export function useWallpaperThumbnail(asset?: Asset) {
+async function exactWallpaperEntry(rotationKey: string) {
+ const revision = getLocalCatalogRevision();
+ if (localCatalogIsChanging()) return;
+ const catalog = await tauri.commands.wallpapers.readCatalog();
+ return revision === getLocalCatalogRevision() ? catalog?.items.find(value => value.rotationKey === rotationKey) : undefined;
+}
+
+async function makeScenePoster(item: NonNullable<Awaited<ReturnType<typeof exactWallpaperEntry>>>) {
+ const revision = getLocalCatalogRevision();
+ if (!item?.previewMime || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(item.previewMime)) return;
+ const bytes = await tauri.commands.wallpapers.previewCatalog(item.id);
+ if (revision !== getLocalCatalogRevision()) return;
+ const url = URL.createObjectURL(new Blob([bytes], {type: item.previewMime}));
+ try {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  return snapshot(image, image.naturalWidth, image.naturalHeight);
+ } finally { URL.revokeObjectURL(url); }
+}
+
+export function useWallpaperThumbnail(asset?: Asset, identifyInstalled = false) {
  const id = asset?.id;
  const source = asset?.source;
  const mime = asset?.mime;
  const stream = asset?.stream;
- const key = id && source && mime ? [source, id, mime, !!stream].join(':') : undefined;
- const [result, setResult] = useState<{key: string; url: string}>();
+ const rotationKey = identifyInstalled && source === 'desktop' ? asset?.rotationKey : undefined;
+ const key = id && source && mime ? [source, id, mime, !!stream, rotationKey].join(':') : undefined;
+ const [result, setResult] = useState<{key: string; thumbnail: Thumbnail}>();
  useEffect(() => {
-  if (!key || !id || !source || !mime || mime === sceneMime || mime === workshopWebMime) return;
+  if (!key || !id || !source || !mime || (mime === sceneMime && !rotationKey) || mime === workshopWebMime) return;
   let active = true;
   let pending = previews.get(key);
   if (!pending) {
-   pending = makePreview({id, source, mime, stream}).catch(() => undefined);
+   pending = (async (): Promise<Thumbnail> => {
+    const item = rotationKey ? await exactWallpaperEntry(rotationKey).catch(() => undefined) : undefined;
+    const image = mime === sceneMime
+     ? item?.importKind === 'scene' ? makeScenePoster(item) : undefined
+     : makePreview({id, source, mime, stream});
+    const url = await image?.catch(() => undefined);
+    return {url, title: item?.title};
+   })();
    if (previews.size >= previewLimit) {
     const oldest = previews.keys().next().value;
     if (oldest) previews.delete(oldest);
    }
    previews.set(key, pending);
   }
-  void pending.then(url => {
-   if (active && url) setResult({key, url});
+  void pending.then(thumbnail => {
+   if (active) setResult({key, thumbnail});
   });
   return () => {
    active = false;
   };
- }, [id, source, mime, key, stream]);
- return result?.key === key ? result?.url : undefined;
+ }, [id, source, mime, key, stream, rotationKey]);
+ return result?.key === key ? result?.thumbnail : undefined;
 }
