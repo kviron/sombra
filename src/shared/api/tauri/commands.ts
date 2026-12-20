@@ -80,6 +80,7 @@ export const commands = {
     dispatchUs: number;
     copyUs: number;
     scriptPostUs: number;
+    producer?: {epoch: number; sequence: number; receivedUs: number; readbackUs: number};
    } | null>('read_web_wallpaper_wgc', {
     token,
     seq,

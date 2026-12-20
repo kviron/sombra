@@ -1,5 +1,9 @@
 //! Experimental WGC data path. Not an authority for choosing a window.
-use std::{sync::Arc,time::{Duration,Instant}};
+use super::WgcProducerSample;
+use std::{
+    sync::{atomic::{AtomicU64, Ordering}, Arc},
+    time::{Duration, Instant},
+};
 use windows_capture::{capture::{CaptureControl,Context,GraphicsCaptureApiHandler},
     frame::Frame,graphics_capture_api::InternalCaptureControl,
     settings::{ColorFormat,CursorCaptureSettings,DirtyRegionSettings,DrawBorderSettings,
@@ -11,22 +15,50 @@ mod opacity;
 use frame_slot::{FrameLease, FrameSlot};
 use identity::{Identity,VerifiedWindow};
 type Queue=Arc<FrameSlot>;
-struct Sink { queue:Queue, source:Arc<VerifiedWindow>, scratch:Vec<u8>, width:i32, height:i32, bytes:usize }
+struct Sink {
+    queue: Queue,
+    source: Arc<VerifiedWindow>,
+    scratch: Vec<u8>,
+    width: i32,
+    height: i32,
+    bytes: usize,
+    measurement: Arc<AtomicU64>,
+    cadence: Option<(u64, Instant, u64)>,
+}
 impl GraphicsCaptureApiHandler for Sink {
-    type Flags=(Queue,Arc<VerifiedWindow>,i32,i32,usize);
+    type Flags=(Queue,Arc<VerifiedWindow>,i32,i32,usize,Arc<AtomicU64>);
     type Error=String;
     fn new(ctx:Context<Self::Flags>)->Result<Self,String>{
-        Ok(Self{queue:ctx.flags.0,source:ctx.flags.1,scratch:Vec::new(),width:ctx.flags.2,height:ctx.flags.3,bytes:ctx.flags.4})
+        let (queue, source, width, height, bytes, measurement) = ctx.flags;
+        Ok(Self { queue, source, scratch: Vec::new(), width, height, bytes, measurement, cadence: None })
     }
     fn on_frame_arrived(&mut self,frame:&mut Frame,control:InternalCaptureControl)->Result<(),String>{
         if !self.source.is_current(self.width,self.height) ||
             frame.width()!=self.width as u32 || frame.height()!=self.height as u32 {
             self.queue.close();control.stop();return Err("unexpected source identity or extent".into());
         }
+        let epoch = self.measurement.load(Ordering::Relaxed);
+        let received = (epoch & 1 != 0).then(Instant::now);
         let buffer=frame.buffer().map_err(|e|e.to_string())?;
+        let measured = received.map(|at| (at, elapsed_us(Some(at))));
         let pixels=buffer.as_nopadding_buffer(&mut self.scratch);
         if pixels.len()!=self.bytes {self.queue.close();control.stop();return Err("unexpected source bytes".into());}
-        if !self.queue.publish(pixels)? {control.stop();}
+        let producer = if let Some((received, readback_us)) = measured {
+            let cadence = self.cadence.get_or_insert((epoch, received, 0));
+            if cadence.0 != epoch {
+                *cadence = (epoch, received, 0);
+            }
+            cadence.2 += 1;
+            Some(WgcProducerSample {
+                epoch,
+                sequence: cadence.2,
+                received_us: received.duration_since(cadence.1).as_micros() as u64,
+                readback_us,
+            })
+        } else {
+            None
+        };
+        if !self.queue.publish(pixels, producer)? {control.stop();}
         Ok(())
     }
     fn on_closed(&mut self)->Result<(),String>{self.queue.close();Ok(())}
@@ -34,6 +66,7 @@ impl GraphicsCaptureApiHandler for Sink {
 pub(super) struct Capture {
     control:Option<CaptureControl<Sink,String>>,
     queue:Queue, source:Arc<VerifiedWindow>, width:i32, height:i32,
+    measurement: Arc<AtomicU64>,
 }
 impl Capture {
     pub(super) fn next(&self)->Result<FrameLease,String>{
@@ -56,12 +89,23 @@ impl Capture {
         let identity=Identity::from_record(record).ok_or("invalid helper record")?;
         let source=Arc::new(VerifiedWindow::new(identity,width,height).ok_or("source identity or extent unverified")?);
         let queue=Queue::default();
+        let measurement = Arc::new(AtomicU64::new(0));
         let control=Sink::start_free_threaded(Settings::new(Window::from_raw_hwnd(source.raw_hwnd()),
             CursorCaptureSettings::WithoutCursor,DrawBorderSettings::Default,SecondaryWindowSettings::Exclude,
             MinimumUpdateIntervalSettings::Default,DirtyRegionSettings::Default,ColorFormat::Rgba8,
-            (queue.clone(),source.clone(),width,height,bytes))).map_err(|e|e.to_string())?;
-        Ok(Self{control:Some(control),queue,source,width,height})
+            (queue.clone(),source.clone(),width,height,bytes,measurement.clone()))).map_err(|e|e.to_string())?;
+        Ok(Self{control:Some(control),queue,source,width,height,measurement})
     }
+    /// The low bit enables clocks; a new epoch prevents a pending pre-toggle frame from being reported.
+    pub(super) fn set_measurement(&self, measure: bool) -> u64 {
+        match self.measurement.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |epoch| {
+            ((epoch & 1 != 0) != measure).then(|| epoch.wrapping_add(1))
+        }) {
+            Ok(previous) => previous.wrapping_add(1),
+            Err(current) => current,
+        }
+    }
+
     pub(super) fn current(&self)->bool {self.source.is_current(self.width,self.height)}
     pub(super) fn discard(&self) {
         self.queue.discard();

@@ -114,3 +114,61 @@ test('scene stats are opt-in, not reported for a staging frame, and clear when p
  }
  assert.deepEqual(enabled, [false, true, false]);
 });
+
+const measured = {
+ pointerUs: 0,
+ captureUs: 0,
+ postUs: 0,
+ alphaUs: 0,
+ dispatchUs: 0,
+ copyUs: 0,
+ scriptPostUs: 0,
+ canvasUs: 0,
+ ackUs: 0,
+ requestUs: 0,
+ idleUs: 0
+};
+
+test('WGC input counts overwritten slot frames separately from acknowledged frames', () => {
+ const events = [];
+ const stop = subscribeWallpaperWebStats(value => events.push(value));
+ try {
+  const stats = createWallpaperWebStats({closest: () => true}, 'WGC');
+  for (let i = 0; i <= 18; i++) {
+   stats.frame(960, 720, i * 50, {
+    ...measured,
+    producer: {epoch: 1, sequence: 1 + i * 3, receivedUs: i * 50_000, readbackUs: i * 100}
+   });
+  }
+  assert.equal(events.at(-1).fps, 20);
+  assert.deepEqual(events.at(-1).producer, {fps: 60, readbackP95Us: 1800});
+ } finally {
+  stop();
+ }
+});
+
+test('producer readings do not span capture epochs and do not appear in PNG', () => {
+ const events = [];
+ const stop = subscribeWallpaperWebStats(value => events.push(value));
+ try {
+  const stats = createWallpaperWebStats({closest: () => true}, 'WGC');
+  const stamp = i =>
+   i < 10
+    ? {epoch: 1, sequence: 1 + i * 7, receivedUs: i * 50_000, readbackUs: 9000}
+    : {epoch: 3, sequence: 1 + (i - 10) * 2, receivedUs: (i - 10) * 50_000, readbackUs: 700};
+  for (let i = 0; i <= 18; i++) {
+   const producer = i === 15 ? {...stamp(i), receivedUs: NaN} : i === 17 ? {...stamp(16), readbackUs: 99999} : stamp(i);
+   stats.frame(960, 720, i * 50, {...measured, producer});
+  }
+  assert.equal(events.at(-1).fps, 20);
+  assert.deepEqual(events.at(-1).producer, {fps: 40, readbackP95Us: 700});
+  stats.reset();
+  for (let i = 0; i <= 18; i++) stats.frame(960, 720, 1000 + i * 50, measured);
+  assert.equal(events.at(-1).producer, undefined);
+  const png = createWallpaperWebStats({closest: () => true}, 'PNG');
+  for (let i = 0; i <= 18; i++) png.frame(960, 720, 2000 + i * 50, {...measured, producer: stamp(i)});
+  assert.equal(events.at(-1).producer, undefined);
+ } finally {
+  stop();
+ }
+});

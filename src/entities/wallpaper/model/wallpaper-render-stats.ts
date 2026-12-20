@@ -1,3 +1,7 @@
+import type {tauri} from '@/shared/api';
+
+type NativeWgcTiming = NonNullable<Awaited<ReturnType<typeof tauri.commands.wallpapers.readWebWgc>>>;
+type ProducerSample = NonNullable<NativeWgcTiming['producer']>;
 type WgcTiming = {
  pointerUs: number;
  captureUs: number;
@@ -11,12 +15,14 @@ type WgcTiming = {
  requestUs: number;
  idleUs: number;
 };
+type WgcSample = WgcTiming & {producer?: ProducerSample};
 export type WallpaperWebStats = {
  fps: number;
  width: number;
  height: number;
  backend: 'WGC' | 'PNG' | 'Video' | 'Scene';
  p95?: WgcTiming;
+ producer?: {fps: number; readbackP95Us: number};
 };
 const stages = [
  'pointerUs',
@@ -39,6 +45,40 @@ function percentiles(samples: WgcTiming[]): WgcTiming | undefined {
  return Object.fromEntries(
   stages.map(stage => [stage, samples.map(sample => sample[stage]).sort((a, b) => a - b)[rank]])
  ) as WgcTiming;
+}
+
+function summarizeProducer(samples: WgcSample[]): WallpaperWebStats['producer'] {
+ let first: ProducerSample | undefined;
+ let last: ProducerSample | undefined;
+ const readbackUs: number[] = [];
+ for (const {producer} of samples) {
+  if (
+   !producer ||
+   ![producer.epoch, producer.sequence, producer.receivedUs, producer.readbackUs].every(
+    value => Number.isSafeInteger(value) && value >= 0
+   )
+  )
+   continue;
+  if (last && producer.epoch === last.epoch && producer.sequence === last.sequence) continue;
+  if (
+   !last ||
+   producer.epoch !== last.epoch ||
+   producer.sequence < last.sequence ||
+   producer.receivedUs <= last.receivedUs
+  ) {
+   first = producer;
+   readbackUs.length = 0;
+  }
+  last = producer;
+  readbackUs.push(producer.readbackUs);
+ }
+ if (!first || !last || readbackUs.length < 2) return;
+ readbackUs.sort((a, b) => a - b);
+ return {
+  // The slot replaces old captures; sequence deltas count callbacks, not displayed frames.
+  fps: Math.round(((last.sequence - first.sequence) * 1_000_000) / (last.receivedUs - first.receivedUs)),
+  readbackP95Us: readbackUs[Math.ceil(readbackUs.length * 0.95) - 1]
+ };
 }
 
 const listeners = new Set<(value: WallpaperWebStats | null) => void>();
@@ -68,7 +108,10 @@ function clearWallpaperStats(output: Element) {
  listeners.forEach(listener => listener(null));
 }
 
-export function reportSceneWallpaperStats(output: Element, stats?: Omit<WallpaperWebStats, 'backend' | 'p95'>) {
+export function reportSceneWallpaperStats(
+ output: Element,
+ stats?: Omit<WallpaperWebStats, 'backend' | 'p95' | 'producer'>
+) {
  if (!stats || !acceptsWallpaperStats(output)) {
   clearWallpaperStats(output);
   return;
@@ -94,14 +137,14 @@ export function createWallpaperWebStats(output: Element, backend: WallpaperWebSt
  let count = 0;
  let last = 0;
  let previousPresented: number | undefined;
- const timings: WgcTiming[] = [];
+ const timings: WgcSample[] = [];
  const clear = () => {
   count = 0;
   timings.length = 0;
  };
  return {
   enabled: () => listeners.size > 0,
-  frame(width?: number, height?: number, now = performance.now(), timing?: WgcTiming, presented?: number) {
+  frame(width?: number, height?: number, now = performance.now(), timing?: WgcSample, presented?: number) {
    if (!width || !height || !acceptsWallpaperStats(output)) return;
    const delta = presented === undefined || previousPresented === undefined ? 1 : presented - previousPresented;
    previousPresented = presented;
@@ -128,8 +171,11 @@ export function createWallpaperWebStats(output: Element, backend: WallpaperWebSt
    started = now;
    count = 1;
    const p95 = percentiles(timings);
+   const producer = backend === 'WGC' ? summarizeProducer(timings) : undefined;
    timings.length = 0;
-   listeners.forEach(listener => listener({fps, width, height, backend, ...(p95 && {p95})}));
+   listeners.forEach(listener =>
+    listener({fps, width, height, backend, ...(p95 && {p95}), ...(producer && {producer})})
+   );
   },
   reset() {
    clear();

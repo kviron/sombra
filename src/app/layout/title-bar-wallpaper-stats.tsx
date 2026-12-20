@@ -45,6 +45,11 @@ export function TitleBarWallpaperStats() {
          ? 'Подтверждённые кадры видео и фактическое разрешение.'
          : `Подтверждённые кадры веб-обоев и их фактическое разрешение. Режим: ${stats.backend}.`
      : 'Нет данных о кадрах. Для статичных, приостановленных или неподдерживаемых обоев измерение недоступно.'}
+    {stats?.producer && (
+     <div className="mt-1">
+      Захват WGC: {stats.producer.fps} FPS · считывание GPU → CPU (p95, мс): {ms(stats.producer.readbackP95Us)}
+     </div>
+    )}
     {stats?.p95 && (
      <div className="mt-1">
       p95, мс: запрос → подтверждение {ms(stats.p95.requestUs)} · пауза до нового запроса {ms(stats.p95.idleUs)}

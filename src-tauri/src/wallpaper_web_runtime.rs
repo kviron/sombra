@@ -13,6 +13,15 @@ impl WebPointer {
     fn bounded(self) -> bool { self.x <= 1023 && self.y <= 1023 }
 }
 
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WgcProducerSample {
+    epoch: u64,
+    sequence: u64,
+    received_us: u64,
+    readback_us: u32,
+}
+
 /// Bounded, content-free durations emitted only for an active diagnostics subscriber.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +33,8 @@ pub struct WgcStageTiming {
     dispatch_us: u32,
     copy_us: u32,
     script_post_us: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    producer: Option<WgcProducerSample>,
 }
 
 #[cfg(all(windows, target_arch = "x86_64"))]
@@ -318,6 +329,7 @@ mod win {
         let mut flight=Flight(&raw.pending,false);
         let size=window.inner_size().map_err(|_|UNAVAILABLE)?;
         if (size.width,size.height)!=(raw.job.width,raw.job.height){return Err("WGC_WINDOW_RESIZED".into());}
+        let epoch = raw.capture.set_measurement(measure);
         let mut clock=measure.then(Instant::now);
         let mut stage=||clock.as_mut().map_or(0, |before|{
             let now=Instant::now();
@@ -340,11 +352,13 @@ mod win {
         let latest=window.inner_size().map_err(|_|UNAVAILABLE)?;
         if (latest.width,latest.height)!=(size.width,size.height){return Err("WGC_WINDOW_RESIZED".into());}
         if raw.paused.load(Ordering::Acquire)||!raw.capture.current(){return Err(UNAVAILABLE.into());}
-        let host=wgc::post(window,raw.doc,token,seq,size.width,size.height,data?,raw.job.stop.clone(),measure).await?;
+        let data = data?;
+        let producer = data.producer().filter(|sample| measure && sample.epoch == epoch);
+        let host=wgc::post(window,raw.doc,token,seq,size.width,size.height,data,raw.job.stop.clone(),measure).await?;
         flight.1=true;
         let post_us=stage();
         Ok(measure.then_some(WgcStageTiming{pointer_us,capture_us,post_us,
-            alpha_us:host.alpha_us,dispatch_us:host.dispatch_us,copy_us:host.copy_us,script_post_us:host.script_post_us}))
+            alpha_us:host.alpha_us,dispatch_us:host.dispatch_us,copy_us:host.copy_us,script_post_us:host.script_post_us,producer}))
     }
     pub(super) async fn ack_wgc(window:tauri::WebviewWindow,token:String,seq:u32)->Result<(),String>{
         let raw=raw_lookup(&window,&token).await?;
@@ -366,7 +380,10 @@ mod win {
     }
     pub(super) async fn pause_wgc(window:tauri::WebviewWindow,token:String,paused:bool)->Result<(),String>{
         let raw=raw_lookup(&window,&token).await?;
-        if paused {raw.paused.store(true,Ordering::Release);}
+        if paused {
+            raw.paused.store(true,Ordering::Release);
+            raw.capture.set_measurement(false);
+        }
         raw.capture.discard();
         write_wgc(&raw,if paused{b"pause\n"}else{b"resume\n"}).await?;
         if !paused {raw.paused.store(false,Ordering::Release);}
