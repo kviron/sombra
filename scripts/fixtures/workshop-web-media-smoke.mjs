@@ -144,6 +144,8 @@ try {
     globalThis.calls.some(c => c.name === command && c.args.token === token && c.args.enabled === enabled),
    {command, token, enabled}
   );
+ // An existing profile without a saved opt-in must remain disabled.
+ await page.addInitScript(() => window.localStorage.setItem('sombra.wallpaper.playback.v1', '{}'));
  await mount();
  const control = page.getByRole('switch', {name: 'Данные о музыке в веб-обоях'});
  const shown = '[data-wallpaper-transition="presented"]';
@@ -214,7 +216,7 @@ try {
  assert.equal(await control.count(), 0);
  assert.deepEqual(await calls(), []);
  console.log(
-  'PASS production settings + crossfade (mock native): default off, only displayed leases, preview/paused revocation, WGC-to-PNG handoff, no strings, non-Windows off'
+  'PASS production settings + crossfade (mock native): legacy stays off, only displayed leases, preview/paused revocation, WGC-to-PNG handoff, no strings, non-Windows off'
  );
 } finally {
  await browser.close();

@@ -142,7 +142,7 @@ export function WallpaperPlaybackSettings() {
       <SettingsField
        className="py-2"
        label="Данные о музыке в веб-обоях"
-       description="Название и автор из текущего сеанса Windows доступны только активным веб-обоям."
+       description="Название трека, исполнитель, альбом и обложка, если они доступны в текущем сеансе Windows. Только для активных веб-обоев с поддержкой этой функции."
        descriptionMode="tooltip"
        htmlFor={mediaId}
        control={

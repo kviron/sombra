@@ -61,17 +61,24 @@ test('explicit on is kept; legacy, invalid and unreadable records do not become 
  assert.equal(open(null, true).state().audioReactive, false);
 });
 
-test('media metadata is separately opt-in and persists only explicit true', () => {
- assert.equal(open(null).state().mediaMetadata, false);
+test('media metadata defaults on only with no saved playback record', () => {
+ const fresh = open(null);
+ assert.equal(fresh.state().mediaMetadata, true);
+ assert.equal(fresh.observed.payload, undefined);
+ for (const saved of ['{}', '{"audioReactive":true}', '{"mediaMetadata":"true"}', '[', 'null'])
+  assert.equal(open(saved).state().mediaMetadata, false);
  assert.equal(open(null, true).state().mediaMetadata, false);
- assert.equal(open('{"audioReactive":true}').state().mediaMetadata, false);
- assert.equal(open('{"mediaMetadata":"true"}').state().mediaMetadata, false);
- const prefs = open(null);
- prefs.save({...prefs.state(), mediaMetadata: true});
- const enabled = open(JSON.stringify(prefs.observed.payload));
- assert.equal(enabled.state().mediaMetadata, true);
- enabled.save({...enabled.state(), mediaMetadata: false, audioReactive: true});
- const disabled = open(JSON.stringify(enabled.observed.payload)).state();
- assert.equal(disabled.mediaMetadata, false);
- assert.equal(disabled.audioReactive, true);
+});
+
+test('both explicit media choices survive unrelated edits and reload independently of audio', () => {
+ for (const mediaMetadata of [false, true]) {
+  const prefs = open(JSON.stringify({mediaMetadata, audioReactive: !mediaMetadata}));
+  assert.equal(prefs.state().mediaMetadata, mediaMetadata);
+  prefs.save({...prefs.state(), frameRate: 60});
+  assert.equal(prefs.observed.payload.mediaMetadata, mediaMetadata);
+  const reloaded = open(JSON.stringify(prefs.observed.payload)).state();
+  assert.equal(reloaded.mediaMetadata, mediaMetadata);
+  assert.equal(reloaded.audioReactive, !mediaMetadata);
+  assert.equal(reloaded.frameRate, 60);
+ }
 });
