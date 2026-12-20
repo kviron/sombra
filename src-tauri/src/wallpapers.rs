@@ -11,7 +11,6 @@ use tauri_plugin_dialog::DialogExt;
 
 pub(crate) const FILE_LIMIT: u64 = 32 * 1024 * 1024;
 const CACHE_LIMIT: u64 = 256 * 1024 * 1024;
-pub(crate) const MANIFEST_LIMIT: u64 = 256 * 1024;
 const STALE_AGE: Duration = Duration::from_secs(86_400);
 const UNAVAILABLE: &str = "Кэш обоев недоступен.";
 static CACHE: Mutex<()> = Mutex::new(());
@@ -319,14 +318,6 @@ fn save_typed_bytes(root: &Path, bytes: &[u8], mime: &'static str) -> Result<Ass
     })
 }
 
-#[derive(serde::Deserialize)]
-struct WorkshopProject {
-    #[serde(rename = "type")]
-    kind: String,
-    file: Option<String>,
-    preview: Option<String>,
-}
-
 pub(crate) fn direct_file(name: &str) -> bool {
     let mut parts = Path::new(name).components();
     matches!(parts.next(), Some(Component::Normal(_)))
@@ -337,9 +328,8 @@ pub(crate) fn direct_file(name: &str) -> bool {
 fn read_project(dir: &Path) -> Result<PathBuf, String> {
     let bad_project = "Выберите папку проекта Wallpaper Engine с файлом project.json.";
     let dir = dir.canonicalize().map_err(|_| bad_project)?;
-    let manifest =
-        read_bounded(&dir.join("project.json"), MANIFEST_LIMIT).map_err(|_| bad_project)?;
-    let project: WorkshopProject = serde_json::from_slice(&manifest).map_err(|_| bad_project)?;
+    let project: crate::workshop_manifest::LegacyProject =
+        crate::workshop_manifest::read(&dir.join("project.json")).ok_or(bad_project)?;
     let family = match project.kind.to_ascii_lowercase().as_str() {
         "video" => Some("video/"),
         "image" | "picture" => Some("image/"),

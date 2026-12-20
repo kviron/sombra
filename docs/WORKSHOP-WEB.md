@@ -14,6 +14,10 @@ By default in release builds, the scripted Web helper carries only validated PNG
 
 Apply retains the previous wallpaper until the new selection renders its first usable frame. Offline bundle, raster, renderer start, frame receipt, timeout and decode failures expose fixed descriptions rather than raw paths or untrusted project strings.
 
+Downloading a Workshop project and activating it as live wallpaper are separate. A verified download is saved as a local tree even if its contents cannot form a playable Web package; no project script runs during publication. Workshop manifest readers project the relevant metadata without a whole-document byte cutoff; a safety bound applies to each JSON string token.
+
+Live Web packages use the ordinary 32 MiB native asset envelope, including Base64 overhead, rather than a separate 2 MiB per-image or 8 MiB aggregate raster file limit. Raster MIME, canonical ownership, header dimensions (up to 4096 per side), and the aggregate pixel budget are checked separately without resizing image files. The CSS-only generated document has a smaller output bound. This does not add arbitrary local media, networking, workers or audio capture to the renderer.
+
 The native packager opens only the project-authorized local files and builds a typed bounded envelope. Its header probe is not a validation decision; the frontend checks the envelope, parses markup as inert data with pinned parse5, and builds only fresh allowed nodes and CSS, preserving safe HTML/body classes and styles. Missing local CSS or a project with no supported content is rejected before changing the selected wallpaper.
 
 The CSS-only renderer is a sandbox iframe with an opaque origin, restrictive offline CSP, and neither app IPC nor credential/storage access. The only generated script has a fresh CSP nonce and reads one boolean playback message from its parent to pause the existing CSS animations. It never evaluates Project JavaScript or sends events back. The default motion policy, reduced motion and activity/pause controls are applied without restarting a running document.

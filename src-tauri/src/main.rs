@@ -8,6 +8,7 @@ mod screenshot;
 mod updates;
 mod remote;
 mod wallpapers;
+mod workshop_manifest;
 mod wallpaper_catalog;
 mod wallpaper_web;
 mod wallpaper_web_runtime;

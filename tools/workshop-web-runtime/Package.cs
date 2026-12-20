@@ -4,7 +4,8 @@ using System.Text.RegularExpressions;
 
 internal sealed record Asset(byte[] Bytes, string Mime);
 internal sealed class Package {
-    internal const int MaximumBytes = 12 * 1024 * 1024;
+    internal const int MaximumBytes = 32 * 1024 * 1024;
+    private const int MaximumRasterBytes = (MaximumBytes / 4) * 3;
     internal const string Origin = "https://sombra-wallpaper.invalid/";
     internal const string Entry = Origin + "__sombra_entry.html";
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -48,7 +49,7 @@ internal sealed class Package {
             raster += image.Length;
             string mime = item.GetProperty("mime").GetString() ?? "";
             ParseImage(name, mime, image);
-            if (image.Length > 2 * 1024 * 1024 || raster > 8 * 1024 * 1024) throw new InvalidDataException();
+            if (raster > MaximumRasterBytes) throw new InvalidDataException();
             result.Add(ResourceUrl(name), new Asset(image, mime));
         }
         Items = result;

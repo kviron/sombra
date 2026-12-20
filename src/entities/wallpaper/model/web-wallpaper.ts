@@ -9,7 +9,10 @@ export const workshopWebMime = 'application/x-sombra-workshop-web+json';
 const magic = 'SOMBRA-WEB/1\n';
 const maxHtml = 256 * 1024;
 const maxCss = 512 * 1024;
-const maxImages = 8 * 1024 * 1024;
+// A scripted Web envelope shares the ordinary native asset limit. Keep a
+// separate smaller limit for expanded data URLs in the CSS-only document.
+const maxEnvelope = 32 * 1024 * 1024;
+const maxImages = (maxEnvelope / 4) * 3;
 const maxDocument = 12 * 1024 * 1024;
 const maxElements = 1200;
 const maxDepth = 28;
@@ -78,28 +81,38 @@ const activeTags = new Set([
  'portal',
  'fencedframe'
 ]);
-const policy = (nonce: string) => [
- "default-src 'none'",
- `script-src 'nonce-${nonce}'`,
- "style-src 'unsafe-inline'",
- 'img-src data:',
- "connect-src 'none'",
- "object-src 'none'",
- "frame-src 'none'",
- "worker-src 'none'",
- "font-src 'none'",
- "media-src 'none'",
- "base-uri 'none'",
- "form-action 'none'"
-].join('; ');
+const policy = (nonce: string) =>
+ [
+  "default-src 'none'",
+  `script-src 'nonce-${nonce}'`,
+  "style-src 'unsafe-inline'",
+  'img-src data:',
+  "connect-src 'none'",
+  "object-src 'none'",
+  "frame-src 'none'",
+  "worker-src 'none'",
+  "font-src 'none'",
+  "media-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'"
+ ].join('; ');
 type Raster = {name: string; mime: string; base64: string};
 type Style = {name: string; text: string};
-type Envelope = {version: 1; html: string; styles: Style[]; images: Raster[]; scripts?: Style[]; scripts_unavailable?: boolean};
+type Envelope = {
+ version: 1;
+ html: string;
+ styles: Style[];
+ images: Raster[];
+ scripts?: Style[];
+ scripts_unavailable?: boolean;
+};
 
 function nameOf(raw: string) {
  const name = raw.replace(/^\.\//, '');
  const segments = name.split('/');
- return segments.every(part => /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,253}$/.test(part) && !part.endsWith('.') && !part.endsWith(' '))
+ return segments.every(
+  part => /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,253}$/.test(part) && !part.endsWith('.') && !part.endsWith(' ')
+ )
   ? segments.join('/').toLowerCase()
   : undefined;
 }
@@ -117,13 +130,21 @@ function nativeScriptUrl(name: string) {
 }
 
 function requiredScriptUrl(source: string) {
- try { return new URL(source, nativeEntry).href; }
- catch { return ''; }
+ try {
+  return new URL(source, nativeEntry).href;
+ } catch {
+  return '';
+ }
 }
 
 function requireBundledScripts(source: Html.Document, project: Envelope) {
- const urls = new Set(Array.isArray(project.scripts) ? project.scripts.flatMap(item =>
-  typeof item?.name === 'string' && typeof item.text === 'string' ? [nativeScriptUrl(item.name)] : []) : []);
+ const urls = new Set(
+  Array.isArray(project.scripts)
+   ? project.scripts.flatMap(item =>
+      typeof item?.name === 'string' && typeof item.text === 'string' ? [nativeScriptUrl(item.name)] : []
+     )
+   : []
+ );
  const pending: Html.Node[] = [source];
  while (pending.length) {
   const node = pending.pop()!;
@@ -136,7 +157,7 @@ function requireBundledScripts(source: Html.Document, project: Envelope) {
 }
 
 function readEnvelope(text: string): Envelope {
- if (!text.startsWith(magic) || text.length > maxDocument) throw new Error('Веб-проект больше допустимого размера.');
+ if (!text.startsWith(magic) || text.length > maxEnvelope) throw new Error('Веб-проект больше допустимого размера.');
  const value = JSON.parse(text.slice(magic.length)) as Partial<Envelope> | null;
  if (
   value?.version !== 1 ||
@@ -166,7 +187,7 @@ function readEnvelope(text: string): Envelope {
    names.has(name) ||
    !rasterMimes.has(image.mime) ||
    typeof image.base64 !== 'string' ||
-   image.base64.length > 3 * 1024 * 1024 ||
+   image.base64.length > maxEnvelope ||
    !/^[A-Za-z0-9+/]+={0,2}$/.test(image.base64)
   )
    throw new Error('Некорректный ресурс веб-проекта.');
@@ -180,11 +201,19 @@ function readEnvelope(text: string): Envelope {
 // Keep only common declarative CSS function forms. Unrecognized or obfuscated resource
 // forms are rejected rather than relying solely on browser request enforcement.
 const cssFunctions = new Set(
- 'calc min max clamp var env rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient translate translate3d translatex translatey translatez rotate rotate3d rotatex rotatey rotatez scale scale3d scalex scaley scalez skew skewx skewy matrix matrix3d perspective cubic-bezier steps linear blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia inset circle ellipse polygon repeat minmax fit-content attr not is where has nth-child nth-last-child nth-of-type nth-last-of-type lang'.split(' ')
+ 'calc min max clamp var env rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient translate translate3d translatex translatey translatez rotate rotate3d rotatex rotatey rotatez scale scale3d scalex scaley scalez skew skewx skewy matrix matrix3d perspective cubic-bezier steps linear blur brightness contrast drop-shadow grayscale hue-rotate invert opacity saturate sepia inset circle ellipse polygon repeat minmax fit-content attr not is where has nth-child nth-last-child nth-of-type nth-last-of-type lang'.split(
+  ' '
+ )
 );
 const cssAtRules = new Set(['keyframes', '-webkit-keyframes', 'media', 'supports', 'container']);
 
-function localCss(text: string, images: ReadonlyMap<string, string>, remaining: number, inline = false, source = nativeEntry) {
+function localCss(
+ text: string,
+ images: ReadonlyMap<string, string>,
+ remaining: number,
+ inline = false,
+ source = nativeEntry
+) {
  // Remove comments before scanning. Do not allow CSS escapes, secondary token syntaxes,
  // or any function/at-rule that is not deliberately included here.
  const uncommented = text.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -206,7 +235,9 @@ function localCss(text: string, images: ReadonlyMap<string, string>, remaining: 
      const url = new URL(raw, source);
      if (url.origin === new URL(nativeOrigin).origin)
       resource = nameOf(url.pathname.slice(1).split('/').map(decodeURIComponent).join('/'));
-    } catch { /* invalid asset references do not load anything */ }
+    } catch {
+     /* invalid asset references do not load anything */
+    }
    }
    const image = images.get(resource ?? '');
    const replacement = image ? 'url("' + image + '")' : 'url("data:,")';
@@ -217,11 +248,13 @@ function localCss(text: string, images: ReadonlyMap<string, string>, remaining: 
  );
 }
 
-const receivePlayback = "addEventListener('message',e=>{if(e.source===parent&&e.data?.type==='sombra-web-playback'&&typeof e.data.paused==='boolean')document.documentElement.toggleAttribute('data-sombra-paused',e.data.paused)})";
+const receivePlayback =
+ "addEventListener('message',e=>{if(e.source===parent&&e.data?.type==='sombra-web-playback'&&typeof e.data.paused==='boolean')document.documentElement.toggleAttribute('data-sombra-paused',e.data.paused)})";
 
 const element = (node: Html.Node): node is Html.Element => 'tagName' in node;
 const attr = (node: Html.Element, name: string) => node.attrs.find(a => a.name === name)?.value;
-const textOf = (node: Html.Element) => node.childNodes.flatMap(child => 'value' in child ? [child.value] : []).join('');
+const textOf = (node: Html.Element) =>
+ node.childNodes.flatMap(child => ('value' in child ? [child.value] : [])).join('');
 
 /** A DOM-free parser sees untrusted source; only allowlisted fresh DOM nodes can be serialized. */
 export function buildWorkshopWebDocument(text: string): string {
@@ -265,7 +298,8 @@ export function buildWorkshopWebDocument(text: string): string {
   css.push(rewritten.replaceAll('<', '\\3C '));
  };
  const copyAttrs = (from: Html.Element, to: HTMLElement) => {
-  if (from.attrs.some(attribute => attribute.name.startsWith('on'))) requireRuntime(
+  if (from.attrs.some(attribute => attribute.name.startsWith('on')))
+   requireRuntime(
     'Этот веб-проект требует JavaScript или встроенной страницы. Доступно статичное превью, если оно есть.'
    );
   for (const name of ['id', 'class', 'lang', 'dir', 'title', 'alt']) {
@@ -301,7 +335,8 @@ export function buildWorkshopWebDocument(text: string): string {
   if (tag === 'script' || tag === 'canvas' || child.attrs.some(attribute => attribute.name.startsWith('on'))) {
    requireRuntime('Этот веб-проект требует JavaScript. Доступно статичное превью, если оно есть.');
   }
-  if (activeTags.has(tag)) throw new Error(
+  if (activeTags.has(tag))
+   throw new Error(
     'Этот веб-проект требует JavaScript или встроенной страницы. Доступно статичное превью, если оно есть.'
    );
   if (child.namespaceURI !== 'http://www.w3.org/1999/xhtml') return;
@@ -340,23 +375,38 @@ export function buildWorkshopWebDocument(text: string): string {
  copyAttrs(body, content);
  for (const child of head.childNodes) visit(scratch.content, child, 0);
  for (const child of body.childNodes) visit(content, child, 0);
- if ((!content.textContent?.trim() && !content.querySelector('img, hr') && !css.length && !usableInlineStyle)
-     || (authoredCss && !css.length && !usableInlineStyle) || (declaredStylesheet && !css.length))
+ if (
+  (!content.textContent?.trim() && !content.querySelector('img, hr') && !css.length && !usableInlineStyle) ||
+  (authoredCss && !css.length && !usableInlineStyle) ||
+  (declaredStylesheet && !css.length)
+ )
   throw new Error('В веб-проекте нет совместимых локальных стилей.');
  const markup = content.outerHTML;
  if (outputSize + markup.length > maxDocument * 2) throw new Error('Веб-проект больше допустимого размера.');
  const rootTag = output.outerHTML.replace('</html>', '');
  const nonce = crypto.randomUUID();
- return '<!doctype html>' + rootTag + '<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
-  policy(nonce) + '"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}' +
+ return (
+  '<!doctype html>' +
+  rootTag +
+  '<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' +
+  policy(nonce) +
+  '"><meta name="referrer" content="no-referrer"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}' +
   '@layer sombra-motion{@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-play-state:paused!important;transition:none!important}}' +
   'html[data-sombra-paused] *,html[data-sombra-paused] *::before,html[data-sombra-paused] *::after,html[data-sombra-paused],html[data-sombra-paused]::before,html[data-sombra-paused]::after{animation-play-state:paused!important;transition:none!important}}' +
-  '</style><style>' + css.join('\n') + '</style><script nonce="' + nonce + '">' + receivePlayback + '</script></head>' +
-  markup + '</html>';
+  '</style><style>' +
+  css.join('\n') +
+  '</style><script nonce="' +
+  nonce +
+  '">' +
+  receivePlayback +
+  '</script></head>' +
+  markup +
+  '</html>'
+ );
 }
 
 export async function readWorkshopWebDocument(blob: Blob) {
- if (blob.type !== workshopWebMime || !blob.size || blob.size > maxDocument)
+ if (blob.type !== workshopWebMime || !blob.size || blob.size > maxEnvelope)
   throw new Error('Недопустимый веб-проект.');
  return buildWorkshopWebDocument(await blob.text());
 }

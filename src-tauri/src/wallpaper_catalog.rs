@@ -10,7 +10,7 @@ use tauri::{ipc::Response, path::BaseDirectory, Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::wallpapers::{
-    direct_file, media_type, read_bounded, root, Asset, FILE_LIMIT, MANIFEST_LIMIT,
+    direct_file, media_type, read_bounded, root, Asset, FILE_LIMIT,
 };
 
 const LINK: &str = ".catalog-directory.json";
@@ -200,8 +200,8 @@ fn static_gif_poster(path: &Path) -> Result<Vec<u8>, String> {
 // Local creation is a reasonable acquisition date for Steam/DSH folders.
 // Avoid dependency on source asset mtime or Steam's remote publish metadata.
 // Passive metadata only; this never loads Scene/Web code or remote media.
-fn author_accent(value: &serde_json::Value) -> Option<String> {
-    let raw = value.pointer("/general/properties/schemecolor/value")?.as_str()?.trim();
+fn author_accent(raw: &str) -> Option<String> {
+    let raw = raw.trim();
     let rgb: Vec<_> = raw.split_whitespace().map(str::parse::<f64>).collect::<Result<_, _>>().ok()?;
     if rgb.len() != 3 || rgb.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v)) { return None; }
     accent_rgb([rgb[0], rgb[1], rgb[2]].map(|v| (v * 255.0).round() as u8))
@@ -302,26 +302,13 @@ fn video_issue(dir: &Path, name: Option<&str>, limit: u64) -> VideoIssue {
 }
 
 fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
-    let raw = read_bounded(&dir.join("project.json"), MANIFEST_LIMIT).ok()?;
-    let data: serde_json::Value = serde_json::from_slice(&raw).ok()?;
-    let field = |key: &str| data.get(key).and_then(|v| v.as_str());
-    let kind = tidy(field("type").unwrap_or("unknown"), 32).to_ascii_lowercase();
-    let title = tidy(field("title").unwrap_or(id), 120);
-    let title = if title.is_empty() {
-        id.to_owned()
-    } else {
-        title
-    };
-    let tags = data
-        .get("tags")
-        .and_then(|v| v.as_array())
-        .into_iter()
-        .flatten()
-        .take(24)
-        .filter_map(|v| v.as_str().or_else(|| v.get("tag").and_then(|t| t.as_str())))
-        .map(|tag| tidy(tag, 36))
-        .filter(|tag| !tag.is_empty())
-        .collect();
+    let data: crate::workshop_manifest::CatalogProject =
+        crate::workshop_manifest::read(&dir.join("project.json"))?;
+    let kind = data.kind.as_deref().unwrap_or("unknown").to_ascii_lowercase();
+    let title = data.title.filter(|value| !value.is_empty()).unwrap_or_else(|| id.to_owned());
+    let tags = data.tags;
+    let file = data.file.as_deref();
+    let preview = data.preview.as_deref();
     let family = match kind.as_str() {
         "video" => Some("video/"),
         "image" | "picture" => Some("image/"),
@@ -329,25 +316,25 @@ fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
     };
     let limit = if family == Some("video/") { video_limit } else { FILE_LIMIT };
     let actual = family
-        .zip(field("file"))
+        .zip(file)
         .and_then(|(family, name)| probe(dir, name, limit, family));
-    let scene = (kind == "scene").then(|| crate::workshop_scene::project_package(dir, field("file"))).flatten();
-    let video_issue = (kind == "video" && actual.is_none()).then(|| video_issue(dir, field("file"), limit));
-    let image = field("preview")
+    let scene = (kind == "scene").then(|| crate::workshop_scene::project_package(dir, file)).flatten();
+    let video_issue = (kind == "video" && actual.is_none()).then(|| video_issue(dir, file, limit));
+    let image = preview
         .and_then(|name| probe(dir, name, PREVIEW_LIMIT, "image/"))
         .or_else(|| {
             if family != Some("image/") {
                 return None;
             }
-            field("file").and_then(|name| probe(dir, name, PREVIEW_LIMIT, "image/"))
+            file.and_then(|name| probe(dir, name, PREVIEW_LIMIT, "image/"))
         });
     let gif = if image.is_none() {
-        field("preview").and_then(|name| gif_preview(dir, name))
+        preview.and_then(|name| gif_preview(dir, name))
     } else {
         None
     };
     let web = (kind == "web")
-        .then(|| field("file").and_then(|name| crate::wallpaper_web::candidate(dir, name)))
+        .then(|| file.and_then(|name| crate::wallpaper_web::candidate(dir, name)))
         .flatten();
     let import_kind = actual
         .as_ref()
@@ -383,7 +370,7 @@ fn read_project(dir: &Path, id: &str, video_limit: u64) -> Option<Project> {
         media,
         preview,
         gif_preview,
-        accent: author_accent(&data),
+        accent: data.accent.as_deref().and_then(author_accent),
     })
 }
 
@@ -717,7 +704,7 @@ pub(crate) fn publish_workshop_download_unless(
         let path = entry.media.as_deref()?;
         match item.import_kind {
             Some("scene") => crate::workshop_scene::DiskScene::open(path).ok().map(|_| ()),
-            Some("web") => crate::wallpaper_web::bundle(path).ok().map(|_| ()),
+            Some("web") => crate::wallpaper_web::verify_local_entry(path).ok(),
             Some("video" | "image") => Some(()),
             _ => None,
         }
@@ -1060,10 +1047,9 @@ mod tests {
 
     #[test]
     fn author_accent_requires_meaningful_bounded_rgb() {
-        let doc = |value| serde_json::json!({"general":{"properties":{"schemecolor":{"value":value}}}});
-        assert_eq!(author_accent(&doc("0.2 0.4 0.8")).as_deref(), Some("#3366cc"));
+        assert_eq!(author_accent("0.2 0.4 0.8").as_deref(), Some("#3366cc"));
         for value in ["0.5 0.5 0.5", "2 0 0", "NaN 0 1", "1 0", "0 0 0"] {
-            assert!(author_accent(&doc(value)).is_none());
+            assert!(author_accent(value).is_none());
         }
     }
 
@@ -1341,6 +1327,36 @@ mod tests {
         assert_eq!(bundled_media(&dir, false).unwrap().as_slice(), &video[..]);
         assert!(bundled_media(&dir, true).is_err(), "a plain video has no image preview");
         fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn web_retry_saves_verified_local_entry_even_when_playback_cannot_package_resources() {
+        let tmp = std::env::temp_dir().join(format!("sombra-retry-web-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&tmp).unwrap();
+        let cache = tmp.canonicalize().unwrap();
+        let base = managed_workshop(&cache).unwrap();
+        let id = "777";
+        let old = base.join(id);
+        let stage = base.join(".stage-origin").join(id);
+        fs::create_dir(&old).unwrap();
+        fs::create_dir_all(&stage).unwrap();
+        let manifest = br#"{"type":"web","file":"index.html","preview":"poster.png"}"#;
+        fs::write(old.join("project.json"), manifest).unwrap();
+        fs::write(old.join("poster.png"), b"\x89PNG\r\n\x1a\nlegacy preview").unwrap();
+        fs::write(stage.join("project.json"), manifest).unwrap();
+        fs::write(stage.join("index.html"), b"<main>fixture</main>").unwrap();
+        // An inert regular file in the saved package is not proof of a playable raster.
+        let hefty = crate::wallpaper_web::MAX_BYTES + 1;
+        fs::File::create(stage.join("optional.png")).unwrap().set_len(hefty).unwrap();
+        assert!(crate::wallpaper_web::bundle(&stage.join("index.html")).is_err());
+        let published = publish_workshop_download(&base, &stage, id, true).unwrap();
+        assert_eq!(published.import_kind, Some("web"));
+        let saved = managed_project_path(&base, id).unwrap();
+        assert_ne!(saved, old);
+        assert!(old.join("poster.png").is_file());
+        assert_eq!(fs::metadata(saved.join("optional.png")).unwrap().len(), hefty);
+        assert!(crate::wallpaper_web::bundle(&saved.join("index.html")).is_err());
+        fs::remove_dir_all(&cache).unwrap();
     }
 
     #[test]

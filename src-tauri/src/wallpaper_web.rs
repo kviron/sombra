@@ -8,12 +8,15 @@ pub(crate) const MIME: &str = "application/x-sombra-workshop-web+json";
 const MAGIC: &[u8] = b"SOMBRA-WEB/1\n";
 const INVALID: &str = "Не удалось прочитать локальный HTML/CSS-проект.";
 const RASTER_UNAVAILABLE: &str = "Веб-проект содержит изображение, которое не удалось загрузить в изолированный рендерер.";
-pub(crate) const MAX_BYTES: u64 = 12 * 1024 * 1024;
+// Same bounded asset transport budget as the rest of the app. A Web image
+// doesn't have a separate file-size cap; valid 4K rasters share this envelope.
+pub(crate) const MAX_BYTES: u64 = crate::wallpapers::FILE_LIMIT;
 const MAX_HTML: u64 = 256 * 1024;
 const MAX_CSS: u64 = 512 * 1024;
-const MAX_IMAGE: u64 = 2 * 1024 * 1024;
-const MAX_RASTER_TOTAL: u64 = 8 * 1024 * 1024;
-const MAX_RASTER_PIXELS: u64 = 10_000_000;
+const MAX_RASTER_BYTES: u64 = (MAX_BYTES / 4) * 3; // base64 expands three bytes to four
+const MAX_RASTER_EDGE: u32 = 4096;
+// Bound aggregate decoded RGBA storage to two maximum-size surfaces.
+const MAX_RASTER_PIXELS: u64 = 2 * MAX_RASTER_EDGE as u64 * MAX_RASTER_EDGE as u64;
 const MAX_FILES: usize = 96;
 
 #[derive(Serialize)]
@@ -163,8 +166,19 @@ fn raster(data: &[u8]) -> Option<(&'static str, u64)> {
         "image/webp" => dims_webp(data)?,
         _ => return None,
     };
-    (width > 0 && height > 0 && width <= 4096 && height <= 4096)
+    (width > 0 && height > 0 && width <= MAX_RASTER_EDGE && height <= MAX_RASTER_EDGE)
         .then_some((mime, u64::from(width) * u64::from(height)))
+}
+
+/// Validate just the saved local entry. Download publication does not construct
+/// or promise a playable rendering envelope.
+pub(crate) fn verify_local_entry(path: &Path) -> Result<(), String> {
+    let dir = path.parent().ok_or(INVALID)?;
+    let entry = path.file_name().and_then(|name| name.to_str()).ok_or(INVALID)?;
+    if candidate(dir, entry).is_none() || dir.canonicalize().ok().as_deref() != Some(dir) {
+        return Err(INVALID.into());
+    }
+    read_text(dir, path, MAX_HTML).map(|_| ())
 }
 
 pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
@@ -208,7 +222,7 @@ pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
         } else if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
             if !names.insert(name.to_ascii_lowercase()) { return Err(INVALID.into()); }
             if package.images.len() >= 24 { return Err(RASTER_UNAVAILABLE.into()); }
-            let data = read_direct(dir, &path, MAX_IMAGE.min(MAX_RASTER_TOTAL.saturating_sub(bytes)))
+            let data = read_direct(dir, &path, MAX_RASTER_BYTES.saturating_sub(bytes))
                 .map_err(|_| RASTER_UNAVAILABLE)?;
             let (mime, count) = raster(&data).ok_or(RASTER_UNAVAILABLE)?;
             bytes += data.len() as u64;
@@ -284,11 +298,51 @@ mod tests {
     }
 
     #[test]
-    fn oversized_raster_reports_a_sanitized_compatibility_failure() {
+    fn raster_over_transport_budget_reports_a_sanitized_compatibility_failure() {
         let temp = Fixture::new();
         let dir = &temp.0;
         fs::write(dir.join("index.html"), "<img src=art.png>").unwrap();
-        fs::File::create(dir.join("art.png")).unwrap().set_len(MAX_IMAGE + 1).unwrap();
+        fs::File::create(dir.join("art.png")).unwrap().set_len(MAX_RASTER_BYTES + 1).unwrap();
+        assert_eq!(bundle(&dir.join("index.html")).unwrap_err(), RASTER_UNAVAILABLE);
+    }
+
+    #[test]
+    fn large_valid_pngs_keep_full_dimensions_without_the_old_per_file_limit() {
+        use image::{codecs::png::{CompressionType, FilterType, PngEncoder}, ColorType, ImageEncoder};
+        let scratch = Fixture::new();
+        let dir = &scratch.0;
+        fs::write(dir.join("index.html"), "<img src='art.png'><img src='second.png'>").unwrap();
+        let (width, height) = (3840u32, 2160u32);
+        let mut state = 0x1234_5678u32;
+        let pixels: Vec<u8> = (0..width * height * 3).map(|index| {
+            if index >= width * height * 3 / 4 { return 0; }
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        }).collect();
+        let mut png = Vec::new();
+        PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::NoFilter)
+            .write_image(&pixels, width, height, ColorType::Rgb8.into()).unwrap();
+        assert!(png.len() > 4 * 1024 * 1024);
+        fs::write(dir.join("art.png"), &png).unwrap();
+        fs::write(dir.join("second.png"), &png).unwrap();
+        let bytes = bundle(&dir.join("index.html")).unwrap();
+        assert!(bytes.len() > 12 * 1024 * 1024);
+        let result: serde_json::Value = serde_json::from_slice(&bytes[MAGIC.len()..]).unwrap();
+        assert_eq!(result["images"].as_array().unwrap().len(), 2);
+        for image in result["images"].as_array().unwrap() {
+            let bundled = STANDARD.decode(image["base64"].as_str().unwrap()).unwrap();
+            assert_eq!(dims_png(&bundled), Some((width, height)));
+            assert_eq!(bundled, png);
+        }
+        let mut malformed = png.clone();
+        malformed[0] = 0;
+        fs::write(dir.join("art.png"), &malformed).unwrap();
+        assert_eq!(bundle(&dir.join("index.html")).unwrap_err(), RASTER_UNAVAILABLE);
+        let mut too_wide = png;
+        too_wide[16..20].copy_from_slice(&(MAX_RASTER_EDGE + 1).to_be_bytes());
+        fs::write(dir.join("art.png"), &too_wide).unwrap();
         assert_eq!(bundle(&dir.join("index.html")).unwrap_err(), RASTER_UNAVAILABLE);
     }
 
