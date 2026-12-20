@@ -12,7 +12,7 @@ import {Input} from '@/shared/ui/input';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
 import {FilterOptionsMenu} from '@/shared/ui/dropdown-menu/options-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
-import {FAVORITES, filterCatalog, PAGE_SIZE, readFavorites, workshopKinds} from '../model/catalog';
+import {FAVORITES, filterCatalog, PAGE_SIZE, readFavorites, workshopKind, workshopKinds} from '../model/catalog';
 import {currentWallpaperSelection, setWallpaper, stageWallpaperApply} from '../model/wallpaper';
 import {sceneMime} from '../model/scene-format';
 
@@ -321,7 +321,7 @@ export function WorkshopCatalog({
  function repair(item: CatalogItem) {
   return item.retryDownload ? {
    disabled: transferActive(transfer) || repairStatus !== 'ready',
-   start: () => void startWorkshopTransfer({id: item.id, title: item.title, tags: item.tags, previewUrl: null}, true)
+   start: () => void startWorkshopTransfer({id: item.id, title: item.title, kind: workshopKind(item.kind, item.tags, item.importKind), tags: item.tags, previewUrl: null}, true)
   } : undefined;
  }
  function removeDownloaded(item: CatalogItem) {

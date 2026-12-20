@@ -6,7 +6,7 @@ import type {CatalogItem} from '@/shared/types';
 import {Button} from '@/shared/ui/button';
 import {FilterOptionsMenu} from '@/shared/ui/dropdown-menu/options-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
-import {workshopBrowse, workshopKinds} from '../model/catalog';
+import {matchesWorkshopTransferKind, workshopBrowse, workshopKinds} from '../model/catalog';
 import {type useWorkshopSearch, workshopSorts} from '../model/workshop-search';
 import {WorkshopGrid, WorkshopGridSkeleton, type WorkshopColumns} from './workshop-card';
 import {WorkshopEntryCard} from './workshop-entry-card';
@@ -77,7 +77,10 @@ export function WorkshopOnline({
  }
 
  const showSkeleton = pendingFirstPage && listed.length === 0;
- const shown = transfer && !listed.some(item => item.id === transfer.item.id) ? [transfer.item, ...listed] : listed;
+ const localTransfer = installed?.find(project => project.id === transfer?.item.id);
+ const shown = transfer && matchesWorkshopTransferKind(kind, transfer.item, localTransfer) && !listed.some(item => item.id === transfer.item.id)
+  ? [transfer.item, ...listed]
+  : listed;
  const showSteamLink = (downloader !== 'checking' && downloader !== 'ready') || availability === 'off' || availability === 'error';
 
  const controls = (

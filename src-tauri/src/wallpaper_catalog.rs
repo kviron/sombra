@@ -600,6 +600,7 @@ pub(crate) fn publish_workshop_download(base: &Path, stage: &Path, id: &str, ret
     };
     let _parent = crate::workshop_removal::hold_directory(target.parent().ok_or(BAD_ITEM)?)?;
     if fs::symlink_metadata(&target).is_ok() { return Err(BAD_ITEM.into()); }
+    crate::workshop_ownership::clear_helper_staging_metadata(stage).map_err(|reason| reason.message())?;
     let receipt = crate::workshop_ownership::mark_published(stage, id);
     if retry && receipt.is_err() { return Err("Загруженные файлы не прошли проверку. Исходная копия не изменена.".into()); }
     let marked = receipt.is_ok();
@@ -1056,12 +1057,19 @@ mod tests {
         assert!(publish_workshop_download(&base, &stage, id, true).is_err());
         assert_eq!(managed_project_path(&base, id).as_ref(), Some(&old));
         fs::write(stage.join("scene.pkg"), package).unwrap();
+        let private = stage.join(".DepotDownloader/staging");
+        fs::create_dir_all(&private).unwrap();
+        fs::write(private.join("unexpected.txt"), b"not ours to remove").unwrap();
+        assert!(publish_workshop_download(&base, &stage, id, true).is_err());
+        assert!(private.join("unexpected.txt").exists());
+        fs::remove_file(private.join("unexpected.txt")).unwrap();
         let result = publish_workshop_download(&base, &stage, id, true).unwrap();
         assert_eq!(result.import_kind, Some("scene"));
         assert_eq!(result.managed, Some(true));
         let project = catalog_project(&tmp, id, false).unwrap();
         let actual = project.media.unwrap();
         assert!(actual.ends_with("scene.pkg"));
+        assert!(!actual.with_file_name(".DepotDownloader").exists());
         let scene = crate::workshop_scene::DiskScene::open(&actual).unwrap();
         let asset = crate::wallpapers::save_scene(&tmp, scene, None).unwrap();
         crate::wallpapers::track_workshop_copy(&tmp, asset, id).unwrap();

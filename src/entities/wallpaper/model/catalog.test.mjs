@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {filterCatalog, readFavorites, workshopBrowse, workshopKind} from './catalog.ts';
+import {filterCatalog, matchesWorkshopTransferKind, readFavorites, workshopBrowse, workshopKind} from './catalog.ts';
 
 const items = [
  {id: '2345678917', title: 'Море', tags: ['Nature'], importKind: 'video'},
@@ -25,4 +25,14 @@ test('labels scene and web by source type, even if only a static poster can be a
  assert.deepEqual(filterCatalog([scene, web], '', 'web', 'all'), [web]);
  assert.equal(workshopKind(undefined, ['Picture']), 'image');
  assert.equal(workshopKind(undefined, ['Landscape', 'Anime']), undefined);
+});
+
+test('a pinned Scene transfer cannot appear under Web even after its remote search settled', () => {
+ const transfer = {id: '2981249186', title: '4K SCI-FI Black Hole', kind:'scene', tags: []};
+ const local = {...transfer, importKind: 'preview'};
+ assert.equal(matchesWorkshopTransferKind('all', transfer, local), true);
+ assert.equal(matchesWorkshopTransferKind('scene', transfer, local), true);
+ assert.equal(matchesWorkshopTransferKind('web', transfer, local), false);
+ assert.equal(matchesWorkshopTransferKind('web', {...transfer, kind:'web'}, local), false);
+ assert.equal(matchesWorkshopTransferKind('web', { ...transfer, kind:undefined }), false);
 });

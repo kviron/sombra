@@ -1,4 +1,4 @@
-import type {CatalogItem, WorkshopKind} from '@/shared/types';
+import type {CatalogItem, SteamWorkshopItem, WorkshopKind} from '@/shared/types';
 
 const formatSize = new Intl.NumberFormat('ru', {maximumFractionDigits: 2});
 
@@ -47,6 +47,10 @@ function asKind(value?: string | null): WorkshopKind | undefined {
 
 export function workshopKind(kind: string | undefined, tags: string[], importKind?: string | null) {
  return asKind(kind) ?? tags.map(asKind).find(Boolean) ?? asKind(importKind);
+}
+/** A transfer can be pinned across searches, but not across contradictory types. */
+export function matchesWorkshopTransferKind(kind: string, remote: SteamWorkshopItem, local?: CatalogItem) {
+ return kind === 'all' || ((local && workshopKind(local.kind, local.tags, local.importKind)) ?? workshopKind(remote.kind, remote.tags)) === kind;
 }
 export function filterCatalog(items: CatalogItem[], query: string, type: string, tag: string, favorites?: Set<string>) {
  const search = query.trim().toLocaleLowerCase();

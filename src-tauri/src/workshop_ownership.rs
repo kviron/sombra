@@ -48,6 +48,50 @@ pub(super) fn contents(dir: &Path, allow_marker: bool) -> Result<Vec<String>, St
     Ok(list)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum HelperStagingError { UnexpectedLayout, CleanupFailed }
+impl HelperStagingError {
+    pub(crate) fn message(&self) -> &'static str {
+        match self {
+            Self::UnexpectedLayout => "Unexpected downloader work files. The original wallpaper was not changed.",
+            Self::CleanupFailed => "The downloader's temporary folder could not be finalized. The original wallpaper was not changed.",
+        }
+    }
+}
+
+/// A successful bounded depot download leaves these two empty work directories.
+pub(crate) fn clear_helper_staging_metadata(stage: &Path) -> Result<(), HelperStagingError> {
+    const CONFIG: &str = ".DepotDownloader";
+    const STAGING: &str = "staging";
+    use HelperStagingError::{UnexpectedLayout as UNSAFE, CleanupFailed as CLEANUP};
+    if !regular(stage, true) || stage.canonicalize().ok().as_deref() != Some(stage) {
+        return Err(UNSAFE);
+    }
+    let control = stage.join(CONFIG);
+    match fs::symlink_metadata(&control) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(CLEANUP),
+        Ok(_) => {}
+    }
+    if !regular(&control, true) || control.canonicalize().ok().as_deref() != Some(control.as_path()) {
+        return Err(UNSAFE);
+    }
+    let mut entries = fs::read_dir(&control).map_err(|_| CLEANUP)?;
+    if let Some(entry) = entries.next() {
+        let entry = entry.map_err(|_| CLEANUP)?;
+        if entry.file_name() != STAGING || entries.next().is_some() { return Err(UNSAFE); }
+        let staging = entry.path();
+        if !regular(&staging, true) || staging.canonicalize().ok().as_deref() != Some(staging.as_path())
+            || fs::read_dir(&staging).map_err(|_| CLEANUP)?.next().is_some() {
+            return Err(UNSAFE);
+        }
+        // Never empty or recurse into a folder; remove_dir itself refuses any new entry.
+        fs::remove_dir(staging).map_err(|_| CLEANUP)?;
+    }
+    drop(entries);
+    fs::remove_dir(control).map_err(|_| CLEANUP)
+}
+
 pub(crate) fn mark_published(stage: &Path, id: &str) -> Result<(), String> {
     let files = contents(stage, false)?;
     if files.is_empty() || !valid_id(id) { return Err(INVALID.into()); }
