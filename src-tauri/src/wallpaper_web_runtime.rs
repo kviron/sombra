@@ -13,12 +13,21 @@ impl WebPointer {
     fn bounded(self) -> bool { self.x <= 1023 && self.y <= 1023 }
 }
 
+/// Bounded, content-free durations emitted only for an active diagnostics subscriber.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WgcStageTiming {
+    pointer_us: u32,
+    capture_us: u32,
+    post_us: u32,
+}
+
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod win {
-    use super::{WebPointer,wgc};
+    use super::{WebPointer,WgcStageTiming,wgc};
     use crate::{wallpaper_web, wallpapers};
     use std::{collections::HashMap, fs::{self, File, OpenOptions}, io::{Read, Write},
-        path::{Path, PathBuf}, process::Stdio, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
+        path::{Path, PathBuf}, process::Stdio, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::{Duration,Instant}};
     use tauri::Manager;
     use tokio::{io::{AsyncReadExt, AsyncWriteExt}, process::{Child, ChildStdin, ChildStdout}, sync::{Mutex, OnceCell}};
     use tokio_util::sync::CancellationToken;
@@ -295,7 +304,7 @@ mod win {
         active.as_ref().filter(|raw|raw.token==token&&document_matches(raw.doc)&&!raw.job.stop.is_cancelled())
             .cloned().ok_or_else(||UNAVAILABLE.into())
     }
-    pub(super) async fn read_wgc(window:tauri::WebviewWindow,token:String,seq:u32,pointer:Option<WebPointer>)->Result<(),String>{
+    pub(super) async fn read_wgc(window:tauri::WebviewWindow,token:String,seq:u32,pointer:Option<WebPointer>,measure:bool)->Result<Option<WgcStageTiming>,String>{
         let raw=raw_lookup(&window,&token).await?;
         if raw.paused.load(Ordering::Acquire) || raw.pending.swap(true,Ordering::AcqRel){
             return Err(UNAVAILABLE.into());
@@ -305,22 +314,32 @@ mod win {
         let mut flight=Flight(&raw.pending,false);
         let size=window.inner_size().map_err(|_|UNAVAILABLE)?;
         if (size.width,size.height)!=(raw.job.width,raw.job.height){return Err("WGC_WINDOW_RESIZED".into());}
+        let mut clock=measure.then(Instant::now);
+        let mut stage=||clock.as_mut().map_or(0, |before|{
+            let now=Instant::now();
+            let elapsed=now.duration_since(*before).as_micros().min(60_000_000) as u32;
+            *before=now;
+            elapsed
+        });
         if let Some(sample)=pointer.filter(|p|p.bounded()&&window.is_visible().unwrap_or(false)&&window.is_focused().unwrap_or(false)){
             let request=format!("{} {} {}\n",if sample.click {"pointerclick"} else {"pointer"},sample.x,sample.y);
             write_wgc(&raw,request.as_bytes()).await?;
         }
+        let pointer_us=stage();
         let capture=raw.capture.clone();
         let read=tauri::async_runtime::spawn_blocking(move||capture.next());
         let data=tokio::select!{
             _=raw.job.stop.cancelled()=>return Err(UNAVAILABLE.into()),
             value=read=>value.map_err(|_|FRAME_FAILED)?,
         };
+        let capture_us=stage();
         let latest=window.inner_size().map_err(|_|UNAVAILABLE)?;
         if (latest.width,latest.height)!=(size.width,size.height){return Err("WGC_WINDOW_RESIZED".into());}
         if raw.paused.load(Ordering::Acquire)||!raw.capture.current(){return Err(UNAVAILABLE.into());}
         wgc::post(window,raw.doc,token,seq,size.width,size.height,data?,raw.job.stop.clone()).await?;
         flight.1=true;
-        Ok(())
+        let post_us=stage();
+        Ok(measure.then_some(WgcStageTiming{pointer_us,capture_us,post_us}))
     }
     pub(super) async fn ack_wgc(window:tauri::WebviewWindow,token:String,seq:u32)->Result<(),String>{
         let raw=raw_lookup(&window,&token).await?;
@@ -509,9 +528,9 @@ pub async fn start_web_wallpaper_wgc(window:tauri::WebviewWindow,id:String)->Res
     #[cfg(not(all(windows,target_arch="x86_64")))] {let _=(window,id);Ok(None)}
 }
 #[tauri::command]
-pub async fn read_web_wallpaper_wgc(window:tauri::WebviewWindow,token:String,seq:u32,pointer:Option<WebPointer>)->Result<(),String>{
-    #[cfg(all(windows,target_arch="x86_64"))] {return win::read_wgc(window,token,seq,pointer).await;}
-    #[cfg(not(all(windows,target_arch="x86_64")))] {let _=(window,token,seq,pointer);Err("WGC unavailable".into())}
+pub async fn read_web_wallpaper_wgc(window:tauri::WebviewWindow,token:String,seq:u32,pointer:Option<WebPointer>,measure:Option<bool>)->Result<Option<WgcStageTiming>,String>{
+    #[cfg(all(windows,target_arch="x86_64"))] {return win::read_wgc(window,token,seq,pointer,measure.unwrap_or(false)).await;}
+    #[cfg(not(all(windows,target_arch="x86_64")))] {let _=(window,token,seq,pointer,measure);Err("WGC unavailable".into())}
 }
 #[tauri::command]
 pub async fn ack_web_wallpaper_wgc(window:tauri::WebviewWindow,token:String,seq:u32)->Result<(),String>{

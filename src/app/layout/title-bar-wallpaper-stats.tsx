@@ -3,6 +3,8 @@ import {subscribeWallpaperWebStats, type WallpaperWebStats} from '@/entities/wal
 import {useWallpaperPlayback} from '@/app/providers/ThemeProvider/lib/wallpaper-playback';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 
+const ms = (us: number) => (us / 1000).toFixed(1);
+
 export function TitleBarWallpaperStats() {
  const {showRenderStats} = useWallpaperPlayback();
  const [stats, setStats] = useState<WallpaperWebStats | null>(null);
@@ -39,6 +41,12 @@ export function TitleBarWallpaperStats() {
     {stats
      ? `Подтверждённые кадры веб-обоев и их фактическое разрешение. Режим: ${stats.backend}.`
      : 'Нет измерения. Данные доступны для воспроизводимых веб-обоев; статичные фоны, видео и сцены не измеряются.'}
+    {stats?.p95 && (
+     <div className="mt-1">
+      p95, мс: ожидание кадра {ms(stats.p95.captureUs)} · передача {ms(stats.p95.postUs)} · Canvas{' '}
+      {ms(stats.p95.canvasUs)} · подтверждение {ms(stats.p95.ackUs)} · указатель {ms(stats.p95.pointerUs)}
+     </div>
+    )}
    </TooltipContent>
   </Tooltip>
  );

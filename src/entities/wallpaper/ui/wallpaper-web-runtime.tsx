@@ -71,7 +71,9 @@ export function WallpaperWebRuntime({
   let pointer: PointerEvent | undefined;
   let click: PointerEvent | undefined;
   let sequence = 0;
-  let waitFrame: {sequence: number; resolve: () => void; reject: (error: unknown) => void} | undefined;
+  let waitFrame:
+   | {sequence: number; resolve: (canvasUs: number) => void; measure: boolean; reject: (error: unknown) => void}
+   | undefined;
   const clearPointer = () => {
    pointer = undefined;
    click = undefined;
@@ -141,10 +143,11 @@ export function WallpaperWebRuntime({
      buffer.byteLength > 64 * 1024 * 1024
     )
      throw new Error('Веб-рендерер вернул кадр неожиданного размера.');
+    const start = waitFrame.measure ? performance.now() : 0;
     if (context.canvas.width !== width) context.canvas.width = width;
     if (context.canvas.height !== height) context.canvas.height = height;
     context.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height), 0, 0);
-    waitFrame.resolve();
+    waitFrame.resolve(waitFrame.measure ? (performance.now() - start) * 1000 : 0);
    } catch (reason) {
     waitFrame?.reject(reason);
    } finally {
@@ -154,14 +157,21 @@ export function WallpaperWebRuntime({
   if (raw) bridge?.addEventListener('sharedbufferreceived', shared);
   async function drawRaw(sample?: {x: number; y: number; click?: boolean}) {
    const nextSeq = sequence++;
+   const measure = current.current.presentedByRenderer && stats.enabled();
    let timer = 0;
    try {
-    const painted = new Promise<void>((resolve, reject) => {
-     waitFrame = {sequence: nextSeq, resolve, reject};
+    const painted = new Promise<number>((resolve, reject) => {
+     waitFrame = {sequence: nextSeq, resolve, reject, measure};
      timer = window.setTimeout(() => reject(new Error('Истекло время ожидания кадра веб-обоев.')), 5000);
     });
-    await Promise.all([tauri.commands.wallpapers.readWebWgc(token, nextSeq, sample), painted]);
-    if (alive) await tauri.commands.wallpapers.ackWebWgc(token, nextSeq);
+    const [native, canvasUs] = await Promise.all([
+     tauri.commands.wallpapers.readWebWgc(token, nextSeq, sample, measure),
+     painted
+    ]);
+    if (!alive) return;
+    const ackStart = measure ? performance.now() : 0;
+    await tauri.commands.wallpapers.ackWebWgc(token, nextSeq);
+    if (measure && native) return {...native, canvasUs, ackUs: (performance.now() - ackStart) * 1000};
    } finally {
     window.clearTimeout(timer);
     waitFrame = undefined;
@@ -213,7 +223,8 @@ export function WallpaperWebRuntime({
      const sample = pressed && position ? {...position, click: true} : position;
      clearPointer();
      // Piggyback on the single frame already in flight; unfinished events are never queued.
-     if (raw) await drawRaw(sample);
+     let timing: Awaited<ReturnType<typeof drawRaw>> = undefined;
+     if (raw) timing = await drawRaw(sample);
      else if (img) {
       const requestAt = timings ? performance.now() : 0;
       const bytes = await tauri.commands.wallpapers.readWebFrame(token, sample);
@@ -235,7 +246,12 @@ export function WallpaperWebRuntime({
      }
      if (!alive) return;
      if (!current.current.paused && current.current.presentedByRenderer)
-      stats.frame(raw ? canvas.current?.width : img?.naturalWidth, raw ? canvas.current?.height : img?.naturalHeight);
+      stats.frame(
+       raw ? canvas.current?.width : img?.naturalWidth,
+       raw ? canvas.current?.height : img?.naturalHeight,
+       undefined,
+       timing
+      );
      if (!ready) {
       ready = true;
       current.current.onReady();
