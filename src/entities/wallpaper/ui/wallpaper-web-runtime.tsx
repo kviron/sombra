@@ -48,6 +48,7 @@ export function WallpaperWebRuntime({
   }
   let alive = true;
   let scheduled = 0;
+  let deadlineTimer: number | undefined;
   let ready = false;
   let working = false;
   let pausedInBrowser = false;
@@ -95,7 +96,12 @@ export function WallpaperWebRuntime({
   window.addEventListener('click', leftClick, {passive: true});
   document.documentElement.addEventListener('pointerleave', clearPointer);
   window.addEventListener('blur', clearPointer);
-  document.addEventListener('visibilitychange', clearPointer);
+  const shouldScheduleByDeadline = () => raw && ready && current.current.frameRate === 60 && !document.hidden && presented();
+  const cancelScheduled = () => {
+   cancelAnimationFrame(scheduled);
+   if (deadlineTimer !== undefined) window.clearTimeout(deadlineTimer);
+   deadlineTimer = undefined;
+  };
   const frame = async (now: number) => {
    if (!alive || working) return;
    working = true;
@@ -156,11 +162,31 @@ export function WallpaperWebRuntime({
    }
    if (!alive) return;
    if (ready && current.current.paused !== pausedInBrowser) void frame(performance.now());
-   else if (!pausedInBrowser) scheduled = requestAnimationFrame(frame);
+   else if (!pausedInBrowser) {
+    if (shouldScheduleByDeadline()) {
+     // A serial draw can finish after the next refresh. Wake at its cap deadline
+     // instead of waiting for an additional refresh after ACK.
+     deadlineTimer = window.setTimeout(
+      () => {
+       deadlineTimer = undefined;
+       if (shouldScheduleByDeadline()) void frame(performance.now());
+       else scheduled = requestAnimationFrame(frame);
+      },
+      Math.max(0, next - performance.now())
+     );
+    } else scheduled = requestAnimationFrame(frame);
+   }
   };
+  const visibilityChanged = () => {
+   clearPointer();
+   if (deadlineTimer === undefined) return;
+   cancelScheduled();
+   scheduled = requestAnimationFrame(frame);
+  };
+  document.addEventListener('visibilitychange', visibilityChanged);
   // A minimized webview may stop firing rAF entirely. Prop changes deliver pause directly.
   wake.current = () => {
-   cancelAnimationFrame(scheduled);
+   cancelScheduled();
    if (raw && !ready) scheduled = requestAnimationFrame(frame);
    else void frame(performance.now());
   };
@@ -175,9 +201,9 @@ export function WallpaperWebRuntime({
    window.removeEventListener('click', leftClick);
    document.documentElement.removeEventListener('pointerleave', clearPointer);
    window.removeEventListener('blur', clearPointer);
-   document.removeEventListener('visibilitychange', clearPointer);
+   document.removeEventListener('visibilitychange', visibilityChanged);
    wake.current = null;
-   cancelAnimationFrame(scheduled);
+   cancelScheduled();
    transport.dispose();
   };
  }, [token, raw]);
