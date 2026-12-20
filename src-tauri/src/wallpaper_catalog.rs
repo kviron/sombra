@@ -532,7 +532,9 @@ pub(crate) fn workshop_slot(cache: &Path, id: &str, replacement: bool) -> Option
 }
 
 fn managed_video_limit() -> u64 {
-    if cfg!(windows) { crate::workshop_video::MAX_WORKSHOP_VIDEO } else { FILE_LIMIT }
+    // A managed Windows video above FILE_LIMIT stays on disk and uses the
+    // pinned Range transport. Other catalogs still use the buffered import.
+    if cfg!(windows) { u64::MAX } else { FILE_LIMIT }
 }
 
 pub(crate) fn managed_large_video(cache: &Path, id: &str) -> Option<(PathBuf, &'static str)> {
@@ -1531,7 +1533,7 @@ mod tests {
         fs::create_dir_all(&stage).unwrap();
         let media = stage.join("large.webm");
         fs::write(&media, b"\x1a\x45\xdf\xa3fixture").unwrap();
-        File::options().write(true).open(&media).unwrap().set_len(FILE_LIMIT + 1).unwrap();
+        File::options().write(true).open(&media).unwrap().set_len(550_000_000).unwrap();
                 let item = publish_workshop_download(&base, &stage, "123", false).unwrap();
         if cfg!(windows) {
             assert_eq!(item.import_kind, Some("video"));

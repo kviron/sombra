@@ -19,7 +19,6 @@ use std::{
 };
 use tokio::sync::{OnceCell, OwnedSemaphorePermit, Semaphore};
 
-pub(crate) const MAX_WORKSHOP_VIDEO: u64 = 512 * 1024 * 1024;
 const BUFFER: usize = 64 * 1024;
 const LIMIT_TICKETS: usize = 32;
 const LIMIT_STREAMS: usize = 8;
@@ -44,7 +43,7 @@ impl OpenVideo {
         let mut file = crate::workshop_file::open(path)?;
         let metadata = file.metadata().map_err(|_| UNAVAILABLE)?;
         let bytes = metadata.len();
-        if !metadata.is_file() || bytes < 12 || bytes > MAX_WORKSHOP_VIDEO {
+        if !metadata.is_file() || bytes < 12 {
             return Err(UNAVAILABLE.into());
         }
         let mut start = [0; 12];
@@ -306,7 +305,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let temp = std::env::temp_dir().join(format!("sombra-video-{}.mp4", uuid::Uuid::new_v4()));
         fs::write(&temp, b"\0\0\0\x18ftypisom").unwrap();
-        let size = 208_377_344;
+        let size = 550_000_000;
         let mut file = OpenOptions::new().write(true).open(&temp).unwrap();
         file.set_len(size).unwrap();
         file.seek(SeekFrom::End(-4)).unwrap();
@@ -330,11 +329,11 @@ mod tests {
         };
         let suffix = request("GET", "/video/known", "Range: bytes=-4\r\nOrigin: http://tauri.localhost\r\n").await;
         assert!(suffix.starts_with("HTTP/1.1 206"));
-        assert!(suffix.to_ascii_lowercase().contains("content-range: bytes 208377340-208377343/208377344"));
+        assert!(suffix.to_ascii_lowercase().contains("content-range: bytes 549999996-549999999/550000000"));
         assert!(suffix.ends_with("\r\n\r\ndone"));
         let head = request("HEAD", "/video/known", "").await;
         assert!(head.starts_with("HTTP/1.1 200"));
-        assert!(head.to_ascii_lowercase().contains("content-length: 208377344"));
+        assert!(head.to_ascii_lowercase().contains("content-length: 550000000"));
         assert!(head.ends_with("\r\n\r\n"));
         assert!(request("GET", "/video/known", "Range: bytes=999999999-\r\n").await.starts_with("HTTP/1.1 416"));
         assert!(request("GET", "/video/no", "").await.starts_with("HTTP/1.1 404"));
