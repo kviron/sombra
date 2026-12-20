@@ -22,6 +22,8 @@ const sharedPrefix = 'sombra.wallpaper.shared.v1.';
 const signInOwnerKey = 'sombra.sign-in-wallpaper.owner.v1';
 const records = 'assets';
 type Cached = {blob: Blob; saved: number};
+const retiringLayers = new Map<string, {selection: string}>();
+const selectionIntents = new Map<string, symbol>();
 function readLocal(key: string) {
  try {
   return localStorage.getItem(key);
@@ -115,6 +117,37 @@ export function currentWallpaperSelection(scope: string) {
  return rawFor(scope);
 }
 
+/** Register a choice before asynchronous import or renderer startup can resolve. */
+export function beginWallpaperSelection(scope: string) {
+ const intent = Symbol();
+ selectionIntents.set(scope, intent);
+ return intent;
+}
+
+export function currentWallpaperIntent(scope: string) {
+ return selectionIntents.get(scope);
+}
+
+/** Hide only the selected layer while a prepared removal releases its media handles.
+ * Persistence, cache data and sign-in ownership stay intact until native accepts.
+ */
+export function suspendWallpaperForRemoval(scope: string, selection: string, assetId: string) {
+ if (rawFor(scope) !== selection || retiringLayers.has(scope)) return;
+ for (const key of Object.keys(localStorage)) {
+  if (!key.startsWith(prefix) || key === prefix + scope) continue;
+  const other = parseSelection(localStorage.getItem(key));
+  if (other?.mode === 'custom' && other.asset.id === assetId) return;
+ }
+ const current = {selection};
+ retiringLayers.set(scope, current);
+ window.dispatchEvent(new Event(change));
+ return () => {
+  if (retiringLayers.get(scope) !== current) return;
+  retiringLayers.delete(scope);
+  window.dispatchEvent(new Event(change));
+ };
+}
+
 export async function setWallpaper(scope: string, value?: Selection, signInScope?: string) {
  const previous = parseSelection(rawFor(scope));
  const raw = value ? JSON.stringify(value) : null;
@@ -125,6 +158,8 @@ export async function setWallpaper(scope: string, value?: Selection, signInScope
   if (value?.mode === 'custom') await remove(value.asset).catch(() => {});
   throw error;
  }
+ retiringLayers.delete(scope);
+ beginWallpaperSelection(scope);
  const pending = stagedWallpaper(scope);
  if (pending && pending.raw !== raw) pending.fail();
  if (scope === appScope && tauri.isTauri()) {
@@ -169,13 +204,23 @@ async function saveBrowser(file: File): Promise<Asset> {
  });
  return {id, mime, source: 'web'};
 }
+export async function commitImportedWallpaper(scope: string, intent: symbol, asset: Asset, signInScope?: string) {
+ if (currentWallpaperIntent(scope) !== intent) {
+  await remove(asset).catch(() => {});
+  return false;
+ }
+ await setWallpaper(scope, {mode: 'custom', asset}, signInScope);
+ return true;
+}
+
 export async function importWallpaper(scope: string, file?: File, workshop = false, signInScope?: string) {
+ const intent = beginWallpaperSelection(scope);
  const asset = tauri.isTauri()
   ? await (workshop ? tauri.commands.wallpapers.importWorkshop() : tauri.commands.wallpapers.importFile())
   : file
     ? await saveBrowser(file)
     : undefined;
- if (asset) await setWallpaper(scope, {mode: 'custom', asset}, signInScope);
+ if (asset) await commitImportedWallpaper(scope, intent, asset, signInScope);
 }
 export async function readWallpaperAsset(asset: Asset) {
  if (asset.source === 'desktop') return new Blob([await tauri.commands.wallpapers.read(asset.id)], {type: asset.mime});
@@ -318,7 +363,8 @@ export function useWallpaper(scope?: string) {
   listen,
   () => {
    const stage = stagedWallpaper(scope);
-   return stage || rawFor(scope);
+   const raw = rawFor(scope);
+   return stage || (scope && retiringLayers.get(scope)?.selection === raw ? null : raw);
   },
   () => null
  );

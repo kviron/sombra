@@ -443,6 +443,19 @@ pub(crate) fn managed_workshop(cache: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Resolve only a previously named, already present storage slot. Do not
+/// select a fresher alternative while resolving a persisted reference.
+pub(crate) fn workshop_slot(cache: &Path, id: &str, replacement: bool) -> Option<PathBuf> {
+    if !valid_id(id) { return None; }
+    let raw_base = managed_path(cache);
+    if !crate::workshop_ownership::regular(&raw_base, true) { return None; }
+    let base = raw_base.canonicalize().ok()?;
+    if base.parent() != cache.canonicalize().ok().as_deref() { return None; }
+    let slot = if replacement { crate::workshop_retry::directory(&base, false)? } else { base };
+    let dir = slot.join(id);
+    crate::workshop_retry::direct_directory(&slot, &dir).then_some(dir)
+}
+
 fn managed_video_limit() -> u64 {
     if cfg!(windows) { crate::workshop_video::MAX_WORKSHOP_VIDEO } else { FILE_LIMIT }
 }
@@ -869,6 +882,7 @@ pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library
         let operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
         let entry = catalog_project(&cache, &id, library)?;
         let managed = entry.item.managed == Some(true);
+        let replacement = managed && crate::workshop_retry::is_replacement_media(&cache, &id, entry.media.as_deref().or(entry.preview.as_deref()));
         if !poster.unwrap_or(false) && !library {
             if let Some((path, mime)) = stream_for_project(&cache, &id, &entry) {
                 // Stream registration rechecks the chosen managed source under its own gate.
@@ -893,7 +907,7 @@ pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library
             if catalog_project(&cache, &id, library).ok().is_some_and(|current| {
                 current.item.managed == Some(true) && current.media.as_deref() == Some(path)
             }) {
-                return crate::wallpapers::track_workshop_copy(&cache, asset, &id);
+                return crate::wallpapers::track_workshop_copy(&cache, asset, &id, replacement);
             }
             // The UUID scene remains a self-contained snapshot. Never associate it with
             // a replacement folder/item that we didn't open.
@@ -902,7 +916,7 @@ pub async fn import_wallpaper_catalog(window: WebviewWindow, id: String, library
             save_bytes(&cache, &project_media(&entry)?)?
         };
         if managed {
-            return crate::wallpapers::track_workshop_copy(&cache, asset, &id);
+            return crate::wallpapers::track_workshop_copy(&cache, asset, &id, replacement);
         }
         Ok(asset)
     })
@@ -996,7 +1010,7 @@ mod tests {
         assert_eq!(listed[0].managed, Some(true));
 
         let asset = crate::wallpapers::save_bytes(&tmp, b"\x89PNG\r\n\x1a\nowned cache fixture").unwrap();
-        crate::wallpapers::track_workshop_copy(&tmp, asset, id).unwrap();
+        crate::wallpapers::track_workshop_copy(&tmp, asset, id, true).unwrap();
         assert!(crate::wallpapers::has_workshop_reference(&tmp, id).unwrap());
         assert!(crate::workshop_removal::remove(&tmp, id, |p| fs::remove_file(p)).is_err());
         let origin = fs::read_dir(&tmp).unwrap().filter_map(Result::ok)
@@ -1038,8 +1052,11 @@ mod tests {
         let old = serde_json::to_value(old).unwrap();
         let new = serde_json::to_value(new).unwrap();
         let marker = |value: &serde_json::Value| tmp.join(format!("{}.video_ref", value["id"].as_str().unwrap()));
-        assert_eq!(fs::read_to_string(marker(&old)).unwrap(), id);
-        assert_eq!(fs::read_to_string(marker(&new)).unwrap(), format!("retry:{id}"));
+        let owned_ref = |asset| crate::workshop_reference::Reference::decode(&fs::read(marker(asset)).unwrap(), true).unwrap();
+        assert_eq!(owned_ref(&old).resolve_video(&tmp).unwrap(), old_path);
+        assert_eq!(owned_ref(&new).resolve_video(&tmp).unwrap(), new_path);
+        assert!(owned_ref(&old).matches_owned_copy(&tmp, id, false));
+        assert!(owned_ref(&new).matches_owned_copy(&tmp, id, true));
         assert!(crate::workshop_removal::remove(&tmp, id, |p| fs::remove_file(p)).is_err());
         fs::remove_dir_all(&tmp).unwrap();
     }
@@ -1089,7 +1106,7 @@ mod tests {
         assert!(!actual.with_file_name(".DepotDownloader").exists());
         let scene = crate::workshop_scene::DiskScene::open(&actual).unwrap();
         let asset = crate::wallpapers::save_scene(&tmp, scene, None).unwrap();
-        crate::wallpapers::track_workshop_copy(&tmp, asset, id).unwrap();
+        crate::wallpapers::track_workshop_copy(&tmp, asset, id, true).unwrap();
         assert!(crate::wallpapers::has_workshop_reference(&tmp, id).unwrap());
         assert_eq!(fs::read(old.join("poster.png")).unwrap(), poster);
         fs::remove_dir_all(&tmp).unwrap();

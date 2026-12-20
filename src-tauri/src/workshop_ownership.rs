@@ -13,6 +13,10 @@ struct Ownership {
     version: u8,
     item: String,
     files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    directory: Option<crate::workshop_file::FileIdentity>,
 }
 
 pub(super) fn regular(path: &Path, directory: bool) -> bool {
@@ -95,22 +99,57 @@ pub(crate) fn clear_helper_staging_metadata(stage: &Path) -> Result<(), HelperSt
 pub(crate) fn mark_published(stage: &Path, id: &str) -> Result<(), String> {
     let files = contents(stage, false)?;
     if files.is_empty() || !valid_id(id) { return Err(INVALID.into()); }
-    let marker = serde_json::to_vec(&Ownership { version: 1, item: id.to_owned(), files }).map_err(|_| INVALID)?;
+    let marker = serde_json::to_vec(&Ownership {
+        version: 2,
+        item: id.to_owned(),
+        files,
+        generation: Some(uuid::Uuid::new_v4()),
+        directory: Some(crate::workshop_file::directory_identity(stage).map_err(|_| INVALID)?),
+    }).map_err(|_| INVALID)?;
     fs::OpenOptions::new().create_new(true).write(true).open(stage.join(MARKER))
         .and_then(|mut file| { file.write_all(&marker)?; file.sync_all() })
         .map_err(|_| INVALID.into())
 }
 
-pub(super) fn owned_files(dir: &Path, id: &str) -> Result<Vec<String>, String> {
+fn read_receipt(dir: &Path, id: &str) -> Result<Ownership, String> {
     let marker = dir.join(MARKER);
     if !valid_id(id) || !regular(&marker, false) { return Err(INVALID.into()); }
     let raw = read_bounded(&marker, MAX_MANIFEST)?;
     let document: Ownership = serde_json::from_slice(&raw).map_err(|_| INVALID)?;
-    if document.version != 1 || document.item != id || document.files.is_empty() ||
+    let identity_valid = match (document.version, document.generation, document.directory) {
+        (1, None, None) => true, // Read-compatible, never considered a generation.
+        (2, Some(generation), Some(identity)) => generation.get_version_num() == 4
+            && crate::workshop_file::directory_identity(dir).ok() == Some(identity),
+        _ => false,
+    };
+    if !identity_valid || document.item != id || document.files.is_empty() ||
         document.files.len() > MAX_FILENAMES || !document.files.iter().all(|name| eligible(name)) ||
         !document.files.windows(2).all(|pair| pair[0] < pair[1])
     {
         return Err(INVALID.into());
     }
-    Ok(document.files)
+    Ok(document)
+}
+
+pub(super) fn owned_files(dir: &Path, id: &str) -> Result<Vec<String>, String> {
+    read_receipt(dir, id).map(|document| document.files)
+}
+
+/// A validated receipt keeps its generation while hidden payloads are cleaned.
+pub(crate) fn receipt_generation(dir: &Path, id: &str) -> Result<Option<uuid::Uuid>, String> {
+    Ok(read_receipt(dir, id)?.generation)
+}
+
+/// The original slot may still have an unmarked legacy project. Never add a
+/// generation to it in place, and never treat corrupt/foreign receipts as legacy.
+pub(crate) fn current_generation(dir: &Path, id: &str) -> Result<Option<uuid::Uuid>, String> {
+    match fs::symlink_metadata(dir.join(MARKER)) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(INVALID.into()),
+        Ok(_) => {
+            let document = read_receipt(dir, id)?;
+            if contents(dir, true)? != document.files { return Err(INVALID.into()); }
+            Ok(document.generation)
+        }
+    }
 }

@@ -7,7 +7,7 @@ import {Button} from '@/shared/ui/button';
 import {Input} from '@/shared/ui/input';
 import {DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
-import {setWallpaper} from '../model/wallpaper';
+import {beginWallpaperSelection, commitImportedWallpaper} from '../model/wallpaper';
 
 const pageSize = 12;
 
@@ -169,9 +169,9 @@ export function WallpaperLibrary({scope, signInScope}: {scope: string; signInSco
   </Tooltip>
  );
  const applyItem = (item: CatalogItem) => async () => {
+  const intent = beginWallpaperSelection(scope);
   const asset = await tauri.commands.wallpapers.importCatalog(item.id, true);
-  await setWallpaper(scope, {mode: 'custom', asset}, signInScope);
-  setMessage('Установлены обои: ' + item.title + '.');
+  if (await commitImportedWallpaper(scope, intent, asset, signInScope)) setMessage('Установлены обои: ' + item.title + '.');
  };
 
  return (

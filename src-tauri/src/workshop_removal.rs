@@ -2,6 +2,9 @@ use crate::{wallpaper_catalog, wallpapers, workshop_ownership::{self as ownershi
 use std::{fs, io, path::Path};
 use tauri::WebviewWindow;
 
+pub(crate) mod prepared;
+pub(crate) mod retirement;
+
 const UNAVAILABLE: &str = "Удалить можно только подтверждённую копию, скачанную в Sombra.";
 const IN_USE: &str = "workshop-in-use";
 
@@ -61,23 +64,40 @@ fn finish_hidden(dir: &Path, id: &str, mut unlink: impl FnMut(&Path) -> io::Resu
 pub(crate) fn remove(cache: &Path, id: &str, unlink: impl FnMut(&Path) -> io::Result<()>) -> Result<RemovalOutcome, String> {
     if !wallpaper_catalog::valid_id(id) { return Err(UNAVAILABLE.into()); }
     let _operation = workshop_video::MANAGED_MEDIA.lock().map_err(|_| UNAVAILABLE)?;
+    prepared::expire()?;
     let base = wallpaper_catalog::managed_workshop(cache)?;
     let _base = hold_directory(&base)?;
     let target = wallpaper_catalog::managed_project_path(&base, id).ok_or(UNAVAILABLE)?;
     let _replacement_parent = if target.parent() == Some(base.as_path()) { None } else {
         Some(hold_directory(target.parent().ok_or(UNAVAILABLE)?)?)
     };
-    let hold = hold_directory(&target)?;
-    let owned = ownership::owned_files(&target, id).map_err(|_| UNAVAILABLE)?;
-    if ownership::contents(&target, true)? != owned { return Err(UNAVAILABLE.into()); }
+    let hold = held_owned_target(&target, id)?;
     if wallpapers::has_workshop_reference(cache, id)? || workshop_video::has_open_file_in(&target) {
         return Err(IN_USE.into());
     }
     // App-level lock covers publication/apply/preview/removal. Release the
     // directory handle before the atomic rename it intentionally prevented.
     drop(hold);
+    move_to_hidden(&base, &target, id, unlink)
+}
+
+fn held_owned_target(target: &Path, id: &str) -> Result<fs::File, String> {
+    let hold = hold_directory(target)?;
+    let owned = ownership::owned_files(target, id).map_err(|_| UNAVAILABLE)?;
+    if ownership::contents(target, true)? != owned {
+        return Err(UNAVAILABLE.into());
+    }
+    Ok(hold)
+}
+
+fn move_to_hidden(
+    base: &Path,
+    target: &Path,
+    id: &str,
+    unlink: impl FnMut(&Path) -> io::Result<()>,
+) -> Result<RemovalOutcome, String> {
     let hidden = base.join(format!(".remove-{id}-{}", uuid::Uuid::new_v4().simple()));
-    fs::rename(&target, &hidden).map_err(|_| UNAVAILABLE)?;
+    fs::rename(target, &hidden).map_err(|_| UNAVAILABLE)?;
     Ok(if finish_hidden(&hidden, id, unlink).is_ok() { RemovalOutcome::Removed } else { RemovalOutcome::CleanupPending })
 }
 
@@ -91,6 +111,10 @@ pub(crate) fn retry_pending(cache: &Path) {
     let Ok(entries) = fs::read_dir(&base) else { return };
     for entry in entries.take(4096).filter_map(Result::ok) {
         let name = entry.file_name();
+        if let Some(name) = name.to_str().filter(|name| name.starts_with(retirement::PREFIX)) {
+            retirement::retry(cache, &base, name);
+            continue;
+        }
         let Some((id, nonce)) = name.to_str().and_then(|n| n.strip_prefix(".remove-")).and_then(|n| n.split_once('-')) else {
             continue;
         };

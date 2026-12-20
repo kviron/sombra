@@ -18,6 +18,7 @@ mod workshop_scene_copy;
 mod workshop_video;
 mod workshop_removal;
 mod workshop_retry;
+mod workshop_reference;
 mod workshop_ownership;
 mod state_events;
 mod attachment_download;
@@ -82,6 +83,7 @@ fn main() {
             wallpapers::cache_shared_wallpaper, wallpapers::import_wallpaper, wallpapers::import_workshop_wallpaper, wallpapers::read_wallpaper, wallpapers::wallpaper_video_url, wallpapers::release_wallpaper_video, wallpapers::wallpaper_workshop_origin, workshop_removal::remove_managed_workshop_item,
             workshop_scene::open_wallpaper_scene, workshop_scene::read_wallpaper_scene_entry, workshop_scene::keep_wallpaper_scene, workshop_scene::release_wallpaper_scene,
             workshop_scene_copy::cancel_wallpaper_scene_copy,
+            workshop_removal::prepared::prepare_workshop_removal, workshop_removal::prepared::commit_workshop_removal, workshop_removal::prepared::release_workshop_removal,
             wallpapers::remove_wallpaper, wallpapers::prune_wallpapers, wallpapers::wallpaper_server_namespace,
             wallpaper_steam::wallpaper_steam_sign_in, wallpaper_steam::wallpaper_steam_cancel,
             workshop_download::workshop_downloader_status,

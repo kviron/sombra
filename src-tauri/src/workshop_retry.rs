@@ -19,6 +19,13 @@ pub(crate) fn directory(base: &Path, create: bool) -> Option<PathBuf> {
     direct_directory(base, &path).then_some(path)
 }
 
+pub(crate) fn is_replacement_media(cache: &Path, id: &str, media: Option<&Path>) -> bool {
+    let Some(base) = crate::wallpaper_catalog::managed_workshop(cache).ok() else { return false; };
+    let Some(replacements) = directory(&base, false) else { return false; };
+    let target = replacements.join(id);
+    media.and_then(Path::parent) == Some(target.as_path()) && confirmed_copy(&target, id)
+}
+
 pub(crate) fn confirmed_copy(path: &Path, id: &str) -> bool {
     let Some(parent) = path.parent() else { return false; };
     if !direct_directory(parent, path) { return false; }

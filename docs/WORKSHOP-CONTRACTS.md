@@ -39,6 +39,13 @@ are outside this feature.
 - `local_added_at` uses receipt creation for owned copies and filesystem creation for validated external files/directories. `sortInstalledByAdded` only sorts Installed, after filter and before paging; missing dates use title/ID, never Steam publish time.
 - `WorkshopCatalogContent.apply` stages and commits only the latest valid request. `workshopApplyFailureDetail` lets only fixed display-safe reasons reach the existing toast; canceled or superseded intents have no failure UI. Scans keep their own error state.
 
+## Selected owned-copy removal
+
+- `preflight` matches a receipt and the selected private asset's exact original/retry origin. It cannot adopt a legacy copy, unmark other references, or alter the selected background. `commit_prepared` rechecks the directory identity, receipt, competing references and open handles before the atomic hide; the pending ticket is cancelable until atomically consumed under the media gate, then removal is irreversible. It is released or expires even on frontend reload.
+- `removeWorkshopCopy` and `suspendWallpaperForRemoval` temporarily switch presentation to default without destroying the stored selection. Persist default only after accepted native removal, while the same user intent still owns its scope. A newer staged choice is also authoritative. Rejection or pre-commit cancellation restores the old layer; after successful native commit, a failed preference write keeps fallback visible and reports partial success without trying to remove again.
+
+- `retirement::begin/hide/blocks/retry` journals only the selected app-owned cache UUID and its validated source generation. Persistence before the rename is not proof of removal; a matching quarantined receipt is. Once the proof is committed, cleanup, a failed newer stage, or restart cannot play the retired private selection. A distinct private UUID is unaffected.
+
 ## Two-pass method review
 
 1. On the exact candidate, review every changed function in each affected module

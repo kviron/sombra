@@ -1,5 +1,6 @@
 import {workshopWebMime} from '../model/web-wallpaper';
 import {acknowledgeWorkshopCatalog, forgetRemovedWorkshopItem, startWorkshopTransfer, transferActive, useWorkshopCompletedItems, useWorkshopDownloaderStatus, useWorkshopTransfer} from '../model/workshop-download';
+import {removeWorkshopCopy} from '../model/workshop-active-removal';
 import {overlayCompletedWorkshopItems} from '../model/workshop-installed';
 import {useWorkshopSteamHandoff} from '../model/workshop-steam-handoff';
 import {
@@ -18,7 +19,7 @@ import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/shared/ui/tabs';
 import {FilterOptionsMenu} from '@/shared/ui/dropdown-menu/options-menu';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {FAVORITES, filterCatalog, INSTALLED_PAGE_SIZE, PAGE_SIZE, readFavorites, sortInstalledByAdded, workshopKind, workshopKinds} from '../model/catalog';
-import {currentWallpaperSelection, setWallpaper, stageWallpaperApply} from '../model/wallpaper';
+import {beginWallpaperSelection, currentWallpaperIntent, currentWallpaperSelection, setWallpaper, stageWallpaperApply, suspendWallpaperForRemoval} from '../model/wallpaper';
 import {sceneMime} from '../model/scene-format';
 import {workshopApplyFailureDetail} from '../model/workshop-apply-errors';
 
@@ -120,10 +121,12 @@ function WorkshopCatalogContent({
  const lock = useRef(false);
  const shareRequest = useRef<AbortController>(null);
  const applyRequest = useRef<AbortController>(null);
+ const removeRequest = useRef<AbortController>(null);
  useEffect(() => {
   if (!open) return;
   const cancel = () => {
    applyRequest.current?.abort();
+   removeRequest.current?.abort();
    toast.dismiss(applyToastId);
   };
   window.addEventListener('authchange', cancel);
@@ -246,6 +249,8 @@ function WorkshopCatalogContent({
   const revision = getLocalCatalogRevision();
   void run(async () => {
    const initial = currentWallpaperSelection(scope);
+   const intent = beginWallpaperSelection(scope);
+   const stillCurrent = () => currentWallpaperIntent(scope) === intent && currentWallpaperSelection(scope) === initial;
    const request = new AbortController();
    applyRequest.current?.abort();
    applyRequest.current = request;
@@ -263,14 +268,14 @@ function WorkshopCatalogContent({
     let stage: ReturnType<typeof stageWallpaperApply> | undefined;
     let committed = false;
     try {
-     if (revision !== getLocalCatalogRevision()) request.abort();
+     if (revision !== getLocalCatalogRevision() || !stillCurrent()) request.abort();
      request.signal.throwIfAborted();
      if (asset.mime === sceneMime || asset.mime === workshopWebMime) {
       stage = stageWallpaperApply(scope, selection, request.signal);
       await stage.ready;
      }
      request.signal.throwIfAborted();
-     if (revision !== getLocalCatalogRevision() || currentWallpaperSelection(scope) !== initial) {
+     if (revision !== getLocalCatalogRevision() || !stillCurrent()) {
       request.abort();
       request.signal.throwIfAborted();
      }
@@ -285,7 +290,7 @@ function WorkshopCatalogContent({
     }
    } catch (reason) {
     if (!request.signal.aborted && applyRequest.current === request &&
-      revision === getLocalCatalogRevision() && currentWallpaperSelection(scope) === initial) {
+      revision === getLocalCatalogRevision() && stillCurrent()) {
      toast.error('Не удалось установить фон', {id: applyToastId, description: workshopApplyFailureDetail(reason)});
     }
    } finally {
@@ -368,17 +373,36 @@ function WorkshopCatalogContent({
  function removeDownloaded(item: CatalogItem) {
   if (!localActionsAllowed() || !item.managed || !window.confirm('Удалить скачанную в Sombra копию «' + item.title + '»?')) return;
   void run(async () => {
+   const request = new AbortController();
+   removeRequest.current = request;
    const result = await changeLocalCatalog(async () => {
-    const outcome = await tauri.commands.wallpapers.removeManagedWorkshopItem(item.id).catch(reason => {
-     if (reason === 'workshop-in-use') throw new Error('These wallpapers are in use. Change the wallpaper or close its preview before deleting.');
-     throw reason;
+    const outcome = await removeWorkshopCopy(item.id, request.signal, {
+     current: () => currentWallpaperSelection(scope),
+     intent: () => currentWallpaperIntent(scope),
+     clear: () => setWallpaper(scope, undefined, signInScope),
+     lookup: tauri.commands.wallpapers.workshopOrigin,
+     prepare: tauri.commands.wallpapers.prepareWorkshopRemoval,
+     suspend: (selection, asset) => suspendWallpaperForRemoval(scope, selection, asset),
+     commit: tauri.commands.wallpapers.commitWorkshopRemoval,
+     release: tauri.commands.wallpapers.releaseWorkshopRemoval,
+     removeInactive: tauri.commands.wallpapers.removeManagedWorkshopItem,
+     wait: () => new Promise(resolve => window.setTimeout(resolve, 120))
     });
     forgetRemovedWorkshopItem(item.id);
     return outcome;
+   }).catch(reason => {
+    if (request.signal.aborted) return undefined;
+    if (reason === 'workshop-in-use') throw new Error('Фон используется в другом окне или вкладке. Закройте его предпросмотр и попробуйте снова.');
+    if (reason === 'workshop-origin-unconfirmed') throw new Error('Не удалось подтвердить, что установлен именно этот экземпляр. Выберите другой фон и повторите удаление.');
+    throw reason;
+   }).finally(() => {
+    if (removeRequest.current === request) removeRequest.current = null;
    });
+   if (!result || request.signal.aborted) return;
    setCatalog(current => current ? {...current, items: current.items.filter(entry => entry.id !== item.id)} : current);
    await readCatalog();
-   if (result === 'cleanupPending') setStatus('Копия скрыта из каталога. Занятые файлы будут удалены позже, если они освободятся.');
+   if (result.fallbackNotSaved) setStatus('Копия убрана из каталога, но не удалось сохранить стандартный фон. Выберите фон снова.');
+   else if (result.outcome === 'cleanupPending') setStatus('Копия скрыта из каталога. Занятые файлы будут удалены позже, если они освободятся.');
   });
  }
  const card = (item: CatalogItem) => (

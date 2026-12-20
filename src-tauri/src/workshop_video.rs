@@ -98,9 +98,18 @@ async fn transport() -> Result<&'static Arc<Transport>, String> {
 
 /// The sole caller is the native catalog resolver, never an IPC path argument.
 pub(crate) async fn register(path: std::path::PathBuf) -> Result<VideoTicket, String> {
+    register_resolved(move || Ok(path)).await
+}
+
+/// Resolve provenance inside the same critical section used to open media and
+/// commit deletion; never validate a pathname for a later unrelated generation.
+pub(crate) async fn register_resolved(
+    resolve: impl FnOnce() -> Result<std::path::PathBuf, String> + Send + 'static,
+) -> Result<VideoTicket, String> {
     let transport = transport().await?.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _access = MANAGED_MEDIA.lock().map_err(|_| UNAVAILABLE)?;
+        let path = resolve()?;
         let video = Arc::new(OpenVideo::new(&path)?);
         let token = uuid::Uuid::new_v4().simple().to_string();
         let mut files = transport.files.lock().map_err(|_| UNAVAILABLE)?;
