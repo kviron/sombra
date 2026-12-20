@@ -203,9 +203,9 @@ fn check_layout(reader: &mut (impl Read + Seek), len: u64) -> Option<(Entries, u
     let mut data = vec![0_u8; size as usize];
     reader.read_exact(&mut data).ok()?;
     let value: serde_json::Value = serde_json::from_slice(&data).ok()?;
-    if value.get("objects")?.as_array()?.len() > 256 {
-        return None;
-    }
+    // The bounded, depth-checked JSON parse above is the admission budget.
+    // Object count alone is not a measure of renderer cost or package validity.
+    value.get("objects")?.as_array()?;
     for (offset, _) in entries.values_mut() {
         *offset = base.checked_add(*offset)?;
     }
@@ -313,6 +313,10 @@ mod tests {
 
     fn scene(name: &str, count: u32) -> Vec<u8> {
         let json = br#"{"objects":[{"id":1,"particle":"assets/particles.json"}]}"#;
+        package(name, count, json)
+    }
+
+    fn package(name: &str, count: u32, json: &[u8]) -> Vec<u8> {
         let mut bytes = vec![];
         bytes.extend(8_u32.to_le_bytes());
         bytes.extend(b"PKGV0012");
@@ -321,8 +325,20 @@ mod tests {
         bytes.extend(name.as_bytes());
         bytes.extend(0_u32.to_le_bytes());
         bytes.extend((json.len() as u32).to_le_bytes());
-        bytes.extend(json);
+        bytes.extend_from_slice(json);
         bytes
+    }
+
+    #[test]
+    fn checks_scene_shape_without_an_object_count_cutoff() {
+        let objects: Vec<_> = (1..=271)
+            .map(|id| serde_json::json!({"id": id, "particle": "particles/evidence.json"}))
+            .collect();
+        let complex = serde_json::to_vec(&serde_json::json!({"objects": objects})).unwrap();
+        assert!(is_package(&package("scene.json", 1, &complex)));
+        assert!(!is_package(&package("scene.json", 1, br#"{"objects":false}"#)));
+        let oversized = vec![b' '; MAX_SCENE_JSON as usize + 1];
+        assert!(!is_package(&package("scene.json", 1, &oversized)));
     }
 
     #[test]

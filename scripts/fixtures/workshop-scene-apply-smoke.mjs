@@ -49,7 +49,15 @@ function sceneFixture() {
    }
   ]
  ];
- return Object.fromEntries(data);
+ const entries = Object.fromEntries(data);
+ // Real Scene nodes with unique IDs, including hidden layers as in ordinary user projects.
+ // Only the first layer draws; a static poster cannot pass the animation assertions.
+ entries['scene.json'].objects.push(
+  ...Array.from({length: 270}, (_, index) => ({
+   ...entries['scene.json'].objects[0], id: 100 + index, name: 'Hidden layer ' + index, visible: false
+  }))
+ );
+ return entries;
 }
 
 const large = new Map();
