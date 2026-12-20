@@ -9,9 +9,11 @@ use windows_capture::{capture::{CaptureControl,Context,GraphicsCaptureApiHandler
     settings::{ColorFormat,CursorCaptureSettings,DirtyRegionSettings,DrawBorderSettings,
         MinimumUpdateIntervalSettings,SecondaryWindowSettings,Settings},window::Window};
 
+mod copy_budget;
 mod frame_slot;
 mod identity;
 mod opacity;
+use copy_budget::CopyBudget;
 use frame_slot::{FrameLease, FrameSlot};
 use identity::{Identity,VerifiedWindow};
 type Queue=Arc<FrameSlot>;
@@ -24,13 +26,17 @@ struct Sink {
     bytes: usize,
     measurement: Arc<AtomicU64>,
     cadence: Option<(u64, Instant, u64)>,
+    copy_budget: Option<CopyBudget>,
 }
 impl GraphicsCaptureApiHandler for Sink {
-    type Flags=(Queue,Arc<VerifiedWindow>,i32,i32,usize,Arc<AtomicU64>);
+    type Flags=(Queue,Arc<VerifiedWindow>,i32,i32,usize,Arc<AtomicU64>,bool);
     type Error=String;
     fn new(ctx:Context<Self::Flags>)->Result<Self,String>{
-        let (queue, source, width, height, bytes, measurement) = ctx.flags;
-        Ok(Self { queue, source, scratch: Vec::new(), width, height, bytes, measurement, cadence: None })
+        let (queue, source, width, height, bytes, measurement, limit_copies) = ctx.flags;
+        Ok(Self {
+            queue, source, scratch: Vec::new(), width, height, bytes, measurement, cadence: None,
+            copy_budget: limit_copies.then(CopyBudget::new),
+        })
     }
     fn on_frame_arrived(&mut self,frame:&mut Frame,control:InternalCaptureControl)->Result<(),String>{
         if !self.source.is_current(self.width,self.height) ||
@@ -39,25 +45,33 @@ impl GraphicsCaptureApiHandler for Sink {
         }
         let epoch = self.measurement.load(Ordering::Relaxed);
         let received = (epoch & 1 != 0).then(Instant::now);
-        let buffer=frame.buffer().map_err(|e|e.to_string())?;
-        let measured = received.map(|at| (at, elapsed_us(Some(at))));
-        let pixels=buffer.as_nopadding_buffer(&mut self.scratch);
-        if pixels.len()!=self.bytes {self.queue.close();control.stop();return Err("unexpected source bytes".into());}
-        let producer = if let Some((received, readback_us)) = measured {
+        // Keep counting verified source callbacks even if the copy budget drops one.
+        let mut producer = received.map(|received| {
             let cadence = self.cadence.get_or_insert((epoch, received, 0));
             if cadence.0 != epoch {
                 *cadence = (epoch, received, 0);
             }
             cadence.2 += 1;
-            Some(WgcProducerSample {
+            WgcProducerSample {
                 epoch,
                 sequence: cadence.2,
                 received_us: received.duration_since(cadence.1).as_micros() as u64,
-                readback_us,
-            })
-        } else {
-            None
-        };
+                readback_us: 0,
+            }
+        });
+        if let Some(budget) = self.copy_budget.as_mut() {
+            let timestamp = frame.timestamp().ok().map(|value| value.Duration);
+            if !budget.admit(timestamp, received.unwrap_or_else(Instant::now)) {
+                return Ok(());
+            }
+        }
+        let readback_start = producer.is_some().then(Instant::now);
+        let buffer=frame.buffer().map_err(|e|e.to_string())?;
+        if let Some(sample) = producer.as_mut() {
+            sample.readback_us = elapsed_us(readback_start);
+        }
+        let pixels=buffer.as_nopadding_buffer(&mut self.scratch);
+        if pixels.len()!=self.bytes {self.queue.close();control.stop();return Err("unexpected source bytes".into());}
         if !self.queue.publish(pixels, producer)? {control.stop();}
         Ok(())
     }
@@ -89,23 +103,24 @@ impl Capture {
         let identity=Identity::from_record(record).ok_or("invalid helper record")?;
         let source=Arc::new(VerifiedWindow::new(identity,width,height).ok_or("source identity or extent unverified")?);
         let measurement = Arc::new(AtomicU64::new(0));
-        let start = |interval| {
+        let start = |interval, limit_copies| {
             let queue = Queue::default();
             let control = Sink::start_free_threaded(Settings::new(Window::from_raw_hwnd(source.raw_hwnd()),
                 CursorCaptureSettings::WithoutCursor,DrawBorderSettings::Default,SecondaryWindowSettings::Exclude,
                 interval,DirtyRegionSettings::Default,ColorFormat::Rgba8,
-                (queue.clone(),source.clone(),width,height,bytes,measurement.clone()))).map_err(|e|e.to_string())?;
+                (queue.clone(),source.clone(),width,height,bytes,measurement.clone(),limit_copies))).map_err(|e|e.to_string())?;
             Ok::<_, String>((control, queue))
         };
-        // At 144 Hz the Windows 16 ms default admits every third refresh (~48 FPS).
-        // The capture crate checks feature support on its own initialized Windows thread.
+        // A fixed minimum can discard clustered source frames at high refresh rates.
+        // For the 60 FPS preference, accept native delivery and budget the expensive copies instead.
+        // The capture crate checks support on its own initialized Windows thread.
         let (control, queue) = if prefer_high_cadence {
-            start(MinimumUpdateIntervalSettings::Custom(Duration::from_millis(11))).or_else(|_| {
+            start(MinimumUpdateIntervalSettings::Custom(Duration::ZERO), true).or_else(|_| {
                 if !source.is_current(width,height) { return Err("WGC identity changed".into()); }
-                start(MinimumUpdateIntervalSettings::Default)
+                start(MinimumUpdateIntervalSettings::Default, false)
             })?
         } else {
-            start(MinimumUpdateIntervalSettings::Default)?
+            start(MinimumUpdateIntervalSettings::Default, false)?
         };
         Ok(Self{control:Some(control),queue,source,width,height,measurement})
     }
