@@ -352,24 +352,20 @@ try {
  assert(await reset.evaluate(el => el === document.activeElement));
  await page.keyboard.press('Tab');
  assert(await clearCache.evaluate(el => el === document.activeElement));
- let prompts = [];
- const prompt = action =>
-  page.once('dialog', dialog => {
-   prompts.push(dialog.message());
-   void dialog[action]();
-  });
- prompt('dismiss');
+ const consent = page.getByRole('alertdialog', {name: 'Подтвердите действие'});
  await reset.click();
+ await consent.getByText('Сбросить выбранные обои?').waitFor();
+ await consent.getByRole('button', {name: 'Отмена'}).click();
  await device.getByText('Изображение', {exact: true}).waitFor();
- prompt('accept');
  await clearCache.click();
+ await consent.getByText(/Очистить кэш обоев/).waitFor();
+ await consent.getByRole('button', {name: 'Подтвердить'}).click();
  await device.getByRole('status').getByText('Неиспользуемых файлов старше суток нет.').waitFor();
  assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem('test-prune-keep'))), ['c'.repeat(32)]);
- prompt('accept');
  await reset.click();
+ await consent.getByRole('button', {name: 'Подтвердить'}).click();
  await chooseFile.waitFor();
  assert.equal(await reset.count(), 0);
- assert.equal(prompts.length, 3, 'cache and reset still confirm before applying');
  assert.equal(await device.getByText(/Выбрано:|локально|локальном кэше|PNG, JPEG/).count(), 0);
  const library = page.getByRole('region', {name: 'Мои обои'});
  const folderPath = library.getByRole('textbox', {name: 'Путь к папке с обоями'});
@@ -567,12 +563,13 @@ try {
  );
  const shareCard = page.getByRole('listitem').filter({hasText: 'Медные дюны'});
  const sharePreview = shareCard.getByRole('button', {name: 'Установить превью для группы'});
- page.once('dialog', dialog => void dialog.dismiss());
  await shareCard.hover();
  await sharePreview.click();
+ await consent.getByText(/заменит общий фон группы/).waitFor();
+ await consent.getByRole('button', {name: 'Отмена'}).click();
  assert.equal(await page.evaluate(() => sessionStorage.getItem('test-shared-wallpaper')), null);
- page.once('dialog', dialog => void dialog.accept());
  await sharePreview.click();
+ await consent.getByRole('button', {name: 'Подтвердить'}).click();
  await page.getByText('Общий фон группы обновлён.', {exact: true}).waitFor();
  assert.deepEqual(JSON.parse(await page.evaluate(() => sessionStorage.getItem('test-shared-wallpaper'))), [
   'Медные дюны',
@@ -580,7 +577,7 @@ try {
  ]);
  await page.getByRole('searchbox', {name: 'Поиск обоев'}).fill('закат');
  await page.getByText('Медные дюны', {exact: true}).waitFor();
- assert.equal(await page.getByText('Полярная ночь', {exact: true}).count(), 0);
+ await page.getByText('Полярная ночь', {exact: true}).waitFor({state: 'detached'});
  await page.getByRole('searchbox', {name: 'Поиск обоев'}).fill('');
  const favorite = installedCard.getByRole('button', {name: 'Избранное: Полярная ночь'});
  await favorite.press('Space');
@@ -595,7 +592,6 @@ try {
  await page.getByRole('tab', {name: 'Steam Workshop', exact: true}).click();
  await page.getByRole('button', {name: 'Открыть поиск обоев'}).click();
  await page.getByRole('searchbox', {name: 'Поиск в Steam Workshop'}).fill('сияние');
- await page.getByRole('button', {name: 'Найти', exact: true}).click();
  const downloadable = catalogRegion.getByRole('listitem').filter({hasText: 'Тестовая карточка Steam'});
  const steam = downloadable.getByRole('link', {name: 'Скачать через Steam'});
  await steam.waitFor();
@@ -614,7 +610,6 @@ try {
  await catalogRegion.getByText('В Steam нажми «Подписаться»', {exact: false}).waitFor();
  assert.equal(await page.evaluate(() => sessionStorage.getItem('test-opened-steam-item')), '9007199254740993');
  assert.equal(await page.evaluate(() => sessionStorage.getItem('test-last-installed-workshop')), '2345678917');
- const onlineTab = catalogRegion.getByRole('tabpanel', {name: 'Steam Workshop'});
  const verifyFiles = catalogRegion.getByRole('button', {name: 'Проверить загрузки'});
  await verifyFiles.click();
  await steam.waitFor();
@@ -636,19 +631,19 @@ try {
  await downloadable.click();
  await page.getByText('Установлены обои: Тестовая карточка Steam.', {exact: true}).waitFor();
  assert.equal(await page.evaluate(() => sessionStorage.getItem('test-last-installed-workshop')), '9007199254740993');
- const localCard = catalogRegion.getByRole('listitem').filter({hasText: 'Локальная карточка Steam'});
- await localCard.getByRole('button', {name: 'Установить: Локальная карточка Steam', exact: true}).press('Enter');
+ const localCard = catalogRegion.getByRole('listitem').filter({hasText: 'Полярная ночь'});
+ await localCard.getByRole('button', {name: 'Установить: Полярная ночь', exact: true}).press('Enter');
  await page.getByText('Установлены обои: Полярная ночь.', {exact: true}).waitFor();
  const picture = catalogRegion.getByRole('listitem').filter({hasText: 'Картинка с независимым превью'});
  assert.equal(await picture.getByText('Картинка', {exact: true}).count(), 1);
- await page.getByRole('combobox', {name: 'Сортировка Steam'}).click();
- const newOption = page.getByRole('option', {name: 'Недавно обновлены'});
+ await page.getByRole('button', {name: 'Сортировка Steam'}).click();
+ const newOption = page.getByRole('menuitemradio', {name: 'Недавно обновлены'});
  await newOption.hover();
  await page.waitForTimeout(500);
  assert.equal(await page.getByRole('tooltip', {name: 'Недавно обновлены'}).count(), 0);
  await newOption.click();
- await page.getByRole('combobox', {name: 'Тип обоев Steam'}).click();
- await page.getByRole('option', {name: 'Сцены'}).click();
+ await page.getByRole('button', {name: 'Тип обоев Steam'}).click();
+ await page.getByRole('menuitemradio', {name: 'Сцены'}).click();
  await page.waitForFunction(() => {
   const request = JSON.parse(sessionStorage.getItem('test-workshop-query') || '{}');
   return request.sort === 'updated' && request.kind === 'scene';
@@ -662,11 +657,11 @@ try {
  await page.getByRole('tab', {name: 'Установленные', exact: true}).click();
  await page.getByRole('tab', {name: 'Steam Workshop', exact: true}).click();
  await page.getByText('Тестовая карточка Steam', {exact: true}).waitFor();
- assert.equal(await page.getByRole('combobox', {name: 'Сортировка Steam'}).count(), 0);
- assert.equal(await page.getByRole('combobox', {name: 'Тип обоев Steam'}).count(), 0);
- await page.getByRole('button', {name: 'Открыть поиск обоев'}).click();
- await page.getByRole('searchbox', {name: 'Поиск в Steam Workshop'}).fill('старый сервер');
- await page.getByRole('button', {name: 'Найти', exact: true}).click();
+ assert.equal(await page.getByRole('button', {name: 'Сортировка Steam'}).count(), 0);
+ assert.equal(await page.getByRole('button', {name: 'Тип обоев Steam'}).count(), 0);
+ const legacySearch = page.getByRole('searchbox', {name: 'Поиск в Steam Workshop'});
+ if (!(await legacySearch.isVisible())) await page.getByRole('button', {name: 'Открыть поиск обоев'}).click();
+ await legacySearch.fill('старый сервер');
  await page.waitForFunction(() => {
   const request = JSON.parse(sessionStorage.getItem('test-workshop-query') || '{}');
   return request.query === 'старый сервер' && !('kind' in request) && !('sort' in request) && !('cursor' in request);
