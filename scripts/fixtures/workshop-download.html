@@ -27,10 +27,7 @@
   };
   const calls = [];
   const callbacks = new Map();
-  let confirmed = 0;
-  let confirmRemoval = false;
   let inUse = false;
-  window.confirm = () => { confirmed++; return confirmRemoval; };
   let callbackId = 0;
   let active;
   let downloaded = false;
@@ -150,7 +147,7 @@
    const trigger = await until(() => button(label), label);
    trigger.focus();
    trigger.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true, button: 0, pointerType: 'mouse'}));
-   const option = await until(() => [...document.querySelectorAll('[role="option"]')]
+   const option = await until(() => [...document.querySelectorAll('[role="menuitemradio"]')]
     .find(el => el.textContent.trim() === value && el.checkVisibility()), value);
    assert(option.closest('[data-sombra-select-portal]'), 'Dropdown must live in the active catalog dialog');
    await until(() => {
@@ -220,13 +217,13 @@
    initialCatalog = false;
    await click('Выбрать фон');
    await click('Steam Workshop');
-   await until(() => card(complete.title)?.textContent.includes('45%') && !document.querySelector('canvas'), 'same card pinned with progress after returning');
+   await until(() => card(complete.title)?.querySelector('[role="progressbar"][aria-valuenow="45"]') && !document.querySelector('canvas'), 'same card pinned with progress after returning');
    await click('Закрыть каталог');
    await click('Чат: 1');
    active.pass();
    await click('Выбрать фон');
    await click('Steam Workshop');
-   await until(() => card(complete.title)?.textContent.includes('Скачано.'), 'transfer finished while catalog was closed');
+   await until(() => card(complete.title) && button('Установить: ' + complete.title, card(complete.title)), 'transfer finished while catalog was closed');
    assert(localStorage.getItem('sombra.wallpaper.v1.test-workshop') === previous, 'Download must not change wallpaper');
    assert(!calls.includes('open_steam_workshop_item'), 'Native flow must not hand off to Steam');
    await click('Скачать: Рассвет');
@@ -254,18 +251,18 @@
    assert(installedPosterMenu.textContent.includes('Установить статичное превью'), 'Installed poster has same context action');
    await keyboard(installedPosterMenu, 'Escape');
    await until(() => !document.querySelector('[role="menu"]'), 'dismiss installed poster menu');
-   const local = await until(() => button('Установить: Волны', card(complete.title)), 'local wallpaper tile');
-   if (browserDriven) await pointer(local.getAttribute('aria-label'), 'right', card(complete.title));
-   else local.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, button: 2, clientX: 100, clientY: 100}));
+   await until(() => card(complete.title) && button('Установить: Волны', card(complete.title)), 'local wallpaper tile');
+   await pointerNode(card(complete.title).querySelector('.workshop-card'), 'right');
    await until(() => document.querySelector('[role="menu"]')?.textContent.includes('Добавить в избранное'), 'shared installed context menu');
    const remove = [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.includes('Удалить скачанную копию'));
    assert(remove, 'Owned download has a remove action');
    if (browserDriven) await keyboard(remove, 'Enter');
    else remove.click();
-   await until(() => confirmed === 1 && !document.querySelector('[role="menu"]'), 'declined deletion closes context menu');
+   const decline = await until(() => document.querySelector('[role="alertdialog"]'), 'deletion confirmation');
+   await pointer('Отмена', 'left', decline);
+   await until(() => !document.querySelector('[role="alertdialog"], [role="menu"]'), 'declined deletion closes confirmation and context menu');
    assert(!calls.includes('remove_managed_workshop_item'), 'Declining sends no deletion command');
-   if (browserDriven) await pointer(local.getAttribute('aria-label'), 'right', card(complete.title));
-   else local.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, button: 2, clientX: 100, clientY: 100}));
+   await pointerNode(card(complete.title).querySelector('.workshop-card'), 'right');
    const favorite = await until(() => [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.includes('Добавить в избранное')), 'favorite still available after declining deletion');
    if (browserDriven) await keyboard(favorite, 'Enter');
    else favorite.click();
@@ -276,8 +273,7 @@
    await pointerNode(card(complete.title).querySelector('.workshop-card'), 'right');
    const installLocal = await menuAction('Установить');
    await pointerNode(installLocal);
-   await until(() => imports === 1 && assetId() === '1'.padStart(32, 'a') && !document.querySelector('[role="dialog"]'), 'trusted installed menu click applied exactly one new wallpaper');
-   await click('Выбрать фон');
+   await until(() => imports === 1 && assetId() === '1'.padStart(32, 'a') && document.querySelectorAll('[role="dialog"]').length === 1 && !document.querySelector('[role="menu"]'), 'trusted installed menu click applied exactly one new wallpaper');
    await click('Steam Workshop');
    const remote = await until(() => button('Установить: ' + complete.title, card(complete.title)), 'same downloaded tile in Workshop');
    await keyboard(remote, 'F10', 8);
@@ -286,9 +282,7 @@
    const installRemote = await menuAction('Установить');
    if (browserDriven) await keyboard(installRemote, 'Enter');
    else installRemote.click();
-   await until(() => imports === 2 && assetId() === '2'.padStart(32, 'a') && !document.querySelector('[role="dialog"]'), 'trusted Workshop menu Enter applied exactly one new wallpaper');
-   await click('Выбрать фон');
-   await click('Steam Workshop');
+   await until(() => imports === 2 && assetId() === '2'.padStart(32, 'a') && document.querySelectorAll('[role="dialog"]').length === 1 && !document.querySelector('[role="menu"]'), 'trusted Workshop menu Enter applied exactly one new wallpaper');
    const temporaryError = 'Сначала смените этот фон или закройте его видеопревью.';
    const applied = localStorage.getItem('sombra.wallpaper.v1.test-workshop');
    async function chooseRemove() {
@@ -297,8 +291,9 @@
     const removeAction = await until(() => [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent.includes('Удалить скачанную копию')), 'owned item remove action');
     if (browserDriven) await keyboard(removeAction, 'Enter');
     else removeAction.click();
+    const confirmation = await until(() => document.querySelector('[role="alertdialog"]'), 'deletion confirmation');
+    await pointer('Подтвердить', 'left', confirmation);
    }
-   confirmRemoval = true;
    inUse = true;
    await chooseRemove();
    await until(() => document.body.textContent.includes(temporaryError), 'active item refusal shown');
@@ -309,13 +304,12 @@
    await until(() => button('Скачать: ' + complete.title, card(complete.title)), 'confirmed deletion returns Workshop card to downloadable');
    assert(calls.filter(name => name === 'remove_managed_workshop_item').length === 2, 'one native call per confirmed deletion');
    await click('Установленные');
-   assert(!card(complete.title), 'confirmed removal refreshes the installed tab');
+   await until(() => button('Установленные')?.getAttribute('aria-selected') === 'true' && !card(complete.title), 'confirmed removal refreshes the installed tab');
    assert(localStorage.getItem('sombra.wallpaper.v1.test-workshop') === applied, 'removal never changes the active wallpaper');
    const posterIcon = await until(() => button('Установить статичное превью', card(oversized.title)), 'accessible poster icon');
    assert(posterIcon.querySelector('svg') && !posterIcon.textContent.trim(), 'poster action is an icon, not duplicate text');
    await pointerNode(posterIcon);
-   await until(() => imports === 3 && assetId() === '3'.padStart(32, 'f') && !document.querySelector('[role="dialog"]'), 'poster icon explicitly applied an image');
-   await click('Выбрать фон');
+   await until(() => imports === 3 && assetId() === '3'.padStart(32, 'f') && document.querySelectorAll('[role="dialog"]').length === 1 && !document.querySelector('[role="menu"]'), 'poster icon explicitly applied an image');
    await click('Steam Workshop');
    await until(() => card(oversized.title), 'poster video in Workshop');
    await pointerNode(card(oversized.title).querySelector('.workshop-card'), 'right');

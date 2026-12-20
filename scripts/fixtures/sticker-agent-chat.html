@@ -258,8 +258,10 @@
    document.querySelector('[data-sticker-id="saved"]').click();
    await until(() => savedSelection.getAttribute('aria-checked') === 'true', 'clicking saved sticker selects its checkbox');
    await chooseMenu(await until(() => document.querySelector('[data-sticker-id="saved"]'), 'saved card tab'), 'Установить как превью набора');
-   await until(() => state.stickers[0].packCover, 'saved sticker becomes cover');
-   const savedCard = document.querySelector('[data-sticker-id="saved"]');
+   await until(() => state.stickers[0].packCover &&
+    [...document.querySelectorAll('[role="status"]')].some(node => node.textContent.includes('Превью набора обновлено.')),
+    'saved sticker becomes cover and completes the refresh');
+   const savedCard = await until(() => document.querySelector('[data-sticker-id="saved"]:enabled'), 'saved card after cover refresh');
    const nativeCalls = [];
    const downloadPath = 'C:/Downloads/Удивление после правки (1).png';
    window.__TAURI_INTERNALS__ = {invoke: async (command, args) => {
