@@ -69,6 +69,13 @@ struct Registry {
     in_use: Vec<Weak<OpenVideo>>,
 }
 
+impl Registry {
+    fn has_open_file_in(&self, dir: &Path) -> bool {
+        // A complete Workshop download keeps original files below the
+        // canonical owned wrapper; an equally prefixed sibling is not inside.
+        self.in_use.iter().any(|weak| weak.upgrade().is_some_and(|video| video.path.starts_with(dir)))
+    }
+}
 // Serializes creating a selection reference/open media handle with removing
 // its managed Workshop copy. It is never held across an async wait.
 pub(crate) static MANAGED_MEDIA: Mutex<()> = Mutex::new(());
@@ -76,7 +83,7 @@ pub(crate) static MANAGED_MEDIA: Mutex<()> = Mutex::new(());
 pub(crate) fn has_open_file_in(dir: &Path) -> bool {
     TRANSPORT.get().is_some_and(|transport| {
         let Ok(files) = transport.files.lock() else { return true };
-        files.in_use.iter().any(|weak| weak.upgrade().is_some_and(|video| video.path.parent() == Some(dir)))
+        files.has_open_file_in(dir)
     })
 }
 
@@ -258,6 +265,26 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[test]
+    fn a_leased_video_in_the_payload_protects_only_its_exact_owned_wrapper() {
+        let tmp = std::env::temp_dir().join(format!("sombra-video-lease-{}", uuid::Uuid::new_v4()));
+        let path = tmp.join("12").join(crate::workshop_tree::PAYLOAD).join("local.webm");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut sample = vec![0x1a, 0x45, 0xdf, 0xa3];
+        sample.extend_from_slice(b"fixture_video");
+        std::fs::write(&path, sample).unwrap();
+        let canonical = tmp.canonicalize().unwrap();
+        let video = Arc::new(OpenVideo::new(&path.canonicalize().unwrap()).unwrap());
+        let mut registry = Registry::default();
+        registry.in_use.push(Arc::downgrade(&video));
+        assert!(registry.has_open_file_in(&canonical.join("12")));
+        assert!(registry.has_open_file_in(&canonical.join("12").join(crate::workshop_tree::PAYLOAD)));
+        assert!(!registry.has_open_file_in(&canonical.join("1")));
+        assert!(!registry.has_open_file_in(&canonical.join("120")));
+        drop(video);
+        assert!(!registry.has_open_file_in(&canonical.join("12")));
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
     #[test]
     fn refuses_multiple_links_even_for_the_expected_canonical_name() {
         let dir = std::env::temp_dir().join(format!("sombra-video-links-{}", uuid::Uuid::new_v4()));
