@@ -1,7 +1,9 @@
 import {useEffect, useRef} from 'react';
 import {tauri} from '@/shared/api';
 
-/** The isolated browser has no Sombra UI channel: only its bounded raster frames arrive here. */
+import {wallpaperPointer} from '../model/web-wallpaper-pointer';
+
+/** PNG output; movement only is sampled while this backdrop is presented in the focused app. */
 export function WallpaperWebRuntime({token, frameRate, paused, onReady, onError}: {
  token: string;
  frameRate: number;
@@ -24,6 +26,19 @@ export function WallpaperWebRuntime({token, frameRate, paused, onReady, onError}
   let next = -Infinity;
   let shown: string | undefined;
   let loading: string | undefined;
+  let pointer: {x: number; y: number} | undefined;
+  const clearPointer = () => { pointer = undefined; };
+  const presented = () => !!img.closest('[data-wallpaper-transition="presented"]');
+  const inputVisible = () => presented() && document.hasFocus() && !document.hidden &&
+   !document.querySelector('[role="dialog"], [role="alertdialog"]');
+  const move = (event: PointerEvent) => {
+   if (current.current.paused || !inputVisible()) return clearPointer();
+   pointer = wallpaperPointer(event, img.getBoundingClientRect(), {width: img.naturalWidth, height: img.naturalHeight});
+  };
+  window.addEventListener('pointermove', move, {capture: true, passive: true});
+  document.documentElement.addEventListener('pointerleave', clearPointer);
+  window.addEventListener('blur', clearPointer);
+  document.addEventListener('visibilitychange', clearPointer);
   const revoke = (url?: string) => {if (url) URL.revokeObjectURL(url);};
   const frame = async (now: number) => {
    if (!alive || working) return;
@@ -31,6 +46,7 @@ export function WallpaperWebRuntime({token, frameRate, paused, onReady, onError}
    try {
     const policy = current.current;
     const pause = ready && policy.paused;
+    if (pause) clearPointer();
     if (pausedInBrowser !== pause) {
      await tauri.commands.wallpapers.pauseWebRuntime(token, pause);
      pausedInBrowser = pause;
@@ -38,7 +54,10 @@ export function WallpaperWebRuntime({token, frameRate, paused, onReady, onError}
     }
     if (!pause && now >= next) {
      next = now + (policy.frameRate ? 1000 / policy.frameRate : 0);
-     const bytes = await tauri.commands.wallpapers.readWebFrame(token);
+     const sample = pointer && inputVisible() ? pointer : undefined;
+     clearPointer();
+     // Piggyback on the single frame already in flight; unfinished events are never queued.
+     const bytes = await tauri.commands.wallpapers.readWebFrame(token, sample);
      if (!alive) return;
      loading = URL.createObjectURL(new Blob([bytes], {type: 'image/png'}));
      img.src = loading;
@@ -71,6 +90,11 @@ export function WallpaperWebRuntime({token, frameRate, paused, onReady, onError}
   void frame(performance.now());
   return () => {
    alive = false;
+   clearPointer();
+   window.removeEventListener('pointermove', move, true);
+   document.documentElement.removeEventListener('pointerleave', clearPointer);
+   window.removeEventListener('blur', clearPointer);
+   document.removeEventListener('visibilitychange', clearPointer);
    wake.current = null;
    cancelAnimationFrame(scheduled);
    img.removeAttribute('src');

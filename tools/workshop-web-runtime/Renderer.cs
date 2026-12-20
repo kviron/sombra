@@ -85,6 +85,12 @@ internal static class Renderer
             if(command<0) return;
             switch(command) {
                 case 2:
+                case 5:
+                    if (command==5) {
+                        int x=Program.ReadNumber(input), y=Program.ReadNumber(input);
+                        Isolation.Require(Program.BoundedPointer(x,y));
+                        if (!core.IsSuspended) await MovePointer(core,x,y);
+                    }
                     if (!core.IsSuspended) {
                         using var pixels=new CappedMemoryStream(Frame.Bound(width,height));
                         await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,pixels).WaitAsync(Program.Deadline);
@@ -105,12 +111,24 @@ internal static class Renderer
             Isolation.Require(!failed && core.Source==Package.Entry);
             output.WriteByte((byte)command);
             Record();
-            if(command==2) {
+            if(command is 2 or 5) {
                 Program.WriteNumber(output,last!.Length);
                 output.Write(last);
             }
         }
     }
+
+    // The wallpaper sees only standard synthetic DOM movement; no focus, buttons, audio,
+    // physical screen position, injected native input, or route back to Sombra.
+    static Task<string> MovePointer(CoreWebView2 core,int x,int y) => core.ExecuteScriptAsync(FormattableString.Invariant($$"""
+        (()=>{
+            const clientX=Math.round({{x}}*Math.max(0,innerWidth-1)/1023), clientY=Math.round({{y}}*Math.max(0,innerHeight-1)/1023);
+            const target=document.elementFromPoint(clientX,clientY) || document.documentElement;
+            const movement={clientX,clientY,bubbles:true,composed:true,buttons:0};
+            target.dispatchEvent(new PointerEvent('pointermove',{...movement,pointerType:'mouse',isPrimary:true}));
+            target.dispatchEvent(new MouseEvent('mousemove',movement));
+        })()
+        """)).WaitAsync(Program.Deadline);
 
     sealed class CappedMemoryStream(int max) : MemoryStream {
         void Check(int count) { if (Position+count>max) throw new IOException(); }

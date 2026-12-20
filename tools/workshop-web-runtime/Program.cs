@@ -47,15 +47,15 @@ internal static class Program
         sandbox.Attest(Wait(ReadRoster));
         commands.WriteByte(1);
         Span<byte> length=stackalloc byte[4];
-        while (Command(input) is string command) {
-            if (command=="stop") return 0;
-            int op=command=="frame"?2:command=="pause"?3:4;
+        while (Command(input) is (int op,int x,int y)) {
+            if (op==0) return 0;
             commands.WriteByte((byte)op);
+            if (op==5) {WriteNumber(commands,x); WriteNumber(commands,y);}
             var reply=Wait(()=>{
                 if(replies.ReadByte()!=op) throw new InvalidDataException();
                 uint[] roster=ReadRoster();
                 byte[]? data=null;
-                if(op==2) {
+                if(op is 2 or 5) {
                     int n=ReadNumber(replies);
                     if(n<45 || n>Frame.Bound(width,height)) throw new InvalidDataException();
                     data=new byte[n]; replies.ReadExactly(data);
@@ -70,6 +70,7 @@ internal static class Program
         }
         return 0;
     }
+    internal static bool BoundedPointer(int x,int y) => x is >=0 and <=1023 && y is >=0 and <=1023;
     internal static int ReadNumber(Stream stream) {
         Span<byte> bytes=stackalloc byte[4];
         stream.ReadExactly(bytes);
@@ -80,17 +81,26 @@ internal static class Program
         BinaryPrimitives.WriteInt32LittleEndian(bytes,value);
         stream.Write(bytes);
     }
-    static string? Command(Stream input)
+    static (int Op,int X,int Y)? Command(Stream input)
     {
-        Span<byte> buffer=stackalloc byte[8];
+        Span<byte> buffer=stackalloc byte[16];
         for (int i=0;i<buffer.Length;i++) {
             int b=input.ReadByte();
             if (b<0 && i==0) return null;
             if (b==10) {
                 string cmd=Encoding.ASCII.GetString(buffer[..i]);
-                return cmd is "frame" or "pause" or "resume" or "stop" ? cmd : throw new InvalidDataException();
+                if (cmd=="frame") return (2,0,0);
+                if (cmd=="pause") return (3,0,0);
+                if (cmd=="resume") return (4,0,0);
+                if (cmd=="stop") return (0,0,0);
+                var parts=cmd.Split(' ');
+                if (parts is ["frame",var sx,var sy] &&
+                    int.TryParse(sx,NumberStyles.None,CultureInfo.InvariantCulture,out int x) &&
+                    int.TryParse(sy,NumberStyles.None,CultureInfo.InvariantCulture,out int y) &&
+                    BoundedPointer(x,y)) return (5,x,y);
+                throw new InvalidDataException();
             }
-            if (b is <'a' or >'z') throw new InvalidDataException();
+            if (b is not (>= 'a' and <= 'z' or >= '0' and <= '9' or ' ')) throw new InvalidDataException();
             buffer[i]=(byte)b;
         }
         throw new InvalidDataException();

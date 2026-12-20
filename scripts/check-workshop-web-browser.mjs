@@ -33,9 +33,9 @@ async function control(command, args) {
   });
   const closed=once(child,'close');
   closed.then(() => {result?.reject(new Error('Test helper refused project.')); children.delete(args.id);});
-  children.set(args.id, {child, closed, next: () => {
+  children.set(args.id, {child, closed, next: pointer => {
    if (result) throw new Error('Overlapping frame');
-   return new Promise((resolve,reject) => {result={resolve,reject};child.stdin.write('frame\n');});
+   return new Promise((resolve,reject) => {result={resolve,reject};child.stdin.write(pointer ? 'frame '+pointer.x+' '+pointer.y+'\n' : 'frame\n');});
   }});
   return args.id;
  }
@@ -49,7 +49,7 @@ async function control(command, args) {
   active?.child.stdin.write(args.paused ? 'pause\n' : 'resume\n');
  } else if (command === 'read_web_wallpaper_frame') {
   if (!active) throw new Error('Test helper not running.');
-  return active.next();
+  return active.next(args.pointer);
  }
 }
 
@@ -135,7 +135,7 @@ try {
   globalThis.isTauri = true;
   globalThis.webWallpaperCalls = [];
   window.__TAURI_INTERNALS__ = {async invoke(command, args) {
-   globalThis.webWallpaperCalls.push([command, args?.id]);
+   globalThis.webWallpaperCalls.push([command, args?.id, args?.pointer]);
    if (command === 'read_wallpaper_catalog') return {folder: 'synthetic', items, limited: false, external: false};
    if (command === 'import_wallpaper_catalog')
     return {id: ids[items.findIndex(item => item.id === args.id)], mime, source: 'desktop'};
@@ -205,6 +205,13 @@ try {
   }
   assert(moved,'normal single-click Apply presented actual changing WebGL pixels');
   assert.equal(await dialog.isVisible(),true);
+  await catalog.mouse.move(300, 200);
+  assert.equal(await catalog.evaluate(() => globalThis.webWallpaperCalls.some(([, , pointer]) => !!pointer)), false);
+  await catalog.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  await catalog.mouse.move(500, 360);
+  await catalog.waitForFunction(() => globalThis.webWallpaperCalls.some(([, , p]) => p && p.x > 400 && p.x < 600 && p.y > 400 && p.y < 600));
+  await picker.click();
   await dialog.getByRole('button',{name:'Установить: Broken Script Wallpaper', exact:true}).click();
   await catalog.waitForFunction(() => globalThis.webWallpaperCalls.some(
    ([command,id])=>command==='remove_wallpaper' && id==='d'.repeat(32)

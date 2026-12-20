@@ -35,8 +35,8 @@ function open(binary, args) {
             else queue.push(data);
         }
     });
-    return {child,closed,total:()=>target,async frame(){
-        child.stdin.write('frame\n');
+    return {child,closed,total:()=>target,async frame(command='frame'){
+        child.stdin.write(command+'\n');
         return Promise.race([
             queue.length ? Promise.resolve(queue.shift()) : new Promise(resolve=>next=resolve),
             closed.then(()=>{throw Error('Helper closed before replying with a frame')}),
@@ -87,7 +87,22 @@ function open(binary, args) {
         await current.frame();
         current.child.stdin.end();
         assert.equal(await current.closed,0,'EOF stops renderer as well as a protocol stop');
-        console.log('PASS actual WebGL pixels, pause, resume, stop/EOF, blocked ordinary network/new views, incomplete-script rejection');
+        const draw="const gl=document.querySelector('canvas').getContext('webgl');window.onmousemove=e=>{gl.clearColor(e.clientX>innerWidth/2 ? 1 : .1,e.clientY>innerHeight/2?.75:.2,0,1);gl.clear(gl.COLOR_BUFFER_BIT)};";
+        const reactive={...fixture,html:'<style>body{margin:0}canvas{display:block;width:100vw;height:100vh}</style><canvas width="96" height="64"></canvas><script src="animation.js"></script>',scripts:[{name:'animation.js',text:draw}]};
+        fs.writeFileSync(item,'SOMBRA-WEB/1\n'+JSON.stringify(reactive));
+        current=process=open(executable,['--supervise',item,String(width),String(height)]);
+        await current.frame();
+        await current.frame('frame 100 100');
+        const left=await current.frame();
+        await current.frame('frame 923 923');
+        const right=await current.frame();
+        assert.notDeepEqual(left,right,'synthetic mousemove coordinates change actual WebGL pixels');
+        assert.deepEqual(right,await current.frame(),'no input is invented for an ordinary frame');
+        current.child.stdin.write('pause\n');
+        assert.deepEqual(right,await current.frame('frame 100 100'),'a paused worker does not deliver movement');
+        current.child.stdin.end('frame 1024 1\n');
+        assert.equal(await current.closed,2,'supervisor fails closed on out-of-range coordinates');
+        console.log('PASS actual WebGL pixels, pointer-scoped movement, pause, resume, stop/EOF, blocked ordinary network/new views, incomplete-script and out-of-range input rejection');
     } catch (error) {
         console.error(error);
         process?.child.kill();

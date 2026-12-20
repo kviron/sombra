@@ -2,8 +2,17 @@
 //! supervisor receives a private copy and never exposes a page-to-app channel.
 use tauri::ipc::Response;
 
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebPointer { x: u16, y: u16 }
+
+impl WebPointer {
+    fn bounded(self) -> bool { self.x <= 1023 && self.y <= 1023 }
+}
+
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod win {
+    use super::WebPointer;
     use crate::{wallpaper_web, wallpapers};
     use std::{collections::HashMap, fs::{self, File, OpenOptions}, io::{Read, Write},
         path::{Path, PathBuf}, process::Stdio, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
@@ -148,11 +157,13 @@ mod win {
             && frame.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
     }
 
-    pub(super) async fn frame(token: String) -> Result<Vec<u8>, String> {
+    pub(super) async fn frame(token: String, pointer: Option<WebPointer>) -> Result<Vec<u8>, String> {
+        if pointer.is_some_and(|sample| !sample.bounded()) { return Err(UNAVAILABLE.into()); }
+        let command = pointer.map_or_else(|| "frame\n".to_owned(), |p| format!("frame {} {}\n", p.x, p.y));
         let job = lookup(&token).await?;
         let read = async {
             let mut stream = job.stream.lock().await;
-            stream.stdin.write_all(b"frame\n").await.map_err(|_| UNAVAILABLE)?;
+            stream.stdin.write_all(command.as_bytes()).await.map_err(|_| UNAVAILABLE)?;
             stream.stdin.flush().await.map_err(|_| UNAVAILABLE)?;
             let n = stream.stdout.read_u32_le().await.map_err(|_| UNAVAILABLE)? as usize;
             if n < 45 || n > frame_bound(job.width, job.height)? { return Err(UNAVAILABLE); }
@@ -240,16 +251,16 @@ mod win {
             let input = snapshot(&cache, &id).unwrap();
             let input_path = input.0.clone();
             let token = register(launch(input, runtime, guard, 96, 64).unwrap(), DOCUMENT.load(Ordering::Acquire)).await.unwrap();
-            let a = frame(token.clone()).await.unwrap();
+            let a = frame(token.clone(), None).await.unwrap();
             tokio::time::sleep(Duration::from_millis(320)).await;
-            let b = frame(token.clone()).await.unwrap();
+            let b = frame(token.clone(), None).await.unwrap();
             assert_ne!(a, b);
             pause(token.clone(), true).await.unwrap();
             tokio::time::sleep(Duration::from_millis(160)).await;
-            assert_eq!(b, frame(token.clone()).await.unwrap());
+            assert_eq!(b, frame(token.clone(), None).await.unwrap());
             pause(token.clone(), false).await.unwrap();
             tokio::time::sleep(Duration::from_millis(320)).await;
-            assert_ne!(b, frame(token.clone()).await.unwrap());
+            assert_ne!(b, frame(token.clone(), None).await.unwrap());
 
             // Leaving the owning document while paused must cancel the process and its snapshot
             // even when the old WebView did not execute React cleanup.
@@ -267,6 +278,24 @@ mod win {
             let runtime = PathBuf::from(std::env::var_os("SOMBRA_WEB_TEST_HELPER").unwrap()).canonicalize().unwrap();
             assert!(register(launch(late_input, runtime, guard, 96, 64).unwrap(), generation - 1).await.is_err());
             assert!(!late_path.exists());
+            // The exact same native bridge can send a single optional movement with its frame.
+            let reactive = serde_json::json!({
+                "version": 1,"styles":[],"images":[],
+                "html":"<style>body{margin:0}canvas{display:block;width:100vw;height:100vh}</style><canvas width='96' height='64'></canvas><script src='move.js'></script>",
+                "scripts":[{"name":"move.js","text":"const gl=document.querySelector('canvas').getContext('webgl');window.onmousemove=e=>{gl.clearColor(e.clientX>innerWidth/2 ? 1 : .1,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT)};"}]
+            });
+            fs::write(&path,format!("SOMBRA-WEB/1\n{reactive}")).unwrap();
+            let runtime = PathBuf::from(std::env::var_os("SOMBRA_WEB_TEST_HELPER").unwrap()).canonicalize().unwrap();
+            let guard = crate::workshop_file::open(&runtime).unwrap();
+            let selection = register(launch(snapshot(&cache,&id).unwrap(),runtime,guard,96,64).unwrap(),generation).await.unwrap();
+            frame(selection.clone(),Some(WebPointer {x:50,y:50})).await.unwrap();
+            let left = frame(selection.clone(),None).await.unwrap();
+            frame(selection.clone(),Some(WebPointer {x:950,y:50})).await.unwrap();
+            let right = frame(selection.clone(),None).await.unwrap();
+            assert_ne!(left,right);
+            assert!(frame(selection.clone(),Some(WebPointer {x:1024,y:0})).await.is_err());
+            assert_eq!(right,frame(selection.clone(),None).await.unwrap());
+            stop(selection).await;
             fs::remove_file(path).unwrap();
             fs::remove_dir(folder).unwrap();
         }
@@ -312,12 +341,15 @@ pub async fn start_web_wallpaper_runtime(window: tauri::WebviewWindow, id: Strin
 }
 
 #[tauri::command]
-pub async fn read_web_wallpaper_frame(window: tauri::WebviewWindow, token: String) -> Result<Response, String> {
+pub async fn read_web_wallpaper_frame(window: tauri::WebviewWindow, token: String, pointer: Option<WebPointer>) -> Result<Response, String> {
     if window.label() != "main" { return Err("Web-обои доступны только в главном окне.".into()); }
     #[cfg(all(windows, target_arch = "x86_64"))]
-    return win::frame(token).await.map(Response::new);
+    {
+        let pointer = pointer.filter(|_| window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false));
+        return win::frame(token, pointer).await.map(Response::new);
+    }
     #[cfg(not(all(windows, target_arch = "x86_64")))]
-    { let _ = token; Err("Рендерер недоступен.".into()) }
+    { let _ = (token, pointer); Err("Рендерер недоступен.".into()) }
 }
 
 #[tauri::command]
