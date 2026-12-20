@@ -1,3 +1,4 @@
+import {attachScenePointer} from './scene-pointer';
 import {acceptsWallpaperStats, reportSceneWallpaperStats, watchWallpaperStatsEnabled} from './wallpaper-render-stats';
 import runtime from './scene-runtime.js?raw';
 
@@ -65,6 +66,11 @@ export function mountWorkshopScene(
    }, 1000);
  });
  let entries: MessagePort | undefined;
+ const pointer = attachScenePointer(
+  host,
+  () => ended && !disposed && !requestedPause,
+  input => entries?.postMessage(input)
+ );
  let queued = 0;
  let readQueue = Promise.resolve();
  let rejectReady: (error: Error) => void = () => {};
@@ -135,14 +141,17 @@ export function mountWorkshopScene(
  function setPaused(paused: boolean) {
   requestedPause = paused;
   if (paused) {
+   pointer.clear();
    statsRequested = false;
    reportSceneWallpaperStats(host);
   }
-  if (!disposed) frame.contentWindow?.postMessage({type: paused ? 'pause' : 'resume'}, '*');
+  // Keep pause/resume ordered with pointer input on the frame's private port.
+  if (!disposed) entries?.postMessage({type: 'scene-paused', paused});
  }
  function dispose() {
   if (disposed) return;
   disposed = true;
+  pointer.dispose();
   unwatchStats();
   stopStats();
   window.removeEventListener('message', onMessage);

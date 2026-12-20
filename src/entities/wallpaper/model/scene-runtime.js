@@ -13,7 +13,31 @@ function indexedSceneSource(port) {
  let sequence = 0;
  const pending = new Map();
  port.onmessage = event => {
-  const {request, bytes, unavailable} = event.data ?? {};
+  const {type, u, v, buttons, request, bytes, unavailable, paused: nextPause} = event.data ?? {};
+  if (type === 'scene-paused') {
+   if (typeof nextPause === 'boolean') updatePaused(nextPause);
+   return;
+  }
+  if (type === 'scene-pointer-leave') {
+   scene?.pointerLeave();
+   return;
+  }
+  if (type === 'scene-pointer') {
+   if (
+    drewFirstFrame &&
+    !paused &&
+    Number.isFinite(u) &&
+    u >= 0 &&
+    u <= 1 &&
+    Number.isFinite(v) &&
+    v >= 0 &&
+    v <= 1 &&
+    (buttons === 0 || buttons === 1)
+   ) {
+    scene?.pushPointer(u, v, buttons);
+   }
+   return;
+  }
   const finish = pending.get(request);
   if (!finish) return;
   if (unavailable) finish(undefined, new Error('Unavailable scene resource'));
@@ -47,6 +71,14 @@ function indexedSceneSource(port) {
   }
  };
 }
+function updatePaused(value) {
+ paused = value;
+ if (!drewFirstFrame) return;
+ if (paused) {
+  scene?.pointerLeave();
+  scene?.pause();
+ } else scene?.resume();
+}
 window.addEventListener('message', async event => {
  if (event.source !== parent || !event.data) return;
  const {type, fps} = event.data;
@@ -54,13 +86,6 @@ window.addEventListener('message', async event => {
   if (!drewFirstFrame || paused || !scene?.stats?.running) return;
   const {width, height} = scene.canvas;
   parent.postMessage({type, fps: scene.stats.fps, width, height}, '*');
-  return;
- }
- if (type === 'pause' || type === 'resume') {
-  paused = type === 'pause';
-  if (!drewFirstFrame) return;
-  if (paused) scene?.pause();
-  else scene?.resume();
   return;
  }
  if (type !== 'load' || loaded || !event.ports[0]) return;
