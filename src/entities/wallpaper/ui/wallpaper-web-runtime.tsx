@@ -54,6 +54,7 @@ export function WallpaperWebRuntime({
   let pausedInBrowser = false;
   let next = -Infinity;
   let lastFrameRate = 0;
+  let lastMeasuredAckAt: number | undefined;
   let pointer: PointerEvent | undefined;
   let click: PointerEvent | undefined;
   const clearPointer = () => {
@@ -96,7 +97,8 @@ export function WallpaperWebRuntime({
   window.addEventListener('click', leftClick, {passive: true});
   document.documentElement.addEventListener('pointerleave', clearPointer);
   window.addEventListener('blur', clearPointer);
-  const shouldScheduleByDeadline = () => raw && ready && current.current.frameRate === 60 && !document.hidden && presented();
+  const shouldScheduleByDeadline = () =>
+   raw && ready && current.current.frameRate === 60 && !document.hidden && presented();
   const cancelScheduled = () => {
    cancelAnimationFrame(scheduled);
    if (deadlineTimer !== undefined) window.clearTimeout(deadlineTimer);
@@ -108,7 +110,10 @@ export function WallpaperWebRuntime({
    try {
     const policy = current.current;
     const pause = ready && policy.paused;
-    if (pause || policy.frameRate !== lastFrameRate) next = -Infinity;
+    if (pause || policy.frameRate !== lastFrameRate) {
+     next = -Infinity;
+     lastMeasuredAckAt = undefined;
+    }
     if (pause) clearPointer();
     lastFrameRate = policy.frameRate;
     if (pausedInBrowser !== pause) {
@@ -142,11 +147,28 @@ export function WallpaperWebRuntime({
      const sample = pressed && position ? {...position, click: true} : position;
      clearPointer();
      // Piggyback on the single frame already in flight; unfinished events are never queued.
-     const timing = await transport.draw(sample, current.current.presentedByRenderer && stats.enabled());
+     const measure = raw && stats.enabled() && !document.hidden && presented();
+     const requestAt = measure ? performance.now() : undefined;
+     const timing = await transport.draw(sample, measure);
+     const ackAt = measure ? performance.now() : undefined;
      if (!alive) return;
+     const measured =
+      timing &&
+      requestAt !== undefined &&
+      ackAt !== undefined &&
+      !current.current.paused &&
+      current.current.frameRate === policy.frameRate &&
+      stats.enabled() &&
+      !document.hidden &&
+      presented();
+     const measuredTiming =
+      measured && lastMeasuredAckAt !== undefined
+       ? {...timing, requestUs: (ackAt - requestAt) * 1000, idleUs: (requestAt - lastMeasuredAckAt) * 1000}
+       : undefined;
+     lastMeasuredAckAt = measured ? ackAt : undefined;
      if (!current.current.paused && current.current.presentedByRenderer) {
       const {width, height} = transport.extent();
-      stats.frame(width, height, undefined, timing);
+      stats.frame(width, height, ackAt, measuredTiming);
      }
      if (!ready) {
       ready = true;
@@ -179,6 +201,7 @@ export function WallpaperWebRuntime({
   };
   const visibilityChanged = () => {
    clearPointer();
+   lastMeasuredAckAt = undefined;
    if (deadlineTimer === undefined) return;
    cancelScheduled();
    scheduled = requestAnimationFrame(frame);
@@ -186,6 +209,7 @@ export function WallpaperWebRuntime({
   document.addEventListener('visibilitychange', visibilityChanged);
   // A minimized webview may stop firing rAF entirely. Prop changes deliver pause directly.
   wake.current = () => {
+   lastMeasuredAckAt = undefined;
    cancelScheduled();
    if (raw && !ready) scheduled = requestAnimationFrame(frame);
    else void frame(performance.now());

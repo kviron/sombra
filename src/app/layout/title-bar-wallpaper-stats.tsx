@@ -47,7 +47,9 @@ export function TitleBarWallpaperStats() {
      : 'Нет данных о кадрах. Для статичных, приостановленных или неподдерживаемых обоев измерение недоступно.'}
     {stats?.p95 && (
      <div className="mt-1">
-      p95, мс: ожидание кадра {ms(stats.p95.captureUs)} · передача {ms(stats.p95.postUs)} · Canvas{' '}
+      p95, мс: запрос → подтверждение {ms(stats.p95.requestUs)} · пауза до нового запроса {ms(stats.p95.idleUs)}
+      <br />
+      Этапы: ожидание кадра {ms(stats.p95.captureUs)} · передача {ms(stats.p95.postUs)} · Canvas{' '}
       {ms(stats.p95.canvasUs)} · подтверждение {ms(stats.p95.ackUs)} · указатель {ms(stats.p95.pointerUs)}
       <br />
       Передача: прозрачность {ms(stats.p95.alphaUs)} · очередь UI {ms(stats.p95.dispatchUs)} · копия{' '}

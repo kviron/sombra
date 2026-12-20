@@ -41,7 +41,9 @@ test('WGC timing reports p95 from the active sample and excludes invalid values'
     copyUs: i * 7,
     scriptPostUs: i * 8,
     canvasUs: i * 30,
-    ackUs: i * 40
+    ackUs: i * 40,
+    requestUs: i * 50,
+    idleUs: i * 60
    };
    stats.frame(960, 720, i * 45, i === 4 ? {...sample, ackUs: -1} : sample);
   }
@@ -59,7 +61,9 @@ test('WGC timing reports p95 from the active sample and excludes invalid values'
     copyUs: 140,
     scriptPostUs: 160,
     canvasUs: 600,
-    ackUs: 800
+    ackUs: 800,
+    requestUs: 1000,
+    idleUs: 1200
    }
   });
   stats.reset();

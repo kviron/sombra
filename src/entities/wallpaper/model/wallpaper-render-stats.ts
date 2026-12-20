@@ -8,6 +8,8 @@ type WgcTiming = {
  scriptPostUs: number;
  canvasUs: number;
  ackUs: number;
+ requestUs: number;
+ idleUs: number;
 };
 export type WallpaperWebStats = {
  fps: number;
@@ -25,7 +27,9 @@ const stages = [
  'copyUs',
  'scriptPostUs',
  'canvasUs',
- 'ackUs'
+ 'ackUs',
+ 'requestUs',
+ 'idleUs'
 ] as const;
 const maxTimingSamples = 144;
 
