@@ -81,3 +81,17 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build the server binary
         run: cargo build --locked -p sombra-server
+
+  wallpaper-helper:
+    name: Windows wallpaper helper
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: tools/workshop-web-runtime/global.json
+      - name: Test synthetic wallpaper audio spectra
+        run: dotnet run --project tools/workshop-web-runtime/probes/audio-spectrum
+      - name: Build locked Web wallpaper helper
+        shell: pwsh
+        run: ./tools/workshop-web-runtime/build.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP "sombra-wallpaper-helper")

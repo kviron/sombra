@@ -11,7 +11,7 @@ internal static class Renderer
     const string ContentPolicy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https://sombra-wallpaper.invalid; " +
         "style-src 'unsafe-inline' https://sombra-wallpaper.invalid; img-src https://sombra-wallpaper.invalid data:; " +
         "connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
-    internal static int Run(string work,int width,int height,Stream input,Stream output)
+    internal static int Run(string work,int width,int height,Stream input,Stream output,Stream spectrum,Stream interest)
     {
         string sid=Isolation.CheckToken((uint)Environment.ProcessId);
         Package package=new(Package.ReadBounded(Path.Combine(work,"package.bin")));
@@ -24,14 +24,14 @@ internal static class Renderer
         form.Shown+=async (_,_) => {
             if (ran) return;
             ran=true;
-            try { await RunViewAsync(work,sid,package,view,form.Handle,width,height,input,output); } catch { }
+            try { await RunViewAsync(work,sid,package,view,form.Handle,width,height,input,output,spectrum,interest); } catch { }
             finally { form.Close(); }
         };
         Application.Run(form);
         return 2;
     }
 
-    static async Task RunViewAsync(string work,string sid,Package pack,WebView2 view,nint hostWindow,int width,int height,Stream input,Stream output)
+    static async Task RunViewAsync(string work,string sid,Package pack,WebView2 view,nint hostWindow,int width,int height,Stream input,Stream output,Stream spectrum,Stream interest)
     {
         var options=new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-extensions --mute-audio --no-first-run");
         var environment=await CoreWebView2Environment.CreateAsync(null,Path.Combine(work,"profile"),options);
@@ -79,68 +79,68 @@ internal static class Renderer
         }
         Record();
         Isolation.Require(await Task.Run(input.ReadByte).WaitAsync(Program.Deadline)==1);
-        // Wallpaper Engine projects may call this API during startup. Provide
-        // one silent sample so those projects initialize with sound disabled.
-        // There is no microphone, loopback source, audio bridge or host permission.
-        await core.AddScriptToExecuteOnDocumentCreatedAsync(
-            "Object.defineProperty(window,'wallpaperRegisterAudioListener',{configurable:true,value:callback=>{" +
-            "if(typeof callback==='function')requestAnimationFrame(()=>callback(Array(128).fill(0)));}});");
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(RendererAudio.Init);
         core.Navigate(Package.Entry);
         Isolation.Require(await ready.Task.WaitAsync(Program.Deadline));
         await Task.Delay(35);
-        byte[]? last=null;
-        bool useFastCapture=true;
-        while (!failed) {
-            int command=await Task.Run(input.ReadByte);
-            if(command<0) return;
-            switch(command) {
-                case 2:
-                case 5:
-                case 7:
-                case 8:
-                case 9:
-                    if (command is 5 or 7 or 8 or 9) {
-                        int x=Program.ReadNumber(input), y=Program.ReadNumber(input);
-                        Isolation.Require(Program.BoundedPointer(x,y));
-                        if (!core.IsSuspended) await SendPointer(core,x,y,command is 8 or 9);
-                    }
-                    if (command is 7 or 9) break;
-                    if (!core.IsSuspended) {
-                        if (useFastCapture) {
-                            try { last=await CaptureFast(core,width,height); }
-                            catch (Exception ex) when (ex is COMException or InvalidDataException or JsonException or FormatException or InvalidOperationException) {
-                                // Older engines or different DPI geometry must keep the original appearance.
-                                useFastCapture=false;
+        using var audioLifetime=new CancellationTokenSource();
+        _=RendererAudio.Pump(core,spectrum,interest,audioLifetime.Token);
+        try {
+            byte[]? last=null;
+            bool useFastCapture=true;
+            while (!failed) {
+                int command=await Task.Run(input.ReadByte);
+                if(command<0) return;
+                switch(command) {
+                    case 2:
+                    case 5:
+                    case 7:
+                    case 8:
+                    case 9:
+                        if (command is 5 or 7 or 8 or 9) {
+                            int x=Program.ReadNumber(input), y=Program.ReadNumber(input);
+                            Isolation.Require(Program.BoundedPointer(x,y));
+                            if (!core.IsSuspended) await SendPointer(core,x,y,command is 8 or 9);
+                        }
+                        if (command is 7 or 9) break;
+                        if (!core.IsSuspended) {
+                            if (useFastCapture) {
+                                try { last=await CaptureFast(core,width,height); }
+                                catch (Exception ex) when (ex is COMException or InvalidDataException or JsonException or FormatException or InvalidOperationException) {
+                                    // Older engines or different DPI geometry must keep the original appearance.
+                                    useFastCapture=false;
+                                }
+                            }
+                            if (!useFastCapture) {
+                                using var pixels=new CappedMemoryStream(Frame.Bound(width,height));
+                                await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,pixels).WaitAsync(Program.Deadline);
+                                last=pixels.ToArray();
+                                Frame.Validate(last,width,height);
                             }
                         }
-                        if (!useFastCapture) {
-                            using var pixels=new CappedMemoryStream(Frame.Bound(width,height));
-                            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,pixels).WaitAsync(Program.Deadline);
-                            last=pixels.ToArray();
-                            Frame.Validate(last,width,height);
-                        }
-                    }
-                    Isolation.Require(last is not null);
-                    break;
-                case 3:
-                    view.Visible=false;
-                    Isolation.Require(await core.TrySuspendAsync().WaitAsync(Program.Deadline) && core.IsSuspended);
-                    break;
-                case 4:
-                    core.Resume(); view.Visible=true;
-                    break;
-                case 6: break;
-                default: throw new InvalidDataException();
+                        Isolation.Require(last is not null);
+                        break;
+                    case 3:
+                        view.Visible=false;
+                        Isolation.Require(await core.TrySuspendAsync().WaitAsync(Program.Deadline) && core.IsSuspended);
+                        break;
+                    case 4:
+                        core.Resume(); view.Visible=true;
+                        await RendererAudio.Clear(core);
+                        break;
+                    case 6: break;
+                    default: throw new InvalidDataException();
+                }
+                Isolation.Require(!failed && core.Source==Package.Entry);
+                output.WriteByte((byte)command);
+                Record();
+                if(command==6) Program.WriteLong(output,hostWindow.ToInt64());
+                if(command is 2 or 5 or 8) {
+                    Program.WriteNumber(output,last!.Length);
+                    output.Write(last);
+                }
             }
-            Isolation.Require(!failed && core.Source==Package.Entry);
-            output.WriteByte((byte)command);
-            Record();
-            if(command==6) Program.WriteLong(output,hostWindow.ToInt64());
-            if(command is 2 or 5 or 8) {
-                Program.WriteNumber(output,last!.Length);
-                output.Write(last);
-            }
-        }
+        } finally { await audioLifetime.CancelAsync(); }
     }
 
     // Trusted renderer-only call with fixed parameters. The page has no CDP or host bridge.

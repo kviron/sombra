@@ -56,6 +56,11 @@ mod win {
     type Registry = HashMap<String, (u64, Arc<Job>)>;
     static JOBS: OnceCell<Mutex<Registry>> = OnceCell::const_new();
     static DOCUMENT: AtomicU64 = AtomicU64::new(0);
+    static AUDIO_LEASE: Mutex<Option<(String, u64)>> = Mutex::const_new(None);
+    const AUDIO_LEASE_MS: u64 = 1800;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" { fn GetTickCount64() -> u64; }
 
     struct Snapshot(PathBuf);
     impl Drop for Snapshot {
@@ -71,6 +76,7 @@ mod win {
 
     struct Job {
         stop: CancellationToken,
+        audio_revision: AtomicU64,
         stream: Mutex<Stream>,
         width: u32,
         height: u32,
@@ -144,7 +150,7 @@ mod win {
         drop(locked_helper);
         let stdin = child.stdin.take().ok_or(UNAVAILABLE)?;
         let stdout = child.stdout.take().ok_or(UNAVAILABLE)?;
-        Ok(Job { stop: CancellationToken::new(), stream: Mutex::new(Stream { child, stdin, stdout, _snapshot: source }), width, height })
+        Ok(Job { stop: CancellationToken::new(), audio_revision: AtomicU64::new(0), stream: Mutex::new(Stream { child, stdin, stdout, _snapshot: source }), width, height })
     }
 
     pub(super) async fn start(window: tauri::WebviewWindow, id: String) -> Result<String, String> {
@@ -376,6 +382,46 @@ mod win {
             value=tokio::time::timeout(IO_WAIT,write)=>value.map_err(|_|FRAME_TIMEOUT)?.map_err(|_|FRAME_FAILED.into()),
         }
     }
+    pub(super) async fn audio(
+        window: tauri::WebviewWindow, token: String, raw: bool, enabled: bool, revision: u64,
+    ) -> Result<(), String> {
+        if !trusted_host(&window) { return Err(UNAVAILABLE.into()); }
+        let doc = DOCUMENT.load(Ordering::Acquire);
+        let raw_job;
+        let png_job;
+        let job = if raw {
+            raw_job = raw_lookup(&window, &token).await?;
+            &raw_job.job
+        } else {
+            png_job = lookup(&token).await?;
+            png_job.as_ref()
+        };
+        // Apply only a current intent; never sit on the frame lock waiting for a renew.
+        let mut pipe = tokio::time::timeout(Duration::from_millis(180), job.stream.lock())
+            .await.map_err(|_| UNAVAILABLE)?;
+        if !document_matches(doc) || job.stop.is_cancelled() || !trusted_host(&window) ||
+            revision <= job.audio_revision.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let visible = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true);
+        job.audio_revision.store(revision, Ordering::Release);
+        let deadline = if enabled && visible {
+            let mut active = AUDIO_LEASE.lock().await;
+            let now = unsafe { GetTickCount64() };
+            // Do not hand the default output to two owners during a crossfade,
+            // even if the previous renderer never reads its explicit revoke.
+            if active.as_ref().is_some_and(|(owner, until)| owner != &token && *until > now) {
+                return Ok(());
+            }
+            let deadline = now.saturating_add(AUDIO_LEASE_MS);
+            *active = Some((token, deadline));
+            deadline
+        } else { 0 };
+        let request = format!("audio {deadline}\n");
+        pipe.stdin.write_all(request.as_bytes()).await.map_err(|_| UNAVAILABLE)?;
+        pipe.stdin.flush().await.map_err(|_| UNAVAILABLE.into())
+    }
+
     pub(super) async fn pause_wgc(window:tauri::WebviewWindow,token:String,paused:bool)->Result<(),String>{
         let raw=raw_lookup(&window,&token).await?;
         if paused {
@@ -567,4 +613,14 @@ pub async fn stop_web_wallpaper_wgc(window:tauri::WebviewWindow,token:String){
     #[cfg(all(windows,target_arch="x86_64"))]
     if win::trusted_host(&window){win::close_wgc(Some(token),false).await;}
     #[cfg(not(all(windows,target_arch="x86_64")))] {let _=(window,token);}
+}
+
+#[tauri::command]
+pub async fn set_web_wallpaper_audio(
+    window: tauri::WebviewWindow, token: String, raw: bool, enabled: bool, revision: u64,
+) -> Result<(), String> {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    { return win::audio(window, token, raw, enabled, revision).await; }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    { let _ = (window, token, raw, enabled, revision); Ok(()) }
 }

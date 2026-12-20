@@ -24,6 +24,7 @@ export function WallpaperCrossfade({
  fallback,
  filter,
  frameRate,
+ audioReactive = false,
  pauseWhenInactive,
  pauseWhenHidden,
  onError,
@@ -35,6 +36,7 @@ export function WallpaperCrossfade({
  fallback: ReactNode;
  filter: string;
  frameRate: number;
+ audioReactive?: boolean;
  pauseWhenInactive: boolean;
  pauseWhenHidden: boolean;
  onError: (key: string) => void;
@@ -128,6 +130,7 @@ export function WallpaperCrossfade({
         groupId={item.groupId}
         filter={filter}
         frameRate={frameRate}
+        audioReactive={audioReactive && shown && !fading}
         pauseWhenInactive={pauseWhenInactive}
         pauseWhenHidden={pauseWhenHidden}
         onReady={() => void present(item)}

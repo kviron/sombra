@@ -7,6 +7,7 @@ import {
  createWgcFrameTransport,
  type WebWallpaperTransport
 } from '../model/web-frame-transport';
+import {useWallpaperWebAudio} from '../model/use-wallpaper-web-audio';
 import {wallpaperPointer} from '../model/web-wallpaper-pointer';
 
 /** Sample the focused, presented backdrop without intercepting application input. */
@@ -14,6 +15,7 @@ export function WallpaperWebRuntime({
  token,
  raw = false,
  presentedByRenderer = true,
+ audioReactive = false,
  frameRate,
  paused,
  onReady,
@@ -22,6 +24,7 @@ export function WallpaperWebRuntime({
  token: string;
  raw?: boolean;
  presentedByRenderer?: boolean;
+ audioReactive?: boolean;
  frameRate: number;
  paused: boolean;
  onReady: () => void;
@@ -30,6 +33,7 @@ export function WallpaperWebRuntime({
  const current = useRef({frameRate, paused, presentedByRenderer, onReady, onError});
  const image = useRef<HTMLImageElement>(null);
  const canvas = useRef<HTMLCanvasElement>(null);
+ useWallpaperWebAudio(token, raw, audioReactive && presentedByRenderer && !paused);
  const wake = useRef<(() => void) | null>(null);
  current.current = {frameRate, paused, presentedByRenderer, onReady, onError};
  useEffect(() => {

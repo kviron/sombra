@@ -19,6 +19,7 @@ export function WallpaperLayer({
  groupId,
  filter,
  frameRate = 0,
+ audioReactive = false,
  pauseWhenInactive = false,
  assetId,
  pauseWhenHidden = true,
@@ -31,6 +32,7 @@ export function WallpaperLayer({
  groupId?: string;
  filter?: string;
  frameRate?: number;
+ audioReactive?: boolean;
  pauseWhenInactive?: boolean;
  assetId?: string;
  pauseWhenHidden?: boolean;
@@ -255,6 +257,7 @@ export function WallpaperLayer({
       url={url}
       assetId={assetId}
       frameRate={frameRate}
+      audioReactive={audioReactive}
       pauseWhenInactive={pauseWhenInactive}
       pauseWhenHidden={pauseWhenHidden}
       onReady={onReady}

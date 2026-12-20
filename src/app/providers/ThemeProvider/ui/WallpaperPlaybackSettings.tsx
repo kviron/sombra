@@ -3,6 +3,7 @@ import {Info, Undo2} from 'lucide-react';
 import {Button} from '@/shared/ui/button';
 import {Slider} from '@/shared/ui/slider';
 import {Switch} from '@/shared/ui/switch';
+import {tauri} from '@/shared/api';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {Tooltip, TooltipContent, TooltipTrigger} from '@/shared/ui/tooltip';
 import {defaultWallpaperPlayback, setWallpaperPlayback, useWallpaperPlayback} from '../lib/wallpaper-playback';
@@ -24,6 +25,8 @@ export function WallpaperPlaybackSettings() {
  const pauseFocusId = useId();
  const pauseHiddenId = useId();
  const statsId = useId();
+ const audioId = useId();
+ const supportsAudio = tauri.isTauri() && /Windows/i.test(navigator.userAgent);
  const atDefault = fields.every(([key]) => playback[key] === defaultWallpaperPlayback[key]);
 
  return (
@@ -118,6 +121,22 @@ export function WallpaperPlaybackSettings() {
      </div>
     </div>
     <div className="divide-y">
+     {supportsAudio && (
+      <SettingsField
+       className="py-2"
+       label="Реакция веб-обоев на звук Windows"
+       description="Только спектр звука, без микрофона и записи."
+       descriptionMode="tooltip"
+       htmlFor={audioId}
+       control={
+        <Switch
+         id={audioId}
+         checked={playback.audioReactive}
+         onCheckedChange={audioReactive => setWallpaperPlayback({...playback, audioReactive})}
+        />
+       }
+      />
+     )}
      <SettingsField
       className="py-2"
       label="FPS и разрешение в строке заголовка"

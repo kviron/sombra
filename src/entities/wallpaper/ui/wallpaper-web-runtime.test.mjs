@@ -93,6 +93,7 @@ async function simulate({
    }
   },
   '../model/video-frame-pacing': pacing,
+  '../model/use-wallpaper-web-audio': {useWallpaperWebAudio() {}},
   '../model/wallpaper-render-stats': {createWallpaperWebStats: () => ({reset() {}, enabled: () => false, frame() {}})},
   '../model/web-frame-transport': {createWgcFrameTransport: () => transport, createPngFrameTransport: () => transport},
   '../model/web-wallpaper-pointer': {}

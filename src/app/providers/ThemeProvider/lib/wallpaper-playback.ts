@@ -7,12 +7,14 @@ type Playback = WallpaperPausePreferences & {
  saturation: number;
  frameRate: 0 | 15 | 30 | 60;
  showRenderStats: boolean;
+ audioReactive: boolean;
 };
 export const defaultWallpaperPlayback: Playback = {
  brightness: 65,
  saturation: 100,
  frameRate: 0,
  showRenderStats: false,
+ audioReactive: false,
  ...normalizeWallpaperPause()
 };
 const listeners = new Set<() => void>();
@@ -26,6 +28,7 @@ function normalize(value?: Partial<Playback>): Playback {
   saturation: normalizePercent(value?.saturation, defaultWallpaperPlayback.saturation),
   frameRate: frameRate === 15 || frameRate === 30 || frameRate === 60 ? frameRate : 0,
   showRenderStats: value?.showRenderStats === true,
+  audioReactive: value?.audioReactive === true,
   ...normalizeWallpaperPause(value)
  };
 }

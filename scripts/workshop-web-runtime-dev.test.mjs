@@ -7,7 +7,8 @@ import {devWebRuntimeSha, prepareWorkshopWebDev} from './workshop-web-runtime-de
 
 const windows = {platform:'win32', arch:'x64'};
 const source = new URL('../tools/workshop-web-runtime/', import.meta.url);
-const sources = ['build.ps1','SombraWorkshopWeb.csproj','release.packages.lock.json','global.json','Frame.cs','Isolation.cs','Package.cs','Program.cs','Renderer.cs'];
+const sources = ['build.ps1','SombraWorkshopWeb.csproj','release.packages.lock.json','global.json','Frame.cs','Isolation.cs','Package.cs','Program.cs','Renderer.cs',
+ 'AudioLoopback.cs','AudioSpectrum.cs','AudioSupervisor.cs','RendererAudio.cs'];
 function setup(t) {
  const root=mkdtempSync(join(tmpdir(),'sombra-web-dev-test-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
@@ -45,7 +46,7 @@ test('verifiable source-built renderer is reused without another SDK call; alter
 test('source / lockfile edits revoke the stamp and dependency failures do not launch', t=>{
  const {root,dir}=setup(t);
  prepareWorkshopWebDev(root,{...windows,run:mockRun([])});
- writeFileSync(join(dir,'release.packages.lock.json'),'{}');
+ writeFileSync(join(dir,'AudioSpectrum.cs'),'// changed spectrum recipe');
  assert.throws(()=>devWebRuntimeSha(root,'win32','x64'),/не проверен/);
  assert.throws(()=>prepareWorkshopWebDev(root,{...windows,run:()=> '9.0.101 [sdk]'}),/\.NET SDK 10\.0\.405/);
  assert.equal(devWebRuntimeSha(root,'linux','x64'),undefined);
