@@ -67,6 +67,7 @@ package; the download itself does not need to be repeated.
 - `dotnet build --source https://api.nuget.org/v3/index.json`, then `node synthetic.mjs` for the Debug staging path.
 - `./build.ps1`, then `node synthetic.mjs dist/SombraWorkshopWeb.exe` for the self-contained Release staging path.
 - The synthetic test starts an ordinary loopback positive control, checks local JavaScript rendering changing real WebGL pixels, pause/resume, exact PNG geometry, stop and EOF, denial of foreground fetch/WebSocket/image/new view to the probe, and no new frame from an incomplete envelope.
+- The Windows release workflow signs the standalone renderer with the Tauri update key, verifies it against the client public key and pins its SHA-256 in the signed installer. For separate Authenticode distribution, follow the procedure below.
 - A build does not authorize distribution. Use the approved release signing pipeline, then `./build.ps1 -ExpectedSignerThumbprint <approved thumbprint>` to verify the existing signed binary and print its digest for the trusted bundle manifest. Do not generate a production allowlist from the unsigned synthetic-test executable.
 
 ## Local Sombra development

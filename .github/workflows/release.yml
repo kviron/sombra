@@ -119,6 +119,29 @@ jobs:
           key: windows-release
           cache-on-failure: true
       - run: npm ci
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: tools/workshop-web-runtime/global.json
+      - name: Build Workshop helpers and package downloader sources
+        shell: pwsh
+        run: |
+          $resources = Join-Path $PWD 'src-tauri/resources'
+          ./tools/workshop-helper/build.ps1 -SourceArchive "$resources/workshop-helper/DepotDownloader-source.zip"
+          "SOMBRA_WORKSHOP_HELPER_SHA256=$env:SOMBRA_WORKSHOP_HELPER_SHA256" >> $env:GITHUB_ENV
+          $out = Join-Path $env:RUNNER_TEMP 'web-renderer'
+          ./tools/workshop-web-runtime/build.ps1 -OutputDirectory $out
+          Copy-Item "$out/SombraWorkshopWeb.exe" "$resources/workshop-web-runtime/"
+      - name: Sign and verify the Web renderer
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $web = 'src-tauri/resources/workshop-web-runtime/SombraWorkshopWeb.exe'
+          npx tauri signer sign $web
+          if ($LASTEXITCODE) { throw 'Web renderer signing failed' }
+          node scripts/verify-release.mjs --renderer $web
+          if ($LASTEXITCODE) { throw 'Web renderer signature mismatch' }
       - name: Bundle release history
         uses: actions/github-script@v7
         env:

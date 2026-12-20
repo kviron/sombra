@@ -6,7 +6,7 @@
 // что увидит updater у пользователя. Подпись Tauri — minisign: "ED" + keyid + sig
 // над BLAKE2b-512 установщика, проверяется стандартным ed25519 из Node.
 import {createHash, createPublicKey, verify} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {appendFileSync, readFileSync} from 'node:fs';
 
 const argv = process.argv.slice(2);
 const arg = name => {
@@ -36,6 +36,12 @@ const publicKey = createPublicKey({
  type: 'spki'
 });
 
+const renderer = arg('renderer');
+let installer, signatureBase64;
+if (renderer) {
+ installer = readFileSync(renderer);
+ signatureBase64 = readFileSync(renderer + '.sig', 'utf8');
+} else {
 const manifest = await (await fetch(manifestUrl)).json();
 if (manifest.version !== (tag ?? manifest.version).replace(/^v/, '') && tag)
  fail(`версия ${manifest.version} не совпадает с тегом ${tag}`);
@@ -44,10 +50,13 @@ if (!platform) fail('в манифесте нет windows-x86_64');
 if (!platform?.url?.startsWith(`https://github.com/${repo}/releases/download/`))
  fail(`URL не ведёт на релиз GitHub: ${platform?.url}`);
 
-const installer = Buffer.from(await (await fetch(platform.url)).arrayBuffer());
+installer = Buffer.from(await (await fetch(platform.url)).arrayBuffer());
 if (installer.length < 1024 * 1024) fail(`установщик подозрительно мал: ${installer.length} байт`);
 
-const signatureText = Buffer.from(platform.signature, 'base64').toString('utf8');
+signatureBase64 = platform.signature;
+console.log(`manifest: ${manifest.version} (${platform.url})`);
+}
+const signatureText = Buffer.from(signatureBase64, 'base64').toString('utf8');
 const signatureLine = signatureText.split('\n')[1];
 if (!signatureLine) fail('подпись не похожа на minisign');
 const signature = Buffer.from(signatureLine, 'base64');
@@ -57,8 +66,9 @@ const hash = createHash('blake2b512').update(installer).digest();
 const ok = verify(null, hash, publicKey, signature.subarray(10, 74));
 
 const sha = createHash('sha256').update(installer).digest('hex');
-console.log(`manifest: ${manifest.version} (${platform.url})`);
-console.log(`installer: ${(installer.length / 1024 / 1024).toFixed(2)} МБ, sha256 ${sha.slice(0, 16)}…`);
-console.log(`key id: ${keyId.toString('hex').toUpperCase()}`);
-if (!ok) fail('подпись установщика не сходится с публичным ключом');
-else console.log('PASS подпись установщика совпадает с ключом клиента');
+console.log(`SHA-256 ${sha}`);
+if (!ok) fail('������� �� �������� � ��������� ������ �������');
+else {
+ console.log('PASS ������� ��������� � ������ �������');
+ if (renderer && process.env.GITHUB_ENV) appendFileSync(process.env.GITHUB_ENV, `SOMBRA_WORKSHOP_WEB_SHA256=${sha}\n`);
+}

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch] $Force)
+param([switch] $Force, [string] $SourceArchive)
 $ErrorActionPreference = 'Stop'
 # Leaves the helper in the development checkout only. Never starts Steam or Sombra.
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -28,7 +28,7 @@ function Digest([string] $File) {
 }
 $env:SOMBRA_WORKSHOP_HELPER_SHA256 = $null
 $key = $pin + ':' + ((@($PSCommandPath, $patch) + $policyFiles + $sessionFiles | ForEach-Object { Digest $_ }) -join ':')
-if (!$Force -and (Test-Path -LiteralPath $stamp -PathType Leaf) -and (Test-Path -LiteralPath $resource -PathType Leaf) -and (Test-Path -LiteralPath $license -PathType Leaf)) {
+if (!$SourceArchive -and !$Force -and (Test-Path -LiteralPath $stamp -PathType Leaf) -and (Test-Path -LiteralPath $resource -PathType Leaf) -and (Test-Path -LiteralPath $license -PathType Leaf)) {
     try {
         $prior = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
         if ($prior.key -eq $key -and $prior.exe -eq (Digest $resource) -and $prior.license -eq (Digest $license)) {
@@ -54,6 +54,12 @@ $patchText = [System.IO.File]::ReadAllText($patch, $utf8)
 [System.IO.File]::WriteAllText($normalizedPatch, $patchText.Replace("`r`n", "`n"), $utf8)
 Invoke-Checked $git @('-C', $checkout, 'apply', '--unidiff-zero', '--check', $normalizedPatch)
 Invoke-Checked $git @('-C', $checkout, 'apply', '--unidiff-zero', $normalizedPatch)
+if ($SourceArchive) {
+    Invoke-Checked $git @('-C', $checkout, 'add', '-f', '--all')
+    $tree = & $git -C $checkout write-tree
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot snapshot helper sources' }
+    Invoke-Checked $git @('-C', $checkout, 'archive', '--format=zip', "--output=$SourceArchive", $tree)
+}
 $checks = Join-Path $checkout 'PolicyChecks'
 $session = Join-Path $checkout 'SessionChecks'
 $fixture = Join-Path $scratch 'session-fixture'
