@@ -9,10 +9,10 @@ static void Reject(Action action, string description)
     try { action(); } catch (IOException) { return; }
     throw new Exception(description);
 }
-foreach (var name in new[] {"project.json", "scene.pkg", "Ночное море.webm", "playback.mp4", "cover.GIF"})
+foreach (var name in new[] {"project.json", "scene.pkg", "Ночное море.webm", "playback.mp4", "cover.GIF", "script.js", "module.mjs"})
     Require(WorkshopPathPolicy.IsMedia(name), "Expected normal media " + name);
-foreach (var name in new[] {"nested/cover.png", "nested/scene.pkg", "other.pkg", ".hidden.jpg", "aux.jpg", "readme.txt", "script.js", "dir:cover.png", "a.png "})
-    Require(!WorkshopPathPolicy.IsMedia(name), "Refuse non-media or disallowed name");
+foreach (var name in new[] {"nested/cover.png", "nested/scene.pkg", "other.pkg", ".hidden.jpg", "aux.jpg", "readme.txt", "nested/script.js", "script.js.exe", "dir:cover.png", "a.png "})
+    Require(!WorkshopPathPolicy.IsMedia(name), "Refuse non-media or disallowed name " + name);
 const ulong large = 650UL * 1024 * 1024;
 Require(WorkshopPathPolicy.ReadStorageGrant(new StringReader("681574400\n"), large) == large, "A fresh declared payload above 512 MiB is admitted");
 Reject(() => WorkshopPathPolicy.ReadStorageGrant(new StringReader("681574399\n"), large), "Never accept a mismatched declared grant");
