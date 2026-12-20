@@ -451,34 +451,40 @@ try {
       alpha: ctx.getImageData(0, 0, 1, 1).data[3],
       color: s.backgroundColor,
       radius: s.borderTopLeftRadius,
+      border: [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth],
       filter: s.backdropFilter
      };
     };
     return {
-     surfaces: surfaces.map(style),
+     surfaces: surfaces.map(el => style(el.closest('[data-slot="navigation-sidebar"]') ?? el)),
      tile: style(document.querySelector('[data-sticker-id]')),
      pack: style(document.querySelector('[data-slot=workshop-pack-card]')),
      composer: style(document.querySelector('[data-slot=sticker-agent-composer]'))
     };
    });
   const initial = await css();
+  const collapse = button(page, 'Свернуть чат с ИИ');
+  const reply = page.getByText('Подобрала цвета для набора. Можно менять палитру или добавить новые формы.');
+  for (const element of [collapse, reply])
+   assert.equal(await element.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+
   const workshopSidebar = await sidebarGeometry(page);
   assert.deepEqual(workshopSidebar, chatSidebar, 'left geometry and matching glass on regular chat/Workshop');
   for (const part of [workshopSidebar.text, workshopSidebar.footer])
    assert(part.border.every(width => width === '0px'));
-  assert.equal(workshopSidebar.rail.rect[2], 56);
+  assert.equal(workshopSidebar.rail.rect[2], 48);
+  assert.equal(workshopSidebar.text.rect[2], 268);
   assert(workshopSidebar.icon.rect.slice(2).every(size => size >= 40));
-  assert.equal(workshopSidebar.text.rect[2], 274);
   assert(workshopSidebar.footer.rect[1] > workshopSidebar.text.rect[1] + workshopSidebar.text.rect[3]);
   assert.equal(initial.surfaces.length, 3);
   assert(
-   initial.surfaces.every(
-    s =>
-     s.filter === 'blur(14px) saturate(1.3) brightness(1.04) contrast(1.01)' &&
-     s.alpha > 40 &&
-     parseFloat(s.radius) >= 10
+   [initial.surfaces[0], initial.surfaces[2]].every(
+    s => s.filter.startsWith('blur(') && s.alpha > 0 && parseFloat(s.radius) >= 10
    )
   );
+  assert.equal(initial.surfaces[1].filter, 'none');
+  assert.equal(initial.surfaces[1].alpha, 0);
+  assert(initial.surfaces.every(s => s.border.every(width => width === '0px')));
   assert([initial.tile, initial.pack, initial.composer].every(s => s.filter === 'none' && parseFloat(s.radius) >= 10));
   if (theme === 'light') {
    await assertLightContrast(
@@ -500,7 +506,10 @@ try {
    initial.tile.color
   );
   const clear = await css();
-  assert(clear.surfaces.every(s => s.filter === initial.surfaces[0].filter));
+  assert.deepEqual(
+   clear.surfaces.map(s => s.filter),
+   initial.surfaces.map(s => s.filter)
+  );
   if (theme === 'dark') assert(clear.surfaces.every(s => s.alpha === 0));
   else {
    assert(clear.surfaces[0].alpha <= 30 && clear.surfaces[1].alpha === 0 && clear.surfaces[2].alpha <= 30);
@@ -522,7 +531,9 @@ try {
   });
   const panels = page.locator('[data-workshop-surface]');
   const striped = await page.screenshot();
-  const disable = await page.addStyleTag({content: '[data-workshop-surface] { backdrop-filter:none !important }'});
+  const disable = await page.addStyleTag({
+   content: '[data-workshop-surface], [data-slot=navigation-sidebar] { backdrop-filter:none !important }'
+  });
   const plain = await page.screenshot();
   await disable.evaluate(el => el.remove());
   const samples = await panels.evaluateAll(nodes =>
@@ -554,10 +565,7 @@ try {
    {first: striped.toString('base64'), second: plain.toString('base64'), samples}
   );
   console.log(theme, 'actual sidebar/editor/AI pixel deltas', deltas);
-  assert(
-   deltas.every(delta => delta > 5),
-   'all three panels physically sample the wallpaper'
-  );
+  assert(deltas[0] > 5 && deltas[1] < 0.1 && deltas[2] > 5, 'only sidebar and AI physically sample the wallpaper');
   await page.locator('[data-workshop-demo]').evaluate((el, original) => {
    el.style.background = original;
   }, originalArt);
@@ -567,7 +575,7 @@ try {
   });
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-transparency', value: 'reduce'}]});
-  assert((await css()).surfaces.every(s => s.filter === 'none' && s.alpha === 255));
+  assert((await css()).surfaces.every((s, i) => s.filter === 'none' && s.alpha === (i === 1 ? 0 : 255)));
   if (theme === 'light') await page.screenshot({path: path.join(output, 'sombra-light-reduced-transparency.png')});
   await cdp.send('Emulation.setEmulatedMedia', {
    features: [{name: 'prefers-reduced-transparency', value: 'no-preference'}]

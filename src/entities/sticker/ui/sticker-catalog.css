@@ -172,19 +172,8 @@
 }
 
 .sticker-workshop-layout
- :is(
-  [data-slot='sticker-agent-assistant'] > p,
-  [data-slot='sticker-agent-composer'],
-  [data-slot='sticker-agent-prompt'],
-  [data-slot='sticker-agent-empty']
- ) {
+ :is([data-slot='sticker-agent-composer'], [data-slot='sticker-agent-prompt'], [data-slot='sticker-agent-empty']) {
  background-color: var(--glass-inset-readable);
-}
-
-.sticker-workshop-layout [data-slot='sticker-agent-assistant'] > p {
- border: 1px solid var(--glass-line);
- border-radius: var(--radius-xl);
- padding: 8px 12px;
 }
 
 .sticker-workshop-layout [data-slot='sticker-agent-composer']:focus-within {

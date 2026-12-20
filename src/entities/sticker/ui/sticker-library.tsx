@@ -1224,7 +1224,7 @@ export function StickerLibrary({
         <section
          aria-label="Редактор стикерпаков"
          data-workshop-surface="editor"
-         className="sticker-workshop-editor-content sticker-workshop-surface glass-panel border-glass-line flex h-full min-h-0 min-w-0 flex-col overflow-auto rounded-2xl border p-4 shadow-sm sm:p-6"
+         className="sticker-workshop-editor-content flex h-full min-h-0 min-w-0 flex-col overflow-auto p-4 sm:p-6"
         >
          {catalogPreview ? (
           <StickerPackPreview
@@ -1297,12 +1297,13 @@ export function StickerLibrary({
            aria-label="Чат с ИИ"
            hidden={!aiSidebarOpen}
            data-workshop-surface="ai"
-           className="sticker-workshop-ai sticker-workshop-surface glass-panel glass-paper-pane border-glass-line relative z-[1] h-full min-h-0 min-w-0 flex-col rounded-2xl border shadow-sm"
+           className="sticker-workshop-ai sticker-workshop-surface glass-panel glass-paper-pane relative z-[1] h-full min-h-0 min-w-0 flex-col rounded-2xl shadow-sm"
           >
            <header className="glass-paper border-glass-line flex shrink-0 items-center justify-between gap-2 rounded-t-2xl border-b px-3 py-2">
             <h2 className="text-sm font-semibold">Чат с ИИ</h2>
             <Button
              ref={aiCloseButton}
+             className="aria-expanded:hover:bg-muted/50 aria-expanded:bg-transparent"
              type="button"
              variant="ghost"
              size={compactEditor ? 'sm' : 'icon-sm'}
