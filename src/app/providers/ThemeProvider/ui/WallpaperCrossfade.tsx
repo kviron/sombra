@@ -25,6 +25,7 @@ export function WallpaperCrossfade({
  filter,
  frameRate,
  audioReactive = false,
+ mediaMetadata = false,
  pauseWhenInactive,
  pauseWhenHidden,
  onError,
@@ -37,6 +38,7 @@ export function WallpaperCrossfade({
  filter: string;
  frameRate: number;
  audioReactive?: boolean;
+ mediaMetadata?: boolean;
  pauseWhenInactive: boolean;
  pauseWhenHidden: boolean;
  onError: (key: string) => void;
@@ -131,6 +133,7 @@ export function WallpaperCrossfade({
         filter={filter}
         frameRate={frameRate}
         audioReactive={audioReactive && shown && !fading}
+        mediaMetadata={mediaMetadata && shown && !fading}
         pauseWhenInactive={pauseWhenInactive}
         pauseWhenHidden={pauseWhenHidden}
         onReady={() => void present(item)}

@@ -11,7 +11,7 @@ internal static class Renderer
     const string ContentPolicy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' https://sombra-wallpaper.invalid; " +
         "style-src 'unsafe-inline' https://sombra-wallpaper.invalid; img-src https://sombra-wallpaper.invalid data:; " +
         "connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
-    internal static int Run(string work,int width,int height,Stream input,Stream output,Stream spectrum,Stream interest)
+    internal static int Run(string work,int width,int height,Stream input,Stream output,Stream spectrum,Stream interest,Stream media,Stream mediaInterest)
     {
         string sid=Isolation.CheckToken((uint)Environment.ProcessId);
         Package package=new(Package.ReadBounded(Path.Combine(work,"package.bin")));
@@ -24,14 +24,14 @@ internal static class Renderer
         form.Shown+=async (_,_) => {
             if (ran) return;
             ran=true;
-            try { await RunViewAsync(work,sid,package,view,form.Handle,width,height,input,output,spectrum,interest); } catch { }
+            try { await RunViewAsync(work,sid,package,view,form.Handle,width,height,input,output,spectrum,interest,media,mediaInterest); } catch { }
             finally { form.Close(); }
         };
         Application.Run(form);
         return 2;
     }
 
-    static async Task RunViewAsync(string work,string sid,Package pack,WebView2 view,nint hostWindow,int width,int height,Stream input,Stream output,Stream spectrum,Stream interest)
+    static async Task RunViewAsync(string work,string sid,Package pack,WebView2 view,nint hostWindow,int width,int height,Stream input,Stream output,Stream spectrum,Stream interest,Stream media,Stream mediaInterest)
     {
         var options=new CoreWebView2EnvironmentOptions("--disable-background-networking --disable-extensions --mute-audio --no-first-run");
         var environment=await CoreWebView2Environment.CreateAsync(null,Path.Combine(work,"profile"),options);
@@ -80,6 +80,7 @@ internal static class Renderer
         Record();
         Isolation.Require(await Task.Run(input.ReadByte).WaitAsync(Program.Deadline)==1);
         await core.AddScriptToExecuteOnDocumentCreatedAsync(RendererAudio.Init);
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(RendererMedia.Init);
         if (pack.PropertyDefaultsScript is { } defaults)
             await core.AddScriptToExecuteOnDocumentCreatedAsync(defaults);
         core.Navigate(Package.Entry);
@@ -87,6 +88,7 @@ internal static class Renderer
         await Task.Delay(35);
         using var audioLifetime=new CancellationTokenSource();
         _=RendererAudio.Pump(core,spectrum,interest,audioLifetime.Token);
+        _=RendererMedia.Pump(core,media,mediaInterest,audioLifetime.Token);
         try {
             byte[]? last=null;
             bool useFastCapture=true;
@@ -123,12 +125,14 @@ internal static class Renderer
                         Isolation.Require(last is not null);
                         break;
                     case 3:
+                        await RendererMedia.Clear(core);
                         view.Visible=false;
                         Isolation.Require(await core.TrySuspendAsync().WaitAsync(Program.Deadline) && core.IsSuspended);
                         break;
                     case 4:
                         core.Resume(); view.Visible=true;
                         await RendererAudio.Clear(core);
+                        await RendererMedia.Clear(core);
                         break;
                     case 6: break;
                     default: throw new InvalidDataException();

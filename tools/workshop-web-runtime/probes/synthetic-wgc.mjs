@@ -26,7 +26,7 @@ function publish(cwd) {
  build('dotnet.exe', ['publish', 'SombraWorkshopWeb.csproj', '-c', 'Release', '-r', 'win-x64',
   '--self-contained', 'true', '-p:RestoreLockedMode=true',
   '-p:NuGetLockFilePath=' + join(cwd, 'release.packages.lock.json'),
-  '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
+  '-p:PublishSingleFile=true','-p:EnableCompressionInSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
   '-p:DebugType=none', '-p:DebugSymbols=false', '-o', 'bin-probe'], 180_000, cwd);
 }
 function inject(path, anchor, after) {

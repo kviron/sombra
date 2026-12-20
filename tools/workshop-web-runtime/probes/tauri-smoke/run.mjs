@@ -38,7 +38,7 @@ try {
    cpSync(join(runtime,name),join(worker,name));
   run('dotnet.exe',['publish','SombraWorkshopWeb.csproj','-c','Release','-r','win-x64',
    '--self-contained','true','-p:RestoreLockedMode=true',
-   '-p:NuGetLockFilePath='+join(worker,'release.packages.lock.json'),'-p:PublishSingleFile=true',
+   '-p:NuGetLockFilePath='+join(worker,'release.packages.lock.json'),'-p:PublishSingleFile=true','-p:EnableCompressionInSingleFile=true',
    '-p:IncludeNativeLibrariesForSelfExtract=true','-p:DebugType=none','-p:DebugSymbols=false',
    '-o','bin-probe'],180_000,worker);
   const helper=join(worker,'bin-probe','SombraWorkshopWeb.exe');

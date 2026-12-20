@@ -39,7 +39,7 @@ internal sealed class Isolation : IDisposable
         string principal = Principal(current.Handle);
         return Path.Combine(Folder(principal),WorkName);
     }
-    internal void Start(int width, int height, nint input, nint output, nint spectrum, nint interest)
+    internal void Start(int width, int height, nint input, nint output, nint spectrum, nint interest, nint media, nint mediaInterest)
     {
         string own = Environment.ProcessPath ?? throw new InvalidOperationException();
         Require(Path.GetFileName(own) == "SombraWorkshopWeb.exe");
@@ -80,11 +80,11 @@ internal sealed class Isolation : IDisposable
             capability=Marshal.AllocHGlobal(Marshal.SizeOf<SecurityCaps>());
             Marshal.StructureToPtr(new SecurityCaps{Sid=sid},capability,false);
             Require(UpdateProcThreadAttribute(list,0,0x20009,capability,(nuint)Marshal.SizeOf<SecurityCaps>(),0,0));
-            handles=Marshal.AllocHGlobal(IntPtr.Size*4);
-            Marshal.Copy(new nint[]{input,output,spectrum,interest},0,handles,4);
-            Require(UpdateProcThreadAttribute(list,0,0x20002,handles,(nuint)(IntPtr.Size*4),0,0));
+            handles=Marshal.AllocHGlobal(IntPtr.Size*6);
+            Marshal.Copy(new nint[]{input,output,spectrum,interest,media,mediaInterest},0,handles,6);
+            Require(UpdateProcThreadAttribute(list,0,0x20002,handles,(nuint)(IntPtr.Size*6),0,0));
             var startup=new StartupEx{Startup=new Startup{Size=(uint)Marshal.SizeOf<StartupEx>()},List=list};
-            var cmd=new StringBuilder(FormattableString.Invariant($"\"{exe}\" --worker {width} {height} {input} {output} {spectrum} {interest}"));
+            var cmd=new StringBuilder(FormattableString.Invariant($"\"{exe}\" --worker {width} {height} {input} {output} {spectrum} {interest} {media} {mediaInterest}"));
             job=CreateJobObjectW(0,null);
             Require(job!=0);
             JobLimits limits = new() { Basic = new BasicLimits { Flags=0x2000 }};

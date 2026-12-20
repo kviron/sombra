@@ -86,6 +86,7 @@ fn main() {
             wallpaper_web_runtime::pause_web_wallpaper_runtime, wallpaper_web_runtime::stop_web_wallpaper_runtime,
             wallpaper_web_runtime::start_web_wallpaper_wgc, wallpaper_web_runtime::read_web_wallpaper_wgc,
             wallpaper_web_runtime::ack_web_wallpaper_wgc, wallpaper_web_runtime::pause_web_wallpaper_wgc, wallpaper_web_runtime::set_web_wallpaper_audio,
+            wallpaper_web_runtime::set_workshop_web_media,
             wallpaper_web_runtime::stop_web_wallpaper_wgc,
             wallpaper_catalog::import_wallpaper_catalog, wallpaper_catalog::open_steam_workshop_item,
             wallpapers::cache_shared_wallpaper, wallpapers::import_wallpaper, wallpapers::import_workshop_wallpaper, wallpapers::read_wallpaper, wallpapers::wallpaper_video_url, wallpapers::release_wallpaper_video, wallpapers::wallpaper_workshop_origin, workshop_removal::remove_managed_workshop_item,

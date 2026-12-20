@@ -8,6 +8,7 @@ import {
  type WebWallpaperTransport
 } from '../model/web-frame-transport';
 import {useWallpaperWebAudio} from '../model/use-wallpaper-web-audio';
+import {useWallpaperWebMedia} from '../model/use-wallpaper-web-media';
 import {wallpaperPointer} from '../model/web-wallpaper-pointer';
 
 /** Sample the focused, presented backdrop without intercepting application input. */
@@ -16,6 +17,7 @@ export function WallpaperWebRuntime({
  raw = false,
  presentedByRenderer = true,
  audioReactive = false,
+ mediaMetadata = false,
  frameRate,
  paused,
  onReady,
@@ -25,6 +27,7 @@ export function WallpaperWebRuntime({
  raw?: boolean;
  presentedByRenderer?: boolean;
  audioReactive?: boolean;
+ mediaMetadata?: boolean;
  frameRate: number;
  paused: boolean;
  onReady: () => void;
@@ -34,6 +37,7 @@ export function WallpaperWebRuntime({
  const image = useRef<HTMLImageElement>(null);
  const canvas = useRef<HTMLCanvasElement>(null);
  useWallpaperWebAudio(token, raw, audioReactive && presentedByRenderer && !paused);
+ useWallpaperWebMedia(token, raw, mediaMetadata && presentedByRenderer && !paused);
  const wake = useRef<(() => void) | null>(null);
  current.current = {frameRate, paused, presentedByRenderer, onReady, onError};
  useEffect(() => {

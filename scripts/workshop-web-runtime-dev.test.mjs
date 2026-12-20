@@ -8,7 +8,7 @@ import {devWebRuntimeSha, prepareWorkshopWebDev} from './workshop-web-runtime-de
 const windows = {platform:'win32', arch:'x64'};
 const source = new URL('../tools/workshop-web-runtime/', import.meta.url);
 const sources = ['build.ps1','SombraWorkshopWeb.csproj','release.packages.lock.json','global.json','Frame.cs','Isolation.cs','Package.cs','Program.cs','Renderer.cs',
- 'AudioLoopback.cs','AudioSpectrum.cs','AudioSupervisor.cs','RendererAudio.cs', 'UserPropertyDefaults.cs'];
+ 'AudioLoopback.cs','AudioSpectrum.cs','AudioSupervisor.cs','RendererAudio.cs', 'UserPropertyDefaults.cs', 'MediaSource.cs', 'MediaSupervisor.cs', 'RendererMedia.cs'];
 function setup(t) {
  const root=mkdtempSync(join(tmpdir(),'sombra-web-dev-test-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));

@@ -14,6 +14,7 @@ export function WallpaperWeb({
  assetId,
  frameRate = 0,
  audioReactive = false,
+ mediaMetadata = false,
  pauseWhenInactive = false,
  pauseWhenHidden = true,
  onReady,
@@ -23,6 +24,7 @@ export function WallpaperWeb({
  assetId?: string;
  frameRate?: number;
  audioReactive?: boolean;
+ mediaMetadata?: boolean;
  pauseWhenInactive?: boolean;
  pauseWhenHidden?: boolean;
  onReady?: () => void;
@@ -321,6 +323,7 @@ export function WallpaperWeb({
       raw={slot.raw}
       presentedByRenderer={slot === runtime}
       audioReactive={audioReactive}
+      mediaMetadata={mediaMetadata}
       frameRate={frameRate}
       paused={pausedState}
       onReady={() => nativeReady.current(slot.token)}

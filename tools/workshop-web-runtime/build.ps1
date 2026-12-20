@@ -6,7 +6,7 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     $out = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $PSScriptRoot 'dist' }
     if ($ExpectedSignerThumbprint -and -not (Test-Path -LiteralPath (Join-Path $out "SombraWorkshopWeb.exe") -PathType Leaf)) { throw "No prebuilt helper found." }
-    if (-not $ExpectedSignerThumbprint) { dotnet publish ./SombraWorkshopWeb.csproj -c Release -r win-x64 --self-contained true -p:RestoreLockedMode=true "-p:NuGetLockFilePath=$PSScriptRoot/release.packages.lock.json" --source https://api.nuget.org/v3/index.json -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o $out
+    if (-not $ExpectedSignerThumbprint) { dotnet publish ./SombraWorkshopWeb.csproj -c Release -r win-x64 --self-contained true -p:RestoreLockedMode=true "-p:NuGetLockFilePath=$PSScriptRoot/release.packages.lock.json" --source https://api.nuget.org/v3/index.json -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o $out
     if ($LASTEXITCODE -ne 0) { throw 'Workshop Web helper build failed.' } }
     $exe = Join-Path $out 'SombraWorkshopWeb.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Single-file Workshop Web helper is missing.' }

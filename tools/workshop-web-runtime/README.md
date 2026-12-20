@@ -4,7 +4,7 @@ This optional helper hosts **offline** Workshop HTML/CSS/JavaScript/WebGL outsid
 
 ## Process and resource boundary
 
-- The supervisor validates the bounded package and copies only that snapshot into a newly generated zero-capability Windows AppContainer. A fresh WebView2 profile, temporary files, and .NET bundle extraction stay under that container's transient directory. The worker receives only the explicit visual-control and optional spectrum pipe handles (never ambient stdio, files, OS audio handles or caller environment), and clears their inheritance before WebView2 starts. The supervisor never opens worker-writable paths after launch; only the constrained command/control protocol, validated PNG data, and the optional fixed-size audio spectrum cross the process boundary. Process tokens must have exactly zero AppContainer capabilities.
+- The supervisor validates the bounded package and copies only that snapshot into a newly generated zero-capability Windows AppContainer. A fresh WebView2 profile, temporary files, and .NET bundle extraction stay under that container's transient directory. The worker receives only the explicit visual-control, spectrum, and media pipe handles (never ambient stdio, files, OS audio/media handles or caller environment), and clears their inheritance before WebView2 starts. The supervisor never opens worker-writable paths after launch; only the constrained command/control protocol, validated PNG data, and the optional bounded audio spectrum or media snapshot cross the process boundary. Process tokens must have exactly zero AppContainer capabilities.
 - The worker is launched suspended into a private kill-on-close Job. Before navigating, the supervisor checks the browser's real PID, all observed PIDs and every process in the job against the expected AppContainer SID and denied network/authentication capabilities; it repeats the job/token checks before emitting every frame. Failed attestation results in no output.
 - There is no Sombra host object, page-to-host message listener, Tauri IPC or reused browser profile. Navigation allows the first exact document only; frame navigation, new windows, downloads, permission requests, browser auth and external schemes are not allowed. The document has an opaque CSP sandbox. All WebView2 resource origins/contexts are filtered; only explicitly bundled files on the synthetic virtual origin can receive responses. There is no listening server.
 - PNG capture uses the requested native window dimensions without an arbitrary resolution cutoff. It uses only this WebView2 compositor, not a desktop/screen capture. The worker never streams page-provided arbitrary message data; the supervisor checks protocol length, format and exact requested PNG dimensions before forwarding. Only a foreground, presented wallpaper receives coarse mouse movement, inside the Sombra backdrop bounds, one latest sample per frame. It is mapped to synthetic DOM movement in the private view. No drag, touch, wheel, screen position or ambient OS input goes to the renderer. Pause suspends the view and returns the last rendered frame; complete the first frame before pausing. Teardown from stop or EOF kills the job and asks Windows to delete its disposable profile. A hard crash kills the job through the Windows kernel; graceful profile cleanup cannot be promised after abrupt supervisor termination.
@@ -22,7 +22,7 @@ accepts `frame\n`, `pause\n`, `resume\n`, `stop\n` on stdin. The UTF-8 envelope 
 
 ## Optional system audio visualization
 
-On Windows x64, **Реакция веб-обоев на звук Windows** is off by default. Only the visible,
+On Windows x64, **Реакция веб-обоев на звук Windows** is on for fresh preferences; previously saved choices are preserved. Only the visible,
 presented Web wallpaper may use it, and only after the page registers the documented
 Wallpaper Engine audio callback. The trusted supervisor then briefly opens shared
 WASAPI loopback on the default Windows *render* endpoint (never a microphone); it
@@ -37,6 +37,19 @@ WebMessage listener, host object, PCM, device or network access in the wallpaper
 Disabling the setting, hiding or pausing the layer, switching wallpapers or
 stopping the helper revokes or expires capture; stale/absent audio becomes silence.
 The visual frame/ACK protocol is unchanged.
+
+## Optional Windows media information
+The separate **Данные о музыке в веб-обоях** setting is off by default.
+Only the presented, visible Web wallpaper can use it, and only if it registers
+[the Wallpaper Engine media listeners](https://docs.wallpaperengine.io/en/web/audio/media.html).
+On compatible Windows versions, the trusted supervisor reads only the current
+Windows media session's title, artist, album and play/pause state. If requested
+by the wallpaper, a bounded local PNG preview can be returned as album art.
+The adapter supplies neutral colors and does not provide playback controls or
+timeline updates. No history, source application identity, URLs, network
+access or shared browser state are exposed. Metadata stays in memory, isn't
+logged, and expires when the visible owner changes or permission is revoked.
+Legacy Spotify/API integrations are still blocked by the same offline policy.
 
 ## Wallpaper Engine author defaults
 

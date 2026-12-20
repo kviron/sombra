@@ -5,6 +5,9 @@ use tauri::ipc::Response;
 #[cfg(all(windows,target_arch="x86_64"))]
 mod wgc;
 
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+mod media_lease;
+
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebPointer { x: u16, y: u16, #[serde(default)] click: bool }
@@ -46,7 +49,7 @@ pub enum WgcReadResult {
 
 #[cfg(all(windows, target_arch = "x86_64"))]
 mod win {
-    use super::{WebPointer,WgcReadResult,WgcStageTiming,wgc};
+    use super::{WebPointer,WgcReadResult,WgcStageTiming,media_lease::MediaLease,wgc};
     use crate::{wallpaper_web, wallpapers};
     use std::{collections::HashMap, fs::{self, File, OpenOptions}, io::{Read, Write},
         path::{Path, PathBuf}, process::Stdio, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::{Duration,Instant}};
@@ -65,6 +68,7 @@ mod win {
     static DOCUMENT: AtomicU64 = AtomicU64::new(0);
     static AUDIO_LEASE: Mutex<Option<(String, u64)>> = Mutex::const_new(None);
     const AUDIO_LEASE_MS: u64 = 1800;
+    static MEDIA_LEASE: Mutex<MediaLease> = Mutex::const_new(MediaLease::new());
 
     #[link(name = "kernel32")]
     unsafe extern "system" { fn GetTickCount64() -> u64; }
@@ -84,6 +88,8 @@ mod win {
     struct Job {
         stop: CancellationToken,
         audio_revision: AtomicU64,
+        media_revision: AtomicU64,
+        media_paused: std::sync::atomic::AtomicBool,
         stream: Mutex<Stream>,
         width: u32,
         height: u32,
@@ -157,7 +163,7 @@ mod win {
         drop(locked_helper);
         let stdin = child.stdin.take().ok_or(UNAVAILABLE)?;
         let stdout = child.stdout.take().ok_or(UNAVAILABLE)?;
-        Ok(Job { stop: CancellationToken::new(), audio_revision: AtomicU64::new(0), stream: Mutex::new(Stream { child, stdin, stdout, _snapshot: source }), width, height })
+        Ok(Job { stop: CancellationToken::new(), audio_revision: AtomicU64::new(0), media_revision: AtomicU64::new(0), media_paused: false.into(), stream: Mutex::new(Stream { child, stdin, stdout, _snapshot: source }), width, height })
     }
 
     pub(super) async fn start(window: tauri::WebviewWindow, id: String) -> Result<String, String> {
@@ -228,6 +234,7 @@ mod win {
 
     pub(super) async fn pause(token: String, paused: bool) -> Result<(), String> {
         let job = lookup(&token).await?;
+        if paused { job.media_paused.store(true, Ordering::Release); }
         let write = async {
             let mut stream = job.stream.lock().await;
             stream.stdin.write_all(if paused { b"pause\n" } else { b"resume\n" }).await?;
@@ -238,6 +245,7 @@ mod win {
             value = tokio::time::timeout(IO_WAIT, write) => value.is_ok_and(|io| io.is_ok()),
         };
         if !success { stop(token).await; return Err(UNAVAILABLE.into()); }
+        if !paused { job.media_paused.store(false, Ordering::Release); }
         Ok(())
     }
 
@@ -433,15 +441,58 @@ mod win {
         pipe.stdin.flush().await.map_err(|_| UNAVAILABLE.into())
     }
 
+    pub(super) async fn media(
+        window: tauri::WebviewWindow, token: String, raw: bool, enabled: bool, revision: u64,
+    ) -> Result<(), String> {
+        if !trusted_host(&window) { return Err(UNAVAILABLE.into()); }
+        let doc = DOCUMENT.load(Ordering::Acquire);
+        let raw_job;
+        let png_job;
+        let job = if raw {
+            raw_job = raw_lookup(&window, &token).await?;
+            &raw_job.job
+        } else {
+            png_job = lookup(&token).await?;
+            png_job.as_ref()
+        };
+        // Record even a revoke waiting behind a frame, so an earlier queued renew cannot win.
+        if revision <= job.media_revision.fetch_max(revision, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let current = || document_matches(doc) && !job.stop.is_cancelled() &&
+            trusted_host(&window) && job.media_revision.load(Ordering::Acquire) == revision;
+        let mut pipe = tokio::time::timeout(Duration::from_millis(180), job.stream.lock())
+            .await.map_err(|_| UNAVAILABLE)?;
+        if !current() { return Ok(()); }
+        let deadline = {
+            let mut active = MEDIA_LEASE.lock().await;
+            if !current() { return Ok(()); }
+            let eligible = enabled && !job.media_paused.load(Ordering::Acquire) &&
+                window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true);
+            let Some(deadline) = active.deadline(&token, eligible, unsafe { GetTickCount64() }) else {
+                return Ok(());
+            };
+            deadline
+        };
+        // This channel carries only permission and expiry. Media data never enters Rust/Tauri.
+        let request = format!("media {deadline}\n");
+        pipe.stdin.write_all(request.as_bytes()).await.map_err(|_| UNAVAILABLE)?;
+        pipe.stdin.flush().await.map_err(|_| UNAVAILABLE.into())
+    }
+
     pub(super) async fn pause_wgc(window:tauri::WebviewWindow,token:String,paused:bool)->Result<(),String>{
         let raw=raw_lookup(&window,&token).await?;
         if paused {
             raw.paused.store(true,Ordering::Release);
+            raw.job.media_paused.store(true,Ordering::Release);
             raw.capture.set_measurement(false);
         }
         raw.capture.discard();
         write_wgc(&raw,if paused{b"pause\n"}else{b"resume\n"}).await?;
-        if !paused {raw.paused.store(false,Ordering::Release);}
+        if !paused {
+            raw.paused.store(false,Ordering::Release);
+            raw.job.media_paused.store(false,Ordering::Release);
+        }
         Ok(())
     }
     pub(super) async fn close_wgc(token:Option<String>,stale_only:bool){
@@ -632,6 +683,17 @@ pub async fn set_web_wallpaper_audio(
 ) -> Result<(), String> {
     #[cfg(all(windows, target_arch = "x86_64"))]
     { return win::audio(window, token, raw, enabled, revision).await; }
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    { let _ = (window, token, raw, enabled, revision); Ok(()) }
+}
+
+
+#[tauri::command]
+pub async fn set_workshop_web_media(
+    window: tauri::WebviewWindow, token: String, raw: bool, enabled: bool, revision: u64,
+) -> Result<(), String> {
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    { return win::media(window, token, raw, enabled, revision).await; }
     #[cfg(not(all(windows, target_arch = "x86_64")))]
     { let _ = (window, token, raw, enabled, revision); Ok(()) }
 }

@@ -6,11 +6,13 @@ import path from 'node:path';
 import {once} from 'node:events';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const executable = path.resolve(process.argv[2] || 'bin/Debug/net10.0-windows/SombraWorkshopWeb.exe');
+const mediaFixtureMode = process.argv.includes('--media-fixture');
+const positional = process.argv.slice(2).filter(arg=>arg!=='--media-fixture');
+const executable = path.resolve(positional[0] || 'bin/Debug/net10.0-windows10.0.19041.0/SombraWorkshopWeb.exe');
 const item = path.resolve('synthetic-package-'+process.pid+'.bin');
 let connections = 0;
 const canary = net.createServer(socket => { connections++; socket.end(); });
-const width=Number(process.argv[3] ?? 96),height=Number(process.argv[4] ?? 64);
+const width=Number(positional[1] ?? 96),height=Number(positional[2] ?? 64);
 
 function open(binary, args) {
     const child = cp.spawn(binary,args,{windowsHide:true});
@@ -123,6 +125,81 @@ function open(binary, args) {
         assert.equal(await current.closed,0);
         assert.equal(connections,1,'bundled Image() defaults grant no external reach');
 
+
+        // A stock helper never requests Windows metadata without a trusted lease,
+        // even when an isolated wallpaper subscribes through the official API.
+        if (mediaFixtureMode && cp.execFileSync(executable,['--media-fixture-identity'],{
+            encoding:'utf8', windowsHide:true, timeout:3000
+        }).trim()!=='SOMBRA_SYNTHETIC_MEDIA') throw Error('A synthetic-source wrapper is required');
+
+        const mediaFixture = {
+            ...fixture,
+            scripts: [{name:'animation.js',text:`
+                const gl=document.querySelector('canvas').getContext('webgl');
+                let state, track, status, cover, loaded=false;
+                const draw=()=>{
+                    if (![state,track,status,cover].every(x=>x!==undefined)) return;
+                    const empty = !status && state === 0 && !track.title && cover.thumbnail.endsWith(',');
+                    const playing = status && state === window.wallpaperMediaIntegration.PLAYBACK_PLAYING &&
+                        track.title==='Fixture track' && track.artist==='Fixture artist' &&
+                        track.albumTitle==='Fixture album' && loaded;
+                    gl.clearColor(empty?0.25:0,playing?0.75:0,empty?0.5:0,1);
+                    gl.clear(gl.COLOR_BUFFER_BIT);
+                };
+                wallpaperRegisterMediaStatusListener(event=>{status=event.enabled;draw()});
+                wallpaperRegisterMediaPropertiesListener(event=>{track=event;draw()});
+                wallpaperRegisterMediaPlaybackListener(event=>{state=event.state;draw()});
+                wallpaperRegisterMediaThumbnailListener(event=>{
+                    cover=event;
+                    if (event.thumbnail.endsWith(',')) {loaded=false;draw();return;}
+                    const art=new Image();
+                    art.onload=()=>{loaded=cover===event;draw()};
+                    art.src=event.thumbnail;
+                });
+            `}]
+        };
+        const referencePixels = async (red, green, blue) => {
+            const reference = {...mediaFixture,scripts:[{name:'animation.js',text:`
+                const gl=document.querySelector('canvas').getContext('webgl');
+                gl.clearColor(${red},${green},${blue},1);
+                gl.clear(gl.COLOR_BUFFER_BIT);
+            `}]};
+            fs.writeFileSync(item,'SOMBRA-WEB/1\n'+JSON.stringify(reference));
+            const testRenderer = process = open(executable,['--supervise',item,String(width),String(height)]);
+            const result = await testRenderer.frame();
+            testRenderer.child.stdin.end('stop\n');
+            assert.equal(await testRenderer.closed,0);
+            return result;
+        };
+        const emptyColor = await referencePixels(0.25,0,0.5);
+        const playingColor = mediaFixtureMode ? await referencePixels(0,0.75,0) : null;
+        fs.writeFileSync(item,'SOMBRA-WEB/1\n'+JSON.stringify(mediaFixture));
+        current=process=open(executable,['--supervise',item,String(width),String(height)]);
+        const disabled = await current.frame();
+        assert.deepEqual(disabled,emptyColor,'official media listeners initialize disabled, empty and stopped');
+        await sleep(350);
+        assert.deepEqual(await current.frame(),disabled,'a media subscription alone cannot enable access');
+        if (mediaFixtureMode) {
+            // The test wrapper prints the exact same monotonic clock as the broker.
+            const tick = () => Number(cp.execFileSync(executable,['--media-fixture-tick'],{encoding:'utf8',windowsHide:true}));
+            const permit = () => current.child.stdin.write('media '+(tick()+1400)+'\n');
+            permit();
+            await sleep(750);
+            permit();
+            const playing = await current.frame();
+            assert.deepEqual(playing,playingColor,'the synthetic lease displays the test track and accepted thumbnail');
+            assert.deepEqual(await current.frame(),playing,'unchanged metadata leaves the canvas unchanged');
+            current.child.stdin.write('media 0\n');
+            await sleep(450);
+            assert.deepEqual(await current.frame(),disabled,'revoking clears previous metadata and artwork');
+            permit();
+            await sleep(800);
+            assert.deepEqual(await current.frame(),playing,'fresh permission can reacquire a synthetic snapshot');
+            await sleep(1000);
+            assert.deepEqual(await current.frame(),disabled,'expiry clears the page without another lease');
+        }
+        current.child.stdin.end('stop\n');
+        assert.equal(await current.closed,0);
 
         const seedText = '</script>\n"author data"';
         const defaults = Object.fromEntries([

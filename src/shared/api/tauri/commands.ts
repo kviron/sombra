@@ -72,6 +72,8 @@ export const commands = {
   read: (id: string) => invoke<ArrayBuffer>('read_wallpaper', {id}),
   setWebAudio: (token: string, raw: boolean, enabled: boolean, revision: number) =>
    invoke<void>('set_web_wallpaper_audio', {token, raw, enabled, revision}),
+  setWebMedia: (token: string, raw: boolean, enabled: boolean, revision: number) =>
+   invoke<void>('set_workshop_web_media', {token, raw, enabled, revision}),
   startWebWgc: (id: string, frameRate?: number) => invoke<string | null>('start_web_wallpaper_wgc', {id, frameRate}),
   readWebWgc: (
    token: string,

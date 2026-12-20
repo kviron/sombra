@@ -26,7 +26,8 @@ export function WallpaperPlaybackSettings() {
  const pauseHiddenId = useId();
  const statsId = useId();
  const audioId = useId();
- const supportsAudio = tauri.isTauri() && /Windows/i.test(navigator.userAgent);
+ const mediaId = useId();
+ const supportsNativeWeb = tauri.isTauri() && /Windows/i.test(navigator.userAgent);
  const atDefault = fields.every(([key]) => playback[key] === defaultWallpaperPlayback[key]);
 
  return (
@@ -121,7 +122,7 @@ export function WallpaperPlaybackSettings() {
      </div>
     </div>
     <div className="divide-y">
-     {supportsAudio && (
+     {supportsNativeWeb && (
       <SettingsField
        className="py-2"
        label="Реакция веб-обоев на звук Windows"
@@ -133,6 +134,22 @@ export function WallpaperPlaybackSettings() {
          id={audioId}
          checked={playback.audioReactive}
          onCheckedChange={audioReactive => setWallpaperPlayback({...playback, audioReactive})}
+        />
+       }
+      />
+     )}
+     {supportsNativeWeb && (
+      <SettingsField
+       className="py-2"
+       label="Данные о музыке в веб-обоях"
+       description="Название и автор из текущего сеанса Windows доступны только активным веб-обоям."
+       descriptionMode="tooltip"
+       htmlFor={mediaId}
+       control={
+        <Switch
+         id={mediaId}
+         checked={playback.mediaMetadata}
+         onCheckedChange={mediaMetadata => setWallpaperPlayback({...playback, mediaMetadata})}
         />
        }
       />

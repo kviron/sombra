@@ -138,6 +138,7 @@ function SelectedBackground({preview, rotationProfile}: {preview: boolean; rotat
    pauseWhenHidden={playback.pauseWhenHidden}
    onError={key => setFailed(items => [...items.slice(-7), key])}
    audioReactive={playback.audioReactive && !preview}
+   mediaMetadata={playback.mediaMetadata && !preview}
   />
  );
 }

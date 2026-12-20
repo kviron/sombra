@@ -60,3 +60,18 @@ test('explicit on is kept; legacy, invalid and unreadable records do not become 
   assert.equal(open(saved).state().audioReactive, false);
  assert.equal(open(null, true).state().audioReactive, false);
 });
+
+test('media metadata is separately opt-in and persists only explicit true', () => {
+ assert.equal(open(null).state().mediaMetadata, false);
+ assert.equal(open(null, true).state().mediaMetadata, false);
+ assert.equal(open('{"audioReactive":true}').state().mediaMetadata, false);
+ assert.equal(open('{"mediaMetadata":"true"}').state().mediaMetadata, false);
+ const prefs = open(null);
+ prefs.save({...prefs.state(), mediaMetadata: true});
+ const enabled = open(JSON.stringify(prefs.observed.payload));
+ assert.equal(enabled.state().mediaMetadata, true);
+ enabled.save({...enabled.state(), mediaMetadata: false, audioReactive: true});
+ const disabled = open(JSON.stringify(enabled.observed.payload)).state();
+ assert.equal(disabled.mediaMetadata, false);
+ assert.equal(disabled.audioReactive, true);
+});

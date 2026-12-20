@@ -103,6 +103,7 @@ async function simulate({
   },
   '../model/video-frame-pacing': pacing,
   '../model/use-wallpaper-web-audio': {useWallpaperWebAudio() {}},
+  '../model/use-wallpaper-web-media': {useWallpaperWebMedia() {}},
   '../model/wallpaper-render-stats': {
    createWallpaperWebStats: () => ({
     reset() {},
