@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import path from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
@@ -10,14 +12,22 @@ import {once} from 'node:events';
 const realHelper = process.env.WORKSHOP_WEB_HELPER_EXE;
 const work = realHelper ? mkdtempSync(path.join(tmpdir(), 'sombra-web-catalog-fixture-')) : undefined;
 const children = new Map();
+async function closeChild({child, closed}) {
+ if (!child.stdin.destroyed) child.stdin.end('stop\n');
+ if (!await Promise.race([closed.then(() => true), delay(4000, false, {ref: false})])) {
+  child.kill();
+  await closed;
+ }
+}
 const packageFor = (id, incomplete = false) => 'SOMBRA-WEB/1\n' + JSON.stringify({
  version: 1, styles: [], images: [], scripts_unavailable: incomplete,
- html: '<style>body{margin:0}canvas{width:100vw;height:100vh}</style><canvas width="96" height="64"></canvas><script src="paint.js"></script>',
- scripts: [{name:'paint.js', text:'const gl=document.querySelector("canvas").getContext("webgl");if(gl){let phase=0;setInterval(()=>{phase=(phase+1)%64;gl.clearColor(phase/64,0.25,0.75,1);gl.clear(gl.COLOR_BUFFER_BIT)},40);}'}]
+ html: '<style>body{margin:0}canvas{width:100vw;height:100vh}</style><canvas width="96" height="64"></canvas><script src="js/paint.js"></script>',
+ scripts: [{name:'js/paint.js', text:'wallpaperRegisterAudioListener(bins=>{if(bins.length!==128 || bins.some(Boolean))throw Error(\'Not silent\');const gl=document.querySelector("canvas").getContext("webgl");if(gl){let phase=0;setInterval(()=>{phase=(phase+1)%64;gl.clearColor(phase/64,0.25,0.75,1);gl.clear(gl.COLOR_BUFFER_BIT)},40);}});'}]
 });
 async function control(command, args) {
  if (command === 'start_web_wallpaper_runtime') {
-  const file = path.join(work, args.id + '.bin');
+  const token = randomUUID();
+  const file = path.join(work, token + '.bin');
   writeFileSync(file, packageFor(args.id, args.id.startsWith('d')));
   const child = spawn(realHelper, ['--supervise', file, '96', '64'], {windowsHide:true, stdio:['pipe','pipe','ignore']});
   child.stdin.on('error', () => {});
@@ -32,19 +42,16 @@ async function control(command, args) {
    }
   });
   const closed=once(child,'close');
-  closed.then(() => {result?.reject(new Error('Test helper refused project.')); children.delete(args.id);});
-  children.set(args.id, {child, closed, next: pointer => {
+  closed.then(() => {result?.reject(new Error('Test helper refused project.')); children.delete(token);});
+  children.set(token, {child, closed, next: pointer => {
    if (result) throw new Error('Overlapping frame');
    return new Promise((resolve,reject) => {result={resolve,reject};child.stdin.write(pointer ? 'frame '+pointer.x+' '+pointer.y+'\n' : 'frame\n');});
   }});
-  return args.id;
+  return token;
  }
  const active=children.get(args.token);
  if (command === 'stop_web_wallpaper_runtime') {
-  if (active) {
-   active.child.stdin.end('stop\n');
-   await active.closed;
-  }
+  if (active) await closeChild(active);
  } else if (command === 'pause_web_wallpaper_runtime') {
   active?.child.stdin.write(args.paused ? 'pause\n' : 'resume\n');
  } else if (command === 'read_web_wallpaper_frame') {
@@ -125,7 +132,7 @@ try {
    {id: '8002', title: 'Script Wallpaper', kind: 'web', importKind: 'web', tags: []},
    {id: '8003', title: 'Missing CSS Wallpaper', kind: 'web', importKind: 'web', tags: []},
    {id: '8004', title: 'Broken Script Wallpaper', kind: 'web', importKind: 'web', tags: []},
-   {id: '8005', title: 'Nested Web Wallpaper', kind: 'web', importKind: 'web', tags: []},
+   {id: '8005', title: 'Mismatched Nested Web Wallpaper', kind: 'web', importKind: 'web', tags: []},
    {id: '8006', title: 'Mismatched Web Wallpaper', kind: 'web', importKind: 'web', tags: []},
    {id: '8007', title: 'Incomplete Web Wallpaper', kind: 'web', importKind: 'web', tags: []},
    {id: '8008', title: 'Encoded Web Wallpaper', kind: 'web', importKind: 'web', tags: []},
@@ -149,7 +156,7 @@ try {
      args.id === ids[8] ? '<canvas></canvas><script>/* Inline runtime required */</script>' :
      '<link rel="stylesheet" href="missing.css"><main>Missing CSS cannot replace active wallpaper</main>';
     const scripts = script || args.id === ids[5] || args.id === ids[7] ? [{name: 'paint.js', text: '// Native fixture'}] :
-     args.id === ids[4] ? [{name: 'js/visualizer.js', text: '// Not served by the current runtime'}] : [];
+     args.id === ids[4] ? [{name: 'js/Visualizer.js', text: '// Deliberately not the referenced ordinal route'}] : [];
     return new TextEncoder().encode('SOMBRA-WEB/1' + String.fromCharCode(10) + JSON.stringify({version: 1, html, styles: [], images: [], scripts, scripts_unavailable: args.id === ids[8]})).buffer;
    }
    if (command === 'remove_wallpaper') return undefined;
@@ -169,7 +176,7 @@ try {
  const applied = catalog.frameLocator('[data-wallpaper-transition=presented] [data-wallpaper-web]').locator('.test');
  await applied.waitFor({state: 'attached'});
  assert.equal(await dialog.isVisible(), true);
- for (const [title, id] of [['Nested Web Wallpaper', 'e'], ['Mismatched Web Wallpaper', 'f'], ['Incomplete Web Wallpaper', '0'], ['Encoded Web Wallpaper', '1'], ['Unavailable Script Wallpaper', '2']]) {
+ for (const [title, id] of [['Mismatched Nested Web Wallpaper', 'e'], ['Mismatched Web Wallpaper', 'f'], ['Incomplete Web Wallpaper', '0'], ['Encoded Web Wallpaper', '1'], ['Unavailable Script Wallpaper', '2']]) {
   await dialog.getByRole('button', {name: 'Установить: '+title, exact: true}).click();
   await catalog.waitForFunction(id => globalThis.webWallpaperCalls.some(
    ([command, assetId]) => command === 'remove_wallpaper' && assetId === id.repeat(32)), id);
@@ -242,6 +249,6 @@ try {
  console.log('Staged catalog Apply, prior wallpaper retention, CSS animation, offline sandbox, and reduced motion: PASS');
 } finally {
  await browser.close();
- for (const {child,closed} of children.values()) {child.stdin.end('stop\n'); await closed;}
+ for (const child of [...children.values()]) await closeChild(child);
  if (work) rmSync(work,{recursive:true,force:true});
 }

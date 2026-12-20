@@ -76,6 +76,12 @@ internal static class Renderer
         }
         Record();
         Isolation.Require(await Task.Run(input.ReadByte).WaitAsync(Program.Deadline)==1);
+        // Wallpaper Engine projects may call this API during startup. Provide
+        // one silent sample so those projects initialize with sound disabled.
+        // There is no microphone, loopback source, audio bridge or host permission.
+        await core.AddScriptToExecuteOnDocumentCreatedAsync(
+            "Object.defineProperty(window,'wallpaperRegisterAudioListener',{configurable:true,value:callback=>{" +
+            "if(typeof callback==='function')requestAnimationFrame(()=>callback(Array(128).fill(0)));}});");
         core.Navigate(Package.Entry);
         Isolation.Require(await ready.Task.WaitAsync(Program.Deadline));
         await Task.Delay(35);

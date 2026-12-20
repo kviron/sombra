@@ -4,5 +4,8 @@
   <TargetFramework>net10.0</TargetFramework>
   <ImplicitUsings>enable</ImplicitUsings>
  </PropertyGroup>
- <ItemGroup><Compile Include="../DepotDownloader/WorkshopPathPolicy.cs" Link="WorkshopPathPolicy.cs" /></ItemGroup>
+ <ItemGroup>
+  <Compile Include="../DepotDownloader/WorkshopPathPolicy.cs" Link="WorkshopPathPolicy.cs" />
+  <Compile Include="../DepotDownloader/WorkshopTree.cs" Link="WorkshopTree.cs" />
+ </ItemGroup>
 </Project>

@@ -9,10 +9,20 @@ static void Reject(Action action, string description)
     try { action(); } catch (IOException) { return; }
     throw new Exception(description);
 }
-foreach (var name in new[] {"project.json", "scene.pkg", "Ночное море.webm", "playback.mp4", "cover.GIF", "script.js", "module.mjs"})
-    Require(WorkshopPathPolicy.IsMedia(name), "Expected normal media " + name);
-foreach (var name in new[] {"nested/cover.png", "nested/scene.pkg", "other.pkg", ".hidden.jpg", "aux.jpg", "readme.txt", "nested/script.js", "script.js.exe", "dir:cover.png", "a.png "})
-    Require(!WorkshopPathPolicy.IsMedia(name), "Refuse non-media or disallowed name " + name);
+WorkshopTree.Validate([
+    ("index.html", false, null),
+    ("css/base.css", false, null),
+    ("js/library.mjs", false, null),
+    ("assets/Scenes/part.dat", false, null),
+    ("assets/unused.exe", false, null),
+    ("resources/empty", true, null),
+]);
+WorkshopTree.Validate(Enumerable.Range(0, 5000).Select(i => ($"assets/item-{i}.unknown", false, (string?)null)));
+Reject(() => WorkshopTree.Validate([("Folder/a", false, null), ("folder/b", false, null)]), "Reject ambiguous Windows casing");
+Reject(() => WorkshopTree.Validate([("Folder", false, null), ("Folder/a", false, null)]), "Reject file-directory conflict");
+Reject(() => WorkshopTree.Validate([("outside", false, "../foreign")]), "Don't materialize links");
+foreach (var name in new[] {"..", "../out", "nested/../../out", "/rooted", "nested/a:stream", "AUX.txt", "nested/a. ", "dir//a"})
+    Reject(() => WorkshopTree.Components(name), "Invalid Windows path is refused");
 const ulong large = 650UL * 1024 * 1024;
 Require(WorkshopPathPolicy.ReadStorageGrant(new StringReader("681574400\n"), large) == large, "A fresh declared payload above 512 MiB is admitted");
 Reject(() => WorkshopPathPolicy.ReadStorageGrant(new StringReader("681574399\n"), large), "Never accept a mismatched declared grant");
@@ -28,9 +38,21 @@ var root = Directory.CreateTempSubdirectory("sombra-policy-").FullName;
 try
 {
     var canonical = WorkshopPathPolicy.RequireEmptyRoot(root);
-    var file = WorkshopPathPolicy.MediaPath(canonical, "preview.jpg");
-    Require(Path.GetDirectoryName(file) == canonical, "Normal file is directly in staging");
-    Reject(() => WorkshopPathPolicy.MediaPath(canonical, "nested/preview.jpg"), "Reject nested destinations");
+    var file = Path.Combine(canonical, "preview.jpg");
+    if (OperatingSystem.IsWindows())
+    {
+        WorkshopTree.Prepare(canonical, "nested/unknown.extension", false);
+        using (var inert = WorkshopTree.Open(canonical, "nested/unknown.extension", fresh: true))
+            inert.Write([1, 2, 3]);
+        using (var inert = WorkshopTree.Open(canonical, "nested/unknown.extension", fresh: false))
+            Require(inert.ReadByte() == 1, "The writer kept inert bytes in the original nested path");
+        Reject(() => WorkshopTree.Open(canonical, "nested/unknown.extension", fresh: true).Dispose(), "Fresh output cannot truncate an existing file");
+        WorkshopTree.Prepare(canonical, "nested/empty-directory", true);
+        Require(Directory.Exists(Path.Combine(canonical, "nested", "empty-directory")), "Preserve explicit empty directories");
+        WorkshopTree.Prepare(canonical, "nested/empty.bin", false);
+        using (WorkshopTree.Open(canonical, "nested/empty.bin", fresh: true)) {}
+        Require(new FileInfo(Path.Combine(canonical, "nested", "empty.bin")).Length == 0, "Preserve zero-byte files");
+    }
     await using (var output = new MemoryStream())
     {
         await WorkshopPathPolicy.CopyBoundedAsync(new MemoryStream([1, 2, 3]), output, 3, 3, default);
@@ -38,11 +60,7 @@ try
     }
     await File.WriteAllBytesAsync(file, [1]);
     Reject(() => WorkshopPathPolicy.RequireEmptyRoot(root), "Existing staging data re-used");
-    if (OperatingSystem.IsLinux())
-    {
-        File.CreateSymbolicLink(Path.Combine(root, "symlink.jpg"), file);
-        Reject(() => WorkshopPathPolicy.MediaPath(canonical, "symlink.jpg"), "Rejected existing symbolically-linked destination");
-    }
+
 }
 finally { Directory.Delete(root, true); }
 Console.WriteLine("PASS bounded media, trust domains, staging and non-link destinations");

@@ -23,7 +23,8 @@ internal sealed class Package {
         int css = 0, raster = 0;
         string AddName(JsonElement item) {
             var name = item.GetProperty("name").GetString();
-            if (name is null || !NamePattern.IsMatch(name) || !names.Add(name) || names.Count >= 96) throw new InvalidDataException();
+            if (name is null || !name.Split('/').All(segment => NamePattern.IsMatch(segment)) ||
+                !names.Add(name) || names.Count >= 96) throw new InvalidDataException();
             return name;
         }
         foreach (var item in json.GetProperty("styles").EnumerateArray()) {
@@ -31,14 +32,14 @@ internal sealed class Package {
             if (!name.EndsWith(".css", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
             var value = GetText(item, "text", 512 * 1024 - css);
             css += value.Length;
-            result.Add(Origin + Uri.EscapeDataString(name), new Asset(value, "text/css; charset=utf-8"));
+            result.Add(ResourceUrl(name), new Asset(value, "text/css; charset=utf-8"));
         }
         if (json.TryGetProperty("scripts", out var scripts)) {
             foreach (var item in scripts.EnumerateArray()) {
                 var name = AddName(item);
                 var extension = Path.GetExtension(name);
                 if (!extension.Equals(".js", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".mjs", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
-                result.Add(Origin + Uri.EscapeDataString(name), new Asset(GetText(item, "text", MaximumBytes), "text/javascript; charset=utf-8"));
+                result.Add(ResourceUrl(name), new Asset(GetText(item, "text", MaximumBytes), "text/javascript; charset=utf-8"));
             }
         }
         foreach (var item in json.GetProperty("images").EnumerateArray()) {
@@ -48,10 +49,13 @@ internal sealed class Package {
             string mime = item.GetProperty("mime").GetString() ?? "";
             ParseImage(name, mime, image);
             if (image.Length > 2 * 1024 * 1024 || raster > 8 * 1024 * 1024) throw new InvalidDataException();
-            result.Add(Origin + Uri.EscapeDataString(name), new Asset(image, mime));
+            result.Add(ResourceUrl(name), new Asset(image, mime));
         }
         Items = result;
     }
+
+    private static string ResourceUrl(string name) =>
+        Origin + string.Join("/", name.Split('/').Select(Uri.EscapeDataString));
 
     private static byte[] GetText(JsonElement item, string key, int max) {
         var bytes = Utf8.GetBytes(item.GetProperty(key).GetString() ?? throw new InvalidDataException());

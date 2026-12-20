@@ -1,4 +1,5 @@
 use crate::{wallpaper_catalog, wallpapers, workshop_ownership::{self as ownership, MARKER}, workshop_video};
+use crate::workshop_tree::{self, PAYLOAD};
 use std::{fs, io, path::Path};
 use tauri::WebviewWindow;
 
@@ -42,8 +43,71 @@ pub(crate) fn hold_directory(path: &Path) -> Result<fs::File, String> {
     Ok(handle)
 }
 
+fn hold_parent_chain(root: &Path, path: &Path) -> Result<Vec<fs::File>, String> {
+    if !crate::workshop_tree::local_name(path) { return Err(UNAVAILABLE.into()); }
+    let mut held = vec![hold_directory(root)?];
+    let mut current = root.to_path_buf();
+    if let Some(parent) = path.parent() {
+        for part in parent.components() {
+            current.push(part.as_os_str());
+            held.push(hold_directory(&current)?);
+        }
+    }
+    Ok(held)
+}
+
+fn finish_hidden_tree(dir: &Path, id: &str) -> Result<(), String> {
+    let payload = dir.join(PAYLOAD);
+    let idx = ownership::index_path(dir);
+    if dir.read_dir().map_err(|_| UNAVAILABLE)?.any(|entry| !entry.is_ok_and(|entry|
+        matches!(entry.file_name().to_str(), Some(MARKER | ".sombra-tree-index.json" | PAYLOAD))))
+    {
+        return Err(UNAVAILABLE.into());
+    }
+    // The only index-free retry is a fully cleaned, still identity-bound wrapper.
+    if workshop_tree::index::absent(&payload) {
+        if !workshop_tree::index::absent(&idx) {
+            ownership::visit_tree(dir, id, |_| Ok(()))?;
+            fs::remove_file(&idx).map_err(|_| UNAVAILABLE)?;
+        }
+        return Ok(());
+    }
+    let payload_hold = hold_directory(&payload)?;
+    let identity = ownership::payload_identity(dir, id)?;
+    if crate::workshop_file::value_from_handle(&payload_hold, &payload)? != identity {
+        return Err(UNAVAILABLE.into());
+    }
+    let mut present = 0u64;
+    ownership::visit_tree(dir, id, |entry| {
+        if workshop_tree::check_record(&payload, &entry)? {
+            present = present.checked_add(1).ok_or(UNAVAILABLE)?;
+        }
+        Ok(())
+    })?;
+    let observed = workshop_tree::stream(&payload, |_, _| Ok(()))?;
+    if observed != present { return Err(UNAVAILABLE.into()); }
+
+    // The ledger was written in postorder. Each unlink authorizes the same
+    // physical handle; no name-based fallback after a successful open.
+    ownership::visit_tree(dir, id, |entry| {
+        if !workshop_tree::check_record(&payload, &entry)? { return Ok(()); }
+        let _parents = hold_parent_chain(&payload, &entry.path)?;
+        crate::workshop_file::delete_exact(&payload.join(&entry.path), entry.identity, entry.directory)
+    })?;
+    drop(payload_hold);
+    crate::workshop_file::delete_exact(&payload, identity, true)?;
+    fs::remove_file(&idx).map_err(|_| UNAVAILABLE)?;
+    Ok(())
+}
+
 fn finish_hidden(dir: &Path, id: &str, mut unlink: impl FnMut(&Path) -> io::Result<()>) -> Result<(), String> {
     let hold = hold_directory(dir)?;
+    if ownership::owns_full_tree(dir, id) {
+        finish_hidden_tree(dir, id)?;
+        fs::remove_file(dir.join(MARKER)).map_err(|_| UNAVAILABLE)?;
+        drop(hold);
+        return fs::remove_dir(dir).map_err(|_| UNAVAILABLE.into());
+    }
     let owned = ownership::owned_files(dir, id)?;
     let remaining = ownership::contents(dir, true)?;
     if remaining.iter().any(|name| owned.binary_search(name).is_err()) {
@@ -83,8 +147,7 @@ pub(crate) fn remove(cache: &Path, id: &str, unlink: impl FnMut(&Path) -> io::Re
 
 fn held_owned_target(target: &Path, id: &str) -> Result<fs::File, String> {
     let hold = hold_directory(target)?;
-    let owned = ownership::owned_files(target, id).map_err(|_| UNAVAILABLE)?;
-    if ownership::contents(target, true)? != owned {
+    if !ownership::current_contents_match(target, id).map_err(|_| UNAVAILABLE)? {
         return Err(UNAVAILABLE.into());
     }
     Ok(hold)

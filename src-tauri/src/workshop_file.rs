@@ -100,6 +100,14 @@ pub(crate) struct FileIdentity {
 
 #[cfg(windows)]
 pub(crate) fn value_from_handle(file: &File, path: &Path) -> Result<FileIdentity, String> {
+    windows_handle_details(file, path).map(|(identity, _)| identity)
+}
+
+#[cfg(windows)]
+fn windows_handle_details(
+    file: &File,
+    path: &Path,
+) -> Result<(FileIdentity, windows::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION), String> {
     use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
     use windows::Win32::{
         Foundation::HANDLE,
@@ -123,7 +131,7 @@ pub(crate) fn value_from_handle(file: &File, path: &Path) -> Result<FileIdentity
     let created = u64::from(info.ftCreationTime.dwHighDateTime) << 32
         | u64::from(info.ftCreationTime.dwLowDateTime);
     if index == 0 { return Err(UNAVAILABLE.into()); }
-    Ok(FileIdentity { volume: u64::from(info.dwVolumeSerialNumber), index, created: Some(created) })
+    Ok((FileIdentity { volume: u64::from(info.dwVolumeSerialNumber), index, created: Some(created) }, info))
 }
 
 #[cfg(unix)]
@@ -185,4 +193,134 @@ pub(crate) fn directory_identity(path: &Path) -> Result<FileIdentity, String> {
     let dir = options.open(path).map_err(|_| UNAVAILABLE)?;
     if !dir.metadata().map_err(|_| UNAVAILABLE)?.file_type().is_dir() { return Err(UNAVAILABLE.into()); }
     value_from_handle(&dir, path)
+}
+
+/// Dispose only the canonical, authorized entry on the handle that proves its identity.
+///
+/// The caller holds the parent tree in place. This neither grants recursive removal
+/// nor authorizes another entry at the same name.
+#[cfg(windows)]
+pub(crate) fn delete_exact(path: &Path, expected: FileIdentity, directory: bool) -> Result<(), String> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows::Win32::{
+        Foundation::HANDLE,
+        Storage::FileSystem::{
+            FileDispositionInfo, SetFileInformationByHandle, DELETE, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_READ_ATTRIBUTES,
+        },
+    };
+
+    if path.canonicalize().ok().as_deref() != Some(path)
+        || !path.file_name().is_some_and(|name| !name.to_string_lossy().contains(':'))
+    {
+        return Err(UNAVAILABLE.into());
+    }
+    // No write, rename/delete sharing, or following a leaf reparse point.
+    // Existing active file leases remain in force; a sharing conflict fails closed.
+    let file = OpenOptions::new()
+        .access_mode(DELETE.0 | FILE_READ_ATTRIBUTES.0)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .open(path)
+        .map_err(|_| UNAVAILABLE)?;
+    let (identity, information) = windows_handle_details(&file, path)?;
+    if identity != expected
+        || information.nNumberOfLinks != 1
+        || (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0) != directory
+    {
+        return Err(UNAVAILABLE.into());
+    }
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    unsafe {
+        SetFileInformationByHandle(
+            HANDLE(file.as_raw_handle()),
+            FileDispositionInfo,
+            (&disposition as *const FILE_DISPOSITION_INFO).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    }
+    .map_err(|_| UNAVAILABLE.into())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn delete_exact(_: &Path, _: FileIdentity, _: bool) -> Result<(), String> {
+    // A pathname unlink is not equivalent to verified, same-handle disposition.
+    Err(UNAVAILABLE.into())
+}
+
+#[cfg(all(test, windows))]
+mod disposal_tests {
+    use super::*;
+
+    fn scratch() -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("sombra-disposal-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&path).unwrap();
+        path.canonicalize().unwrap()
+    }
+
+    fn identity(path: &Path) -> FileIdentity {
+        value_from_handle(&open(path).unwrap(), path).unwrap()
+    }
+
+    #[test]
+    fn exact_file_disposition_does_not_delete_another_file_at_same_name() {
+        let root = scratch();
+        let entry = root.join("wallpaper.mp4");
+        let original = root.join("original.mp4");
+        fs::write(&entry, b"first fixture").unwrap();
+        let first = identity(&entry);
+        fs::rename(&entry, &original).unwrap();
+        fs::write(&entry, b"ordinary replacement fixture").unwrap();
+        assert!(delete_exact(&entry, first, false).is_err());
+        assert_eq!(fs::read(&entry).unwrap(), b"ordinary replacement fixture");
+        assert_eq!(fs::read(&original).unwrap(), b"first fixture");
+
+        let actual = identity(&entry);
+        assert!(delete_exact(&entry, actual, true).is_err());
+        delete_exact(&entry, actual, false).unwrap();
+        assert!(!entry.exists());
+        assert!(original.is_file());
+        fs::remove_file(original).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn may_dispose_exact_nested_empty_directory_but_never_its_parent_or_contents() {
+        let root = scratch();
+        let dir = root.join("nested");
+        let leaf = dir.join("payload.bin");
+        fs::create_dir(&dir).unwrap();
+        let expected = directory_identity(&dir).unwrap();
+        fs::write(&leaf, b"temporary fixture").unwrap();
+        assert!(delete_exact(&dir, expected, true).is_err());
+        assert!(leaf.is_file());
+        let guard = open(&leaf).unwrap();
+        let expected_leaf = value_from_handle(&guard, &leaf).unwrap();
+        assert!(delete_exact(&leaf, expected_leaf, false).is_err());
+        assert!(leaf.is_file());
+        drop(guard);
+        delete_exact(&leaf, expected_leaf, false).unwrap();
+        assert!(delete_exact(&dir, expected, false).is_err());
+        delete_exact(&dir, expected, true).unwrap();
+        assert!(!dir.exists());
+        assert!(root.is_dir());
+        fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn even_a_matching_identity_is_refused_when_there_is_another_named_link() {
+        let root = scratch();
+        let first = root.join("first.bin");
+        let second = root.join("second.bin");
+        fs::write(&first, b"ordinary shared file fixture").unwrap();
+        let expected = identity(&first);
+        if fs::hard_link(&first, &second).is_ok() {
+            assert!(delete_exact(&first, expected, false).is_err());
+            assert!(first.is_file() && second.is_file());
+            fs::remove_file(second).unwrap();
+        }
+        delete_exact(&first, expected, false).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
 }

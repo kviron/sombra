@@ -22,15 +22,20 @@ index 7f2bbfe..cb4d812 100644
 +            if (Instance.FileName == null)
 +                return; // A transient Workshop login cannot read or write account.config.
 diff --git a/DepotDownloader/ContentDownloader.cs b/DepotDownloader/ContentDownloader.cs
-index 967cc49..15d724d 100644
+index 967cc49..dc1cb04 100644
 --- a/DepotDownloader/ContentDownloader.cs
 +++ b/DepotDownloader/ContentDownloader.cs
-@@ -1 +1 @@
--// This file is subject to the terms and conditions defined
-+﻿// This file is subject to the terms and conditions defined
 @@ -10,0 +11 @@ using System.Net;
 +using System.Net.Http;
-@@ -341,0 +343,11 @@ namespace DepotDownloader
+@@ -74,2 +75,5 @@ namespace DepotDownloader
+-                    Directory.CreateDirectory(Path.Combine(installDir, CONFIG_DIR));
+-                    Directory.CreateDirectory(Path.Combine(installDir, STAGING_DIR));
++                    if (!Config.WorkshopSafe)
++                    {
++                        Directory.CreateDirectory(Path.Combine(installDir, CONFIG_DIR));
++                        Directory.CreateDirectory(Path.Combine(installDir, STAGING_DIR));
++                    }
+@@ -341,0 +346,11 @@ namespace DepotDownloader
 +            if (Config.WorkshopSafe && (details == null || details.consumer_appid != appId ||
 +                details.publishedfileid != publishedFileId || details.banned))
 +            {
@@ -42,17 +47,17 @@ index 967cc49..15d724d 100644
 +                throw new ContentDownloaderException("The Steam account does not have access to Wallpaper Engine.");
 +            }
 +
-@@ -378,0 +391,3 @@ namespace DepotDownloader
+@@ -378,0 +394,3 @@ namespace DepotDownloader
 +        private static string ContentPath(string folder, string name) =>
-+            Config.WorkshopSafe ? WorkshopPathPolicy.MediaPath(folder, name) : Path.Combine(folder, name);
++            Config.WorkshopSafe ? Path.Combine(folder, Path.Combine(WorkshopTree.Components(name))) : Path.Combine(folder, name);
 +
-@@ -380,0 +396,26 @@ namespace DepotDownloader
+@@ -380,0 +399,27 @@ namespace DepotDownloader
 +            if (Config.WorkshopSafe)
 +            {
 +                if (!WorkshopPathPolicy.IsAllowedSteamUri(url, out var source))
 +                    throw new ContentDownloaderException("Unsupported Workshop file host.");
 +
-+                var destination = WorkshopPathPolicy.MediaPath(Config.InstallDirectory, fileName);
++                WorkshopTree.Validate([(fileName, false, null)]);
 +                using var handler = new HttpClientHandler { AllowAutoRedirect = false };
 +                using var client = new HttpClient(handler);
 +                using var cancel = new CancellationTokenSource(TimeSpan.FromMinutes(10));
@@ -66,33 +71,38 @@ index 967cc49..15d724d 100644
 +
 +                Console.WriteLine("Downloading Workshop media");
 +                using var input = await response.Content.ReadAsStreamAsync(cancel.Token);
-+                using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
++                WorkshopTree.Prepare(Config.InstallDirectory, fileName, false);
++                using var output = WorkshopTree.Open(Config.InstallDirectory, fileName, fresh: true);
 +                await WorkshopPathPolicy.CopyBoundedAsync(input, output, granted, expected, cancel.Token);
 +                await output.FlushAsync(cancel.Token);
 +                Console.WriteLine("Download complete: Workshop media");
 +                return;
 +            }
 +
-@@ -422 +463,2 @@ namespace DepotDownloader
+@@ -421,2 +466,5 @@ namespace DepotDownloader
+-            Directory.CreateDirectory(Path.Combine(configPath, CONFIG_DIR));
 -            DepotConfigStore.LoadFromFile(Path.Combine(configPath, CONFIG_DIR, "depot.config"));
 +            if (!Config.WorkshopSafe)
++            {
++                Directory.CreateDirectory(Path.Combine(configPath, CONFIG_DIR));
 +                DepotConfigStore.LoadFromFile(Path.Combine(configPath, CONFIG_DIR, "depot.config"));
-@@ -428 +470 @@ namespace DepotDownloader
++            }
+@@ -428 +476 @@ namespace DepotDownloader
 -                if (steam3.steamUser.SteamID.AccountType != EAccountType.AnonUser && await steam3.RequestFreeAppLicense(appId))
 +                if (!Config.WorkshopSafe && steam3.steamUser.SteamID.AccountType != EAccountType.AnonUser && await steam3.RequestFreeAppLicense(appId))
-@@ -720 +762,3 @@ namespace DepotDownloader
+@@ -720 +768,3 @@ namespace DepotDownloader
 -            DepotConfigStore.Instance.InstalledManifestIDs.TryGetValue(depot.DepotId, out lastManifestId);
 +            if (!Config.WorkshopSafe)
 +            {
 +                DepotConfigStore.Instance.InstalledManifestIDs.TryGetValue(depot.DepotId, out lastManifestId);
-@@ -722,3 +766,3 @@ namespace DepotDownloader
+@@ -722,3 +772,3 @@ namespace DepotDownloader
 -            // In case we have an early exit, this will force equiv of verifyall next run.
 -            DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = INVALID_MANIFEST_ID;
 -            DepotConfigStore.Save();
 +                // In case we have an early exit, this will force equiv of verifyall next run.
 +                DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = INVALID_MANIFEST_ID;
 +                DepotConfigStore.Save();
-@@ -726,5 +770,6 @@ namespace DepotDownloader
+@@ -726,5 +776,6 @@ namespace DepotDownloader
 -            if (lastManifestId != INVALID_MANIFEST_ID)
 -            {
 -                // We only have to show this warning if the old manifest ID was different
@@ -104,35 +114,36 @@ index 967cc49..15d724d 100644
 +                    var badHashWarning = (lastManifestId != depot.ManifestId);
 +                    oldManifest = Util.LoadManifestFromFile(configDir, depot.DepotId, lastManifestId, badHashWarning);
 +                }
-@@ -859 +904,2 @@ namespace DepotDownloader
+@@ -859 +910,2 @@ namespace DepotDownloader
 -                    Util.SaveManifestToFile(configDir, newManifest);
 +                    if (!Config.WorkshopSafe)
 +                        Util.SaveManifestToFile(configDir, newManifest);
-@@ -872,0 +919,3 @@ namespace DepotDownloader
+@@ -873 +925,44 @@ namespace DepotDownloader
+-            var filesAfterExclusions = newManifest.Files.AsParallel().Where(f => TestIsFileIncluded(f.FileName)).ToList();
 +            if (Config.WorkshopSafe && oldManifest != null)
 +                throw new ContentDownloaderException("A fresh Workshop staging directory is required.");
 +
-@@ -873,0 +923,41 @@ namespace DepotDownloader
++            var filesAfterExclusions = Config.WorkshopSafe ? newManifest.Files.ToList()
++                : newManifest.Files.AsParallel().Where(f => TestIsFileIncluded(f.FileName)).ToList();
 +            if (Config.WorkshopSafe)
 +            {
-+                // Validate the full selected write set before processing any content file.
-+                // Unneeded nested files, directories and executable formats are never passed to the writer.
-+                filesAfterExclusions = filesAfterExclusions.Where(file =>
-+                    !file.Flags.HasFlag(EDepotFileFlag.Directory) && WorkshopPathPolicy.IsMedia(file.FileName)).ToList();
-+                if (filesAfterExclusions.Count is 0 or > WorkshopPathPolicy.FileLimit)
-+                    throw new ContentDownloaderException("Workshop item has no compatible bounded media files.");
-+
-+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
++                // Preserve all regular files and directories. Invalid or linked paths
++                // reject the item atomically; extensions are a player concern only.
++                if (filesAfterExclusions.Count == 0)
++                    throw new ContentDownloaderException("Workshop item has no files.");
++                WorkshopTree.Validate(filesAfterExclusions.Select(file =>
++                    (file.FileName, file.Flags.HasFlag(EDepotFileFlag.Directory), file.LinkTarget)));
 +                ulong total = 0;
-+                int chunks = 0;
 +                foreach (var file in filesAfterExclusions)
 +                {
-+                    if (!seen.Add(file.FileName) || file.TotalSize == 0 ||
-+                        file.TotalSize > (ulong)long.MaxValue - total ||
-+                        file.Chunks.Count > WorkshopPathPolicy.ChunkLimit - chunks)
++                    if (file.Flags.HasFlag(EDepotFileFlag.Directory))
 +                    {
-+                        throw new ContentDownloaderException("Workshop manifest exceeds the supported bounds.");
++                        if (file.TotalSize != 0 || file.Chunks.Count != 0)
++                            throw new ContentDownloaderException("Workshop directory unexpectedly contains file data.");
++                        continue;
 +                    }
++                    if (file.TotalSize > (ulong)long.MaxValue - total)
++                        throw new ContentDownloaderException("Workshop file length cannot be represented on this filesystem.");
 +
 +                    ulong end = 0;
 +                    foreach (var chunk in file.Chunks.OrderBy(chunk => chunk.Offset))
@@ -148,21 +159,33 @@ index 967cc49..15d724d 100644
 +                    if (end != file.TotalSize)
 +                        throw new ContentDownloaderException("Workshop file is incomplete.");
 +
-+                    chunks += file.Chunks.Count;
 +                    total += file.TotalSize;
 +                }
 +                WorkshopPathPolicy.ReserveStorage(total);
 +            }
 +
-@@ -881,2 +971,2 @@ namespace DepotDownloader
+@@ -881,2 +976,2 @@ namespace DepotDownloader
 -                var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
 -                var fileStagingPath = Path.Combine(stagingDir, file.FileName);
 +                var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
 +                var fileStagingPath = ContentPath(stagingDir, file.FileName);
-@@ -962 +1052 @@ namespace DepotDownloader
+@@ -884 +979,11 @@ namespace DepotDownloader
+-                if (file.Flags.HasFlag(EDepotFileFlag.Directory))
++                if (Config.WorkshopSafe)
++                {
++                    bool directory = file.Flags.HasFlag(EDepotFileFlag.Directory);
++                    WorkshopTree.Prepare(depot.InstallDir, file.FileName, directory);
++                    if (!directory)
++                    {
++                        downloadCounter.completeDownloadSize += file.TotalSize;
++                        depotCounter.completeDownloadSize += file.TotalSize;
++                    }
++                }
++                else if (file.Flags.HasFlag(EDepotFileFlag.Directory))
+@@ -962 +1067 @@ namespace DepotDownloader
 -                    var fileFinalPath = Path.Combine(depot.InstallDir, existingFileName);
 +                    var fileFinalPath = ContentPath(depot.InstallDir, existingFileName);
-@@ -972,2 +1062,5 @@ namespace DepotDownloader
+@@ -972,2 +1077,5 @@ namespace DepotDownloader
 -            DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = depot.ManifestId;
 -            DepotConfigStore.Save();
 +            if (!Config.WorkshopSafe)
@@ -170,17 +193,32 @@ index 967cc49..15d724d 100644
 +                DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = depot.ManifestId;
 +                DepotConfigStore.Save();
 +            }
-@@ -997,2 +1090,2 @@ namespace DepotDownloader
+@@ -997,2 +1105,2 @@ namespace DepotDownloader
 -            var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
 -            var fileStagingPath = Path.Combine(stagingDir, file.FileName);
 +            var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
 +            var fileStagingPath = ContentPath(stagingDir, file.FileName);
-@@ -1020,0 +1114 @@ namespace DepotDownloader
+@@ -1001 +1109 @@ namespace DepotDownloader
+-            if (File.Exists(fileStagingPath))
++            if (!Config.WorkshopSafe && File.Exists(fileStagingPath))
+@@ -1008 +1116 @@ namespace DepotDownloader
+-            var fileDidExist = fi.Exists;
++            var fileDidExist = !Config.WorkshopSafe && fi.Exists;
+@@ -1014 +1122 @@ namespace DepotDownloader
+-                using var fs = File.Create(fileFinalPath);
++                using var fs = Config.WorkshopSafe ? WorkshopTree.Open(depot.InstallDir, file.FileName, fresh: true) : File.Create(fileFinalPath);
+@@ -1020,0 +1129 @@ namespace DepotDownloader
 +                    if (Config.WorkshopSafe && WorkshopPathPolicy.IsStorageFailure(ex)) throw;
-@@ -1289 +1383 @@ namespace DepotDownloader
+@@ -1161 +1270 @@ namespace DepotDownloader
+-            if (fileIsExecutable && (!fileDidExist || oldManifestFile == null || !oldManifestFile.Flags.HasFlag(EDepotFileFlag.Executable)))
++            if (!Config.WorkshopSafe && fileIsExecutable && (!fileDidExist || oldManifestFile == null || !oldManifestFile.Flags.HasFlag(EDepotFileFlag.Executable)))
+@@ -1289,2 +1398,3 @@ namespace DepotDownloader
 -                        var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
+-                        fileStreamData.fileStream = File.Open(fileFinalPath, FileMode.Open);
 +                        var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
-@@ -1332 +1426 @@ namespace DepotDownloader
++                        fileStreamData.fileStream = Config.WorkshopSafe ? WorkshopTree.Open(depot.InstallDir, file.FileName, fresh: false)
++                            : File.Open(fileFinalPath, FileMode.Open);
+@@ -1332 +1442 @@ namespace DepotDownloader
 -                var fileFinalPath = Path.Combine(depot.InstallDir, file.FileName);
 +                var fileFinalPath = ContentPath(depot.InstallDir, file.FileName);
 diff --git a/DepotDownloader/DepotDownloader.csproj b/DepotDownloader/DepotDownloader.csproj
@@ -343,10 +381,10 @@ index 9104f33..884090b 100644
 +            }
 diff --git a/DepotDownloader/WorkshopPathPolicy.cs b/DepotDownloader/WorkshopPathPolicy.cs
 new file mode 100644
-index 0000000..1053606
+index 0000000..dc27f09
 --- /dev/null
 +++ b/DepotDownloader/WorkshopPathPolicy.cs
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,141 @@
 +// This file is subject to the terms and conditions defined
 +// in file 'LICENSE', which is part of this source code package.
 +using System;
@@ -361,36 +399,7 @@ index 0000000..1053606
 +
 +internal static class WorkshopPathPolicy
 +{
-+    internal const int FileLimit = 256;
-+    internal const int ChunkLimit = 16384;
 +    internal const ulong ChunkBytesLimit = 16UL * 1024 * 1024;
-+
-+    internal static bool IsPlainFile(string name)
-+    {
-+        if (string.IsNullOrEmpty(name) || name.Length > 160 || name[0] == '.' || name[0] == ' ' ||
-+            name[^1] == '.' || name[^1] == ' ' ||
-+            name.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format ||
-+                c is '/' or '\\' or ':' or '*' or '?' or '"' or '<' or '>' or '|'))
-+        {
-+            return false;
-+        }
-+
-+        // Win32 device names are invalid even with an ordinary media extension.
-+        var prefix = name.Split('.')[0].TrimEnd().ToUpperInvariant();
-+        if (prefix is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
-+            (prefix.Length == 4 && (prefix.StartsWith("COM", StringComparison.Ordinal) ||
-+                prefix.StartsWith("LPT", StringComparison.Ordinal)) &&
-+                "0123456789¹²³".Contains(prefix[3], StringComparison.Ordinal)))
-+        {
-+            return false;
-+        }
-+
-+        return true;
-+    }
-+
-+    internal static bool IsMedia(string name) =>
-+        IsPlainFile(name) && (name.Equals("project.json", StringComparison.OrdinalIgnoreCase) || name.Equals("scene.pkg", StringComparison.OrdinalIgnoreCase) ||
-+        Path.GetExtension(name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".mp4" or ".webm" or ".html" or ".htm" or ".css" or ".js" or ".mjs");
 +
 +    internal static string RequireEmptyRoot(string root)
 +    {
@@ -416,24 +425,6 @@ index 0000000..1053606
 +        }
 +
 +        return full;
-+    }
-+
-+    internal static string MediaPath(string folder, string name)
-+    {
-+        if (!IsMedia(name))
-+        {
-+            throw new IOException("Workshop file name was not accepted.");
-+        }
-+
-+        var parent = Path.GetFullPath(folder);
-+        var path = Path.GetFullPath(Path.Combine(parent, name));
-+        if (!string.Equals(Path.GetDirectoryName(path), parent, StringComparison.Ordinal) ||
-+            new FileInfo(path).LinkTarget != null)
-+        {
-+            throw new IOException("Workshop attempted to write outside its staging folder.");
-+        }
-+
-+        return path;
 +    }
 +
 +    internal static bool IsAllowedSteamUri(string value, out Uri uri)
@@ -660,6 +651,161 @@ index 0000000..42f1b11
 +        catch (Exception e) when (Retryable(e)) { }
 +    }
 +}
+diff --git a/DepotDownloader/WorkshopTree.cs b/DepotDownloader/WorkshopTree.cs
+new file mode 100644
+index 0000000..517a1ac
+--- /dev/null
++++ b/DepotDownloader/WorkshopTree.cs
+@@ -0,0 +1,149 @@
++// This file is subject to the terms and conditions defined
++// in file 'LICENSE', which is part of this source code package.
++using Microsoft.Win32.SafeHandles;
++using System;
++using System.Collections.Generic;
++using System.Linq;
++using System.IO;
++using System.Runtime.InteropServices;
++
++#nullable enable
++
++namespace DepotDownloader;
++
++internal static class WorkshopTree
++{
++    // Validate what the destination filesystem can represent, not the file type.
++    public static string[] Components(string name)
++    {
++        if (string.IsNullOrEmpty(name)) throw Invalid();
++        var parts = name.Split('/', '\\');
++        foreach (var part in parts)
++        {
++            if (part.Length is 0 or > 255 || part is "." or ".." || part[^1] is '.' or ' ' ||
++                part.Any(c => c < 32 || c is ':' or '*' or '?' or '"' or '<' or '>' or '|'))
++                throw Invalid();
++            var device = part.Split('.')[0].TrimEnd().ToUpperInvariant();
++            if (device is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
++                (device.Length == 4 && (device.StartsWith("COM") || device.StartsWith("LPT")) &&
++                 "0123456789¹²³".Contains(device[3])))
++                throw Invalid();
++        }
++        return parts;
++    }
++
++    public static void Validate(IEnumerable<(string Name, bool Directory, string? Link)> entries)
++    {
++        var names = new Dictionary<string, (string Spelling, bool Directory, bool Explicit)>(StringComparer.OrdinalIgnoreCase);
++        foreach (var entry in entries)
++        {
++            if (!string.IsNullOrEmpty(entry.Link)) throw Invalid();
++            var parts = Components(entry.Name);
++            string relative = "";
++            for (int i = 0; i < parts.Length; ++i)
++            {
++                bool leaf = i == parts.Length - 1;
++                bool dir = !leaf || entry.Directory;
++                relative = relative.Length == 0 ? parts[i] : relative + "/" + parts[i];
++                if (names.TryGetValue(relative, out var prior) &&
++                    (!string.Equals(prior.Spelling, relative, StringComparison.Ordinal) ||
++                     prior.Directory != dir || (leaf && prior.Explicit)))
++                    throw Invalid();
++                names[relative] = (relative, dir, leaf || prior.Explicit);
++            }
++        }
++    }
++
++    public static void Prepare(string root, string name, bool directory)
++    {
++        var parts = Components(name);
++        using var held = HoldParents(root, parts, directory ? parts.Length : parts.Length - 1, true);
++    }
++
++    public static FileStream Open(string root, string name, bool fresh)
++    {
++        var parts = Components(name);
++        using var held = HoldParents(root, parts, parts.Length - 1, false);
++        var path = Path.Combine(held.Last, parts[^1]);
++        // CreateNew never truncates an already existing file. An existing file is opened
++        // without following a reparse point; ownership and one physical link are checked.
++        var handle = OpenChecked(path, directory: false, fresh);
++        try { return new FileStream(handle, FileAccess.ReadWrite); }
++        catch { handle.Dispose(); throw; }
++    }
++
++    private static Held HoldParents(string root, string[] parts, int count, bool create)
++    {
++        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
++        var full = Path.GetFullPath(root);
++        var held = new Held();
++        try
++        {
++            var ancestors = new Stack<string>();
++            for (string? path = full; path is not null; path = Path.GetDirectoryName(path))
++                ancestors.Push(path);
++            while (ancestors.TryPop(out var ancestor))
++                held.Add(ancestor, OpenChecked(ancestor, directory: true, fresh: false));
++            for (int i = 0; i < count; i++)
++            {
++                var child = Path.Combine(held.Last, parts[i]);
++                if (create) Directory.CreateDirectory(child);
++                held.Add(child, OpenChecked(child, directory: true, fresh: false));
++            }
++            return held;
++        }
++        catch { held.Dispose(); throw; }
++    }
++
++    private static SafeFileHandle OpenChecked(string path, bool directory, bool fresh)
++    {
++        const uint ShareRead = 1, ShareWrite = 2, ReadAttributes = 0x80;
++        const uint GenericRead = 0x80000000, GenericWrite = 0x40000000;
++        const uint OpenExisting = 3, CreateNew = 1, BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
++        const uint Reparse = 0x400, Directory = 0x10;
++        var access = directory ? ReadAttributes : GenericRead | GenericWrite;
++        // No delete sharing: an opened component cannot be replaced or moved while used.
++        var handle = CreateFile(path, access, directory ? ShareRead | ShareWrite : 0,
++            0, fresh ? CreateNew : OpenExisting, OpenReparsePoint | (directory ? BackupSemantics : 0), 0);
++        if (handle.IsInvalid)
++        {
++            int error = Marshal.GetLastPInvokeError();
++            handle.Dispose();
++            throw new IOException("Workshop file or directory could not be opened.", unchecked((int)(0x80070000u | (uint)error)));
++        }
++        if (!GetFileInformationByHandle(handle, out var info) || (info.Attributes & Reparse) != 0 ||
++            ((info.Attributes & Directory) != 0) != directory || (!directory && info.Links != 1))
++        {
++            handle.Dispose();
++            throw Invalid();
++        }
++        return handle;
++    }
++
++    private static IOException Invalid() => new("Workshop manifest path is not representable as an ordinary local file.");
++
++    private sealed class Held : IDisposable
++    {
++        readonly List<SafeFileHandle> handles = new();
++        public string Last { get; private set; } = "";
++        public void Add(string path, SafeFileHandle handle) { Last = path; handles.Add(handle); }
++        public void Dispose() { foreach (var handle in Enumerable.Reverse(handles)) handle.Dispose(); }
++    }
++
++    [StructLayout(LayoutKind.Sequential)]
++    private struct FileInformation
++    {
++        public uint Attributes;
++        public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Modified;
++        public uint Serial, HighSize, LowSize, Links, HighIndex, LowIndex;
++    }
++
++    [DllImport("kernel32.dll", EntryPoint="CreateFileW", CharSet=CharSet.Unicode, SetLastError=true)]
++    private static extern SafeFileHandle CreateFile(string path, uint access, uint sharing, nint security,
++        uint disposition, uint attributes, nint template);
++
++    [DllImport("kernel32.dll", SetLastError=true)]
++    [return: MarshalAs(UnmanagedType.Bool)]
++    private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation info);
++}
++
 diff --git a/global.json b/global.json
 index 2bc13e8..1e7fdfa 100644
 --- a/global.json

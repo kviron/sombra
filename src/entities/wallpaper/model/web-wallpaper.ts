@@ -98,8 +98,9 @@ type Envelope = {version: 1; html: string; styles: Style[]; images: Raster[]; sc
 
 function nameOf(raw: string) {
  const name = raw.replace(/^\.\//, '');
- return /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,253}$/.test(name) && !name.endsWith('.') && !name.endsWith(' ')
-  ? name.toLowerCase()
+ const segments = name.split('/');
+ return segments.every(part => /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,253}$/.test(part) && !part.endsWith('.') && !part.endsWith(' '))
+  ? segments.join('/').toLowerCase()
   : undefined;
 }
 
@@ -109,9 +110,10 @@ const nativeOrigin = 'https://sombra-wallpaper.invalid/';
 const nativeEntry = nativeOrigin + '__sombra_entry.html';
 
 function nativeScriptUrl(name: string) {
- // Package.cs maps one literal basename to the exact escaped virtual URL.
- if (/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,252}[A-Za-z0-9]$/.test(name) && /\.(?:js|mjs)$/i.test(name))
-  return nativeOrigin + encodeURIComponent(name);
+ // The helper escapes path segments separately; it doesn't route arbitrary URLs.
+ const parts = name.split('/');
+ if (parts.every(part => /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,252}[A-Za-z0-9]$/.test(part)) && /\.(?:js|mjs)$/i.test(name))
+  return nativeOrigin + parts.map(encodeURIComponent).join('/');
 }
 
 function requiredScriptUrl(source: string) {
@@ -182,7 +184,7 @@ const cssFunctions = new Set(
 );
 const cssAtRules = new Set(['keyframes', '-webkit-keyframes', 'media', 'supports', 'container']);
 
-function localCss(text: string, images: ReadonlyMap<string, string>, remaining: number, inline = false) {
+function localCss(text: string, images: ReadonlyMap<string, string>, remaining: number, inline = false, source = nativeEntry) {
  // Remove comments before scanning. Do not allow CSS escapes, secondary token syntaxes,
  // or any function/at-rule that is not deliberately included here.
  const uncommented = text.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -197,7 +199,16 @@ function localCss(text: string, images: ReadonlyMap<string, string>, remaining: 
  return local.replace(
   /url\(\s*(?:"([^"\r\n]*)"|'([^'\r\n]*)'|([^()\s"'\\]+))\s*\)/gi,
   (original, double, single, plain) => {
-   const image = images.get(nameOf(double ?? single ?? plain) ?? '');
+   const raw = double ?? single ?? plain;
+   let resource: string | undefined;
+   if (typeof raw === 'string' && !raw.startsWith('/') && !/[:?#\\]/.test(raw)) {
+    try {
+     const url = new URL(raw, source);
+     if (url.origin === new URL(nativeOrigin).origin)
+      resource = nameOf(url.pathname.slice(1).split('/').map(decodeURIComponent).join('/'));
+    } catch { /* invalid asset references do not load anything */ }
+   }
+   const image = images.get(resource ?? '');
    const replacement = image ? 'url("' + image + '")' : 'url("data:,")';
    size += replacement.length - original.length;
    if (size > remaining) throw new Error('Стили веб-проекта больше допустимого размера.');
@@ -240,11 +251,11 @@ export function buildWorkshopWebDocument(text: string): string {
  let authoredCss = false;
  let declaredStylesheet = false;
 
- const addCss = (raw: string) => {
+ const addCss = (raw: string, source?: string) => {
   authoredCss = true;
   cssSize += raw.length;
   if (cssSize > maxCss) throw new Error('Веб-проект больше допустимого размера.');
-  const rewritten = localCss(raw, images, maxDocument - outputSize);
+  const rewritten = localCss(raw, images, maxDocument - outputSize, false, source);
   if (!rewritten.trim()) return;
   const parsed = new CSSStyleSheet();
   parsed.replaceSync(rewritten);
@@ -307,7 +318,7 @@ export function buildWorkshopWebDocument(text: string): string {
     if (name) {
      const stylesheet = styles.get(name);
      if (!stylesheet) throw new Error('В веб-проекте нет совместимых локальных стилей.');
-     addCss(stylesheet);
+     addCss(stylesheet, new URL(name.split('/').map(encodeURIComponent).join('/'), nativeEntry).href);
     }
    }
    return;

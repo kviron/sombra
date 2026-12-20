@@ -23,15 +23,13 @@ pub(crate) fn is_replacement_media(cache: &Path, id: &str, media: Option<&Path>)
     let Some(base) = crate::wallpaper_catalog::managed_workshop(cache).ok() else { return false; };
     let Some(replacements) = directory(&base, false) else { return false; };
     let target = replacements.join(id);
-    media.and_then(Path::parent) == Some(target.as_path()) && confirmed_copy(&target, id)
+    media.and_then(Path::parent).is_some_and(|dir| dir == target || dir == target.join(crate::workshop_tree::PAYLOAD)) && confirmed_copy(&target, id)
 }
 
 pub(crate) fn confirmed_copy(path: &Path, id: &str) -> bool {
     let Some(parent) = path.parent() else { return false; };
     if !direct_directory(parent, path) { return false; }
-    workshop_ownership::owned_files(path, id).ok()
-        .zip(workshop_ownership::contents(path, true).ok())
-        .is_some_and(|(receipt, actual)| receipt == actual)
+    workshop_ownership::present_for_catalog(path, id)
 }
 
 // Add coverage for presence of an unowned alternative, or an unexpected file after a receipt.

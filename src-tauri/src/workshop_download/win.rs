@@ -103,39 +103,6 @@ pub fn cancel(attempt: &str) {
     }
 }
 
-fn within_budget(dir: &Path, granted: u64) -> Result<(), DownloadError> {
-    let invalid = || DownloadError::from("Загрузчик оставил файлы неподдерживаемой структуры.");
-    let mut todo = vec![dir.to_path_buf()];
-    let mut bytes = 0_u64;
-    let mut seen = 0;
-    while let Some(dir) = todo.pop() {
-        let Ok(entries) = fs::read_dir(dir) else { return Err(invalid()); };
-        for entry in entries {
-            seen += 1;
-            if seen > 4096 {
-                return Err(invalid());
-            }
-            let Ok(entry) = entry else { return Err(invalid()); };
-            let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue; };
-            if meta.file_attributes() & 0x400 != 0 {
-                return Err(invalid()); // Never follow a junction, symlink or another reparse point.
-            }
-            if meta.is_dir() {
-                todo.push(entry.path());
-            } else if meta.is_file() {
-                let Some(total) = bytes.checked_add(meta.len()) else { return Err(invalid()); };
-                bytes = total;
-                if bytes > granted {
-                    return Err(LIMIT.into());
-                }
-            } else {
-                return Err(invalid());
-            }
-        }
-    }
-    Ok(())
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum StorageSignal {
     Request(Option<u64>),
@@ -189,14 +156,16 @@ pub async fn download(
     }
     // Keep the separately protected helper credential out of the media tree.
     let _ = fs::create_dir(session);
-    let artifact = staged_transfer(root, &base, id, &cancel, updates, Some(attempt_guard), |stage, folder, nonce| {
+    let mut artifact = staged_transfer(root, &base, id, &cancel, updates, Some(attempt_guard), |stage, folder, nonce| {
         silent(&exe).args(["-workshop-safe", "-app", "431960", "-pubfile", id, "-qr", "-dir"])
             .arg(folder).args(["-max-downloads", "4", "-session-dir"]).arg(session)
             .current_dir(stage)
             .stdout(Stdio::piped()).stdin(Stdio::piped())
             .env("SOMBRA_WORKSHOP_SPACE_NONCE", nonce).spawn()
     }).await?;
-    wallpaper_catalog::publish_workshop_download_unless(&base, &artifact.folder, id, retry, || cancel.is_cancelled())
+    // The producer is reaped; the OS now accounts for the bytes already written.
+    drop(artifact._reservation.take());
+    wallpaper_catalog::publish_workshop_download_unless(&base, &artifact.folder, id, retry, true, || cancel.is_cancelled())
         .map_err(|error| match error {
             wallpaper_catalog::WorkshopPublicationError::Canceled => DownloadError::canceled(),
             wallpaper_catalog::WorkshopPublicationError::Failed(error) => error.into(),
@@ -207,7 +176,7 @@ struct StagedArtifact {
     folder: PathBuf,
     // Field order keeps reservation alive during cleanup and publication.
     _stage: Staging,
-    _reservation: DiskReservation,
+    _reservation: Option<DiskReservation>,
     _attempt: Option<Attempt>,
 }
 
@@ -224,9 +193,11 @@ async fn staged_transfer(
     let mut stage = Staging::new(base)?;
     let folder = stage.0.join(id);
     fs::create_dir(&folder).map_err(|_| UNAVAILABLE)?;
+    let content = folder.join(crate::workshop_tree::PAYLOAD);
+    fs::create_dir(&content).map_err(|_| UNAVAILABLE)?;
     updates.send(Event::Preparing).map_err(|_| DownloadError::canceled())?;
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let mut child = launch(&stage.0, &folder, &nonce).map_err(|_| UNAVAILABLE)?;
+    let mut child = launch(&stage.0, &content, &nonce).map_err(|_| UNAVAILABLE)?;
     // Staging cannot be deleted while the child may still have a writer.
     stage.1 = false;
     let mut input = child.stdin.take();
@@ -236,14 +207,9 @@ async fn staged_transfer(
         let mut buffer = [0; 4096];
         let mut line = Vec::new();
         let mut dropped = false;
-        let mut budget = tokio::time::interval(Duration::from_secs(1));
         loop {
             let count = tokio::select! {
                 _ = cancel.cancelled() => return Err(DownloadError::canceled()),
-                _ = budget.tick() => {
-                    within_budget(&folder, reservation.as_ref().map_or(0, DiskReservation::amount))?;
-                    continue;
-                }
                 count = out.read(&mut buffer) => count.map_err(|_| FAILED)?,
             };
             if count == 0 {
@@ -291,7 +257,10 @@ async fn staged_transfer(
             return Err(FAILED.into());
         }
         let granted = reservation.as_ref().ok_or(FAILED)?.amount();
-        within_budget(&folder, granted)?;
+        let root = content.clone();
+        let size = tauri::async_runtime::spawn_blocking(move || crate::workshop_tree::Tree::inventory(&root, true))
+            .await.map_err(|_| FAILED)?.map_err(DownloadError::from)?.1;
+        if size > granted { return Err(LIMIT.into()); }
         Ok(())
     };
     let success = tokio::select! {
@@ -314,7 +283,7 @@ async fn staged_transfer(
     if cancel.is_cancelled() {
         return Err(DownloadError::canceled());
     }
-    Ok(StagedArtifact { folder, _stage: stage, _reservation: reservation.ok_or(FAILED)?, _attempt: attempt })
+    Ok(StagedArtifact { folder, _stage: stage, _reservation: Some(reservation.ok_or(FAILED)?), _attempt: attempt })
 }
 
 fn quarantine_until_child_stops(
@@ -365,6 +334,10 @@ mod tests {
             }
             [Console]::WriteLine('Download complete:')
         "#;
+        // Windows PowerShell 5's .NET Framework file APIs expect a DOS fixture path.
+        // This is only the test shell; the production .NET 10 helper accepts the canonical path.
+        let folder = folder.to_str().unwrap();
+        let folder = folder.strip_prefix(r"\\?\").unwrap_or(folder);
         silent(&ps).args(["-NoProfile", "-NonInteractive", "-Command", source])
             .env("SCENARIO", mode).env("NONCE", nonce).env("STAGE", folder)
             .stdout(Stdio::piped()).stdin(Stdio::piped()).spawn()
@@ -375,7 +348,8 @@ mod tests {
         tauri::async_runtime::block_on(async {
             for mode in ["known", "unknown", "disk", "cancel"] {
                 let temp = Staging::new(&std::env::temp_dir()).unwrap();
-                let root = temp.0.as_path();
+                let canonical = temp.0.canonicalize().unwrap();
+                let root = canonical.as_path();
                 fs::write(root.join("old"), "unchanged").unwrap();
                 let cancel = CancellationToken::new();
                 let mark = cancel.clone();
@@ -389,7 +363,7 @@ mod tests {
                     "known" | "unknown" => {
                         let staged = result.unwrap_or_else(|error| panic!("valid {mode} grant failed: {}", error.message));
                         assert!(DiskReservation::applies_in(root));
-                        assert!(staged.folder.join("project.json").is_file());
+                        assert!(staged.folder.join(crate::workshop_tree::PAYLOAD).join("project.json").is_file());
                         drop(staged);
                     }
                     "disk" => assert!(matches!(result, Err(error) if error.message == LIMIT)),

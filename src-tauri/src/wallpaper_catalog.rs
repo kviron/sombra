@@ -594,6 +594,9 @@ fn managed_project(base: &Path, id: &str) -> Option<Project> {
     let mut entry = read_managed_project(target.parent()?, id)?;
     if crate::workshop_retry::confirmed_copy(&target, id) {
         entry.item.managed = Some(true);
+        if entry.item.kind == "web" && !crate::workshop_ownership::owns_full_tree(&target, id) {
+            entry.item.retry_download = Some(true);
+        }
         entry.item.added_at = local_added_at(&target.join(crate::workshop_ownership::MARKER)).or(entry.item.added_at);
     } else {
         entry.item.legacy = Some(true);
@@ -614,9 +617,12 @@ pub(crate) fn managed_project_path(base: &Path, id: &str) -> Option<PathBuf> {
 }
 
 fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
-    if let Some(item) = project_at(base, id, managed_video_limit()) {
-        return Some(item);
-    }
+    let target = base.join(id);
+    let complete = crate::workshop_ownership::owns_full_tree(&target, id);
+    read_managed_project_layout(base, id, complete)
+}
+
+fn read_managed_project_layout(base: &Path, id: &str, complete: bool) -> Option<Project> {
     if !valid_id(id) {
         return None;
     }
@@ -624,6 +630,12 @@ fn read_managed_project(base: &Path, id: &str) -> Option<Project> {
     if !directory(&dir) || dir.canonicalize().ok()?.parent() != Some(base) {
         return None;
     }
+    let dir = if complete {
+        let content = dir.join(crate::workshop_tree::PAYLOAD);
+        if !crate::workshop_retry::direct_directory(&dir, &content) { return None; }
+        content
+    } else { dir };
+    if let Some(item) = read_project(&dir, id, managed_video_limit()) { return Some(item); }
     // A legacy Workshop entry can be a single direct media file without a manifest.
     // Do not guess if the folder contains multiple media files or execute any project.
     let mut candidates = fs::read_dir(&dir).ok()?
@@ -683,11 +695,11 @@ impl From<String> for WorkshopPublicationError {
 
 #[cfg(test)]
 fn publish_workshop_download(base: &Path, stage: &Path, id: &str, retry: bool) -> Result<CatalogItem, WorkshopPublicationError> {
-    publish_workshop_download_unless(base, stage, id, retry, || false)
+    publish_workshop_download_unless(base, stage, id, retry, false, || false)
 }
 
 pub(crate) fn publish_workshop_download_unless(
-    base: &Path, stage: &Path, id: &str, retry: bool, canceled: impl Fn() -> bool,
+    base: &Path, stage: &Path, id: &str, retry: bool, complete: bool, canceled: impl Fn() -> bool,
 ) -> Result<CatalogItem, WorkshopPublicationError> {
     if !valid_id(id) || stage.file_name().and_then(|n| n.to_str()) != Some(id)
         || stage.parent().and_then(Path::parent) != Some(base)
@@ -696,7 +708,7 @@ pub(crate) fn publish_workshop_download_unless(
     }
     let _operation = crate::workshop_video::MANAGED_MEDIA.lock().map_err(|_| BAD_ITEM)?;
     if canceled() { return Err(WorkshopPublicationError::Canceled); }
-    let entry = read_managed_project(stage.parent().ok_or(BAD_ITEM)?, id)
+    let entry = read_managed_project_layout(stage.parent().ok_or(BAD_ITEM)?, id, complete)
         .ok_or("Steam не вернул файлы этой загрузки.")?;
     let mut item = entry.item;
     let verified = || {
@@ -708,7 +720,7 @@ pub(crate) fn publish_workshop_download_unless(
             _ => None,
         }
     };
-    if retry && verified().is_none() {
+    if retry && !complete && verified().is_none() {
         return Err("Steam не передал файл живых обоев. Исходная копия осталась без изменений.".into());
     }
     let original = base.join(id);
@@ -721,16 +733,20 @@ pub(crate) fn publish_workshop_download_unless(
     };
     let _parent = crate::workshop_removal::hold_directory(target.parent().ok_or(BAD_ITEM)?)?;
     if fs::symlink_metadata(&target).is_ok() { return Err(BAD_ITEM.into()); }
-    crate::workshop_ownership::clear_helper_staging_metadata(stage).map_err(|reason| reason.message())?;
-    let receipt = crate::workshop_ownership::mark_published(stage, id);
-    if retry && receipt.is_err() { return Err("Загруженные файлы не прошли проверку. Исходная копия не изменена.".into()); }
+    let receipt = if complete {
+        crate::workshop_ownership::mark_full_tree(base.parent().ok_or(BAD_ITEM)?, stage, id)
+    } else {
+        crate::workshop_ownership::clear_helper_staging_metadata(stage).map_err(|reason| reason.message())?;
+        crate::workshop_ownership::mark_published(stage, id)
+    };
+    if (complete || retry) && receipt.is_err() { return Err("Загруженные файлы не прошли проверку. Исходная копия не изменена.".into()); }
     let marked = receipt.is_ok();
     // The under-gate rename is the irreversible publication boundary.
     if canceled() { return Err(WorkshopPublicationError::Canceled); }
     fs::rename(stage, &target).map_err(|_| "Не удалось сохранить загруженные обои.")?;
     item.managed = marked.then_some(true);
     item.rotation_key = entry.media.as_deref().and_then(Path::file_name)
-        .and_then(|name| rotation_key(&target.join(name), item.import_kind));
+        .and_then(|name| rotation_key(&if complete { target.join(crate::workshop_tree::PAYLOAD).join(name) } else { target.join(name) }, item.import_kind));
     if marked {
         item.added_at = local_added_at(&target.join(crate::workshop_ownership::MARKER)).or(item.added_at);
     }
@@ -1286,6 +1302,50 @@ mod tests {
     }
 
     #[test]
+    fn complete_workshop_tree_preserves_inert_files_and_deletes_only_recorded_copy() {
+        let tmp = std::env::temp_dir().join(format!("sombra-complete-tree-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&tmp).unwrap();
+        let cache = tmp.canonicalize().unwrap();
+        let base = managed_workshop(&cache).unwrap();
+        let stage = base.join(".stage-origin/902");
+        let payload = stage.join(crate::workshop_tree::PAYLOAD);
+        fs::create_dir_all(payload.join("css")).unwrap();
+        fs::create_dir_all(payload.join("assets/empty")).unwrap();
+        fs::write(payload.join("project.json"), br#"{"type":"web","file":"index.html"}"#).unwrap();
+        fs::write(payload.join("index.html"), b"<main>fixture</main>").unwrap();
+        fs::write(payload.join("css/site.css"), b"body{color:blue}").unwrap();
+        // Opaque regular content never reaches a renderer or the launcher.
+        fs::write(payload.join("assets/original.exe"), b"inert fixture; not an executable").unwrap();
+        fs::write(payload.join("assets/zero"), []).unwrap();
+        let item = publish_workshop_download_unless(&base, &stage, "902", false, true, || false).unwrap();
+        assert_eq!(item.managed, Some(true));
+        let wrapper = managed_project_path(&base, "902").unwrap();
+        let data = wrapper.join(crate::workshop_tree::PAYLOAD);
+        assert_eq!(fs::read(data.join("css/site.css")).unwrap(), b"body{color:blue}");
+        assert_eq!(fs::read(data.join("assets/original.exe")).unwrap(), b"inert fixture; not an executable");
+        assert!(data.join("assets/empty").is_dir());
+        assert_eq!(fs::metadata(data.join("assets/zero")).unwrap().len(), 0);
+        assert_eq!(catalog_project(&cache, "902", false).unwrap().media, Some(data.join("index.html")));
+        fs::write(data.join("assets/sidecar"), b"not owned").unwrap();
+        assert!(crate::workshop_removal::remove(&cache, "902", |path| fs::remove_file(path)).is_err());
+        assert_eq!(fs::read(data.join("assets/sidecar")).unwrap(), b"not owned");
+        fs::remove_file(data.join("assets/sidecar")).unwrap();
+        let original = data.join("assets/original.exe");
+        let old = cache.join("original-held-outside");
+        fs::rename(&original, &old).unwrap();
+        fs::write(&original, b"inert fixture; not an executable").unwrap();
+        assert!(crate::workshop_removal::remove(&cache, "902", |path| fs::remove_file(path)).is_err());
+        assert_eq!(fs::read(&original).unwrap(), fs::read(&old).unwrap(), "same bytes do not establish ownership");
+        fs::remove_file(&original).unwrap();
+        fs::rename(&old, &original).unwrap();
+
+        assert_eq!(crate::workshop_removal::remove(&cache, "902", |path| fs::remove_file(path)).unwrap(),
+            crate::workshop_removal::RemovalOutcome::Removed);
+        assert!(!wrapper.exists());
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
     fn canceled_before_or_at_publication_boundary_never_renames_stage() {
         let tmp = std::env::temp_dir().join(format!("sombra-cancel-publication-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&tmp).unwrap();
@@ -1295,7 +1355,7 @@ mod tests {
             fs::create_dir_all(&stage).unwrap();
             fs::write(stage.join("Clouds.webm"), b"\x1a\x45\xdf\xa3fixture").unwrap();
             let checks = std::cell::Cell::new(0);
-            let result = publish_workshop_download_unless(&base, &stage, "222", false, || {
+            let result = publish_workshop_download_unless(&base, &stage, "222", false, false, || {
                 let next = checks.get() + 1;
                 checks.set(next);
                 next == on_check
@@ -1312,7 +1372,7 @@ mod tests {
         std::thread::scope(|scope| {
             let started = scope.spawn(|| {
                 start.wait();
-                publish_workshop_download_unless(&base, &stage, "223", false, || {
+                publish_workshop_download_unless(&base, &stage, "223", false, false, || {
                     canceled.load(std::sync::atomic::Ordering::Acquire)
                 })
             });

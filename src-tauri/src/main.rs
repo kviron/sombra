@@ -21,6 +21,7 @@ mod workshop_removal;
 mod workshop_retry;
 mod workshop_reference;
 mod workshop_ownership;
+mod workshop_tree;
 mod state_events;
 mod attachment_download;
 mod attachment_cache;

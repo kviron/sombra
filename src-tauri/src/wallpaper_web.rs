@@ -1,4 +1,4 @@
-//! Package only direct, bounded offline HTML/CSS and raster inputs; never load the
+//! Package only bounded, explicitly permitted offline inputs; never load the
 //! original document as a browser page, start a process, or expose a path by IPC.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
@@ -56,6 +56,17 @@ fn plain_name(name: &str) -> bool {
         && crate::wallpapers::direct_file(name)
 }
 
+/// A path inside a package is only a resource identifier, never an OS path
+/// supplied directly by the browser. No links, roots or parents are accepted.
+fn resource_name(path: &Path) -> Option<String> {
+    if !crate::workshop_tree::local_name(path) { return None; }
+    let segments = path.components().map(|name| {
+        let name = name.as_os_str().to_str()?;
+        plain_name(name).then_some(name)
+    }).collect::<Option<Vec<_>>>()?;
+    Some(segments.join("/"))
+}
+
 pub(crate) fn candidate(dir: &Path, name: &str) -> Option<PathBuf> {
     if !plain_name(name) || !matches!(extension(name)?.as_str(), "html" | "htm") {
         return None;
@@ -66,7 +77,8 @@ pub(crate) fn candidate(dir: &Path, name: &str) -> Option<PathBuf> {
 }
 
 fn read_direct(dir: &Path, path: &Path, limit: u64) -> Result<Vec<u8>, String> {
-    if path.parent() != Some(dir) || path.canonicalize().ok().as_deref() != Some(path) {
+    if !path.strip_prefix(dir).ok().is_some_and(crate::workshop_tree::local_name)
+        || path.canonicalize().ok().as_deref() != Some(path) {
         return Err(INVALID.into());
     }
     let file = crate::workshop_file::open(path).map_err(|_| INVALID)?;
@@ -165,20 +177,26 @@ pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
     let mut names = HashSet::new();
     let (mut text, mut bytes, mut pixels) = (0u64, 0u64, 0u64);
     let mut script_bytes = 0u64;
-    for (i, entry) in fs::read_dir(dir).map_err(|_| INVALID)?.take(MAX_FILES + 1).enumerate() {
-        if i >= MAX_FILES { return Err(INVALID.into()); }
-        let entry = entry.map_err(|_| INVALID)?;
-        let Ok(name) = entry.file_name().into_string() else { continue; };
-        if !plain_name(&name) { continue; }
-        let Some(ext) = extension(&name) else { continue; };
+    // Inventory includes opaque/unsupported downloads, but only these explicitly
+    // supported rendering types are read into the isolated compatibility bundle.
+    let mut render_resources = 0usize;
+    crate::workshop_tree::stream(dir, |record, _| {
+        if record.directory { return Ok(()); }
+        let entry = record.path;
+        let Some(name) = resource_name(&entry) else { return Ok(()); };
+        let Some(ext) = extension(&name) else { return Ok(()); };
+        if !matches!(ext.as_str(), "css" | "js" | "mjs" | "png" | "jpg" | "jpeg" | "webp") { return Ok(()); }
+        render_resources += 1;
+        if render_resources >= MAX_FILES { return Err(INVALID.into()); }
+        let path = dir.join(&entry);
         if ext == "css" {
             if package.styles.len() >= 12 || !names.insert(name.to_ascii_lowercase()) { return Err(INVALID.into()); }
-            let file = read_text(dir, &entry.path(), MAX_CSS.saturating_sub(text))?;
+            let file = read_text(dir, &path, MAX_CSS.saturating_sub(text))?;
             text += file.len() as u64;
             package.styles.push(Style { name, text: file });
         } else if matches!(ext.as_str(), "js" | "mjs") {
             if !names.insert(name.to_ascii_lowercase()) { return Err(INVALID.into()); }
-            match read_text(dir, &entry.path(), MAX_BYTES.saturating_sub(script_bytes)) {
+            match read_text(dir, &path, MAX_BYTES.saturating_sub(script_bytes)) {
                 Ok(text) => {
                     script_bytes += text.len() as u64;
                     package.scripts.push(Style { name, text });
@@ -188,14 +206,15 @@ pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
             }
         } else if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
             if package.images.len() >= 24 || !names.insert(name.to_ascii_lowercase()) { return Err(INVALID.into()); }
-            let data = read_direct(dir, &entry.path(), MAX_IMAGE.min(MAX_RASTER_TOTAL.saturating_sub(bytes)))?;
+            let data = read_direct(dir, &path, MAX_IMAGE.min(MAX_RASTER_TOTAL.saturating_sub(bytes)))?;
             let (mime, count) = raster(&data).ok_or(INVALID)?;
             bytes += data.len() as u64;
             pixels += count;
             if pixels > MAX_RASTER_PIXELS { return Err(INVALID.into()); }
             package.images.push(Image { name, mime, base64: STANDARD.encode(data) });
         }
-    }
+        Ok(())
+    })?;
     package.styles.sort_by(|a, b| a.name.cmp(&b.name));
     package.images.sort_by(|a, b| a.name.cmp(&b.name));
     package.scripts.sort_by(|a, b| a.name.cmp(&b.name));
@@ -241,6 +260,26 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    #[test]
+    fn nested_render_assets_are_bundled_but_opaque_original_files_are_not() {
+        let dir = std::env::temp_dir().join(format!("sombra-web-nested-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join("css")).unwrap();
+        fs::create_dir_all(dir.join("js")).unwrap();
+        fs::create_dir_all(dir.join("extra")).unwrap();
+        fs::write(dir.join("index.html"), b"<link rel='stylesheet' href='css/base.css'><script src='js/main.js'></script>").unwrap();
+        fs::write(dir.join("css/base.css"), b"body{color:blue}").unwrap();
+        fs::write(dir.join("js/main.js"), b"document.body.textContent='fixture';").unwrap();
+        fs::write(dir.join("extra/inert.exe"), b"opaque fixture bytes, not an executable").unwrap();
+        let root = dir.canonicalize().unwrap();
+        let data = bundle(&root.join("index.html")).unwrap();
+        let package: serde_json::Value = serde_json::from_slice(&data[MAGIC.len()..]).unwrap();
+        assert_eq!(package["styles"][0]["name"], "css/base.css");
+        assert_eq!(package["scripts"][0]["name"], "js/main.js");
+        assert!(!std::str::from_utf8(&data).unwrap().contains("opaque fixture bytes"));
+        assert!(root.join("extra/inert.exe").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn package_refuses_hardlinked_project_files() {
         let temp = Fixture::new();

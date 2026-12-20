@@ -126,6 +126,13 @@ impl DiskReservation {
         Self::grant(root, expected, 0, || available_space(&stage))
     }
 
+    pub(crate) fn reserve_metadata(root: &Path, location: &Path, expected: u64) -> Result<Self, String> {
+        let root = root.canonicalize().map_err(|_| LOW_SPACE)?;
+        let location = location.canonicalize().map_err(|_| LOW_SPACE)?;
+        if !location.starts_with(&root) { return Err(LOW_SPACE.into()); }
+        Self::grant(root, Some(expected), 0, || available_space(&location))
+    }
+
     #[cfg(all(windows, target_arch = "x86_64"))]
     pub(crate) fn amount(&self) -> u64 { self.amount }
 
