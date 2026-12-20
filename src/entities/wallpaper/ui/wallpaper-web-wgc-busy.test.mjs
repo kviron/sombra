@@ -7,12 +7,12 @@ const filename = new URL('./wallpaper-web.tsx', import.meta.url);
 const body = readFileSync(filename, 'utf8')
  .split('  const controller = new AbortController();')[1]
  .split(' }, [url, assetId]);')[0];
-const constants = readFileSync(filename, 'utf8').split('const resizeFailure =')[1].split('\r').join('').split('/**')[0];
+const constants = readFileSync(filename, 'utf8').split('const slotBusy =')[1].split('\r').join('').split('/**')[0];
 const setup = new Function(
  'env',
  stripTypeScriptTypes(`function mount(env){
 const {window, tauri, assetId, url, paused, wakeWgcRetry, nativeReady, nativeFailed, notify, fetch, setLoaded, setRuntime, setStaging, WorkshopWebRuntimeRequired, readWorkshopWebDocument, retryAnchor, document, MutationObserver, captureFrameRate} = env;
-const resizeFailure =${constants}
+const slotBusy =${constants}
 const controller = new AbortController();${body}}`) + ';return mount(env)'
 );
 const busy = 'WGC_SLOT_BUSY';
@@ -187,23 +187,16 @@ test('pause during waiting spends no attempts; resume starts an eligible retry',
  assert.equal(x.latest.staging.token, 'recovered');
  await x.cleanup();
 });
-test('selected fast path with opacity error preserves fallback without retry; resize stays one shot', async () => {
- for (const [error, total] of [
-  ['unsupported WGC extent or opacity', 1],
-  ['WGC_WINDOW_RESIZED', 2]
- ]) {
-  const x = await harness(['old-raw', null]);
-  x.env.nativeReady.current('old-raw');
-  x.env.nativeFailed.current('old-raw', new Error(error));
-  await flush();
-  x.env.nativeReady.current('fallback');
-  while (await x.tick()) {
-   /* Drain retry timers. */
-  }
-  assert.equal(x.n('startWgc'), total);
-  assert.equal(x.latest.runtime.token, 'fallback');
-  await x.cleanup();
- }
+test('selected fast path with opacity error preserves fallback without retry', async () => {
+ const x = await harness(['old-raw']);
+ x.env.nativeReady.current('old-raw');
+ x.env.nativeFailed.current('old-raw', new Error('unsupported WGC extent or opacity'));
+ await flush();
+ x.env.nativeReady.current('fallback');
+ assert.equal(await x.tick(), false);
+ assert.equal(x.n('startWgc'), 1);
+ assert.equal(x.latest.runtime.token, 'fallback');
+ await x.cleanup();
 });
 test('cleanup cancels timers and uses owned stop only', async () => {
  const x = await harness([busy]);

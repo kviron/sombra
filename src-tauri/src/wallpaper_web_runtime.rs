@@ -327,8 +327,6 @@ mod win {
         struct Flight<'a>(&'a std::sync::atomic::AtomicBool,bool);
         impl Drop for Flight<'_>{fn drop(&mut self){if !self.1 {self.0.store(false,Ordering::Release);}}}
         let mut flight=Flight(&raw.pending,false);
-        let size=window.inner_size().map_err(|_|UNAVAILABLE)?;
-        if (size.width,size.height)!=(raw.job.width,raw.job.height){return Err("WGC_WINDOW_RESIZED".into());}
         let epoch = raw.capture.set_measurement(measure);
         let mut clock=measure.then(Instant::now);
         let mut stage=||clock.as_mut().map_or(0, |before|{
@@ -349,12 +347,12 @@ mod win {
             value=read=>value.map_err(|_|FRAME_FAILED)?,
         };
         let capture_us=stage();
-        let latest=window.inner_size().map_err(|_|UNAVAILABLE)?;
-        if (latest.width,latest.height)!=(size.width,size.height){return Err("WGC_WINDOW_RESIZED".into());}
         if raw.paused.load(Ordering::Acquire)||!raw.capture.current(){return Err(UNAVAILABLE.into());}
         let data = data?;
         let producer = data.producer().filter(|sample| measure && sample.epoch == epoch);
-        let host=wgc::post(window,raw.doc,token,seq,size.width,size.height,data,raw.job.stop.clone(),measure).await?;
+        // Capture belongs to the isolated helper, not the resizable host viewport.
+        // The browser covers the viewport with this fixed source without restarting it.
+        let host=wgc::post(window,raw.doc,token,seq,raw.job.width,raw.job.height,data,raw.job.stop.clone(),measure).await?;
         flight.1=true;
         let post_us=stage();
         Ok(measure.then_some(WgcStageTiming{pointer_us,capture_us,post_us,

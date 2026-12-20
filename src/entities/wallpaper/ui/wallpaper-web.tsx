@@ -5,7 +5,6 @@ import {readWorkshopWebDocument, WorkshopWebRuntimeRequired} from '../model/web-
 import {WallpaperWebRuntime} from './wallpaper-web-runtime';
 
 type NativeRuntime = {url: string; token: string; raw: boolean};
-const resizeFailure = 'WGC_WINDOW_RESIZED';
 const slotBusy = 'WGC_SLOT_BUSY';
 const maxBusyRetries = 4;
 
@@ -116,7 +115,6 @@ export function WallpaperWeb({
   let owned: NativeRuntime | undefined;
   let retry: NativeRuntime | undefined;
   let switching = false;
-  let resizeRetry = false;
   let busyRetries = 0;
   let pngReady = false;
   let startingRetry = false;
@@ -156,10 +154,8 @@ export function WallpaperWeb({
    }
   };
   const disarmRetry = () => {
-   resizeRetry = false;
    busyRetries = 0;
    window.clearTimeout(timer);
-   window.removeEventListener('resize', armRetry);
    document.removeEventListener('visibilitychange', armRetry);
    transitionObserver?.disconnect();
    transitionObserver = undefined;
@@ -176,7 +172,7 @@ export function WallpaperWeb({
    return false;
   };
   const canRetry = () =>
-   (resizeRetry || busyRetries > 0) &&
+   busyRetries > 0 &&
    pngReady &&
    !!owned &&
    !owned.raw &&
@@ -184,7 +180,7 @@ export function WallpaperWeb({
    !controller.signal.aborted &&
    !paused.current &&
    !document.hidden &&
-   (busyRetries === 0 || busyLayerReady());
+   busyLayerReady();
   const armRetry = () => {
    if (!canRetry()) return;
    window.clearTimeout(timer);
@@ -192,9 +188,7 @@ export function WallpaperWeb({
     if (!assetId || !canRetry()) return;
     // A previous crossfade layer keeps the sole WGC slot until it is removed.
     // Retry only that transient result; an unsupported stream stays on PNG.
-    const wasBusy = busyRetries > 0;
-    if (wasBusy) busyRetries--;
-    else resizeRetry = false; // One WGC attempt for this resize.
+    busyRetries--;
     startingRetry = true;
     const {token, busy} = await startRaw(assetId);
     startingRetry = false;
@@ -203,13 +197,12 @@ export function WallpaperWeb({
      return;
     }
     if (!token) {
-     if (wasBusy && busy && busyRetries > 0) armRetry();
+     if (busy && busyRetries > 0) armRetry();
      else disarmRetry();
      return;
     }
-    if (paused.current || document.hidden || (wasBusy && !busyLayerReady())) {
-     if (wasBusy) busyRetries++;
-     else resizeRetry = true;
+    if (paused.current || document.hidden || !busyLayerReady()) {
+     busyRetries++;
      void stop({token, raw: true});
      return;
     }
@@ -249,12 +242,6 @@ export function WallpaperWeb({
     void stop(failed);
     notify.current.onError(reason);
     return;
-   }
-   resizeRetry = reason?.message === resizeFailure;
-   if (resizeRetry) {
-    wakeWgcRetry.current = armRetry;
-    window.addEventListener('resize', armRetry);
-    document.addEventListener('visibilitychange', armRetry);
    }
    switching = true;
    void stop(failed)

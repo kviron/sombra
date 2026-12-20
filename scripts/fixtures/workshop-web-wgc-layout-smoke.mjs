@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const origin = process.env.SOMBRA_URL || 'http://127.0.0.1:1420';
-const retryResize = process.argv.includes('--resize-retry');
 const fixture =
  '<!doctype html><meta charset="utf-8"><div id="fixture"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script>';
 const browser = await chromium.launch({executablePath: process.env.CHROME_PATH, args: ['--no-sandbox']});
@@ -17,8 +16,7 @@ try {
   if (u.pathname === '/wgc-layout-fixture') return route.fulfill({body: fixture, contentType: 'text/html'});
   return route.continue();
  });
- await page.addInitScript(retry => {
-  globalThis.testResizeRetry = retry;
+ await page.addInitScript(() => {
   globalThis.calls = [];
   globalThis.isTauri = true;
   const eventTarget = new EventTarget();
@@ -37,15 +35,10 @@ try {
    metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main', windowLabel: 'main'}},
    async invoke(name, args) {
     globalThis.calls.push({name, args});
-    if (name === 'start_web_wallpaper_wgc')
-     return globalThis.testResizeRetry && globalThis.breakWgc ? 'mock-wgc-resized' : 'mock-wgc';
+    if (name === 'start_web_wallpaper_wgc') return 'mock-wgc';
     if (name === 'start_web_wallpaper_runtime') return 'mock-png';
     if (name === 'read_web_wallpaper_wgc') {
-     if (globalThis.breakWgc && args.token === 'mock-wgc')
-      throw Error(globalThis.testResizeRetry ? 'WGC_WINDOW_RESIZED' : 'Generic failure');
-     if (args.token === 'mock-wgc-resized') {
-      while (!globalThis.allowResizedFrame) await new Promise(resolve => setTimeout(resolve, 20));
-     }
+     if (globalThis.breakWgc) throw Error('Generic capture failure');
      const rgba = new Uint8ClampedArray(32 * 32 * 4);
      for (let i = 0; i < rgba.length; i += 4) {
       rgba[i] = ++c % 200;
@@ -77,7 +70,7 @@ try {
     throw Error('unexpected IPC ' + name);
    }
   };
- }, retryResize);
+ });
  await page.goto(origin + '/wgc-layout-fixture');
  await page.evaluate(async () => {
   const React = await import('/node_modules/.vite/deps/react.js');
@@ -139,6 +132,57 @@ try {
   await page.locator(presented + ' canvas').evaluate(el => el.getContext('2d').getImageData(0, 0, 1, 1).data[3]),
   255
  );
+ const count = name => page.evaluate(name => globalThis.calls.filter(c => c.name === name).length, name);
+ // Match the narrow, maximized, restored and rapidly changing host sizes while
+ // the mocked native helper keeps sending the same 32×32 source extent.
+ async function keepDrawingAcrossResize(element, frameCommand) {
+  const selector = presented + ' ' + element;
+  const output = page.locator(selector);
+  await output.evaluate(el => {
+   globalThis.resizeOutput = el;
+  });
+  const extents = [
+   [760, 540],
+   [1600, 900],
+   [1000, 700],
+   [1020, 720],
+   [990, 690],
+   [1320, 680]
+  ];
+  for (const [width, height] of extents) {
+   await page.setViewportSize({width, height});
+   assert.deepEqual(
+    await output.evaluate(el => ({
+     same: el === globalThis.resizeOutput,
+     view: [el.clientWidth, el.clientHeight],
+     fit: window.getComputedStyle(el).objectFit
+    })),
+    {same: true, view: [width, height], fit: 'cover'}
+   );
+  }
+  // PNG intrinsic dimensions can be transiently unavailable during its normal
+  // asynchronous decode; wait for a decoded frame without waiting on each resize.
+  await page.waitForFunction(selector => {
+   const el = document.querySelector(selector);
+   if (el !== globalThis.resizeOutput) return false;
+   return el instanceof window.HTMLCanvasElement
+    ? el.width === 32 && el.height === 32
+    : el.naturalWidth === 32 && el.naturalHeight === 32;
+  }, selector);
+  const before = await count(frameCommand);
+  await page.waitForFunction(
+   ({frameCommand, before}) => globalThis.calls.filter(c => c.name === frameCommand).length > before,
+   {frameCommand, before}
+  );
+ }
+ await keepDrawingAcrossResize('canvas[data-wallpaper-web-runtime]', 'ack_web_wallpaper_wgc');
+ assert.equal(await count('start_web_wallpaper_wgc'), 1);
+ assert.equal(await count('stop_web_wallpaper_wgc'), 0);
+ assert.equal(await count('start_web_wallpaper_runtime'), 0);
+ assert.equal(
+  await page.locator(presented + ' canvas').evaluate(el => el.getContext('2d').getImageData(0, 0, 1, 1).data[3]),
+  255
+ );
  const clickCount = () => page.evaluate(() => globalThis.calls.filter(c => c.args?.pointer?.click).length);
  await page.getByRole('button', {name: 'Trusted UI action'}).click();
  assert.equal(await page.evaluate(() => globalThis.uiClicks), 1);
@@ -151,6 +195,12 @@ try {
   globalThis.calls.some(c => c.name === 'read_web_wallpaper_wgc' && c.args.pointer?.click)
  );
  assert.equal(await clickCount(), 1);
+ // A 32×32 square covers the 1320×680 viewport; y includes a 320 px centered crop.
+ assert.deepEqual(await page.evaluate(() => globalThis.calls.find(c => c.args?.pointer?.click).args.pointer), {
+  x: 140,
+  y: 372,
+  click: true
+ });
  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
  await page.waitForFunction(() => globalThis.calls.some(c => c.name === 'pause_web_wallpaper_wgc' && c.args.paused));
  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -171,44 +221,19 @@ try {
  await page.waitForFunction(
   () => !!document.querySelector('[data-wallpaper-transition="presented"] img')?.naturalWidth
  );
+ await keepDrawingAcrossResize('img[data-wallpaper-web-runtime]', 'read_web_wallpaper_frame');
+ assert.equal(await count('start_web_wallpaper_runtime'), 1);
+ assert.equal(await count('stop_web_wallpaper_runtime'), 0);
  await page.mouse.click(190, 170);
  await page.waitForFunction(() =>
   globalThis.calls.some(c => c.name === 'read_web_wallpaper_frame' && c.args.pointer?.click)
  );
  assert.equal(await clickCount(), 2);
- if (retryResize) {
-  await page.evaluate(() => {
-   globalThis.minimized = true;
-   document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await page.waitForFunction(() =>
-   globalThis.calls.some(c => c.name === 'pause_web_wallpaper_runtime' && c.args.paused)
-  );
-  await page.waitForTimeout(420);
-  assert.equal(await page.evaluate(() => globalThis.calls.filter(c => c.name === 'start_web_wallpaper_wgc').length), 1);
-  await page.evaluate(() => {
-   globalThis.minimized = false;
-   document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await page.waitForFunction(() =>
-   globalThis.calls.some(c => c.name === 'read_web_wallpaper_wgc' && c.args.token === 'mock-wgc-resized')
-  );
-  assert.equal(await page.locator(presented + ' img').isVisible(), true);
-  assert.equal(await page.locator(presented + ' canvas').isVisible(), false);
-  await page.evaluate(() => {
-   globalThis.allowResizedFrame = true;
-  });
-  await page.locator(presented + ' canvas').waitFor();
-  assert.equal(await page.locator(presented + ' img').count(), 0);
-  assert.equal(await page.evaluate(() => globalThis.calls.filter(c => c.name === 'start_web_wallpaper_wgc').length), 2);
-  console.log('PASS exactly one stable WGC retry; PNG remains visible until first raw frame');
- }
  assert.equal(await page.evaluate(() => !!globalThis.fallbackFailed), false);
  assert.equal(await page.evaluate(() => globalThis.calls.filter(c => c.name === 'stop_web_wallpaper_wgc').length), 1);
- if (!retryResize)
-  assert.equal(await page.evaluate(() => globalThis.calls.filter(c => c.name === 'start_web_wallpaper_wgc').length), 1);
+ assert.equal(await count('start_web_wallpaper_wgc'), 1);
  console.log(
-  'PASS real Sombra WallpaperCrossfade + WGC canvas stage, pause on focus and separately minimize, then preserved PNG fallback (mock native IPC).'
+  'PASS Sombra WGC and PNG stay mounted and keep drawing across viewport resizes; cropped input, pause/minimize, and real error fallback (mock native IPC).'
  );
 } finally {
  await browser.close();
