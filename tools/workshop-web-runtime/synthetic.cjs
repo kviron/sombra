@@ -1,0 +1,98 @@
+const fs = require('node:fs');
+const cp = require('node:child_process');
+const net = require('node:net');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const once = require('node:events').once;
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const executable = path.resolve(process.argv[2] || 'bin/Debug/net10.0-windows/SombraWorkshopWeb.exe');
+const item = path.resolve('synthetic-package-'+process.pid+'.bin');
+let connections = 0;
+const canary = net.createServer(socket => { connections++; socket.end(); });
+const width=96,height=64;
+
+function open(binary, args) {
+    const child = cp.spawn(binary,args,{windowsHide:true});
+    child.stdin.on('error', () => {});
+    child.stderr.on('data',data=>process.stderr.write(data));
+    const closed = new Promise((resolve,reject) => {
+        child.on('close',code => resolve(code));
+        child.on('error',reject);
+    });
+    let buffer=Buffer.alloc(0), target=0;
+    const queue=[];
+    let next;
+    child.stdout.on('data',chunk=>{
+        buffer=Buffer.concat([buffer,chunk]);
+        while(buffer.length>=4 && buffer.length>=buffer.readUInt32LE(0)+4) {
+            const n=buffer.readUInt32LE(0);
+            const data=buffer.subarray(4,n+4);
+            target++;
+            buffer=buffer.subarray(n+4);
+            if(next) { const assigned=next; next=null; assigned(data); }
+            else queue.push(data);
+        }
+    });
+    return {child,closed,total:()=>target,async frame(){
+        child.stdin.write('frame\n');
+        return Promise.race([
+            queue.length ? Promise.resolve(queue.shift()) : new Promise(resolve=>next=resolve),
+            closed.then(()=>{throw Error('Helper closed before replying with a frame')}),
+        ]);
+    }};
+}
+
+(async()=>{
+    let process;
+    try {
+        canary.listen(0,'127.0.0.1'); await once(canary,'listening');
+        const port=canary.address().port;
+        const positive=net.createConnection(port,'127.0.0.1');
+        await once(positive,'close');
+        assert.equal(connections,1,'inert loopback positive control');
+        const probe='http://127.0.0.1:'+port+'/normal-test';
+        const png='http://127.0.0.1:'+port+'/image.png';
+        const scroll=`const gl=document.querySelector('canvas').getContext('webgl');let x=0;setInterval(()=>{x=(x+1)%251;gl.clearColor(x/251,0.25,0.75,1);gl.clear(gl.COLOR_BUFFER_BIT)},40);`;
+        const normalNetwork=`fetch(${JSON.stringify(probe)}).catch(()=>{}); const socket = new WebSocket(${JSON.stringify(probe.replace('http:','ws:'))});socket.onerror=()=>{}; window.open(${JSON.stringify(probe)},'_blank');`;
+        const fixture={version:1,
+            html:`<style>html,body{margin:0}canvas{display:block;width:100vw;height:100vh}img{visibility:hidden}</style><canvas width="96" height="64"></canvas><img src="${png}"><script src="animation.js"></script>`,
+            styles:[],images:[],scripts:[{name:'animation.js',text:scroll+normalNetwork}]};
+        fs.writeFileSync(item,'SOMBRA-WEB/1\n'+JSON.stringify(fixture));
+        let current=process=open(executable,['--supervise',item,String(width),String(height)]);
+        const one=await current.frame();
+        assert.equal(one.readUInt32BE(16),width); assert.equal(one.readUInt32BE(20),height);
+        await sleep(300);
+        const two=await current.frame();
+        assert.notDeepEqual(one,two,'external local JS changes real WebGL frame');
+        current.child.stdin.write('pause\n');
+        const frozen=await current.frame();
+        await sleep(300);
+        assert.deepEqual(frozen,await current.frame(),'pause returns the held frame');
+        current.child.stdin.write('resume\n'); await sleep(250);
+        assert.notDeepEqual(frozen,await current.frame(),'resume paints different WebGL pixels');
+        current.child.stdin.end('stop\n');
+        assert.equal(await current.closed,0);
+        assert.equal(connections,1,'normal fetch, WS, img and new view reach no loopback listener');
+
+        fs.writeFileSync(item,'SOMBRA-WEB/1\n'+JSON.stringify({...fixture,scripts_unavailable:true}));
+        current=process=open(executable,['--supervise',item,String(width),String(height)]);
+        current.child.stdin.end('frame\n');
+        assert.equal(await current.closed,2);
+        assert.equal(current.total(),0,'incomplete declared scripts never paint a replacement');
+
+        fs.writeFileSync(item,'SOMBRA-WEB/1\n'+JSON.stringify(fixture));
+        current=process=open(executable,['--supervise',item,String(width),String(height)]);
+        await current.frame();
+        current.child.stdin.end();
+        assert.equal(await current.closed,0,'EOF stops renderer as well as a protocol stop');
+        console.log('PASS actual WebGL pixels, pause, resume, stop/EOF, blocked ordinary network/new views, incomplete-script rejection');
+    } catch (error) {
+        console.error(error);
+        process?.child.kill();
+        globalThis.process.exitCode = 1;
+    } finally {
+        canary.close();
+        fs.rmSync(item,{force:true});
+    }
+})();

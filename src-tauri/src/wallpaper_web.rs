@@ -20,6 +20,10 @@ struct Package {
     version: u8,
     html: String,
     styles: Vec<Style>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    scripts: Vec<Style>,
+    #[serde(skip_serializing_if = "is_false")]
+    scripts_unavailable: bool,
     images: Vec<Image>,
 }
 #[derive(Serialize)]
@@ -39,6 +43,8 @@ struct Image {
 pub(crate) fn has_package_header(bytes: &[u8]) -> bool {
     bytes.len() as u64 <= MAX_BYTES && bytes.starts_with(MAGIC)
 }
+
+fn is_false(value: &bool) -> bool { !*value }
 
 fn extension(name: &str) -> Option<String> { Some(name.rsplit_once('.')?.1.to_ascii_lowercase()) }
 
@@ -155,9 +161,10 @@ pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
         return Err(INVALID.into());
     }
     let html = read_text(dir, path, MAX_HTML)?;
-    let mut package = Package { version: 1, html, styles: Vec::new(), images: Vec::new() };
+    let mut package = Package { version: 1, html, styles: Vec::new(), scripts: Vec::new(), scripts_unavailable: false, images: Vec::new() };
     let mut names = HashSet::new();
     let (mut text, mut bytes, mut pixels) = (0u64, 0u64, 0u64);
+    let mut script_bytes = 0u64;
     for (i, entry) in fs::read_dir(dir).map_err(|_| INVALID)?.take(MAX_FILES + 1).enumerate() {
         if i >= MAX_FILES { return Err(INVALID.into()); }
         let entry = entry.map_err(|_| INVALID)?;
@@ -169,6 +176,16 @@ pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
             let file = read_text(dir, &entry.path(), MAX_CSS.saturating_sub(text))?;
             text += file.len() as u64;
             package.styles.push(Style { name, text: file });
+        } else if matches!(ext.as_str(), "js" | "mjs") {
+            if !names.insert(name.to_ascii_lowercase()) { return Err(INVALID.into()); }
+            match read_text(dir, &entry.path(), MAX_BYTES.saturating_sub(script_bytes)) {
+                Ok(text) => {
+                    script_bytes += text.len() as u64;
+                    package.scripts.push(Style { name, text });
+                }
+                // Compatibility: a known-bad, unused script cannot break a CSS-only project.
+                Err(_) => package.scripts_unavailable = true,
+            }
         } else if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
             if package.images.len() >= 24 || !names.insert(name.to_ascii_lowercase()) { return Err(INVALID.into()); }
             let data = read_direct(dir, &entry.path(), MAX_IMAGE.min(MAX_RASTER_TOTAL.saturating_sub(bytes)))?;
@@ -181,10 +198,30 @@ pub(crate) fn bundle(path: &Path) -> Result<Vec<u8>, String> {
     }
     package.styles.sort_by(|a, b| a.name.cmp(&b.name));
     package.images.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut serialized = MAGIC.to_vec();
-    serde_json::to_writer(&mut serialized, &package).map_err(|_| INVALID)?;
-    if !has_package_header(&serialized) { return Err(INVALID.into()); }
-    Ok(serialized)
+    package.scripts.sort_by(|a, b| a.name.cmp(&b.name));
+    if let Ok(bytes) = encode_package(&package) { return Ok(bytes); }
+    if package.scripts.is_empty() { return Err(INVALID.into()); }
+    // Keep an otherwise valid CSS-only project usable even with unused extra scripts.
+    package.scripts.clear();
+    package.scripts_unavailable = true;
+    encode_package(&package)
+}
+
+fn encode_package(package: &Package) -> Result<Vec<u8>, String> {
+    struct Bounded(Vec<u8>);
+    impl std::io::Write for Bounded {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if (self.0.len() as u64).saturating_add(bytes.len() as u64) > MAX_BYTES {
+                return Err(std::io::Error::other("Web package budget"));
+            }
+            self.0.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let mut out = Bounded(MAGIC.to_vec());
+    serde_json::to_writer(&mut out, package).map_err(|_| INVALID)?;
+    Ok(out.0)
 }
 
 #[cfg(test)]
@@ -218,10 +255,11 @@ mod tests {
         let dir = &temp.0;
         fs::write(dir.join("index.html"), "<link rel=stylesheet href=spin.css><main class=spin>Orbit</main>").unwrap();
         fs::write(dir.join("spin.css"), ".spin{animation:orbit 1s linear infinite}").unwrap();
-        fs::write(dir.join("ignore.js"), "// unsupported, not packaged").unwrap();
+        fs::write(dir.join("ignore.js"), "// local script, never run by Sombra").unwrap();
         let package = bundle(&dir.join("index.html")).unwrap();
         let parsed: serde_json::Value = serde_json::from_slice(package.strip_prefix(MAGIC).unwrap()).unwrap();
         assert_eq!(parsed["styles"][0]["name"], "spin.css");
+        assert_eq!(parsed["scripts"][0]["name"], "ignore.js");
         assert_eq!(parsed["images"].as_array().unwrap().len(), 0);
         assert!(candidate(dir, "../index.html").is_none());
         assert!(candidate(dir, "ignore.js").is_none());

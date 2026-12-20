@@ -67,6 +67,7 @@ function SignInBackground({accountId}: {accountId: string}) {
    key={url}
    url={url}
    mime={selection.asset.mime}
+   assetId={selection.asset.source === 'desktop' ? selection.asset.id : undefined}
    source="sign-in"
    filter={`brightness(${playback.brightness}%) saturate(${playback.saturation}%)`}
    frameRate={playback.frameRate}
@@ -98,7 +99,7 @@ function SelectedBackground({preview, rotationProfile}: {preview: boolean; rotat
  function custom(wallpaper: typeof global, source: string) {
   const {selection, url} = wallpaper;
   if (selection?.mode !== 'custom' || !url || (preview && (selection.asset.mime.startsWith('video/') || selection.asset.mime === sceneMime || selection.asset.mime === workshopWebMime))) return;
-  return {key: url, url, mime: selection.asset.mime, source, retain: wallpaper.retain,
+  return {key: url, url, mime: selection.asset.mime, assetId: selection.asset.source === 'desktop' ? selection.asset.id : undefined, source, retain: wallpaper.retain,
    confirm: wallpaper.stage?.firstFrame, reject: wallpaper.stage?.fail};
  }
  const app = custom(global, 'app');

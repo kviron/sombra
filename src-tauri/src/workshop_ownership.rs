@@ -33,7 +33,7 @@ fn eligible(name: &str) -> bool {
     name.len() <= 255 && direct_file(name) && (
         name.eq_ignore_ascii_case("project.json") || name.eq_ignore_ascii_case("scene.pkg") ||
         name.rsplit_once('.').is_some_and(|(_, ext)| matches!(
-            ext.to_ascii_lowercase().as_str(), "mp4" | "webm" | "png" | "jpg" | "jpeg" | "webp" | "gif" | "html" | "htm" | "css"
+            ext.to_ascii_lowercase().as_str(), "mp4" | "webm" | "png" | "jpg" | "jpeg" | "webp" | "gif" | "html" | "htm" | "css" | "js" | "mjs"
         ))
     )
 }

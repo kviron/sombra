@@ -27,7 +27,7 @@ pub struct Asset {
     workshop_id: Option<String>,
 }
 
-fn path_in_cache(root: &Path, id: &str) -> Result<PathBuf, String> {
+pub(crate) fn path_in_cache(root: &Path, id: &str) -> Result<PathBuf, String> {
     if id.len() != 32
         || !id
             .bytes()
@@ -507,7 +507,7 @@ pub async fn prune_wallpapers(
         let mut removed = 0;
         for entry in fs::read_dir(&root).map_err(|_| UNAVAILABLE)? {
             let path = entry.map_err(|_| UNAVAILABLE)?.path();
-            let Some((extension @ ("asset" | "scene" | "tmp" | "scene_tmp" | "video_ref" | "workshop_ref" | crate::workshop_removal::retirement::SUFFIX), id)) = path
+            let Some((extension @ ("asset" | "scene" | "tmp" | "scene_tmp" | "video_ref" | "workshop_ref" | "web_runtime" | crate::workshop_removal::retirement::SUFFIX), id)) = path
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .zip(path.file_stem().and_then(|id| id.to_str()))

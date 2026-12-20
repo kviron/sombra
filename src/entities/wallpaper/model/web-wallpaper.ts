@@ -1,5 +1,7 @@
 import {parse, type DefaultTreeAdapterTypes as Html} from 'parse5';
 
+export class WorkshopWebRuntimeRequired extends Error {}
+
 export const workshopWebMime = 'application/x-sombra-workshop-web+json';
 
 const magic = 'SOMBRA-WEB/1\n';
@@ -215,7 +217,7 @@ export function buildWorkshopWebDocument(text: string): string {
   css.push(rewritten.replaceAll('<', '\\3C '));
  };
  const copyAttrs = (from: Html.Element, to: HTMLElement) => {
-  if (from.attrs.some(attribute => attribute.name.startsWith('on'))) throw new Error(
+  if (from.attrs.some(attribute => attribute.name.startsWith('on'))) throw new WorkshopWebRuntimeRequired(
     'Этот веб-проект требует JavaScript или встроенной страницы. Доступно статичное превью, если оно есть.'
    );
   for (const name of ['id', 'class', 'lang', 'dir', 'title', 'alt']) {
@@ -248,7 +250,10 @@ export function buildWorkshopWebDocument(text: string): string {
   }
   if (!element(child)) return;
   const tag = child.tagName;
-  if (activeTags.has(tag) || child.attrs.some(attribute => attribute.name.startsWith('on'))) throw new Error(
+  if (tag === 'script' || tag === 'canvas' || child.attrs.some(attribute => attribute.name.startsWith('on'))) {
+   throw new WorkshopWebRuntimeRequired('Этот веб-проект требует JavaScript. Доступно статичное превью, если оно есть.');
+  }
+  if (activeTags.has(tag)) throw new Error(
     'Этот веб-проект требует JavaScript или встроенной страницы. Доступно статичное превью, если оно есть.'
    );
   if (child.namespaceURI !== 'http://www.w3.org/1999/xhtml') return;

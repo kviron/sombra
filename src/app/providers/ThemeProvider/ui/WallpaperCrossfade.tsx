@@ -5,6 +5,7 @@ export type WallpaperCandidate = {
  key: string;
  url: string;
  mime: string;
+ assetId?: string;
  source: string;
  groupId?: string;
  retain?: () => (() => void) | undefined;
@@ -118,6 +119,7 @@ export function WallpaperCrossfade({
        <WallpaperLayer
         url={item.url}
         mime={item.mime}
+        assetId={item.assetId}
         source={item.source}
         groupId={item.groupId}
         filter={filter}

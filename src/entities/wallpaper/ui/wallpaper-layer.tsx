@@ -15,6 +15,7 @@ export function WallpaperLayer({
  filter,
  frameRate = 0,
  pauseWhenInactive = false,
+ assetId,
  pauseWhenHidden = true,
  onReady,
  onError
@@ -26,6 +27,7 @@ export function WallpaperLayer({
  filter?: string;
  frameRate?: number;
  pauseWhenInactive?: boolean;
+ assetId?: string;
  pauseWhenHidden?: boolean;
  onReady?: () => void;
  onError: (reason?: Error) => void;
@@ -195,7 +197,7 @@ export function WallpaperLayer({
     </div>
    ) : mime === workshopWebMime ? (
     <div style={{filter}} className="relative size-full">
-     <WallpaperWeb url={url} pauseWhenInactive={pauseWhenInactive} pauseWhenHidden={pauseWhenHidden} onReady={onReady} onError={onError} />
+     <WallpaperWeb url={url} assetId={assetId} frameRate={frameRate} pauseWhenInactive={pauseWhenInactive} pauseWhenHidden={pauseWhenHidden} onReady={onReady} onError={onError} />
     </div>
    ) : video ? (
     <div style={{filter}} className="relative size-full">

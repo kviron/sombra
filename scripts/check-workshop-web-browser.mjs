@@ -2,6 +2,56 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import path from 'node:path';
+import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+
+const realHelper = process.env.WORKSHOP_WEB_HELPER_EXE;
+const work = realHelper ? mkdtempSync(path.join(tmpdir(), 'sombra-web-catalog-fixture-')) : undefined;
+const children = new Map();
+const packageFor = (id, incomplete = false) => 'SOMBRA-WEB/1\n' + JSON.stringify({
+ version: 1, styles: [], images: [], scripts_unavailable: incomplete,
+ html: '<style>body{margin:0}canvas{width:100vw;height:100vh}</style><canvas width="96" height="64"></canvas><script src="paint.js"></script>',
+ scripts: [{name:'paint.js', text:'const gl=document.querySelector("canvas").getContext("webgl");if(gl){let phase=0;setInterval(()=>{phase=(phase+1)%64;gl.clearColor(phase/64,0.25,0.75,1);gl.clear(gl.COLOR_BUFFER_BIT)},40);}'}]
+});
+async function control(command, args) {
+ if (command === 'start_web_wallpaper_runtime') {
+  const file = path.join(work, args.id + '.bin');
+  writeFileSync(file, packageFor(args.id, args.id.startsWith('d')));
+  const child = spawn(realHelper, ['--supervise', file, '96', '64'], {windowsHide:true, stdio:['pipe','pipe','ignore']});
+  child.stdin.on('error', () => {});
+  let result, packet = Buffer.alloc(0);
+  child.stdout.on('data', chunk => {
+   packet=Buffer.concat([packet,chunk]);
+   if (packet.length >= 4 && packet.length >= 4 + packet.readUInt32LE(0)) {
+    const end=4+packet.readUInt32LE(0);
+    const bytes=packet.subarray(4,end);
+    packet=packet.subarray(end);
+    result?.resolve([...bytes]); result=undefined;
+   }
+  });
+  const closed=once(child,'close');
+  closed.then(() => {result?.reject(new Error('Test helper refused project.')); children.delete(args.id);});
+  children.set(args.id, {child, closed, next: () => {
+   if (result) throw new Error('Overlapping frame');
+   return new Promise((resolve,reject) => {result={resolve,reject};child.stdin.write('frame\n');});
+  }});
+  return args.id;
+ }
+ const active=children.get(args.token);
+ if (command === 'stop_web_wallpaper_runtime') {
+  if (active) {
+   active.child.stdin.end('stop\n');
+   await active.closed;
+  }
+ } else if (command === 'pause_web_wallpaper_runtime') {
+  active?.child.stdin.write(args.paused ? 'pause\n' : 'resume\n');
+ } else if (command === 'read_web_wallpaper_frame') {
+  if (!active) throw new Error('Test helper not running.');
+  return active.next();
+ }
+}
 
 const require = createRequire(import.meta.url);
 const {chromium} = process.env.PLAYWRIGHT_MODULE
@@ -66,15 +116,17 @@ try {
  }
 
  const catalog = await browser.newPage({viewport: {width: 1000, height: 720}});
- await catalog.addInitScript(() => {
+ if (realHelper) await catalog.exposeFunction('nativeWebTestProtocol', control);
+ await catalog.addInitScript(useReal => {
   if (window !== window.top) return;
   const mime = 'application/x-sombra-workshop-web+json';
   const items = [
    {id: '8001', title: 'CSS Wallpaper', kind: 'web', importKind: 'web', tags: []},
    {id: '8002', title: 'Script Wallpaper', kind: 'web', importKind: 'web', tags: []},
-   {id: '8003', title: 'Missing CSS Wallpaper', kind: 'web', importKind: 'web', tags: []}
+   {id: '8003', title: 'Missing CSS Wallpaper', kind: 'web', importKind: 'web', tags: []},
+   {id: '8004', title: 'Broken Script Wallpaper', kind: 'web', importKind: 'web', tags: []}
   ];
-  const ids = ['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)];
+  const ids = ['a', 'b', 'c', 'd'].map(letter => letter.repeat(32));
   globalThis.isTauri = true;
   globalThis.webWallpaperCalls = [];
   window.__TAURI_INTERNALS__ = {async invoke(command, args) {
@@ -83,13 +135,18 @@ try {
    if (command === 'import_wallpaper_catalog')
     return {id: ids[items.findIndex(item => item.id === args.id)], mime, source: 'desktop'};
    if (command === 'read_wallpaper') {
-    const html = args.id === ids[0] ? '<main class="test">Real catalog CSS</main>' : args.id === ids[1] ? '<script src="/never.js"></script>' : '<link rel="stylesheet" href="missing.css"><main>Missing CSS cannot replace active wallpaper</main>';
+    const html = args.id === ids[0] ? '<main class="test">Real catalog CSS</main>' : (args.id === ids[1] || args.id === ids[3]) ? '<script src="/never.js"></script>' : '<link rel="stylesheet" href="missing.css"><main>Missing CSS cannot replace active wallpaper</main>';
     return new TextEncoder().encode('SOMBRA-WEB/1' + String.fromCharCode(10) + JSON.stringify({version: 1, html, styles: [], images: []})).buffer;
    }
    if (command === 'remove_wallpaper') return undefined;
+   if (['_start','_read','_pause','_stop'].some(prefix => command.startsWith(prefix.slice(1))) && command.includes('web_wallpaper')) {
+    if (!useReal) throw new Error('Этот веб-проект требует JavaScript');
+    const result = await globalThis.nativeWebTestProtocol(command, args);
+    return command.startsWith('read') ? Uint8Array.from(result).buffer : result;
+   }
    throw new Error('Unexpected mocked command: ' + command);
   }};
- });
+ }, !!realHelper);
  await catalog.goto(fixture + '?catalog');
  const picker = catalog.getByRole('button', {name: 'Выбрать фон'});
  const dialog = catalog.getByRole('dialog');
@@ -99,6 +156,39 @@ try {
  await applied.waitFor({state: 'attached'});
  assert.equal(await dialog.isVisible(), true);
  await dialog.getByRole('button', {name: 'Установить: Script Wallpaper'}).click();
+ if (realHelper) {
+  const rendered = catalog.locator('[data-wallpaper-transition=presented] [data-wallpaper-web-runtime]');
+  await rendered.waitFor({state:'attached', timeout:20000});
+  const pixel = () => rendered.evaluate(image => {
+   const canvas=document.createElement('canvas');
+   canvas.width=canvas.height=1;
+   const context=canvas.getContext('2d');
+   context.drawImage(image,0,0,1,1);
+   return [...context.getImageData(0,0,1,1).data];
+  });
+  const first=await pixel();
+  assert.equal(first[3],255);
+  await rendered.evaluate(async image => {
+   const initial=image.src;
+   for(let i=0;i<120 && image.src===initial;i++) await new Promise(window.requestAnimationFrame);
+   await image.decode();
+  });
+  let moved=false;
+  for(let i=0;i<8 && !moved;i++) {
+   await catalog.waitForTimeout(120);
+   const next=await pixel();
+   moved=next[0]!==first[0] && next[1]>20 && next[2]>100;
+  }
+  assert(moved,'normal single-click Apply presented actual changing WebGL pixels');
+  assert.equal(await dialog.isVisible(),true);
+  await dialog.getByRole('button',{name:'Установить: Broken Script Wallpaper', exact:true}).click();
+  await catalog.waitForFunction(() => globalThis.webWallpaperCalls.some(
+   ([command,id])=>command==='remove_wallpaper' && id==='d'.repeat(32)
+  ));
+  assert.equal(await rendered.count(),1,'failed helper leaves previous WebGL source');
+  await catalog.close();
+  console.log('Single-click catalog Apply with real isolated helper frames and rejected playback preserves the previous selection: PASS');
+ } else {
  await dialog.getByText('Этот веб-проект требует JavaScript', {exact: false}).waitFor();
  assert.equal(await applied.textContent(), 'Real catalog CSS');
  assert.ok(await catalog.evaluate(() => globalThis.webWallpaperCalls.some(
@@ -109,6 +199,7 @@ try {
   ([command, id]) => command === 'remove_wallpaper' && id === 'c'.repeat(32)
  ));
  assert.equal(await applied.textContent(), 'Real catalog CSS');
+ }
  await page.emulateMedia({reducedMotion: 'reduce'});
  await page.goto(fixture);
  const paused = page.frameLocator('[data-wallpaper-web]').locator('.orbit');
@@ -118,4 +209,6 @@ try {
  console.log('Staged catalog Apply, prior wallpaper retention, CSS animation, offline sandbox, and reduced motion: PASS');
 } finally {
  await browser.close();
+ for (const {child,closed} of children.values()) {child.stdin.end('stop\n'); await closed;}
+ if (work) rmSync(work,{recursive:true,force:true});
 }

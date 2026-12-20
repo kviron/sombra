@@ -33,6 +33,7 @@ fn validate_optional_workshop_helper() {
 
 fn main() {
     validate_optional_workshop_helper();
+    validate_optional_web_runtime();
     // Windows cannot replace a running executable: close the previous dev build first.
     #[cfg(windows)]
     {
@@ -55,4 +56,32 @@ fn main() {
         println!("cargo:rerun-if-changed=prepare-build.ps1");
     }
     tauri_build::build()
+}
+
+fn validate_optional_web_runtime() {
+    use std::{fs, io::Read, path::Path};
+    const HELPER: &str = "resources/workshop-web-runtime/SombraWorkshopWeb.exe";
+    const SHA_ENV: &str = "SOMBRA_WORKSHOP_WEB_SHA256";
+    println!("cargo:rerun-if-changed=resources/workshop-web-runtime");
+    println!("cargo:rerun-if-env-changed={SHA_ENV}");
+    let expected = std::env::var(SHA_ENV).ok();
+    let path = Path::new(HELPER);
+    match (expected, path.exists()) {
+        (None, false) => {}
+        (Some(expected), true) => {
+            assert_eq!(std::env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("windows"));
+            assert_eq!(std::env::var("CARGO_CFG_TARGET_ARCH").as_deref(), Ok("x86_64"));
+            let mut file = fs::File::open(path).expect("open optional Web renderer");
+            let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+            let mut block = [0; 65_536];
+            loop {
+                let n = file.read(&mut block).expect("hash optional Web renderer");
+                if n == 0 { break; }
+                digest.update(&block[..n]);
+            }
+            let actual: String = digest.finish().as_ref().iter().map(|n| format!("{n:02x}")).collect();
+            assert_eq!(actual, expected.to_ascii_lowercase(), "Web renderer digest mismatch");
+        }
+        _ => panic!("Web renderer executable and build digest must be supplied together"),
+    }
 }

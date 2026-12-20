@@ -33,7 +33,7 @@ function CatalogWallpaper() {
  const {selection, url, retain, stage} = useWallpaper('app');
  const onError = useCallback(() => {document.documentElement.dataset.wallpaperFailed = 'true'}, []);
  const candidate = selection?.mode === 'custom' && url ? {
-  key: url, url, mime: selection.asset.mime, source: 'app', retain,
+  key: url, url, mime: selection.asset.mime, assetId: selection.asset.id, source: 'app', retain,
   confirm: stage?.firstFrame, reject: stage?.fail
  } : undefined;
  return <>

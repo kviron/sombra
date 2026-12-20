@@ -1,0 +1,24 @@
+# Workshop Web renderer (Windows x64)
+
+This optional helper hosts **offline** Workshop HTML/CSS/JavaScript/WebGL outside the Sombra application WebView. Sombra must only invoke an explicitly trusted helper executable and must give it a snapshot path created by its own validated import pipeline, not an arbitrary user-supplied path. Production uses the self-contained single-file binary, not the Debug multi-file build.
+
+## Process and resource boundary
+
+- The supervisor validates the bounded package and copies only that snapshot into a newly generated zero-capability Windows AppContainer. A fresh WebView2 profile, temporary files, and .NET bundle extraction stay under that container's transient directory. The worker gets no inherited handles or caller environment.
+- The worker is launched suspended into a private kill-on-close Job. Before navigating, the supervisor checks the browser's real PID, all observed PIDs and every process in the job against the expected AppContainer SID and denied network/authentication capabilities; it repeats the job/token checks before emitting every frame. Failed attestation results in no output.
+- There is no Sombra host object, page-to-host message listener, Tauri IPC or reused browser profile. Navigation allows the first exact document only; frame navigation, new windows, downloads, permission requests, browser auth and external schemes are not allowed. The document has an opaque CSP sandbox. All WebView2 resource origins/contexts are filtered; only explicitly bundled files on the synthetic virtual origin can receive responses. There is no listening server.
+- PNG capture uses only this WebView2 compositor, not a desktop/screen capture. The worker never streams page-provided arbitrary message data; the supervisor checks protocol length, format and exact requested PNG dimensions before forwarding. Pause suspends the view and returns the last rendered frame; complete the first frame before pausing. Teardown from stop or EOF kills the job and asks Windows to delete its disposable profile. A hard crash kills the job through the Windows kernel; graceful profile cleanup cannot be promised after abrupt supervisor termination.
+
+The browser sandbox, Windows token isolation and WebView2 itself are security dependencies. This is intentionally not an emulator for binary plugins, external web sites or wallpaper-engine-specific privileged APIs. It does not introduce a user permission to execute outside the sandbox.
+
+## Protocol
+
+`SombraWorkshopWeb.exe --supervise <validated-envelope-path> <width> <height>`
+accepts `frame\n`, `pause\n`, `resume\n`, `stop\n` on stdin. The UTF-8 envelope is the existing validated `SOMBRA-WEB/1\n` format with optional scripts; a known incomplete script bundle is rejected. Frames are requested sequentially, with one unsigned 32-bit little-endian length and one PNG byte string per `frame` request. Ordinary control commands do not produce stdout. Failure closes stdout with no fallback to another context. The expected viewport dimensions come from Sombra and cap the frame surface only, not the source wallpaper package dimensions.
+
+## Local verification and release
+
+- `dotnet build --source https://api.nuget.org/v3/index.json`, then `node synthetic.cjs` for the Debug staging path.
+- `./build.ps1`, then `node synthetic.cjs dist/SombraWorkshopWeb.exe` for the self-contained Release staging path.
+- The synthetic test starts an ordinary loopback positive control, checks local JavaScript rendering changing real WebGL pixels, pause/resume, exact PNG geometry, stop and EOF, denial of foreground fetch/WebSocket/image/new view to the probe, and no new frame from an incomplete envelope.
+- A build does not authorize distribution. Use the approved release signing pipeline, then `./build.ps1 -ExpectedSignerThumbprint <approved thumbprint>` to verify the existing signed binary and print its digest for the trusted bundle manifest. Do not generate a production allowlist from the unsigned synthetic-test executable.
