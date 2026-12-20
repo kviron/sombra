@@ -4,6 +4,9 @@ import {shouldPauseWallpaper} from '../model/playback-policy';
 import {readWorkshopWebDocument, WorkshopWebRuntimeRequired} from '../model/web-wallpaper';
 import {WallpaperWebRuntime} from './wallpaper-web-runtime';
 
+type NativeRuntime = {url: string; token: string; raw: boolean};
+const resizeFailure = 'WGC_WINDOW_RESIZED';
+
 /** Only the document actually mounted in the backdrop may commit a staged Web candidate. */
 export function WallpaperWeb({
  url,
@@ -23,8 +26,10 @@ export function WallpaperWeb({
  onError: (reason?: Error) => void;
 }) {
  const [loaded, setLoaded] = useState<{url: string; html: string}>();
- const [runtime, setRuntime] = useState<{url: string; token: string; raw: boolean}>();
- const nativeFailed = useRef<(reason?: Error) => void>(() => {});
+ const [runtime, setRuntime] = useState<NativeRuntime>();
+ const [staging, setStaging] = useState<NativeRuntime>();
+ const nativeFailed = useRef<(token: string, reason?: Error) => void>(() => {});
+ const nativeReady = useRef<(token: string) => void>(() => {});
  const [pausedState, setPausedState] = useState(false);
  const notify = useRef({onReady, onError});
  const currentFrame = useRef<HTMLIFrameElement>(null);
@@ -100,8 +105,12 @@ export function WallpaperWeb({
  }, [onReady, onError]);
  useEffect(() => {
   const controller = new AbortController();
-  let owned: {token: string; raw: boolean} | undefined;
+  let owned: NativeRuntime | undefined;
+  let retry: NativeRuntime | undefined;
   let switching = false;
+  let canRetry = false;
+  let timer = 0;
+  setStaging(undefined);
   const stop = ({token, raw}: {token: string; raw: boolean}) =>
    (raw ? tauri.commands.wallpapers.stopWebWgc(token) : tauri.commands.wallpapers.stopWebRuntime(token)).catch(
     () => undefined
@@ -118,12 +127,50 @@ export function WallpaperWeb({
     : {token: await tauri.commands.wallpapers.startWebRuntime(assetId), raw: false};
    if (controller.signal.aborted) await stop(next);
    else {
-    owned = next;
-    setRuntime({url, ...next});
+    owned = {url, ...next};
+    setRuntime(owned);
    }
   };
-  nativeFailed.current = reason => {
-   if (controller.signal.aborted || switching || !owned) return;
+  const armRetry = () => {
+   if (!canRetry || !owned || owned.raw || controller.signal.aborted) return;
+   window.clearTimeout(timer);
+   timer = window.setTimeout(async () => {
+    if (!assetId || !canRetry || controller.signal.aborted || !owned || owned.raw || paused.current) return;
+    canRetry = false; // One WGC attempt for this resize, never a fallback loop.
+    const token = await tauri.commands.wallpapers.startWebWgc(assetId).catch(() => null);
+    if (!token) return;
+    if (controller.signal.aborted || !owned || owned.raw || retry) {
+     void stop({token, raw: true});
+     return;
+    }
+    retry = {url, token, raw: true};
+    setStaging(retry);
+   }, 320);
+  };
+  window.addEventListener('resize', armRetry);
+  nativeReady.current = token => {
+   if (controller.signal.aborted) return;
+   if (retry?.token === token && owned && !owned.raw) {
+    const former = owned;
+    owned = retry;
+    retry = undefined;
+    setRuntime(owned);
+    setStaging(undefined);
+    void stop(former);
+   } else if (owned?.token === token) {
+    notify.current.onReady?.();
+    armRetry();
+   }
+  };
+  nativeFailed.current = (token, reason) => {
+   if (controller.signal.aborted) return;
+   if (retry?.token === token) {
+    void stop(retry);
+    retry = undefined;
+    setStaging(undefined);
+    return;
+   }
+   if (switching || owned?.token !== token) return;
    const failed = owned;
    owned = undefined;
    if (!failed.raw) {
@@ -131,6 +178,7 @@ export function WallpaperWeb({
     notify.current.onError(reason);
     return;
    }
+   canRetry = reason?.message === resizeFailure;
    switching = true;
    void stop(failed)
     .then(async () => {
@@ -144,6 +192,7 @@ export function WallpaperWeb({
     });
   };
   if (!url.startsWith('blob:')) {
+   window.removeEventListener('resize', armRetry);
    notify.current.onError();
    return;
   }
@@ -172,6 +221,9 @@ export function WallpaperWeb({
    });
   return () => {
    controller.abort();
+   window.clearTimeout(timer);
+   window.removeEventListener('resize', armRetry);
+   if (retry) void stop(retry);
    if (owned) void stop(owned);
   };
  }, [url, assetId]);
@@ -189,17 +241,21 @@ export function WallpaperWeb({
  }
 
  if (runtime?.url === url)
-  return (
-   <WallpaperWebRuntime
-    key={runtime.token}
-    token={runtime.token}
-    raw={runtime.raw}
-    frameRate={frameRate}
-    paused={pausedState}
-    onReady={() => notify.current.onReady?.()}
-    onError={reason => nativeFailed.current(reason)}
-   />
-  );
+  return [runtime, staging]
+   .filter((slot): slot is NativeRuntime => !!slot && slot.url === url)
+   .map(slot => (
+    <div key={slot.token} className={slot === runtime ? 'contents' : 'invisible'}>
+     <WallpaperWebRuntime
+      token={slot.token}
+      raw={slot.raw}
+      presentedByRenderer={slot === runtime}
+      frameRate={frameRate}
+      paused={pausedState}
+      onReady={() => nativeReady.current(slot.token)}
+      onError={reason => nativeFailed.current(slot.token, reason)}
+     />
+    </div>
+   ));
  if (loaded?.url !== url) return null;
  return (
   <iframe

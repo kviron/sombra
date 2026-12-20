@@ -304,7 +304,7 @@ mod win {
         impl Drop for Flight<'_>{fn drop(&mut self){if !self.1 {self.0.store(false,Ordering::Release);}}}
         let mut flight=Flight(&raw.pending,false);
         let size=window.inner_size().map_err(|_|UNAVAILABLE)?;
-        if (size.width,size.height)!=(raw.job.width,raw.job.height){return Err("Размер окна изменился.".into());}
+        if (size.width,size.height)!=(raw.job.width,raw.job.height){return Err("WGC_WINDOW_RESIZED".into());}
         if let Some(sample)=pointer.filter(|p|p.bounded()&&window.is_visible().unwrap_or(false)&&window.is_focused().unwrap_or(false)){
             let request=format!("{} {} {}\n",if sample.click {"pointerclick"} else {"pointer"},sample.x,sample.y);
             write_wgc(&raw,request.as_bytes()).await?;
@@ -313,12 +313,12 @@ mod win {
         let read=tauri::async_runtime::spawn_blocking(move||capture.next());
         let data=tokio::select!{
             _=raw.job.stop.cancelled()=>return Err(UNAVAILABLE.into()),
-            value=read=>value.map_err(|_|FRAME_FAILED)??,
+            value=read=>value.map_err(|_|FRAME_FAILED)?,
         };
         let latest=window.inner_size().map_err(|_|UNAVAILABLE)?;
-        if raw.paused.load(Ordering::Acquire)||!raw.capture.current()||
-            (latest.width,latest.height)!=(size.width,size.height){return Err(UNAVAILABLE.into());}
-        wgc::post(window,raw.doc,token,seq,size.width,size.height,data,raw.job.stop.clone()).await?;
+        if (latest.width,latest.height)!=(size.width,size.height){return Err("WGC_WINDOW_RESIZED".into());}
+        if raw.paused.load(Ordering::Acquire)||!raw.capture.current(){return Err(UNAVAILABLE.into());}
+        wgc::post(window,raw.doc,token,seq,size.width,size.height,data?,raw.job.stop.clone()).await?;
         flight.1=true;
         Ok(())
     }

@@ -9,6 +9,7 @@ import {wallpaperPointer} from '../model/web-wallpaper-pointer';
 export function WallpaperWebRuntime({
  token,
  raw = false,
+ presentedByRenderer = true,
  frameRate,
  paused,
  onReady,
@@ -16,16 +17,17 @@ export function WallpaperWebRuntime({
 }: {
  token: string;
  raw?: boolean;
+ presentedByRenderer?: boolean;
  frameRate: number;
  paused: boolean;
  onReady: () => void;
  onError: (reason?: Error) => void;
 }) {
- const current = useRef({frameRate, paused, onReady, onError});
+ const current = useRef({frameRate, paused, presentedByRenderer, onReady, onError});
  const image = useRef<HTMLImageElement>(null);
  const canvas = useRef<HTMLCanvasElement>(null);
  const wake = useRef<(() => void) | null>(null);
- current.current = {frameRate, paused, onReady, onError};
+ current.current = {frameRate, paused, presentedByRenderer, onReady, onError};
  useEffect(() => {
   const img = image.current;
   const output = raw ? canvas.current : img;
@@ -73,7 +75,8 @@ export function WallpaperWebRuntime({
    pointer = undefined;
    click = undefined;
   };
-  const presented = () => !!output.closest('[data-wallpaper-transition="presented"]');
+  const presented = () =>
+   current.current.presentedByRenderer && !!output.closest('[data-wallpaper-transition="presented"]');
   const inputVisible = () =>
    presented() &&
    document.hasFocus() &&
@@ -232,7 +235,7 @@ export function WallpaperWebRuntime({
       loading = undefined;
      }
      if (!alive) return;
-     if (!current.current.paused)
+     if (!current.current.paused && presented())
       stats.frame(raw ? canvas.current?.width : img?.naturalWidth, raw ? canvas.current?.height : img?.naturalHeight);
      if (!ready) {
       ready = true;

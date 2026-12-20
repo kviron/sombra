@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const origin = process.env.SOMBRA_URL || 'http://127.0.0.1:1420';
+const retryResize = process.argv.includes('--resize-retry');
 const fixture =
  '<!doctype html><meta charset="utf-8"><div id="fixture"></div><script type="module">import RefreshRuntime from "/@react-refresh"; RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type; window.__vite_plugin_react_preamble_installed__ = true;</script>';
 const browser = await chromium.launch({executablePath: process.env.CHROME_PATH, args: ['--no-sandbox']});
@@ -16,7 +17,8 @@ try {
   if (u.pathname === '/wgc-layout-fixture') return route.fulfill({body: fixture, contentType: 'text/html'});
   return route.continue();
  });
- await page.addInitScript(() => {
+ await page.addInitScript(retry => {
+  globalThis.testResizeRetry = retry;
   globalThis.calls = [];
   globalThis.isTauri = true;
   const eventTarget = new EventTarget();
@@ -35,10 +37,15 @@ try {
    metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main', windowLabel: 'main'}},
    async invoke(name, args) {
     globalThis.calls.push({name, args});
-    if (name === 'start_web_wallpaper_wgc') return 'mock-wgc';
+    if (name === 'start_web_wallpaper_wgc')
+     return globalThis.testResizeRetry && globalThis.breakWgc ? 'mock-wgc-resized' : 'mock-wgc';
     if (name === 'start_web_wallpaper_runtime') return 'mock-png';
     if (name === 'read_web_wallpaper_wgc') {
-     if (globalThis.breakWgc) throw Error('Размер окна изменился.');
+     if (globalThis.breakWgc && args.token === 'mock-wgc')
+      throw Error(globalThis.testResizeRetry ? 'WGC_WINDOW_RESIZED' : 'Generic failure');
+     if (args.token === 'mock-wgc-resized') {
+      while (!globalThis.allowResizedFrame) await new Promise(resolve => setTimeout(resolve, 20));
+     }
      const rgba = new Uint8ClampedArray(32 * 32 * 4);
      for (let i = 0; i < rgba.length; i += 4) {
       rgba[i] = ++c % 200;
@@ -70,7 +77,7 @@ try {
     throw Error('unexpected IPC ' + name);
    }
   };
- });
+ }, retryResize);
  await page.goto(origin + '/wgc-layout-fixture');
  await page.evaluate(async () => {
   const React = await import('/node_modules/.vite/deps/react.js');
@@ -169,8 +176,24 @@ try {
   globalThis.calls.some(c => c.name === 'read_web_wallpaper_frame' && c.args.pointer?.click)
  );
  assert.equal(await clickCount(), 2);
+ if (retryResize) {
+  await page.waitForFunction(() =>
+   globalThis.calls.some(c => c.name === 'read_web_wallpaper_wgc' && c.args.token === 'mock-wgc-resized')
+  );
+  assert.equal(await page.locator(presented + ' img').isVisible(), true);
+  assert.equal(await page.locator(presented + ' canvas').isVisible(), false);
+  await page.evaluate(() => {
+   globalThis.allowResizedFrame = true;
+  });
+  await page.locator(presented + ' canvas').waitFor();
+  assert.equal(await page.locator(presented + ' img').count(), 0);
+  assert.equal(await page.evaluate(() => globalThis.calls.filter(c => c.name === 'start_web_wallpaper_wgc').length), 2);
+  console.log('PASS exactly one stable WGC retry; PNG remains visible until first raw frame');
+ }
  assert.equal(await page.evaluate(() => !!globalThis.fallbackFailed), false);
  assert.equal(await page.evaluate(() => globalThis.calls.filter(c => c.name === 'stop_web_wallpaper_wgc').length), 1);
+ if (!retryResize)
+  assert.equal(await page.evaluate(() => globalThis.calls.filter(c => c.name === 'start_web_wallpaper_wgc').length), 1);
  console.log(
   'PASS real Sombra WallpaperCrossfade + WGC canvas stage, pause on focus and separately minimize, then preserved PNG fallback (mock native IPC).'
  );
