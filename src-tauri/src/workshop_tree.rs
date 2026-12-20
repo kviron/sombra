@@ -10,13 +10,6 @@ use std::{
 const INVALID: &str = "Не удалось подтвердить целостность папок и файлов обоев.";
 pub(crate) const PAYLOAD: &str = ".sombra-payload";
 
-#[cfg(test)]
-#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Tree {
-    pub(crate) files: Vec<PathBuf>,
-    pub(crate) directories: Vec<PathBuf>,
-}
-
 pub(crate) fn local_name(path: &Path) -> bool {
     fn normal(part: &std::ffi::OsStr) -> bool {
         let Some(name) = part.to_str() else {
@@ -54,73 +47,6 @@ pub(crate) fn local_name(path: &Path) -> bool {
         && path
             .components()
             .all(|c| matches!(c, Component::Normal(part) if normal(part)))
-}
-
-#[cfg(test)]
-impl Tree {
-    pub(crate) fn valid(&self) -> bool {
-        fn sorted(paths: &[PathBuf]) -> bool {
-            paths.iter().all(|path| local_name(path))
-                && paths.windows(2).all(|pair| pair[0] < pair[1])
-        }
-        !self.files.is_empty()
-            && sorted(&self.files)
-            && sorted(&self.directories)
-            && self
-                .files
-                .iter()
-                .all(|path| self.directories.binary_search(path).is_err())
-    }
-
-    pub(crate) fn inventory(root: &Path, verify_links: bool) -> Result<(Self, u64), String> {
-        if !crate::workshop_ownership::regular(root, true)
-            || root.canonicalize().ok().as_deref() != Some(root)
-        {
-            return Err(INVALID.into());
-        }
-        let mut data = Self {
-            files: Vec::new(),
-            directories: Vec::new(),
-        };
-        let mut total = 0u64;
-        let mut stack: Vec<ReadDir> = vec![root.read_dir().map_err(|_| INVALID)?];
-        while let Some(dir) = stack.last_mut() {
-            let Some(entry) = dir.next() else {
-                stack.pop();
-                continue;
-            };
-            let entry = entry.map_err(|_| INVALID)?;
-            let path = entry.path();
-            let relative = path.strip_prefix(root).map_err(|_| INVALID)?;
-            if !local_name(relative) {
-                return Err(INVALID.into());
-            }
-            if crate::workshop_ownership::regular(&path, true) {
-                if path.canonicalize().ok().as_deref() != Some(path.as_path()) {
-                    return Err(INVALID.into());
-                }
-                data.directories.try_reserve(1).map_err(|_| INVALID)?;
-                data.directories.push(relative.to_owned());
-                stack.try_reserve(1).map_err(|_| INVALID)?;
-                stack.push(path.read_dir().map_err(|_| INVALID)?);
-            } else if crate::workshop_ownership::regular(&path, false) {
-                let meta = if verify_links {
-                    crate::workshop_file::open(&path)?.metadata()
-                } else {
-                    fs::symlink_metadata(&path)
-                }
-                .map_err(|_| INVALID)?;
-                total = total.checked_add(meta.len()).ok_or(INVALID)?;
-                data.files.try_reserve(1).map_err(|_| INVALID)?;
-                data.files.push(relative.to_owned());
-            } else {
-                return Err(INVALID.into());
-            }
-        }
-        data.files.sort_unstable();
-        data.directories.sort_unstable();
-        Ok((data, total))
-    }
 }
 
 /// A pathname alone is never sufficient to authorize file deletion.
@@ -199,6 +125,16 @@ pub(crate) fn stream(
     Ok(count)
 }
 
+/// Count staged payload bytes without collecting one record per entry.
+pub(crate) fn payload_size(root: &Path) -> Result<u64, String> {
+    let mut total = 0u64;
+    stream(root, |_, bytes| {
+        total = total.checked_add(bytes).ok_or(INVALID)?;
+        Ok(())
+    })?;
+    Ok(total)
+}
+
 /// Checks the physical object, not just a pathname from an old receipt.
 pub(crate) fn check_record(root: &Path, record: &Record) -> Result<bool, String> {
     if !local_name(&record.path) {
@@ -238,15 +174,15 @@ mod tests {
         .unwrap();
         fs::write(tmp.join("bin/empty"), []).unwrap();
         let canonical = tmp.canonicalize().unwrap();
-        let (tree, _) = Tree::inventory(&canonical, true).unwrap();
-        assert!(tree.valid());
-        assert!(tree
-            .files
-            .contains(&PathBuf::from("bin").join("future.exe")));
-        assert!(tree.files.contains(&PathBuf::from("bin").join("empty")));
-        assert!(tree
-            .directories
-            .contains(&PathBuf::from("css").join("empty")));
+        let mut records = Vec::new();
+        stream(&canonical, |record, _| {
+            records.push((record.path, record.directory));
+            Ok(())
+        }).unwrap();
+        assert!(records.contains(&(PathBuf::from("bin").join("future.exe"), false)));
+        assert!(records.contains(&(PathBuf::from("bin").join("empty"), false)));
+        assert!(records.contains(&(PathBuf::from("css").join("empty"), true)));
+        assert_eq!(payload_size(&canonical).unwrap(), 42);
         fs::remove_dir_all(tmp).unwrap();
     }
 
@@ -256,7 +192,7 @@ mod tests {
         fs::create_dir(&tmp).unwrap();
         fs::write(tmp.join("original"), b"fixture").unwrap();
         fs::hard_link(tmp.join("original"), tmp.join("unexpected")).unwrap();
-        assert!(Tree::inventory(&tmp.canonicalize().unwrap(), true).is_err());
+        assert!(payload_size(&tmp.canonicalize().unwrap()).is_err());
         fs::remove_dir_all(tmp).unwrap();
     }
 }

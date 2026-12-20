@@ -258,8 +258,8 @@ async fn staged_transfer(
         }
         let granted = reservation.as_ref().ok_or(FAILED)?.amount();
         let root = content.clone();
-        let size = tauri::async_runtime::spawn_blocking(move || crate::workshop_tree::Tree::inventory(&root, true))
-            .await.map_err(|_| FAILED)?.map_err(DownloadError::from)?.1;
+        let size = tauri::async_runtime::spawn_blocking(move || crate::workshop_tree::payload_size(&root))
+            .await.map_err(|_| FAILED)?.map_err(DownloadError::from)?;
         if size > granted { return Err(LIMIT.into()); }
         Ok(())
     };

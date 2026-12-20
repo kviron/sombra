@@ -75,6 +75,8 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Check the Windows app outside cfg(test)
+        run: cargo check --locked -p sombra --bin sombra --no-default-features
       - name: Test the API and the app
         run: cargo test --workspace --locked
       - name: Build the server binary
