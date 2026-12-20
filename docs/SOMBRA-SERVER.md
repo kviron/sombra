@@ -10,6 +10,10 @@
 
 При развёртывании проверены публичный HTTPS, ответ 401 для запроса без сессии, вход, авторизованный запрос `me` и выход.
 
+## Клиент 0.1.66 — 20 декабря 2026 года
+
+[PR №41](https://github.com/kviron/sombra/pull/41) включил WGC по умолчанию в релизных сборках Windows x64. [Выпуск v0.1.66](https://github.com/kviron/sombra/releases/tag/v0.1.66) собран из 3f8159e. GitHub Latest и /updates/latest.json отдают один установщик с SHA-256 0ddb566cc47d5e11f6f2fab12a84975335327bb0b0ad0b494fcdf2d1354bb7e5. Проверены подписи установщика и веб-модуля, хеши обоих помощников и наличие флага запуска WGC в распакованном клиенте. Предыдущий манифест сохранён в /root/sombra-backups/release-manifest-20261220T194704Z/. Канал preview и серверный бинарник 0.1.65 не менялись.
+
 ## Sombra 0.1.65 — 20 декабря 2026 года
 
 [PR №39](https://github.com/kviron/sombra/pull/39) прошёл CI и пробную упаковку. Тег [v0.1.65](https://github.com/kviron/sombra/releases/tag/v0.1.65) стоит на коммите слияния 1eb7fe3. [Сборка и публикация](https://github.com/kviron/sombra/actions/runs/50665904102) прошли успешно.
