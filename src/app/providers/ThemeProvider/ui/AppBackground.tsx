@@ -123,7 +123,7 @@ function SelectedBackground({preview, rotationProfile}: {preview: boolean; rotat
    key: url,
    url,
    mime: selection.asset.mime,
-   assetId: selection.asset.source === 'desktop' ? selection.asset.id : undefined,
+   assetId: selection.asset.id,
    accent: selection.asset.accent,
    source,
    retain: wallpaper.retain,

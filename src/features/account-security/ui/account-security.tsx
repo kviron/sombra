@@ -10,6 +10,7 @@ import type {ChatState, ProfileEffectAsset, ProfileDecorationDoc, ProfileEffectT
 import {Button} from '@/shared/ui/button';
 import {Textarea} from '@/shared/ui/textarea';
 import {Input} from '@/shared/ui/input';
+import {DatePicker} from '@/shared/ui/date-picker';
 import {ImageCropDialog, type PreparedProfileImage} from '@/shared/ui/image-crop-dialog';
 import {ProfileCover} from '@/shared/ui/profile-cover';
 import {AvatarEdit} from '@/shared/ui/avatar-edit';
@@ -356,9 +357,8 @@ export function AccountSecurity({
            : 'Видна только вам. Поле можно оставить пустым.'
          }
          control={
-          <Input
+          <DatePicker
            id="account-birthday"
-           type="date"
            autoComplete="bday"
            min="0001-01-01"
            max={new Date().toISOString().slice(0, 10)}

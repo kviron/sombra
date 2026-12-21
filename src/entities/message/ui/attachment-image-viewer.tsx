@@ -81,7 +81,7 @@ export function AttachmentImageViewer({
 
  return (
   <Dialog.Portal>
-   <DialogBackdrop className="attachment-viewer-overlay sombra-modal-overlay-media z-[140]" />
+   <DialogBackdrop className="attachment-viewer-overlay z-[140]" />
    <Dialog.Content
     ref={setContent}
     className="attachment-viewer text-foreground fixed inset-0 z-[141] overflow-hidden bg-transparent outline-none"

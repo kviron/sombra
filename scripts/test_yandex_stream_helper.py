@@ -2,10 +2,25 @@ import json
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from yandex_stream_helper import CHUNK, Provider, server, track_metadata
+from yandex_stream_helper import CHUNK, MAX_BYTES, Provider, server, track_metadata
+
+
+class StreamTests(unittest.TestCase):
+    @patch('yandex_stream_helper.subprocess.run')
+    def test_large_mp3_final_range(self, run):
+        provider = Provider.__new__(Provider)
+        provider.url = lambda *_: 'https://example.test/track'
+        body = b'x' * 49361
+        headers = b'HTTP/2 206\r\nContent-Range: bytes 12320768-12370128/12370129\r\n\r\n'
+        run.return_value = SimpleNamespace(returncode=0, stdout=headers + body)
+        self.assertEqual(provider.chunk('1', 12320768), (body, 12370129))
+        run.return_value.stdout = headers + body[:-1]
+        with self.assertRaises(ValueError):
+            provider.chunk('1', 12320768)
 
 
 class ResolverTests(unittest.TestCase):
@@ -106,7 +121,7 @@ class ResolverTests(unittest.TestCase):
             self.assertEqual(query, {'owner': 'example', 'kind': '1'})
             return [{'id': '1', 'title': 'Fixture', 'durationMs': 1000}] * limit
 
-        provider = SimpleNamespace(resolve=resolve, chunk=lambda track, offset: (b'123', 3))
+        provider = SimpleNamespace(resolve=resolve, chunk=lambda track, offset: (b'123', offset + 3))
         with server(provider, 0) as app:
             thread = threading.Thread(target=app.serve_forever, daemon=True)
             thread.start()
@@ -119,6 +134,15 @@ class ResolverTests(unittest.TestCase):
                     self.assertEqual(response.status, 206)
                     self.assertEqual(response.headers['Content-Range'], 'bytes 0-2/3')
                     self.assertEqual(response.read(), b'123')
+                for offset in (10 * 1024 * 1024, 100 * 1024 * 1024, MAX_BYTES // CHUNK * CHUNK):
+                    with urlopen(base + f'/chunk?id=1&offset={offset}&limit={CHUNK}', timeout=3) as response:
+                        self.assertEqual(response.status, 206)
+                        self.assertEqual(response.headers['Content-Range'], f'bytes {offset}-{offset+2}/{offset+3}')
+                for offset in (1, MAX_BYTES + 1):
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(base + f'/chunk?id=1&offset={offset}&limit={CHUNK}', timeout=3)
+                    self.assertEqual(error.exception.code, 416)
+                    error.exception.close()
                 with urlopen(base + '/resolve?owner=example&kind=1&limit=1000', timeout=3) as response:
                     self.assertEqual(len(json.load(response)['tracks']), 1000)
                 for suffix in ('limit=1001', 'limit=0', 'limit=010', 'limit=1.5', 'limit=1&limit=2'):

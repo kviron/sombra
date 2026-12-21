@@ -143,6 +143,16 @@
    await until(() => card.textContent.includes('Фон приложения') && !thumbnail(), 'empty group falls back to default');
    assert(calls.some(call => call.op === 'set_group_background' && call.group === group.id && call.image === ''), 'Remove is scoped to the current group');
    assert(!calls.some(call => call.op === 'group_background' && call.group === groupB.id), 'Group without a background must not fetch another group’s artwork');
+   const video = await (await fetch('./wallpaper-test-fixture.webm')).blob();
+   const personal = card.querySelector('input[accept*="video/webm"]');
+   const files = new DataTransfer();
+   files.items.add(new File([video], 'personal.webm', {type: 'video/webm'}));
+   personal.files = files.files;
+   personal.dispatchEvent(new Event('change', {bubbles: true}));
+   await until(() => card.querySelector('img')?.naturalWidth && card.textContent.includes('Видео'), 'personal video preview');
+   const check = paint('black').getContext('2d');
+   check.drawImage(card.querySelector('img'), 0, 0, 64, 64);
+   assert(check.getImageData(32, 32, 1, 1).data[1] > 100, 'Thumbnail shows the selected green video');
    document.getElementById('result').textContent = 'OK';
   } catch (error) {
    document.getElementById('result').textContent = error.message;

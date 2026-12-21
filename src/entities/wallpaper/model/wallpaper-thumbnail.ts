@@ -36,21 +36,31 @@ async function makePreview(asset: Asset) {
    await image.decode();
    return snapshot(image, image.naturalWidth, image.naturalHeight);
   }
-  video.preload = 'metadata';
+  video.preload = 'auto';
   video.crossOrigin = 'anonymous';
   video.muted = true;
   video.playsInline = true;
   await new Promise<void>((resolve, reject) => {
    const timer = setTimeout(() => finish(false), 3500);
-   const loaded = () => finish(true);
+   // Skip the opening fade when there is no playing layer to sample.
+   const seek = () => {
+    if (Number.isFinite(video.duration) && video.duration > 0) video.currentTime = Math.min(1, video.duration / 2);
+   };
+   const loaded = () => {
+    if (!video.seeking && video.readyState >= 2) finish(true);
+   };
    const failed = () => finish(false);
    function finish(ok: boolean) {
     clearTimeout(timer);
+    video?.removeEventListener('loadedmetadata', seek);
+    video?.removeEventListener('seeked', loaded);
     video?.removeEventListener('loadeddata', loaded);
     video?.removeEventListener('error', failed);
     if (ok) resolve();
     else reject(new Error('Wallpaper preview unavailable'));
    }
+   video.addEventListener('loadedmetadata', seek);
+   video.addEventListener('seeked', loaded);
    video.addEventListener('loadeddata', loaded);
    video.addEventListener('error', failed);
    video.src = url;
@@ -104,6 +114,22 @@ export function useWallpaperThumbnail(asset?: Asset, identifyInstalled = false) 
  useEffect(() => {
   if (!key || !id || !source || !mime || (mime === sceneMime && !rotationKey) || mime === workshopWebMime) return;
   let active = true;
+  if (!rotationKey && mime.startsWith('video/')) {
+   const playing = document.querySelector<HTMLVideoElement>(
+    '[data-wallpaper-transition="presented"] video[data-wallpaper-video="' + CSS.escape(id) + '"]'
+   );
+   if (playing && playing.readyState >= 2 && playing.currentTime > 0) {
+    try {
+     const url = snapshot(playing, playing.videoWidth, playing.videoHeight);
+     if (url) {
+      setResult({key, thumbnail: {url}});
+      return;
+     }
+    } catch {
+     // A protected frame may be unreadable. Use the normal media source below.
+    }
+   }
+  }
   let pending = previews.get(key);
   if (!pending) {
    pending = (async (): Promise<Thumbnail> => {
@@ -124,6 +150,7 @@ export function useWallpaperThumbnail(asset?: Asset, identifyInstalled = false) 
    previews.set(key, pending);
   }
   void pending.then(thumbnail => {
+   if (!thumbnail.url && previews.get(key) === pending) previews.delete(key);
    if (active) setResult({key, thumbnail});
   });
   return () => {

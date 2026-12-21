@@ -226,7 +226,7 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
   const tile = (
    <div
     key={key}
-    className={`voice-tile border-border relative flex items-center justify-center overflow-hidden rounded-xl border bg-black/55 backdrop-blur-md ${focused ? 'h-20 w-32 shrink-0' : 'min-h-[clamp(84px,40cqh,280px)]'}`}
+    className={`voice-tile glass-panel border-glass-line relative flex items-center justify-center overflow-hidden rounded-xl border ${focused ? 'h-20 w-32 shrink-0' : 'min-h-[clamp(84px,40cqh,280px)]'}`}
    >
     <VoicePeerVisual
      stream={stream}
@@ -239,7 +239,7 @@ export function VoiceRoomParticipants({voice, room, presence, users, meUser, me,
      }}
      onFocus={() => setSelected(key)}
     />
-    <span className="bg-card pointer-events-none absolute right-auto bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded px-2 py-1 text-xs">
+    <span className="glass-raised glass-readable pointer-events-none absolute right-auto bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded px-2 py-1 text-xs">
      {identity.name}
      {!focused && ` · ${status}`}
     </span>

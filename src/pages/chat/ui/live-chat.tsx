@@ -248,7 +248,6 @@ export function LiveChat({appearanceSettings}: {appearanceSettings: ReactNode}) 
 
  const sidebarFooter = (
   <ChatSidebarFooter
-   stageActive={!nav.workshop && !!stageRoom && stageRoom === call.room}
    state={chat.state}
    panels={panels}
    calls={calls}

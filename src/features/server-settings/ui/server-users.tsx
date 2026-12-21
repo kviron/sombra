@@ -5,6 +5,7 @@ import {Badge} from '@/shared/ui/badge';
 import {Button} from '@/shared/ui/button';
 import {AlertBackdrop, AlertSurface, DialogBackdrop, DialogSurface} from '@/shared/ui/dialog-surface';
 import {Input} from '@/shared/ui/input';
+import {DatePicker} from '@/shared/ui/date-picker';
 import {SettingsField} from '@/shared/ui/settings-field';
 import {Textarea} from '@/shared/ui/textarea';
 import type {AdminUser, AdminUserDetails, AdminUserPage, AdminUserPatch} from '@/shared/types/server-admin-users';
@@ -171,10 +172,11 @@ function UserCard({
      label="Дата рождения"
      htmlFor={fieldId + '-birthday'}
      control={
-      <Input
+      <DatePicker
        id={fieldId + '-birthday'}
        name="birthday"
-       type="date"
+       min="0001-01-01"
+       max={new Date().toISOString().slice(0, 10)}
        defaultValue={user.birthday ?? ''}
        disabled={busy}
       />
