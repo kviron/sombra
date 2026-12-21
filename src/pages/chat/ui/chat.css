@@ -269,6 +269,7 @@
  overflow-wrap: anywhere;
 }
 .chat-shell .channel-row .channel {
+ --glass-paper-active: color-mix(in oklab, var(--glass-paper-fill) 90%, var(--foreground));
  flex: 1;
  min-width: 0;
  width: auto;

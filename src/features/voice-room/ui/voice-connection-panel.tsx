@@ -6,6 +6,7 @@ import type {Voice} from '../model/use-voice';
 import type {RoomMusicModel} from '../model/use-room-music';
 import {RoomMusicControl} from './room-music';
 import {PresentationControl} from './presentation-control';
+import './voice-connection-panel.css';
 
 export function VoiceConnectionPanel({
  voice,
@@ -40,7 +41,7 @@ export function VoiceConnectionPanel({
      </Button>
     </TooltipLabel>
    </div>
-   <div className="flex gap-1.5 [&>button]:min-w-0 [&>button]:flex-1 [&>button]:px-0">
+   <div className="voice-connection-actions grid auto-cols-fr grid-flow-col gap-1.5">
     {music && <RoomMusicControl key={voice.room} music={music} joined compact />}
     <TooltipLabel
      content={

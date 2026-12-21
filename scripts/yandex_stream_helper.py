@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 TRACK_ID = re.compile(r'[1-9][0-9]{0,18}')
 PLAYLIST_ID = re.compile(r'(?:lk\.)?[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 OWNER = re.compile(r'[A-Za-z0-9_.-]{1,64}')
-MAX_BYTES = 10 * 1024 * 1024
+MAX_BYTES = (1 << 53) - 1  # Number.MAX_SAFE_INTEGER in the player's JSON packets
 CHUNK = 262144
 MAX_RESOLVE_TRACKS = 1000
 METADATA_BATCH_SIZE = 100
@@ -197,7 +197,7 @@ def server(provider, port, configure=None):
             if parsed.path == '/resolve':
                 self.resolve(query, token)
                 return
-            if parsed.path != '/chunk' or set(query) != {'id', 'offset', 'limit'} or not TRACK_ID.fullmatch(query['id']) or query['limit'] != str(CHUNK) or not re.fullmatch(r'0|[1-9][0-9]{0,7}', query['offset']):
+            if parsed.path != '/chunk' or set(query) != {'id', 'offset', 'limit'} or not TRACK_ID.fullmatch(query['id']) or query['limit'] != str(CHUNK) or not re.fullmatch(r'0|[1-9][0-9]{0,15}', query['offset']):
                 self.send_error(404)
                 return
             offset = int(query['offset'])

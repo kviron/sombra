@@ -1,0 +1,26 @@
+.voice-connection-actions button {
+ width: 100%;
+ min-width: 0;
+ padding-inline: 0;
+ background-color: var(--glass-inset);
+ color: var(--foreground);
+}
+
+.voice-connection-actions button:enabled:is(:hover, :focus-visible) {
+ background-color: var(--glass-inset-hover);
+}
+
+.voice-connection-actions button:is([aria-pressed='true'], [aria-expanded='true']) {
+ background-color: var(--glass-inset-active);
+ color: var(--primary);
+}
+
+.voice-connection-actions button:disabled {
+ opacity: 1;
+ color: var(--muted-foreground);
+}
+
+.voice-connection-actions .room-music-meter {
+ max-width: 3rem;
+ margin-inline: auto;
+}

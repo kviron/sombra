@@ -61,7 +61,7 @@
    if (request.op !== 'attachment_file') throw new Error('Unexpected request: ' + request.op);
    const {id, name, mime} = photos[request.attachment_id];
    if (request.metadata_only) return Response.json({data: photos[id]});
-   const bytes = new TextEncoder().encode(JSON.stringify({data: {id, name, mime, data, thumbnail: !!request.thumbnail}}));
+   const bytes = new TextEncoder().encode(JSON.stringify({data: {id, name, mime, data, thumbnail: id === 'known' && !!request.thumbnail}}));
    const firstLength = Math.floor(bytes.length / 2);
    let push;
    const stream = new ReadableStream({
@@ -112,9 +112,17 @@
    await until(() => document.querySelector('#c img[src^="blob:"]') && !control('c'));
    document.querySelector('#b .attachment-image-trigger').click();
    const viewer = await until(() => transfers.find(x => !x.thumbnail) && document.querySelector('[role="dialog"] [data-slot="attachment-image-transfer"]'));
+   const shown = document.querySelector('[role="dialog"] img');
+   if (shown?.src !== document.querySelector('#b img[src^="blob:"]').src || getComputedStyle(shown).filter !== 'none')
+    throw Error('Viewer did not immediately show the sharp thumbnail');
    viewer.querySelector('button').click();
    await until(() => !document.querySelector('[role="dialog"]') && transfers.find(x => !x.thumbnail)?.signal.aborted);
    if (!document.querySelector('#b img[src^="blob:"]')) throw Error('Canceling the full viewer removed the thumbnail');
+   document.querySelector('#c .attachment-image-trigger').click();
+   await until(() => document.querySelector('[role="dialog"] img')?.naturalWidth);
+   if (document.querySelector('[role="dialog"] img').src !== document.querySelector('#c img[src^="blob:"]').src ||
+       transfers.some(x => x.id === 'unknown' && !x.thumbnail))
+    throw Error('Viewer requested the inline original again');
    report.textContent = 'OK';
   } catch (reason) {
    report.textContent = String(reason);

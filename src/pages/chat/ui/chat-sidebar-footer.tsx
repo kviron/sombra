@@ -9,7 +9,6 @@ import type {ChatPanelsModel} from '../model/use-chat-panels';
 import './chat-sidebar-footer.css';
 
 type Props = {
- stageActive: boolean;
  state: ChatState | null;
  panels: ChatPanelsModel;
  calls: ChatCallsModel;
@@ -17,7 +16,7 @@ type Props = {
  music?: RoomMusicModel;
 };
 
-export function ChatSidebarFooter({stageActive, state, panels, calls, call, music}: Props) {
+export function ChatSidebarFooter({state, panels, calls, call, music}: Props) {
  const gameActivity = useGameActivity();
  const [registerGame, setRegisterGame] = useState(false);
  const profileTrigger = useRef<HTMLButtonElement>(null);
@@ -41,7 +40,7 @@ export function ChatSidebarFooter({stageActive, state, panels, calls, call, musi
       onToggle={gameActivity.setEnabled}
      />
     )}
-    {call.room && !stageActive && (
+    {call.room && (
      <div className="chat-sidebar-footer-voice">
       <VoiceConnectionPanel voice={call} roomName={callRoomName(state, calls.calls, call.room)} music={music} />
      </div>

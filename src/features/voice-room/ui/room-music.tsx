@@ -172,8 +172,7 @@ export function RoomMusicControl({
       sideOffset={10}
       collisionPadding={12}
       aria-label="Музыка в комнате"
-      className="z-[65] w-[min(24rem,calc(100vw-1.5rem))] outline-none"
-      onOpenAutoFocus={event => event.preventDefault()}
+      className="z-[65] w-[min(24rem,calc(100vw-1.5rem))] bg-transparent outline-none"
      >
       <RoomMusic music={music} joined={joined} visible />
      </Popover.Content>
@@ -211,7 +210,7 @@ function RoomMusic({music, joined, visible}: {music: RoomMusicControls; joined: 
  return (
   <Card
    size="sm"
-   className="bg-card/80 max-h-[min(28rem,calc(100cqh-5rem))] w-full gap-3 overflow-y-auto p-3.5 text-start shadow-sm backdrop-blur-md"
+   className="glass-raised glass-readable bg-glass-raised text-popover-foreground ring-glass-line max-h-[min(28rem,calc(100cqh-5rem))] w-full gap-3 overflow-y-auto p-3.5 text-start shadow-md"
    aria-label="Музыка в комнате"
   >
    <TrackDetails track={track} description={track ? undefined : music.statusText(joined)} />

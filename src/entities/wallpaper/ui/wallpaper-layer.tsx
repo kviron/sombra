@@ -270,6 +270,7 @@ export function WallpaperLayer({
    ) : video ? (
     <div style={{filter}} className="relative size-full">
      <video
+      data-wallpaper-video={assetId}
       crossOrigin="anonymous"
       ref={ref}
       src={url}

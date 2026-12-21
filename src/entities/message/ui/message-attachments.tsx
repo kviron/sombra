@@ -89,22 +89,10 @@ export function MessageAttachments({
  );
 }
 
-function BlurredPhoto({src, inViewer = false}: {src: string; inViewer?: boolean}) {
+function BlurredPhoto({src}: {src: string}) {
  return (
-  <span
-   data-slot="blurred-photo"
-   className={cn('pointer-events-none grid overflow-hidden', inViewer ? 'max-w-full' : 'absolute inset-0')}
-  >
-   <img
-    src={src}
-    alt=""
-    className={cn(
-     'scale-110 blur-md',
-     inViewer
-      ? 'block h-auto max-h-[calc(100dvh-8rem)] w-auto max-w-full object-contain'
-      : 'absolute size-full object-cover'
-    )}
-   />
+  <span data-slot="blurred-photo" className="pointer-events-none absolute inset-0 grid overflow-hidden">
+   <img src={src} alt="" className="absolute size-full scale-110 object-cover blur-md" />
   </span>
  );
 }
@@ -324,7 +312,11 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
        ) : (
         <div className="relative max-w-full">
          {preview && !error ? (
-          <BlurredPhoto src={preview} inViewer />
+          <img
+           className="block h-auto max-h-[calc(100dvh-8rem)] w-auto max-w-full object-contain"
+           src={preview}
+           alt="Изображение из переписки"
+          />
          ) : inlinePreview ? (
           <span className="relative block aspect-4/3 w-80 max-w-full overflow-hidden">
            <BlurredPhoto src={inlinePreview} />
@@ -332,7 +324,11 @@ function AttachmentView({messageId, attachment, authorName, sentAt, pending, voi
          ) : (
           <span className="relative grid aspect-4/3 w-80 max-w-full place-items-center">{placeholder}</span>
          )}
-         {fullProgress && <AttachmentImageTransfer progress={fullProgress} onCancel={actions.cancelViewer} />}
+         {fullProgress && (
+          <div className={preview && !error ? 'absolute right-2 bottom-2 size-12' : 'absolute inset-0'}>
+           <AttachmentImageTransfer progress={fullProgress} onCancel={actions.cancelViewer} />
+          </div>
+         )}
         </div>
        )}
       </AttachmentImageViewer>

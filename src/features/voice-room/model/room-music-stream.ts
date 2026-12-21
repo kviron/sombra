@@ -1,8 +1,7 @@
 import {musicService} from './services/music-service';
 
 const MIME = 'audio/mpeg',
- CHUNK = 262144,
- MAX = 10 * 1024 * 1024;
+ CHUNK = 262144;
 type Packet = {mime: string; offset: number; nextOffset: number; totalBytes: number; data: string; eof: boolean};
 
 export function openRoomMusicStream(
@@ -58,7 +57,6 @@ export function openRoomMusicStream(
     p.offset !== offset ||
     !Number.isSafeInteger(p.totalBytes) ||
     p.totalBytes <= 0 ||
-    p.totalBytes > MAX ||
     (total !== undefined && p.totalBytes !== total) ||
     typeof p.data !== 'string' ||
     p.data.length > 4 * Math.ceil(CHUNK / 3)

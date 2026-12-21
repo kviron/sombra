@@ -469,7 +469,8 @@ const PROVIDER_ID: &str = "39312848";
 // when encoded as JSON surrogate pairs, with bounded room for other fields.
 const RESOLVE_BYTES_PER_TRACK: usize = 1536;
 const CHUNK_BYTES: u64 = 256 * 1024;
-const MAX_STREAM_AUDIO: u64 = 10 * 1024 * 1024;
+// Stream offsets and totals must be exact JSON numbers in the JS player.
+const MAX_STREAM_AUDIO: u64 = (1 << 53) - 1;
 const STREAM_CONFIG_ERROR: &str = "Invalid MINES_MUSIC_STREAM_HELPER configuration";
 const STREAM_UNAVAILABLE: &str = "MUSIC_STREAM_UNAVAILABLE";
 const STREAM_OFFSET: &str = "MUSIC_STREAM_INVALID_OFFSET";
@@ -1324,12 +1325,13 @@ mod tests {
                             query,
                             HashMap::from([
                                 ("id".into(), if mode.load(Ordering::SeqCst) == 3 { "123" } else { PROVIDER_ID }.into()),
-                                ("offset".into(), "0".into()),
+                                ("offset".into(), if mode.load(Ordering::SeqCst) == 4 { "10485760" } else { "0" }.into()),
                                 ("limit".into(), CHUNK_BYTES.to_string())
                             ])
                         );
                         calls.fetch_add(1, Ordering::SeqCst);
                         let range = match mode.load(Ordering::SeqCst) {
+                            4 => "bytes 10485760-10485763/10485764",
                             1 => "bytes 1-4/5",
                             2 => {
                                 entered.notify_one();
@@ -1440,6 +1442,17 @@ mod tests {
             );
         }
         assert_eq!(upstream_calls.load(Ordering::SeqCst), 0);
+        mode.store(4, Ordering::SeqCst);
+        let tail = request(chunk(asset, json!(10 * 1024 * 1024)), &token)
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(tail["data"]["nextOffset"], 10485764);
+        assert_eq!(tail["data"]["eof"], true);
+        mode.store(0, Ordering::SeqCst);
         let chunk = chunk(asset, json!(0));
         let r = request(chunk.clone(), &token).send().await.unwrap();
         assert_eq!(r.headers()["cache-control"], "no-store");

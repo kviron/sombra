@@ -56,7 +56,7 @@ const serverClass = 'server glass-paper-control relative h-10 min-h-10 w-10 roun
 const channelClass =
  'glass-paper-control channel hover:bg-transparent aria-[current=page]:font-semibold dark:hover:bg-transparent';
 const channelRowClass =
- 'channel-row hover:bg-muted/50 has-[[aria-current=page]]:bg-accent mb-px flex min-w-0 items-center rounded-lg';
+ 'channel-row hover:bg-foreground/5 has-[[aria-current=page]]:bg-foreground/10 mb-px flex min-w-0 items-center rounded-lg';
 
 function DialogListSkeleton() {
  return ['w-2/5', 'w-3/5', 'w-1/3', 'w-1/2'].map(width => (

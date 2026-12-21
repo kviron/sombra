@@ -45,6 +45,8 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
  const previewCancelled = state.cancelledPreview === previewKey;
  const samePreview = state.previewIdentity === previewKey;
  const shownPreview = samePreview ? state.preview : undefined;
+ // A thumbnail request may return the original from disk or the server.
+ const needsOriginal = useThumbnail && !(shownPreview && attachmentPreviews.isOriginal(previewKey, shownPreview));
  const imageSize = hasImageSize(attachment)
   ? attachment
   : samePreview
@@ -83,8 +85,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
      {message: messageId, attachment_id: attachment.id, ...(useThumbnail && {thumbnail: true})},
      transfer
     ),
-   value => {
-    const file = value as AttachmentFile;
+   file => {
     // Растровый MIME проверяется до кэша: SVG, HTML и внешние ссылки не принимаются.
     if (!imageMimes.has(file.mime)) throw new Error('Предпросмотр этого файла недоступен.');
     return attachmentBlob(file);
@@ -163,7 +164,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
  ]);
 
  useEffect(() => {
-  if (!available || !useThumbnail || !state.open) return;
+  if (!available || !needsOriginal || !state.open) return;
   const handle = attachmentPreviews.acquire(
    identity,
    {
@@ -178,8 +179,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
      })
    },
    transfer => messageService.attachment<AttachmentFile>({message: messageId, attachment_id: attachment.id}, transfer),
-   value => {
-    const file = value as AttachmentFile;
+   file => {
     if (!isImageMime(file.mime) || file.thumbnail) throw new Error('Полное изображение недоступно.');
     return attachmentBlob(file);
    },
@@ -190,13 +190,13 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    handle.release();
    if (viewerLease.current === handle) viewerLease.current = undefined;
   };
- }, [identity, useThumbnail, available, state.open, state.retry, messageId, attachment.id, scope]);
+ }, [identity, needsOriginal, available, state.open, state.retry, messageId, attachment.id, scope]);
 
  useEffect(() => {
   if (!available || !isImage) model.actions.setOpen(false);
  }, [available, isImage, model]);
 
- const originalPreview = useThumbnail
+ const originalPreview = needsOriginal
   ? original?.identity === identity
     ? original
     : undefined
@@ -209,7 +209,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
   preview: shownPreview,
   previewCancelled,
   previewProgress: samePreview ? state.previewProgress : undefined,
-  fullProgress: useThumbnail
+  fullProgress: needsOriginal
    ? originalProgress?.identity === identity
      ? originalProgress.progress
      : undefined
@@ -246,7 +246,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
     model.actions.cancelPreview(previewKey);
    },
    cancelViewer: () => {
-    if (useThumbnail) viewerLease.current?.cancel();
+    if (needsOriginal) viewerLease.current?.cancel();
     else {
      inlineLease.current?.cancel();
      model.actions.cancelPreview(previewKey);
@@ -264,7 +264,7 @@ export function useMessageAttachment({messageId, attachment, root}: Options) {
    copy: () =>
     model.actions.copy({
      preview: originalPreview?.url,
-     loadOriginal: useThumbnail
+     loadOriginal: needsOriginal
       ? async () => {
          const file = await messageService.attachment<AttachmentFile>({
           message: messageId,

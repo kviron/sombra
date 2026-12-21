@@ -253,7 +253,7 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background-color: var(--modal-backdrop-color, var(--glass-dimmer));
+  background-color: var(--glass-dimmer);
   -webkit-backdrop-filter: var(--glass-modal-backdrop-filter);
   backdrop-filter: var(--glass-modal-backdrop-filter);
  }
@@ -267,10 +267,6 @@
  .sombra-dialog-surface {
   border-radius: var(--radius-2xl);
   border-color: var(--glass-line);
- }
-
- .sombra-modal-overlay-media {
-  --modal-backdrop-color: color-mix(in oklab, var(--background) 78%, transparent);
  }
 
  .app-surface::before {
@@ -328,9 +324,6 @@
 @media (prefers-reduced-transparency: reduce) {
  :is(.glass-panel, .glass-composer, .glass-raised) {
   transition-property: none;
- }
- .sombra-modal-overlay-media {
-  --modal-backdrop-color: var(--background);
  }
  :root {
   --glass-panel: var(--sidebar);

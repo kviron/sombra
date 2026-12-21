@@ -1,5 +1,6 @@
 // Conversation-local decoded previews; never retains RPC/base64 payloads.
 import type {AttachmentProgress, AttachmentTransfer} from '@/shared/lib/attachment-transfer';
+import type {AttachmentFile} from '@/shared/types';
 export type ImageSize = {width: number; height: number};
 export function hasImageSize(size: Partial<ImageSize>): size is ImageSize {
  const {width = 0, height = 0} = size;
@@ -14,12 +15,13 @@ export type PreviewOwner = {
 type Entry = {
  key: string;
  owners: Set<PreviewOwner>;
- load: (transfer: AttachmentTransfer) => Promise<unknown>;
+ load: (transfer: AttachmentTransfer) => Promise<AttachmentFile>;
  controller?: AbortController;
  progress?: AttachmentProgress;
- decode: (file: unknown) => Blob;
+ decode: (file: AttachmentFile) => Blob;
  valid: () => boolean;
  url?: string;
+ original?: boolean;
  bytes: number;
  used: number;
  idle: number;
@@ -42,6 +44,10 @@ export class AttachmentPreviewCache {
  };
  constructor(options: AttachmentPreviewCache['options'] = {}) {
   this.options = options;
+ }
+ isOriginal(key: string, url: string) {
+  const entry = this.entries.get(key);
+  return entry?.url === url && !!entry.original && entry.valid();
  }
  imageSize(key: string) {
   return this.imageSizes.get(key);
@@ -104,8 +110,8 @@ export class AttachmentPreviewCache {
  acquire(
   key: string,
   owner: PreviewOwner,
-  load: (transfer: AttachmentTransfer) => Promise<unknown>,
-  decode: (file: unknown) => Blob,
+  load: (transfer: AttachmentTransfer) => Promise<AttachmentFile>,
+  decode: (file: AttachmentFile) => Blob,
   valid: () => boolean
  ) {
   let e = this.entries.get(key);
@@ -205,6 +211,7 @@ export class AttachmentPreviewCache {
      const blob = e.decode(file);
      if (!current()) return;
      e.url = (this.options.create ?? URL.createObjectURL)(blob);
+     e.original = !file?.thumbnail;
      e.bytes = blob.size;
      e.used = this.now();
      for (const o of e.owners) o.notify(e.url);
