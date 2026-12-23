@@ -1,0 +1,32 @@
+name: Isolated Windows capabilities (QA only)
+on:
+  push:
+    branches:
+      - qa/sombra-068-native-capabilities
+permissions:
+  contents: read
+jobs:
+  capabilities:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Inspect disposable runner without capture or input
+        if: ${{ runner.environment == 'github-hosted' }}
+        shell: powershell
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          SOMBRA_EPHEMERAL_CAPTURE_QA: capability-only
+        run: |
+          $result = & .\qa\native-caps.ps1 -EphemeralQa
+          if (-not $result) { throw 'No capability result' }
+          $result | ConvertFrom-Json | Out-Null
+          Write-Host "NATIVE_CAPS=$result"
+          "Windows capability check (no capture/input):" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          $result | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          $fields = $result | ConvertFrom-Json
+          foreach ($key in @('interactiveSession','windowStationVisible','inputDesktopMatchesThread','defaultRenderEndpointActive','activeRenderEndpointCount','audioServiceRunning','wgcIsSupported')) {
+            Write-Host "::notice title=Sombra QA $key::$($fields.$key)"
+          }
