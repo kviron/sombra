@@ -58,7 +58,7 @@ public static class SombraCapabilityProbe {
       [PreserveSig] int EnumAudioEndpoints(int flow,uint mask,out IDeviceCollection devices);
       [PreserveSig] int GetDefaultAudioEndpoint(int flow,int role,out IDevice device);
     }
-    [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-C0A9121F86A5"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IDeviceCollection { [PreserveSig] int GetCount(out uint count); }
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IDevice {
@@ -67,19 +67,56 @@ public static class SombraCapabilityProbe {
       [PreserveSig] int GetId(out IntPtr id);
       [PreserveSig] int GetState(out uint state);
     }
+    // WinRT ABI generated bindings: IGraphicsCaptureSessionStatics GUID and IsSupported.
+    [DllImport("combase.dll")] static extern int RoInitialize(uint initType);
+    [DllImport("combase.dll")] static extern void RoUninitialize();
+    [DllImport("combase.dll", CharSet=CharSet.Unicode)] static extern int WindowsCreateString(string text,uint length,out IntPtr value);
+    [DllImport("combase.dll")] static extern int WindowsDeleteString(IntPtr value);
+    [DllImport("combase.dll")] static extern int RoGetActivationFactory(IntPtr className,ref Guid interfaceId,out IntPtr factory);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int IsSupportedCall(IntPtr self,out byte supported);
+    public static int[] WgcCapability() {
+      IntPtr name=IntPtr.Zero,factory=IntPtr.Zero;
+      int initHr=RoInitialize(0), stage=1;
+      bool uninit=initHr>=0;
+      try {
+        if(initHr<0 && initHr!=unchecked((int)0x80010106))return new int[]{-1,stage,initHr};
+        stage=2;
+        const string cls="Windows.Graphics.Capture.GraphicsCaptureSession";
+        int hr=WindowsCreateString(cls,(uint)cls.Length,out name);
+        if(hr<0)return new int[]{-1,stage,hr};
+        stage=3;
+        Guid iid=new Guid("2224A540-5974-49AA-B232-0882536F4CB5");
+        hr=RoGetActivationFactory(name,ref iid,out factory);
+        if(hr<0 || factory==IntPtr.Zero)return new int[]{-1,stage,hr};
+        stage=4;
+        IntPtr table=Marshal.ReadIntPtr(factory);
+        IntPtr entry=Marshal.ReadIntPtr(table,IntPtr.Size*6); // IInspectable then IsSupported
+        var method=(IsSupportedCall)Marshal.GetDelegateForFunctionPointer(entry,typeof(IsSupportedCall));
+        byte supported;
+        hr=method(factory,out supported);
+        return new int[]{hr>=0?(supported!=0?1:0):-1,stage,hr};
+      }catch(Exception ex){return new int[]{-1,stage,ex.HResult};}
+      finally {
+        if(factory!=IntPtr.Zero)Marshal.Release(factory);
+        if(name!=IntPtr.Zero)WindowsDeleteString(name);
+        if(uninit)RoUninitialize();
+      }
+    }
     public static int[] RenderMetadata() {
       object obj=null; IDeviceCollection devices=null; IDevice def=null;
       try {
         Type t=Type.GetTypeFromCLSID(new Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"));
         obj=Activator.CreateInstance(t);
         var e=(IDeviceEnumerator)obj;
-        uint count; uint state;
-        int n=e.EnumAudioEndpoints(0,1,out devices)>=0 && devices!=null &&
-          devices.GetCount(out count)>=0 ? checked((int)count) : -1;
-        bool active=e.GetDefaultAudioEndpoint(0,1,out def)>=0 && def!=null &&
-          def.GetState(out state)>=0 && (state&1)!=0;
-        return new int[]{n,active?1:0};
-      }catch{ return new int[]{-1,-1}; }
+        uint count=0,state=0;
+        int enumHr=e.EnumAudioEndpoints(0,1,out devices);
+        int countHr=(enumHr>=0 && devices!=null)?devices.GetCount(out count):unchecked((int)0x80004005);
+        int defaultHr=e.GetDefaultAudioEndpoint(0,1,out def);
+        int stateHr=defaultHr>=0 && def!=null ? def.GetState(out state):unchecked((int)0x80004005);
+        int n=countHr>=0?checked((int)count):-1;
+        int active=stateHr>=0 && (state&1)!=0?1:0;
+        return new int[]{n,active,enumHr,countHr,defaultHr,stateHr,0};
+      }catch(Exception ex){ return new int[]{-1,-1,-1,-1,-1,-1,ex.HResult}; }
       finally {
         if(def!=null) Marshal.ReleaseComObject(def);
         if(devices!=null) Marshal.ReleaseComObject(devices);
@@ -98,13 +135,9 @@ $render=[SombraCapabilityProbe]::RenderMetadata()
 $audioService=(Get-Service AudioSrv -ErrorAction SilentlyContinue).Status -eq 'Running'
 $builder=(Get-Service AudioEndpointBuilder -ErrorAction SilentlyContinue).Status -eq 'Running'
 $build=[Environment]::OSVersion.Version.Build
+$wgcProbe=[SombraCapabilityProbe]::WgcCapability()
 $wgc=$null
-try {
-    # WinRT projection via Windows PowerShell, not the .NET Core PowerShell host.
-    $winps=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $result=& $winps -NoProfile -NonInteractive -Command '$ErrorActionPreference="Stop"; try {[void][Windows.Graphics.Capture.GraphicsCaptureSession,Windows.Graphics.Capture,ContentType=WindowsRuntime]; if([Windows.Graphics.Capture.GraphicsCaptureSession]::IsSupported()){"yes"}else{"no"}}catch{"unavailable"}' 2>$null
-    if ($result -eq 'yes') {$wgc=$true} elseif ($result -eq 'no') {$wgc=$false}
-} catch { }
+if($wgcProbe[0] -eq 1){$wgc=$true}elseif($wgcProbe[0] -eq 0){$wgc=$false}
 # OSVersion manifest may report 6.x on some hosts; registry build only, no identifying data.
 $reg=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber).CurrentBuildNumber
 if ($reg -match '^\d+$') { $build=[int]$reg }
@@ -120,6 +153,13 @@ if ($reg -match '^\d+$') { $build=[int]$reg }
   sessionProtocolKnown=($protocol -ge 0)
   activeRenderEndpointCount=$render[0]
   defaultRenderEndpointActive=($render[1] -eq 1)
+  audioEnumHResult=$render[2]
+  audioCountHResult=$render[3]
+  audioDefaultHResult=$render[4]
+  audioStateHResult=$render[5]
+  audioExceptionHResult=$render[6]
+  wgcProbeStage=$wgcProbe[1]
+  wgcHResult=$wgcProbe[2]
   audioServiceRunning=$audioService
   endpointBuilderRunning=$builder
   wgcIsSupported=$wgc

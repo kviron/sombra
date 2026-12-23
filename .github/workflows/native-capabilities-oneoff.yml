@@ -1,4 +1,4 @@
-name: Isolated Windows attended-input QA
+name: Disposable Windows audio endpoint inventory
 on:
   push:
     branches:
@@ -6,20 +6,24 @@ on:
 permissions:
   contents: read
 jobs:
-  native-status-revoke:
+  endpoints:
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Controlled synthetic target and native revoke
+      - name: Query CoreAudio and WGC metadata only
         if: ${{ runner.environment == 'github-hosted' }}
-        shell: pwsh
+        shell: powershell
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          SOMBRA_REMOTE_QA: isolated-synthetic-only
+          SOMBRA_EPHEMERAL_CAPTURE_QA: capability-only
         run: |
-          pwsh -NoProfile -File ./qa/native-remote/run-hosted.ps1
-          if ($LASTEXITCODE -eq 77) { Write-Output '::error::BLOCKED: controlled foreground / disposable interactive context was not established' }
-          exit $LASTEXITCODE
+          $result = & .\qa\native-caps.ps1 -EphemeralQa
+          if (-not $result) { throw 'No inventory result' }
+          $fields = $result | ConvertFrom-Json
+          if ($fields.schema -ne 1 -or $fields.mediaCapturePerformed -ne $false) { throw 'Invalid inventory' }
+          Write-Host "NATIVE_CAPS=$result"
+          $result | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          Write-Host "::notice::Endpoint count=$($fields.activeRenderEndpointCount) default=$($fields.defaultRenderEndpointActive) desktop=$($fields.inputDesktopMatchesThread) WGC=$($fields.wgcIsSupported)"
