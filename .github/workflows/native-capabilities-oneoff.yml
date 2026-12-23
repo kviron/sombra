@@ -1,4 +1,4 @@
-name: Isolated Windows capabilities (QA only)
+name: Isolated Windows attended-input QA
 on:
   push:
     branches:
@@ -6,27 +6,20 @@ on:
 permissions:
   contents: read
 jobs:
-  capabilities:
+  native-status-revoke:
     runs-on: windows-2025
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Inspect disposable runner without capture or input
+      - name: Controlled synthetic target and native revoke
         if: ${{ runner.environment == 'github-hosted' }}
-        shell: powershell
+        shell: pwsh
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          SOMBRA_EPHEMERAL_CAPTURE_QA: capability-only
+          SOMBRA_REMOTE_QA: isolated-synthetic-only
         run: |
-          $result = & .\qa\native-caps.ps1 -EphemeralQa
-          if (-not $result) { throw 'No capability result' }
-          $result | ConvertFrom-Json | Out-Null
-          Write-Host "NATIVE_CAPS=$result"
-          "Windows capability check (no capture/input):" | Out-File $env:GITHUB_STEP_SUMMARY -Append
-          $result | Out-File $env:GITHUB_STEP_SUMMARY -Append
-          $fields = $result | ConvertFrom-Json
-          foreach ($key in @('interactiveSession','windowStationVisible','inputDesktopMatchesThread','defaultRenderEndpointActive','activeRenderEndpointCount','audioServiceRunning','wgcIsSupported')) {
-            Write-Host "::notice title=Sombra QA $key::$($fields.$key)"
-          }
+          pwsh -NoProfile -File ./qa/native-remote/run-hosted.ps1
+          if ($LASTEXITCODE -eq 77) { Write-Output '::error::BLOCKED: controlled foreground / disposable interactive context was not established' }
+          exit $LASTEXITCODE
