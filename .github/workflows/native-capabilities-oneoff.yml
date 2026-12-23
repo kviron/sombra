@@ -1,4 +1,4 @@
-name: Disposable Windows audio endpoint inventory
+name: Sombra 0.1.68 VM-only installer
 on:
   push:
     branches:
@@ -6,24 +6,76 @@ on:
 permissions:
   contents: read
 jobs:
-  endpoints:
+  vm-fixture:
+    name: Build exact candidate for an isolated Windows VM (no release)
     runs-on: windows-2025
-    timeout-minutes: 5
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: a3f6660b109223a1570e856b93da9d94184364c9
           persist-credentials: false
-      - name: Query CoreAudio and WGC metadata only
-        if: ${{ runner.environment == 'github-hosted' }}
-        shell: powershell
-        env:
-          RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          SOMBRA_EPHEMERAL_CAPTURE_QA: capability-only
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: tools/workshop-web-runtime/global.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-release
+          save-if: false
+      - run: npm ci
+      - name: Verify unchanged Web renderer from existing signed stable release
+        shell: pwsh
         run: |
-          $result = & .\qa\native-caps.ps1 -EphemeralQa
-          if (-not $result) { throw 'No inventory result' }
-          $fields = $result | ConvertFrom-Json
-          if ($fields.schema -ne 1 -or $fields.mediaCapturePerformed -ne $false) { throw 'Invalid inventory' }
-          Write-Host "NATIVE_CAPS=$result"
-          $result | Out-File $env:GITHUB_STEP_SUMMARY -Append
-          Write-Host "::notice::Endpoint count=$($fields.activeRenderEndpointCount) default=$($fields.defaultRenderEndpointActive) desktop=$($fields.inputDesktopMatchesThread) WGC=$($fields.wgcIsSupported)"
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne 'a3f6660b109223a1570e856b93da9d94184364c9') { throw 'Wrong candidate' }
+          node scripts/verify-release.mjs --tag v0.1.67
+          if ($LASTEXITCODE) { throw 'Stable installer signature failed' }
+          $installer = Join-Path $env:RUNNER_TEMP 'official-0.1.67.exe'
+          Invoke-WebRequest 'https://github.com/kviron/sombra/releases/download/v0.1.67/Sombra_0.1.67_x64-setup.exe' -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne '7a29c432830b2ad3ca808f7412b1cdd1aaada282569c1519cce55dfe5ca58e1b') { throw 'Stable input digest mismatch' }
+          $expanded = Join-Path $env:RUNNER_TEMP 'official-067-resources'
+          & 7z x ("-o" + $expanded) $installer -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Stable archive extraction failed' }
+          $web = @(Get-ChildItem $expanded -File -Recurse -Filter 'SombraWorkshopWeb.exe')
+          if ($web.Count -ne 1 -or !(Test-Path -LiteralPath ($web[0].FullName + '.sig'))) { throw 'Signed Web renderer missing' }
+          $dest = 'src-tauri/resources/workshop-web-runtime/SombraWorkshopWeb.exe'
+          Copy-Item -LiteralPath $web[0].FullName -Destination $dest
+          Copy-Item -LiteralPath ($web[0].FullName + '.sig') -Destination ($dest + '.sig')
+          node scripts/verify-release.mjs --renderer $dest
+          if ($LASTEXITCODE) { throw 'Embedded Web renderer signature failed' }
+      - name: Build approved downloader and QA installer (no updater metadata)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./tools/workshop-helper/build.ps1 -SourceArchive 'src-tauri/resources/workshop-helper/DepotDownloader-source.zip'
+          if ($LASTEXITCODE -ne 0) { throw 'Downloader build failed' }
+          $cfg = Join-Path $env:RUNNER_TEMP 'qa-nsis.json'
+          '{"bundle":{"targets":["nsis"],"active":true,"createUpdaterArtifacts":false}}' | Set-Content -LiteralPath $cfg -Encoding utf8 -NoNewline
+          npx tauri build --config $cfg
+          if ($LASTEXITCODE) { throw 'NSIS build failed' }
+          $files=@(Get-ChildItem 'target/release/bundle/nsis' -Filter '*.exe' -File)
+          if ($files.Count -ne 1) { throw 'Expected one NSIS installer' }
+          $unpack = Join-Path $env:RUNNER_TEMP 'test-unpack'
+          & 7z x ("-o" + $unpack) $files[0].FullName -y | Out-Null
+          if ($LASTEXITCODE) { throw 'Candidate extraction failed' }
+          $web = @(Get-ChildItem $unpack -Recurse -File -Filter 'SombraWorkshopWeb.exe')
+          if ($web.Count -ne 1 -or (Get-FileHash $web[0].FullName -Algorithm SHA256).Hash -ne $env:SOMBRA_WORKSHOP_WEB_SHA256) { throw 'Packaged renderer mismatch' }
+          node scripts/verify-release.mjs --renderer $web[0].FullName
+          if ($LASTEXITCODE) { throw 'Packaged renderer signature failed' }
+          $out = New-Item 'vm-qa-artifact' -ItemType Directory
+          $label = 'Sombra_0.1.68_QA_ONLY_x64-setup.exe'
+          Copy-Item -LiteralPath $files[0].FullName -Destination (Join-Path $out $label)
+          $digest = (Get-FileHash $files[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$digest  $label" | Set-Content (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
+          "Isolated Windows VM QA only; not a signed updater release. Source: a3f6660b109223a1570e856b93da9d94184364c9. Bundled Web renderer verified using project key; installer has SHA-256, not a production signature." | Set-Content (Join-Path $out 'README.txt') -Encoding utf8
+          Write-Host "::notice::VM-only installer SHA-256: $digest"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sombra-0.1.68-VM-QA-only-a3f6660
+          path: vm-qa-artifact/
+          if-no-files-found: error
+          retention-days: 7
