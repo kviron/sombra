@@ -36,7 +36,8 @@ function ExternalReleaseLink({href, children}: {href: string; children: React.Re
  );
 }
 
-function ReleaseRow({release}: {release: Release}) {
+type HistoryActions = {action: (release: Release) => React.ReactNode};
+function ReleaseRow({release, action}: {release: Release} & HistoryActions) {
  const [open, setOpen] = useState(false);
  const [notes, setNotes] = useState<string>();
  const [failed, setFailed] = useState(false);
@@ -126,17 +127,18 @@ function ReleaseRow({release}: {release: Release}) {
     ) : (
      <p>В GitHub нет описания этой версии.</p>
     )}
-    <div className="mt-3">
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
      <ExternalReleaseLink href={url}>
       Релиз на GitHub <ExternalLink aria-hidden="true" className="inline size-3" />
      </ExternalReleaseLink>
+     {action(release)}
     </div>
    </TraceCollapsibleContent>
   </TraceCollapsible>
  );
 }
 
-export function UpdateReleaseHistory() {
+export function UpdateReleaseHistory({action}: HistoryActions) {
  const [releases, setReleases] = useState<Release[]>([]);
  const [nextPage, setNextPage] = useState<number | null>(1);
  const [busy, setBusy] = useState(true);
@@ -177,7 +179,7 @@ export function UpdateReleaseHistory() {
    {!!releases.length && (
     <Trace className="gap-0.5">
      {releases.map(release => (
-      <ReleaseRow key={release.id} release={release} />
+      <ReleaseRow key={release.id} release={release} action={action} />
      ))}
     </Trace>
    )}

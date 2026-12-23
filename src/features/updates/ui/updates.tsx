@@ -20,8 +20,8 @@ function previewEnabled() {
 const updater = createUpdater({
  preview: previewEnabled(),
  savePreview: value => localStorage.setItem(previewKey, String(value)),
- async check(preview) {
-  const info = await tauri.commands.updates.check(preview);
+ async check(preview, version) {
+  const info = await tauri.commands.updates.check(preview, version);
   return info
    ? {
       ...info,
@@ -37,9 +37,9 @@ const updater = createUpdater({
         cb({event: 'Progress', data: {chunkLength: event.received - last}});
         last = event.received;
        };
-       await tauri.commands.updates.download(progress);
+       await tauri.commands.updates.download(progress, info.version);
       },
-      install: () => tauri.commands.updates.install(),
+      install: () => tauri.commands.updates.install(info.version),
       close: async () => {}
      }
    : null;
@@ -75,7 +75,7 @@ export function UpdateNotice() {
    window.removeEventListener('online', poll);
   };
  }, []);
- if (dismissed === state.version || state.phase !== 'available') return null;
+ if (state.manual || dismissed === state.version || state.phase !== 'available') return null;
  return (
   <aside
    className="update-notice bg-card/80 text-card-foreground shadow-lg backdrop-blur-md"
@@ -116,7 +116,7 @@ function message(state: ReturnType<typeof updater.snapshot>) {
   case 'downloading':
    return 'Загружаем обновление' + (state.percent === undefined ? '…' : ': ' + state.percent + '%');
   case 'ready':
-   return 'Обновление проверено и готово к установке.';
+   return 'Подпись Sombra ' + state.version + ' проверена. Версия готова к установке.';
   case 'installing':
    return 'Устанавливаем обновление…';
   case 'restart':
@@ -138,6 +138,12 @@ export function UpdateSettings({inCall}: {inCall: boolean}) {
     .catch(() => {});
  }, []);
  const busy = ['checking', 'downloading', 'installing'].includes(state.phase);
+ const confirmation = state.manual && state.phase === 'ready' && (
+  <p className="text-sm break-words" role="status">
+   Установить Sombra {state.version} вместо {version}? Приложение закроется. В старой версии могут отсутствовать
+   исправления безопасности и поддержка новых настроек.
+  </p>
+ );
  const action =
   state.phase === 'available'
    ? () => updater.download()
@@ -161,7 +167,13 @@ export function UpdateSettings({inCall}: {inCall: boolean}) {
            : 'Обновления доступны в установленном приложении.'
          : message(state)}
      </p>
+     {confirmation}
     </div>
+    {enabled && state.manual && state.phase === 'ready' && (
+     <Button variant="outline" onClick={() => void updater.cancelSelection()}>
+      Отмена
+     </Button>
+    )}
     {enabled && (
      <Button
       disabled={busy || (inCall && (state.phase === 'ready' || state.phase === 'restart'))}
@@ -221,7 +233,47 @@ export function UpdateSettings({inCall}: {inCall: boolean}) {
      )}
     </div>
    )}
-   <UpdateReleaseHistory />
+   <UpdateReleaseHistory
+    action={({tag}) => {
+     if (!enabled || !version || !/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(tag)) return null;
+     const target = tag.slice(1);
+     if (target === version) return <Badge variant="secondary">Установлена</Badge>;
+     const selected = state.manual && state.version === target;
+     if (selected && state.phase === 'ready')
+      return (
+       <div className="grid min-w-0 basis-full gap-2">
+        {confirmation}
+        {state.message && <p role="alert">{state.message}</p>}
+        {inCall && <p>Завершите звонок перед установкой.</p>}
+        <div className="flex flex-wrap gap-2">
+         <Button size="sm" disabled={inCall} onClick={() => void updater.install()}>
+          Установить и перезапустить
+         </Button>
+         <Button size="sm" variant="outline" onClick={() => void updater.cancelSelection()}>
+          Отмена
+         </Button>
+        </div>
+       </div>
+      );
+     return (
+      <>
+       {selected && (busy || state.phase === 'error') && (
+        <p role="status" className="basis-full">
+         {message(state)}
+        </p>
+       )}
+       <Button
+        variant="outline"
+        size="sm"
+        disabled={busy || state.phase === 'restart'}
+        onClick={() => void updater.selectRelease(target)}
+       >
+        Скачать {target}
+       </Button>
+      </>
+     );
+    }}
+   />
   </section>
  );
 }

@@ -116,7 +116,7 @@ const server = createServer(async (req, res) => {
  if (req.url === '/') {
   res.setHeader('Content-Type', 'text/html');
   res.end(
-   `<body><script>globalThis.localSfuRecovery = ${process.env.SOMBRA_TEST_LOCAL_LIVEKIT_RECOVERY === '1' && !!liveKitRoom}; globalThis.rustP2p = ${JSON.stringify(rustP2p ?? null)}; globalThis.measureJoin = ${process.env.SOMBRA_TEST_JOIN_TIMING === '1'}; globalThis.voiceLiveKitTest = ${Boolean(liveKitRoom)}; globalThis.voiceTestTurnUrl = ${JSON.stringify(turnUrl)}</script><script type="module" src="/${entry}"></script></body>`
+   `<body><script>globalThis.legacyVoice = ${process.env.SOMBRA_TEST_LEGACY_VOICE === '1'}; globalThis.localSfuRecovery = ${process.env.SOMBRA_TEST_LOCAL_LIVEKIT_RECOVERY === '1' && !!liveKitRoom}; globalThis.rustP2p = ${JSON.stringify(rustP2p ?? null)}; globalThis.measureJoin = ${process.env.SOMBRA_TEST_JOIN_TIMING === '1'}; globalThis.voiceLiveKitTest = ${Boolean(liveKitRoom)}; globalThis.voiceTestTurnUrl = ${JSON.stringify(turnUrl)}</script><script type="module" src="/${entry}"></script></body>`
   );
   return;
  }

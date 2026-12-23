@@ -12,12 +12,13 @@ type Update = {
 export type UpdateState = {
  phase: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing' | 'restart' | 'error';
  version?: string;
+ manual?: boolean;
  notes?: string;
  percent?: number;
  message?: string;
 };
 export function createUpdater(adapter: {
- check: (preview: boolean) => Promise<Update | null>;
+ check: (preview: boolean, version?: string) => Promise<Update | null>;
  relaunch: () => Promise<void>;
  preview?: boolean;
  savePreview?: (value: boolean) => void;
@@ -50,6 +51,34 @@ export function createUpdater(adapter: {
    return () => {
     listeners.delete(fn);
    };
+  },
+  async selectRelease(version: string) {
+   if (['checking', 'downloading', 'installing', 'restart'].includes(state.phase)) return;
+   set({phase: 'checking', version, manual: true});
+   try {
+    await pending?.close();
+    pending = null;
+    const selected = await adapter.check(preview, version);
+    if (!selected || selected.version !== version) throw Error('Release unavailable');
+    pending = selected;
+    set({phase: 'available', manual: true, version});
+    await this.download();
+   } catch {
+    set({
+     phase: 'error',
+     manual: true,
+     version,
+     message:
+      'Не удалось получить подписанный установщик Sombra ' +
+      version +
+      '. Проверьте подключение и доступность релиза на GitHub.'
+    });
+   }
+  },
+  async cancelSelection() {
+   if (!state.manual || !['ready', 'error'].includes(state.phase)) return;
+   set({phase: 'idle'});
+   await this.check();
   },
   async check() {
    if (['checking', 'available', 'downloading', 'ready', 'installing', 'restart'].includes(state.phase)) return;

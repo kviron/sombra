@@ -27,8 +27,9 @@ export class PeerConnection {
   this.pc.ontrack = ({track, transceiver}) => {
    if (this.closed) return;
    if (track.kind === 'audio' && transceiver) {
-    const index = this.audioTransceivers().indexOf(transceiver);
-    if (index !== 0) {
+    const audio = this.audioTransceivers();
+    const index = audio.findIndex(t => t === transceiver || t.receiver.track === track);
+    if (index !== 0 && (this.onPresentationStream || index > 0)) {
      if (index === 1 && this.onPresentationStream) this.bindPresentation(track);
      return;
     }
