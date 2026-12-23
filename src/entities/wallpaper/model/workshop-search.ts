@@ -1,8 +1,15 @@
 import {useEffect, useRef, useState} from 'react';
-import type {SteamWorkshopItem, SteamWorkshopSort, WorkshopKind} from '@/shared/types';
+import type {SteamWorkshopSort, WorkshopKind} from '@/shared/types';
 import {workshopService} from './workshop-service';
 import {workshopKinds} from './catalog';
 import {remoteCatalogCache, scopedCatalogKey} from './workshop-catalog-cache';
+import {
+ changeWorkshopSelection,
+ failWorkshopPage,
+ mergeWorkshopPage,
+ workshopQueryKey,
+ type WorkshopPages
+} from './workshop-pagination';
 
 export const workshopSorts = [
  {value: 'relevance', label: 'По умолчанию'},
@@ -13,15 +20,13 @@ export const workshopSorts = [
  {value: 'rated', label: 'По оценке'}
 ] as const;
 const MIN_SEARCH_GAP = 2100;
-const MAX_RESULTS = 96;
-
-type Results = {key: string; items: SteamWorkshopItem[]; cursor?: string; error?: string};
 
 const SEARCH_DEBOUNCE_MS = 350;
 
 export function useWorkshopQuery(enabled: boolean) {
  const [draft, setDraft] = useState('');
- const [query, setQuery] = useState('');
+ const [applied, setApplied] = useState({value: '', revision: 0});
+ const query = applied.value;
  const [expanded, setExpanded] = useState(false);
  const timer = useRef<number | undefined>(undefined);
  const clearTimer = () => window.clearTimeout(timer.current);
@@ -30,7 +35,7 @@ export function useWorkshopQuery(enabled: boolean) {
   const reset = () => {
    clearTimer();
    setDraft('');
-   setQuery('');
+   setApplied(previous => changeWorkshopSelection(previous, ''));
    setExpanded(false);
   };
   window.addEventListener('authchange', reset);
@@ -42,7 +47,10 @@ export function useWorkshopQuery(enabled: boolean) {
 
  useEffect(() => {
   if (!enabled || draft.trim() === query) return;
-  timer.current = window.setTimeout(() => setQuery(draft.trim()), SEARCH_DEBOUNCE_MS);
+  timer.current = window.setTimeout(
+   () => setApplied(previous => changeWorkshopSelection(previous, draft.trim())),
+   SEARCH_DEBOUNCE_MS
+  );
   return clearTimer;
  }, [draft, enabled, query]);
 
@@ -50,11 +58,12 @@ export function useWorkshopQuery(enabled: boolean) {
   draft,
   setDraft,
   query,
+  applied,
   expanded,
   setExpanded,
   commit: () => {
    clearTimer();
-   setQuery(draft.trim());
+   setApplied(previous => changeWorkshopSelection(previous, draft.trim()));
   }
  };
 }
@@ -62,19 +71,22 @@ export function useWorkshopQuery(enabled: boolean) {
 export function useWorkshopSearch(enabled: boolean, cacheScope?: string) {
  const [availability, setAvailability] = useState<'checking' | 'ready' | 'off' | 'error'>('checking');
  const [supportsFilters, setSupportsFilters] = useState(false);
- const {draft, setDraft, query, expanded, setExpanded, commit} = useWorkshopQuery(enabled);
- const [kind, setKind] = useState('all');
- const [sort, setSort] = useState('relevance');
+ const {draft, setDraft, query, applied, expanded, setExpanded, commit} = useWorkshopQuery(enabled);
+ const [kindSelection, setKind] = useState({value: 'all', revision: 0});
+ const [sortSelection, setSort] = useState({value: 'relevance', revision: 0});
+ const kind = kindSelection.value,
+  sort = sortSelection.value;
  const [epoch, setEpoch] = useState(0);
  const authVersion = useRef(0);
  const [retry, setRetry] = useState(0);
- const [results, setResults] = useState<Results>();
+ const [results, setResults] = useState<WorkshopPages>();
  const [page, setPage] = useState<{key: string; cursor: string}>();
  const lastSearch = useRef(Number.NEGATIVE_INFINITY);
- const queryKey = JSON.stringify([query, kind, sort, epoch]);
+ const queryKey = workshopQueryKey(applied, kindSelection, sortSelection, epoch, cacheScope, supportsFilters);
  const cursor = page?.key === queryKey ? page.cursor : undefined;
  const visible = results?.key === queryKey ? results : undefined;
  const remoteKey = scopedCatalogKey('remote', cacheScope ?? '', query, kind, sort);
+ const pagePending = !visible || visible.requested !== cursor || visible.attempt !== retry;
  const pendingFirstPage = availability === 'checking' || (availability === 'ready' && !visible);
  // Keep the last grid visible while fetching a replacement, but never offer its old page cursor.
  const warm = pendingFirstPage && cacheScope ? remoteCatalogCache.get(remoteKey) : undefined;
@@ -88,8 +100,8 @@ export function useWorkshopSearch(enabled: boolean, cacheScope?: string) {
    setSupportsFilters(false);
    setResults(undefined);
    setPage(undefined);
-   setKind('all');
-   setSort('relevance');
+   setKind(previous => changeWorkshopSelection(previous, 'all'));
+   setSort(previous => changeWorkshopSelection(previous, 'relevance'));
   };
   window.addEventListener('authchange', reset);
   return () => window.removeEventListener('authchange', reset);
@@ -133,31 +145,29 @@ export function useWorkshopSearch(enabled: boolean, cacheScope?: string) {
        setAvailability('off');
        return;
       }
-      if (cacheScope && !cursor) remoteCatalogCache.set(remoteKey, result.items.slice(0, MAX_RESULTS));
-      setResults(previous => {
-       const items = cursor && previous?.key === queryKey ? previous.items : [];
-       const distinct = new Map([...items, ...result.items].map(item => [item.id, item]));
-       return {
-        key: queryKey,
-        items: [...distinct.values()].slice(0, MAX_RESULTS),
-        cursor:
-         distinct.size < MAX_RESULTS && result.nextCursor !== cursor ? (result.nextCursor ?? undefined) : undefined
-       };
-      });
+      if (cacheScope && !cursor) remoteCatalogCache.set(remoteKey, result.items);
+      setResults(previous =>
+       mergeWorkshopPage(
+        previous,
+        queryKey,
+        cursor,
+        retry,
+        supportsFilters ? result : {...result, nextCursor: undefined}
+       )
+      );
      })
      .catch(reason => {
       if (!stillCurrent()) return;
-      setResults(previous => ({
-       key: queryKey,
-       items:
-        cursor && previous?.key === queryKey
-         ? previous.items
-         : cacheScope
-           ? (remoteCatalogCache.get(remoteKey) ?? [])
-           : [],
-       cursor: cursor && previous?.key === queryKey ? cursor : undefined,
-       error: reason instanceof Error ? reason.message : String(reason)
-      }));
+      setResults(previous =>
+       failWorkshopPage(
+        previous,
+        queryKey,
+        cursor,
+        retry,
+        reason instanceof Error ? reason.message : String(reason),
+        cacheScope ? remoteCatalogCache.get(remoteKey) : undefined
+       )
+      );
      });
    },
    Math.max(0, MIN_SEARCH_GAP - (performance.now() - lastSearch.current))
@@ -170,7 +180,7 @@ export function useWorkshopSearch(enabled: boolean, cacheScope?: string) {
 
  function submit() {
   commit();
-  if (draft.trim() === query && visible?.error && !cursor) setRetry(attempt => attempt + 1);
+  if (draft.trim() === query && visible?.error && !cursor && !pagePending) setRetry(attempt => attempt + 1);
  }
 
  return {
@@ -185,20 +195,24 @@ export function useWorkshopSearch(enabled: boolean, cacheScope?: string) {
   visible,
   items,
   pendingFirstPage,
+  pagePending,
   cursor,
   submit,
   selectKind(value: string) {
-   if (workshopKinds.some(option => option.value === value)) setKind(value);
+   if (workshopKinds.some(option => option.value === value))
+    setKind(previous => changeWorkshopSelection(previous, value));
   },
   selectSort(value: string) {
-   if (workshopSorts.some(option => option.value === value)) setSort(value);
+   if (workshopSorts.some(option => option.value === value))
+    setSort(previous => changeWorkshopSelection(previous, value));
   },
   nextPage() {
-   if (!visible?.cursor) return;
-   if (cursor === visible.cursor) {
-    if (visible.error) setRetry(attempt => attempt + 1);
+   if (!visible || pagePending) return;
+   if (visible.error) {
+    setRetry(attempt => attempt + 1);
     return;
    }
+   if (!visible.cursor || cursor === visible.cursor) return;
    setPage({key: queryKey, cursor: visible.cursor});
   }
  };

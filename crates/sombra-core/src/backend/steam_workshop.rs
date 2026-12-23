@@ -220,17 +220,34 @@ pub(super) async fn search(request: &Value) -> Result<Value, String> {
         .await
         .map_err(|_| UNAVAILABLE)?;
     let body = read_limited(response).await?;
+    catalog_page(body, request)
+}
+
+fn catalog_page(body: Value, request: &Value) -> Result<Value, String> {
+    // Pagination belongs to the upstream cursor, not the number of items which
+    // survive our public metadata policy. A filtered page may legitimately be empty.
     let next = valid_cursor(&body["response"]["next_cursor"])
         .filter(|cursor| Some(*cursor) != valid_cursor(&request["cursor"]))
         .map(str::to_owned);
     let items = catalog(body).ok_or(UNAVAILABLE)?;
-    let next = next.filter(|_| !items.is_empty());
     Ok(json!({"configured": true, "items": items, "catalogFilters": true, "nextCursor": next}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn filtered_pages_preserve_upstream_progress_without_repeating_cursors() {
+        let body = json!({"response":{"next_cursor":"page-2","total":1000,"publishedfiledetails":[{"publishedfileid":"3","title":"Excluded","consumer_appid":431960,"tags":[{"tag":"Mature"}]}]}});
+        let page = catalog_page(body.clone(), &json!({"cursor":"page-1"})).unwrap();
+        assert_eq!(page["items"], json!([]));
+        assert_eq!(page["nextCursor"], "page-2");
+        let repeated = catalog_page(body, &json!({"cursor":"page-2"})).unwrap();
+        assert_eq!(repeated["nextCursor"], Value::Null);
+        let end = catalog_page(json!({"response":{"total":0}}), &Value::Null).unwrap();
+        assert_eq!(end["nextCursor"], Value::Null);
+    }
+
     #[test]
     fn only_returns_sanitized_wallpaper_metadata() {
         let data = json!({"response":{"publishedfiledetails":[
