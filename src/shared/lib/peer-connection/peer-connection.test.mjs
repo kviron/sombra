@@ -127,6 +127,16 @@ test('share audio is reserved separately from mic, replaced and detached indepen
  assert.equal(third.sender.track, null);
 });
 
+test('legacy voice accepts the microphone before the transceiver list is populated', t => {
+ const {pc, streams} = fixture(t);
+ const mic = {kind: 'audio'};
+ pc.ontrack({track: mic, transceiver: {receiver: {track: mic}}});
+ assert.equal(streams[0].getAudioTracks()[0], mic);
+ for (const kind of ['audio', 'audio']) pc.addTransceiver(kind, {direction: 'sendrecv'});
+ pc.ontrack({track: pc.transceivers[1].receiver.track, transceiver: pc.transceivers[1]});
+ assert.equal(streams.length, 1);
+});
+
 test('unsupported or unexpected extra audio never duplicates mic', async t => {
  const {peer, pc} = fixture(t);
  const local = new Stream(),

@@ -1,6 +1,4 @@
-import {createJoinPollCadence} from './join-poll-cadence';
-import {ApiConnectionError, sessionEpoch, stateEventsService} from '@/shared/api';
-import {createVoicePollLoop} from './voice-poll-loop';
+import {ApiConnectionError, sessionEpoch} from '@/shared/api';
 import type {VoiceAvailability, VoicePeer as Peer, VoicePoll, VoiceSignalPayload} from '@/shared/types';
 import {signalingService} from './services/signaling-service';
 import {createPeerStore} from './peer-store';
@@ -43,12 +41,6 @@ export function startVoiceTransport(
  const accountSession = sessionEpoch();
  const isCurrent = () => !c.stop && sessionEpoch() === accountSession;
  let cursor = first.cursor;
- const cadence = createJoinPollCadence(performance.now());
- const observePeers = (data: VoicePoll) =>
-  cadence.update(
-   data.peers.filter(p => p.client !== c.client).map(p => p.client),
-   performance.now()
-  );
  const presence = createVoicePresence(c, availability, onPresenceDelay, () => sessionEpoch() === accountSession);
  const signal = (target: string, payload: VoiceSignalPayload) =>
   isCurrent()
@@ -64,10 +56,7 @@ export function startVoiceTransport(
   preferRelay: () => preferences().relay,
   signal,
   onStream,
-  onConnection: (id: string, value: string | null) => {
-   cadence.state(id, value);
-   onConnection(id, value);
-  },
+  onConnection,
   onSignalError,
   retryableSignalError: (error: unknown) => error instanceof ApiConnectionError,
   watch: sampling.watch,
@@ -94,21 +83,14 @@ export function startVoiceTransport(
  );
  c.inspectTransport = sampling.inspect;
  c.iceServers = () => options.iceServers;
- const polling = createVoicePollLoop({
-  poll,
-  interval: presence.interval,
-  normal: () => cadence.interval(performance.now()),
-  isCurrent
- });
- const unsubscribe = stateEventsService.subscribeVoiceInvalidation(polling.wake);
+ let timer: ReturnType<typeof setTimeout>;
  function clearLinks() {
   peers.clear();
   sampling.clear();
  }
  c.stopTransport = () => {
   presence.stop();
-  unsubscribe();
-  polling.stop();
+  clearTimeout(timer);
   clearLinks();
  };
  c.replaceTransportTrack = peers.replaceTrack;
@@ -139,15 +121,15 @@ export function startVoiceTransport(
    const lastPoll = performance.now();
    updatePresence(data.peers);
    if (!isCurrent()) return;
-   observePeers(data);
    peers.dispatch(c.client, data);
    cursor = data.cursor;
    sampling.sample(data.peers, lastPoll);
   } catch (error) {
    if (isCurrent()) onError(error);
+  } finally {
+   if (isCurrent()) timer = setTimeout(poll, presence.interval(peers.size ? 700 : 1000));
   }
  }
- observePeers(first);
  peers.dispatch(c.client, first);
- polling.start();
+ void poll();
 }

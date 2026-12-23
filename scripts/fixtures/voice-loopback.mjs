@@ -45,7 +45,11 @@ function poll({client, after = 0}) {
 globalThis.voiceTestBackend = {
  async join(p) {
   timing?.mark('firstAdmission');
-  peers.set(p.client, {...p, user: p.client, presentationAudio: p.supportsPresentationAudio === true});
+  peers.set(p.client, {
+   ...p,
+   user: p.client,
+   presentationAudio: !globalThis.legacyVoice && p.supportsPresentationAudio === true
+  });
   if (turnUrl) return {...poll(p), iceServers: [{urls: turnUrl, username: 'sombra-test', credential: 'sombra-test'}]};
   return {...poll(p), iceTtlSeconds: 1};
  },
@@ -982,13 +986,16 @@ async function checkOutputGain(element) {
  const boosted = await rms();
  if (boosted < baseline * 1.35 || boosted > baseline * 2.3)
   throw new Error('Incorrect boosted remote RMS: ' + JSON.stringify({baseline, boosted}));
+ const amplified = element.srcObject;
  setVolume(100);
  await delay(250);
+ if (element.srcObject !== amplified) throw new Error('Changing volume replaced the playback stream');
  const restored = await rms();
  if (restored < baseline * 0.65 || restored > baseline * 1.35)
   throw new Error('Returning to normal gain changed level: ' + JSON.stringify({baseline, restored}));
  setVolume(0);
- await until(() => element.volume === 0 && element.srcObject === direct, 'Zero did not mute direct output');
+ await delay(250);
+ if (element.srcObject !== amplified || (await rms()) >= 0.001) throw new Error('Zero did not mute output');
  setVolume(100);
  await until(() => element.volume === 1, 'Normal playback did not resume');
  element.muted = true;
@@ -1020,11 +1027,7 @@ async function check() {
   if (result.ok) result.audioOnlyStart = await assertAudioOnlyStart();
   if (!globalThis.rustP2p || !result.ok) return result;
   if (globalThis.rustP2p === 'reconnect' && readyCount < 2) throw new Error('Second SSE admission missing');
-  if (
-   (globalThis.rustP2p === 'push' && deliveredHints === 0) ||
-   (globalThis.rustP2p === 'lost' && deliveredHints !== 0)
-  )
-   throw new Error('Hints did not follow test mode');
+  if (deliveredHints !== 0) throw new Error('Legacy voice polling subscribed to SSE hints');
   if (!wakeCount) throw new Error('No authenticated voice-invalidate events received');
   for (const call of calls) call.leave();
   await delay(350);
@@ -1153,7 +1156,12 @@ async function check() {
      senderAudio !== calls[0].local.getAudioTracks()[0]
     )
      throw new Error('Screen share did not reuse reserved video with uninterrupted microphone');
-    await checkShareAudio();
+    if (globalThis.legacyVoice) {
+     for (const pc of connections.filter(pc => pc.connectionState === 'connected')) {
+      if (pc.getTransceivers().filter(t => t.receiver.track.kind === 'audio').length !== 1)
+       throw new Error('Legacy voice negotiated an extra audio channel');
+     }
+    } else await checkShareAudio();
     const attendedConsent = await checkAttendedConsent(nativePc, until);
     await checkDeviceMenus();
     await checkRecovery();
@@ -1179,7 +1187,7 @@ async function check() {
      voiceProbe: true,
      audioOnlyStart,
      lateScreenShareDecoded: true,
-     separateShareAudio: true,
+     separateShareAudio: !globalThis.legacyVoice,
      attendedConsent,
      deviceMenus: true,
      peerRecovery: true,

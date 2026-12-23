@@ -8,6 +8,7 @@ type PlaybackGain = {
  source: MediaStreamAudioSourceNode;
  gain: GainNode;
  output: MediaStreamAudioDestinationNode;
+ directVolume: number;
  engaged: boolean;
  dispose: () => void;
 };
@@ -103,15 +104,7 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
   const element = ref.current!;
   setGainError('');
   let context: AudioContext | undefined;
-  if (volume <= 100 && processing.current) {
-   const graph = processing.current;
-   processing.current = null;
-   if (graph.engaged) {
-    element.srcObject = input;
-    void element.play().catch(playbackFailed);
-   }
-   graph.dispose();
-  }
+  // Keep the same playback stream when returning from amplification to normal volume.
   if (volume > 100 && !processing.current && input.getAudioTracks().length) {
    try {
     context = new AudioContext();
@@ -128,7 +121,7 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
      processing.current = null;
      if (graph.engaged) {
       element.srcObject = input;
-      element.volume = 1;
+      element.volume = graph.directVolume;
       void element.play().catch(playbackFailed);
      }
      graph.dispose();
@@ -143,6 +136,7 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
      source,
      gain,
      output,
+     directVolume: 1,
      engaged: false,
      dispose() {
       clearTimeout(timer);
@@ -182,8 +176,12 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
    }
   }
   const graph = processing.current;
-  if (graph) graph.gain.gain.value = playbackNormalizedGain(volume);
-  element.volume = graph?.engaged ? 1 : Math.max(0, Math.min(1, volume / 100));
+  const directVolume = Math.max(0, Math.min(1, volume / 100));
+  if (graph) {
+   graph.directVolume = directVolume;
+   graph.gain.gain.value = playbackNormalizedGain(volume);
+  }
+  element.volume = graph?.engaged ? 1 : directVolume;
  }, [input, volume, restart]);
  useEffect(() => {
   const element = ref.current!;
