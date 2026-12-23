@@ -192,9 +192,10 @@ export const commands = {
  },
 
  updates: {
-  check: (preview: boolean) => invoke<UpdateInfo | null>('check_update', {preview}),
-  download: (progress: Channel<DownloadProgress>) => invoke<void>('download_update', {progress}),
-  install: () => invoke<void>('install_update'),
+  check: (preview: boolean, version?: string) => invoke<UpdateInfo | null>('check_update', {preview, version}),
+  download: (progress: Channel<DownloadProgress>, version: string) =>
+   invoke<void>('download_update', {progress, version}),
+  install: (version: string) => invoke<void>('install_update', {version}),
   restart: () => invoke<void>('restart_app'),
   configured: () => invoke<boolean>('updater_configured').catch(() => false)
  },

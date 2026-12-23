@@ -144,3 +144,36 @@ test('pending check cannot change channel mid-flight', async () => {
  pending.resolve(null);
  await check;
 });
+
+test('manual release selection verifies the requested version and waits for confirmation', async () => {
+ const f = fixture(async (preview, version) => (version ? {...f.update, version} : null));
+ await f.controller.selectRelease('0.1.67');
+ await f.controller.check();
+ assert.equal(f.controller.snapshot().version, '0.1.67');
+ assert.equal(f.controller.snapshot().phase, 'ready');
+ assert.equal(f.installed(), 0);
+ await f.controller.cancelSelection();
+ await f.controller.install();
+ assert.equal(f.installed(), 0);
+ assert.equal(f.controller.snapshot().phase, 'current');
+ await f.controller.selectRelease('0.1.64-beta.3');
+ await f.controller.install();
+ assert.equal(f.installed(), 1);
+ assert.equal(f.restarted(), 1);
+});
+test('a different release or failed verification cannot install a previously staged update', async () => {
+ const f = fixture();
+ await f.controller.check();
+ await f.controller.download();
+ await f.controller.selectRelease('0.1.67');
+ assert.equal(f.controller.snapshot().phase, 'error');
+ await f.controller.install();
+ assert.equal(f.installed(), 0);
+ f.update.download = async () => {
+  throw Error('invalid signature');
+ };
+ await f.controller.selectRelease(f.update.version);
+ assert.equal(f.controller.snapshot().phase, 'error');
+ await f.controller.install();
+ assert.equal(f.installed(), 0);
+});
