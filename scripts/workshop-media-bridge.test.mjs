@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import {runInNewContext} from 'node:vm';
 
 const renderer = readFileSync(new URL('../tools/workshop-web-runtime/RendererMedia.cs', import.meta.url), 'utf8');
-const registration = renderer.match(/const string Init = """\n([\s\S]+?)\n\s*""";/)?.[1];
+const registration = renderer.match(/const string Init = """\r?\n([\s\S]+?)\r?\n\s*""";/)?.[1];
 
 test('the official media callbacks receive single latest snapshots and clear on expiry or revocation', () => {
  assert.ok(registration);

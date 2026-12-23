@@ -4,7 +4,7 @@ import {test} from 'node:test';
 import {runInNewContext} from 'node:vm';
 
 const renderer = readFileSync(new URL('../tools/workshop-web-runtime/RendererAudio.cs', import.meta.url), 'utf8');
-const registration = renderer.match(/const string Init = """\n([\s\S]+?)\n\s*""";/)?.[1];
+const registration = renderer.match(/const string Init = """\r?\n([\s\S]+?)\r?\n\s*""";/)?.[1];
 
 test('the isolated page receives a regular 128-value callback and a silent startup without audio permission', () => {
  assert.ok(registration);
