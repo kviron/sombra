@@ -103,6 +103,16 @@ export function VoicePlayback({voice, volumeForUser}: {voice: Voice; volumeForUs
      />
     );
    })}
+   {Object.entries(voice.presentationStreams).map(([client, stream]) => (
+    <Media
+     key={voice.room + ':share:' + client}
+     stream={stream}
+     muted={voice.deaf}
+     volume={voice.preferences.volume * ((voice.preferences.presentationVolume ?? 100) / 100)}
+     speaker={voice.speakerOutput}
+     audioOnly
+    />
+   ))}
   </div>
  );
 }
@@ -397,6 +407,18 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
        />
       }
      />
+     <SettingsField
+      label={<Label id="presentation-volume-label">Громкость демонстрации · {p.presentationVolume}%</Label>}
+      control={
+       <Slider
+        aria-labelledby="presentation-volume-label"
+        min={0}
+        max={100}
+        value={[p.presentationVolume]}
+        onValueChange={([volume]) => v.savePreferences('presentationVolume', volume)}
+       />
+      }
+     />
     </div>
     <SpeakerTest key={v.speakerOutput} speaker={v.speakerOutput} volume={p.volume} />
     <MicrophoneTest
@@ -419,7 +441,8 @@ export function VoiceSettings({voice: v}: {voice: Voice}) {
      onClick={() => {
       settings.stop();
       v.setMicVolume(storedMicVolume(100));
-      for (const key of ['volume', 'echo', 'noise', 'relay'] as const) v.savePreferences(key, defaultMedia[key]);
+      for (const key of ['volume', 'presentationVolume', 'echo', 'noise', 'relay'] as const)
+       v.savePreferences(key, defaultMedia[key]);
      }}
     >
      Вернуть рекомендуемые настройки звука

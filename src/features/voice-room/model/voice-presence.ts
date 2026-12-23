@@ -7,11 +7,14 @@ import type {Call} from './voice-call';
 export function createVoicePresence(
  call: Call,
  availability: () => VoiceAvailability,
- onDelay: (delayed: boolean) => void
+ onDelay: (delayed: boolean) => void,
+ isCurrent = () => true
 ) {
+ const active = () => !call.stop && isCurrent();
  let admission: string | undefined;
  let retryDelay = 0;
  async function request(after: number, refreshIce: boolean) {
+  if (!active()) return;
   if (!admission) {
    try {
     const data = await signalingService.poll({
@@ -24,14 +27,16 @@ export function createVoicePresence(
     return {data, readmitted: false};
    } catch (error) {
     // This legacy API reply identifies expired membership. Access denials must end the call.
-    if (call.stop || !(error instanceof Error) || error.message !== 'Соединение завершено. Войдите в комнату снова.')
+    if (!active() || !(error instanceof Error) || error.message !== 'Соединение завершено. Войдите в комнату снова.')
      throw error;
     // LiveKit identity belongs to the existing SFU session. P2P peers need fresh signaling.
     admission = call.audioOnly ? call.client : crypto.randomUUID();
    }
   }
+  if (!active()) return;
   const client = admission;
   const data = await voiceService.join({room: call.room, client, ...availability()});
+  if (!isCurrent()) return;
   if (call.stop || Boolean(data.liveKit) !== Boolean(call.audioOnly)) {
    void voiceService.leave({room: call.room, client}).catch(() => {});
    if (!call.stop) throw new Error('Тип голосовой комнаты изменился. Войдите в неё снова.');
@@ -42,15 +47,15 @@ export function createVoicePresence(
   return {data, readmitted: true};
  }
  async function poll(after: number, refreshIce = false) {
-  if (call.stop) return;
+  if (!active()) return;
   try {
    const result = await request(after, refreshIce);
-   if (call.stop) return;
+   if (!active()) return;
    if (retryDelay >= 2000) onDelay(false);
    retryDelay = 0;
    return result;
   } catch (error) {
-   if (call.stop) return;
+   if (!active()) return;
    if (!(error instanceof ApiConnectionError)) throw error;
    retryDelay = retryDelay ? Math.min(retryDelay * 2, 5000) : 1000;
    if (retryDelay === 2000) onDelay(true);
@@ -60,7 +65,7 @@ export function createVoicePresence(
   poll,
   interval: (normal: number) => Math.max(normal, retryDelay),
   stop() {
-   if (admission && admission !== call.client)
+   if (isCurrent() && admission && admission !== call.client)
     void voiceService.leave({room: call.room, client: admission}).catch(() => {});
   }
  };

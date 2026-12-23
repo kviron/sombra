@@ -45,17 +45,18 @@ class Connection {
  }
 }
 
-function fixture(t) {
+function fixture(t, share = false) {
  const original = [globalThis.RTCPeerConnection, globalThis.MediaStream];
  globalThis.RTCPeerConnection = Connection;
  globalThis.MediaStream = Stream;
  const streams = [];
- const peer = new PeerConnection({}, remote => streams.push(remote));
+ const shares = [];
+ const peer = new PeerConnection({}, remote => streams.push(remote), share ? remote => shares.push(remote) : undefined);
  t.after(() => {
   peer.close();
   [globalThis.RTCPeerConnection, globalThis.MediaStream] = original;
  });
- return {peer, pc: peer.pc, streams};
+ return {peer, pc: peer.pc, streams, shares};
 }
 
 test('offer reserves both directions and a video sender can switch between camera and presentation', async t => {
@@ -103,4 +104,68 @@ test('a replacement receiver keeps stream identity and a late track cannot escap
  assert.equal(streams.length, 3);
  assert.ok(streams.every(stream => stream === peer.remote));
  assert.deepEqual(peer.remote.getTracks(), [video, audio]);
+});
+
+test('share audio is reserved separately from mic, replaced and detached independently', async t => {
+ const {peer, pc} = fixture(t, true);
+ const local = new Stream(),
+  mic = {kind: 'audio'},
+  share = {kind: 'audio'};
+ local.addTrack(mic);
+ peer.prepareOffer(local);
+ const [first, video, third] = pc.transceivers;
+ assert.equal(pc.transceivers.length, 3);
+ assert.equal(first.sender.track, mic);
+ assert.equal(video.sender.track, null);
+ assert.equal(third.sender.track, null);
+ await peer.replacePresentationAudio(share);
+ assert.equal(third.sender.track, share);
+ await peer.replaceTrack('audio', null);
+ assert.equal(first.sender.track, null);
+ assert.equal(third.sender.track, share);
+ await peer.replacePresentationAudio(null);
+ assert.equal(third.sender.track, null);
+});
+
+test('unsupported or unexpected extra audio never duplicates mic', async t => {
+ const {peer, pc} = fixture(t);
+ const local = new Stream(),
+  mic = {kind: 'audio'};
+ local.addTrack(mic);
+ for (const kind of ['audio', 'video', 'audio', 'audio']) pc.addTransceiver(kind, {direction: 'sendrecv'});
+ await peer.prepareAnswer(local, () => ({kind: 'audio'}));
+ assert.equal(pc.transceivers[0].sender.track, mic);
+ assert.equal(pc.transceivers[2].direction, 'inactive');
+ assert.equal(pc.transceivers[3].direction, 'inactive');
+ assert.equal(pc.transceivers[2].sender.track, null);
+ assert.equal(pc.transceivers[3].sender.track, null);
+});
+
+test('compatible answers attach only latest share track, and receive it independently', async t => {
+ const {peer, pc, streams, shares} = fixture(t, true);
+ const local = new Stream(),
+  mic = {kind: 'audio'},
+  share = {kind: 'audio'};
+ local.addTrack(mic);
+ for (const kind of ['audio', 'video', 'audio', 'audio']) pc.addTransceiver(kind, {direction: 'sendrecv'});
+ await peer.prepareAnswer(local, () => share);
+ assert.equal(pc.transceivers[0].sender.track, mic);
+ assert.equal(pc.transceivers[2].sender.track, share);
+ assert.equal(pc.transceivers[3].sender.track, null);
+ const received = Object.assign(new EventTarget(), {kind: 'audio', readyState: 'live', muted: true});
+ pc.ontrack({track: received, transceiver: pc.transceivers[2]});
+ assert.equal(shares.at(-1), null);
+ assert.equal(streams.length, 0);
+ received.muted = false;
+ received.dispatchEvent(new Event('unmute'));
+ assert.equal(shares.at(-1).getAudioTracks()[0], received);
+ assert.equal(peer.remote.getAudioTracks().length, 0);
+ received.muted = true;
+ received.dispatchEvent(new Event('mute'));
+ assert.equal(shares.at(-1), null);
+ peer.close();
+ const updates = shares.length;
+ received.muted = false;
+ received.dispatchEvent(new Event('unmute'));
+ assert.equal(shares.length, updates);
 });

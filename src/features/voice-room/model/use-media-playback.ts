@@ -1,12 +1,15 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {recordDesktopDiagnostic} from '@/shared/api/diagnostics';
 import {playbackStalled} from './voice-diagnostics';
+import {playbackGainCurve, playbackNormalizedGain} from './playback-gain';
 
 type PlaybackGain = {
  context: AudioContext;
  source: MediaStreamAudioSourceNode;
  gain: GainNode;
  output: MediaStreamAudioDestinationNode;
+ engaged: boolean;
+ dispose: () => void;
 };
 
 type Options = {
@@ -92,10 +95,7 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
    const graph = processing.current;
    if (graph) {
     processing.current = null;
-    graph.source.disconnect();
-    graph.gain.disconnect();
-    graph.output.stream.getTracks().forEach(track => track.stop());
-    void graph.context.close();
+    graph.dispose();
    }
   };
  }, [input, restart]);
@@ -103,34 +103,87 @@ export function useMediaPlayback({stream, volume, speaker, audioOnly}: Options) 
   const element = ref.current!;
   setGainError('');
   let context: AudioContext | undefined;
+  if (volume <= 100 && processing.current) {
+   const graph = processing.current;
+   processing.current = null;
+   if (graph.engaged) {
+    element.srcObject = input;
+    void element.play().catch(playbackFailed);
+   }
+   graph.dispose();
+  }
   if (volume > 100 && !processing.current && input.getAudioTracks().length) {
    try {
     context = new AudioContext();
     const source = context.createMediaStreamSource(input),
      gain = context.createGain(),
+     limiter = context.createWaveShaper(),
      output = context.createMediaStreamDestination();
-    source.connect(gain).connect(output);
-    const graph = {context, source, gain, output};
-    processing.current = graph;
-    // Keep the amplified audio on the same element so its output device and mute state still apply.
-    element.srcObject = new MediaStream([...input.getVideoTracks(), ...output.stream.getAudioTracks()]);
-    void Promise.all([context.resume(), element.play()]).then(
-     () => {
-      if (processing.current === graph) setBlocked(false);
-     },
-     failure => {
-      if (processing.current === graph) playbackFailed(failure);
+    // Stateless soft knee avoids clipping without lookahead or processing delay.
+    limiter.curve = playbackGainCurve();
+    source.connect(gain).connect(limiter).connect(output);
+    const audioContext = context;
+    const fallback = () => {
+     if (processing.current !== graph) return;
+     processing.current = null;
+     if (graph.engaged) {
+      element.srcObject = input;
+      element.volume = 1;
+      void element.play().catch(playbackFailed);
      }
-    );
+     graph.dispose();
+     if (speaker !== undefined) recordDesktopDiagnostic('voice_output', 'playback_failed');
+     setGainError('Не удалось усилить звук. Обычная громкость сохранена.');
+    };
+    const stateChanged = () => {
+     if (graph.engaged && audioContext.state !== 'running') fallback();
+    };
+    const graph: PlaybackGain = {
+     context: audioContext,
+     source,
+     gain,
+     output,
+     engaged: false,
+     dispose() {
+      clearTimeout(timer);
+      audioContext.removeEventListener('statechange', stateChanged);
+      source.disconnect();
+      gain.disconnect();
+      limiter.disconnect();
+      output.stream.getTracks().forEach(track => track.stop());
+      void audioContext.close().catch(() => {});
+     }
+    };
+    // Keep direct sound until the graph is ready; a blocked autoplay context must not silence the receiver.
+    const timer = setTimeout(fallback, 500);
+    processing.current = graph;
+    audioContext.addEventListener('statechange', stateChanged);
+    void audioContext.resume().then(() => {
+     if (processing.current !== graph) return;
+     if (audioContext.state !== 'running') {
+      fallback();
+      return;
+     }
+     graph.engaged = true;
+     element.srcObject = new MediaStream([...input.getVideoTracks(), ...output.stream.getAudioTracks()]);
+     element.volume = 1;
+     return element.play().then(() => {
+      clearTimeout(timer);
+      if (processing.current === graph) setBlocked(false);
+     }, fallback);
+    }, fallback);
    } catch {
-    if (context) void context.close();
+    const graph = processing.current;
+    processing.current = null;
+    if (graph) graph.dispose();
+    else if (context) void context.close().catch(() => {});
     if (speaker !== undefined) recordDesktopDiagnostic('voice_output', 'playback_failed');
-    setGainError('Не удалось усилить звук.');
+    setGainError('Не удалось усилить звук. Обычная громкость сохранена.');
    }
   }
   const graph = processing.current;
-  if (graph) graph.gain.gain.value = volume / 100;
-  element.volume = graph ? 1 : Math.min(1, volume / 100);
+  if (graph) graph.gain.gain.value = playbackNormalizedGain(volume);
+  element.volume = graph?.engaged ? 1 : Math.max(0, Math.min(1, volume / 100));
  }, [input, volume, restart]);
  useEffect(() => {
   const element = ref.current!;

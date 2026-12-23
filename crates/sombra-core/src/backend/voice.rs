@@ -91,10 +91,14 @@ impl Backend {
                     Some(index) => index,
                     None => self.join_voice(&conn, room)?,
                 };
+                self.voice[index]["presentationAudio"] = json!(v["supportsPresentationAudio"] == true);
                 self.clear_assistant_consent(conn.client);
                 self.voice[index]["assistantCapability"] =
                     json!(v["supportsVoiceAssistant"] == true);
                 let mut response = self.voice_snapshot(index, &conn, v, timestamp, !is_pilot);
+                if existing.is_none() {
+                    self.notify_voice_room(conn.room, conn.client);
+                }
                 if let Some(ticket) = ticket {
                     response["liveKit"] = ticket;
                 }
@@ -150,12 +154,12 @@ impl Backend {
 
     fn queue_signal(&mut self, conn: &Connection, v: &Value, timestamp: u64) -> Result<(), String> {
         let target = s(v, "target");
-        if target == conn.client
-            || !self
-                .voice
-                .iter()
-                .any(|p| p["client"] == target && p["room"] == conn.room)
-        {
+        let target_peer = self.voice.iter().find(|peer| {
+            peer["client"] == target
+                && peer["room"] == conn.room
+                && self.voice_room(s(peer, "user"), conn.room).is_some()
+        });
+        if target == conn.client || target_peer.is_none() {
             return Err("Участник отключился".into());
         }
         let payload = &v["payload"];
@@ -176,6 +180,9 @@ impl Backend {
             "id":self.voice_seq, "room":conn.room, "from":conn.client,
             "target":target, "payload":payload, "time":timestamp
         }));
+        if let Some(peer) = target_peer {
+            self.state_events.notify_voice(peer);
+        }
         Ok(())
     }
 
@@ -194,14 +201,27 @@ impl Backend {
         }
     }
 
+    fn notify_voice_room(&self, room: &str, except: &str) {
+        for peer in &self.voice {
+            if peer["room"] == room
+                && peer["client"] != except
+                && self.voice_room(s(peer, "user"), room).is_some()
+            {
+                self.state_events.notify_voice(peer);
+            }
+        }
+    }
+
     // Client IDs are globally unique while connected. Clear both directions before reuse.
     pub(super) fn disconnect_voice_where(&mut self, remove: impl Fn(&Value) -> bool) -> bool {
         let mut removed = HashSet::new();
+        let mut rooms = HashSet::new();
         self.voice.retain(|peer| {
             if !remove(peer) {
                 return true;
             }
             removed.insert(s(peer, "client").to_owned());
+            rooms.insert(s(peer, "room").to_owned());
             false
         });
         if removed.is_empty() {
@@ -210,6 +230,9 @@ impl Backend {
         self.signals
             .retain(|p| !removed.contains(s(p, "from")) && !removed.contains(s(p, "target")));
         self.sync_assistant();
+        for room in rooms {
+            self.notify_voice_room(&room, "");
+        }
         true
     }
 
@@ -233,10 +256,15 @@ impl Backend {
     ) -> Value {
         let peer = &mut self.voice[index];
         peer["seen"] = json!(timestamp);
+        let mut changed = false;
         for key in ["muted", "deaf"] {
             if let Some(value) = v[key].as_bool() {
+                changed |= peer[key] != value;
                 peer[key] = json!(value);
             }
+        }
+        if changed {
+            self.notify_voice_room(conn.room, conn.client);
         }
         let mut peers: Vec<_> = self
             .voice
@@ -245,6 +273,7 @@ impl Backend {
             .map(|p| {
                 json!({
                     "client":p["client"], "user":p["user"],
+                    "presentationAudio":p["presentationAudio"] == true,
                     "muted":p["muted"].as_bool().unwrap_or(false),
                     "deaf":p["deaf"].as_bool().unwrap_or(false)
                 })

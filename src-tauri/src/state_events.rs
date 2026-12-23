@@ -10,6 +10,8 @@ const MAX_FRAME: usize = 64 * 1024;
 pub(crate) enum Kind {
     Connected,
     Changed,
+    #[serde(rename = "voice-invalidate")]
+    VoiceInvalidate,
     Disconnected,
     Unsupported,
     Unauthorized,
@@ -46,6 +48,7 @@ impl Parser {
                 match self.event.as_str() {
                     "ready" => events.push(Kind::Connected),
                     "invalidate" => events.push(Kind::Changed),
+                    "voice-invalidate" => events.push(Kind::VoiceInvalidate),
                     _ => {}
                 }
                 self.event.clear();
@@ -381,6 +384,23 @@ mod tests {
             events.extend(parser.push(&[*byte]).unwrap());
         }
         assert_eq!(events, vec![Kind::Connected, Kind::Changed]);
+    }
+
+    #[test]
+    fn voice_wake_has_its_own_channel_kind() {
+        let mut parser = Parser::default();
+        let input = b"event: voice-invalidate\ndata: {}\n\nevent: invalidate\ndata: {}\n\n";
+        assert_eq!(
+            parser.push(input).unwrap(),
+            vec![Kind::VoiceInvalidate, Kind::Changed]
+        );
+        assert_eq!(
+            serde_json::to_value(StateStreamEvent {
+                kind: Kind::VoiceInvalidate
+            })
+            .unwrap(),
+            serde_json::json!({"kind":"voice-invalidate"})
+        );
     }
 
     #[test]

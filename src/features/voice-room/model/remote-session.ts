@@ -11,6 +11,7 @@ export function remoteChannel(
   room === voice.room &&
   !voice.audioOnly &&
   voice.peers.length === 1 &&
+  peer.kind !== 'assistant' &&
   peer.user === remote.user &&
   peer.client === remote.id &&
   voice.connections[remote.id] === 'connected'
@@ -31,6 +32,8 @@ export function remoteSession(
  native: Native,
  update: (phase: RemotePhase, error?: string) => void
 ) {
+ // A browser/system alias does not identify a native physical monitor.
+ source = source?.startsWith('monitor:') ? source : undefined;
  let phase: RemotePhase = 'idle';
  let share = source ? crypto.randomUUID() : '';
  let grant = '',
@@ -39,6 +42,8 @@ export function remoteSession(
   busy = false;
  let pending = 0;
  let expiry: ReturnType<typeof setTimeout>;
+ let expiresAt = Infinity;
+ const expired = () => Date.now() >= expiresAt;
  function send(type: string, action?: RemoteInput) {
   if (channel.readyState !== 'open' || channel.bufferedAmount > 16384) return false;
   try {
@@ -52,25 +57,36 @@ export function remoteSession(
   clearTimeout(expiry);
   phase = next;
   update(next, error);
-  if (next === 'waiting' || next === 'request') expiry = setTimeout(() => stop(), 30000);
-  if (next === 'hosting' || next === 'control') expiry = setTimeout(() => stop(), 600000);
+  const duration =
+   next === 'waiting' || next === 'request' ? 30_000 : next === 'hosting' || next === 'control' ? 600_000 : Infinity;
+  expiresAt = Date.now() + duration;
+  if (Number.isFinite(duration)) expiry = setTimeout(() => stop(), duration);
  }
  function stop(error?: string) {
   if (done) return;
   if (token) void native.stop(token).catch(() => {});
   token = '';
-  if (share) send('stop');
+  if (grant && share) send('stop');
   grant = '';
+  if (source) {
+   share = crypto.randomUUID(); // Old pending requests are never valid for the next local grant.
+   send('available');
+  }
   set(source || !share ? 'idle' : 'available', error);
  }
  async function allow() {
-  if (phase !== 'request' || done || !source || busy) return;
+  if (phase !== 'request' || done || !source || busy || channel.readyState !== 'open') return;
+  if (expired()) {
+   stop();
+   return;
+  }
   const requested = grant;
   busy = true;
   try {
    const key = await native.allow(source);
-   if (done || phase !== 'request' || requested !== grant) {
+   if (done || expired() || channel.readyState !== 'open' || phase !== 'request' || requested !== grant) {
     await native.stop(key);
+    if (!done && expired()) stop();
     return;
    }
    token = key;
@@ -94,7 +110,11 @@ export function remoteSession(
   }
  }
  function receive({data}: MessageEvent) {
-  if (done || typeof data !== 'string' || data.length > 512) return;
+  if (done || channel.readyState !== 'open' || typeof data !== 'string' || data.length > 512) return;
+  if (expired()) {
+   stop();
+   return;
+  }
   let m;
   try {
    m = JSON.parse(data);
@@ -135,6 +155,10 @@ export function remoteSession(
    return;
   }
   if (source && m.type === 'input' && phase === 'hosting' && token) {
+   if (!validInput(m.action)) {
+    stop();
+    return;
+   }
    if (pending >= 4) {
     if (m.action?.button !== 'move') stop('Ввод остановлен из-за задержки.');
     return;
@@ -159,9 +183,11 @@ export function remoteSession(
   clearTimeout(expiry);
   channel.removeEventListener('message', receive);
   channel.removeEventListener('close', close);
+  channel.removeEventListener('error', close);
  }
  channel.addEventListener('message', receive);
  channel.addEventListener('close', close);
+ channel.addEventListener('error', close);
  send(source ? 'available' : 'sync');
  return {
   allow,
@@ -173,9 +199,32 @@ export function remoteSession(
    if (send('request')) set('waiting');
   },
   input(action: RemoteInput) {
-   if (!done && phase === 'control' && !send('input', action)) stop();
+   if (done || phase !== 'control') return;
+   if (expired() || !validInput(action) || !send('input', action)) stop();
   }
  };
+}
+
+function validInput(action: unknown): action is RemoteInput {
+ if (!action || typeof action !== 'object') return false;
+ const a = action as Partial<RemoteInput>;
+ if (a.type === 'pointer')
+  return (
+   typeof a.x === 'number' &&
+   Number.isFinite(a.x) &&
+   a.x >= 0 &&
+   a.x <= 1 &&
+   typeof a.y === 'number' &&
+   Number.isFinite(a.y) &&
+   a.y >= 0 &&
+   a.y <= 1 &&
+   ['move', 'left', 'right', 'up', 'down'].includes(a.button ?? '')
+  );
+ return (
+  a.type === 'key' &&
+  typeof a.key === 'string' &&
+  (a.key.length === 1 || ['Enter', 'Backspace', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(a.key))
+ );
 }
 
 export function videoPoint(w: number, h: number, vw: number, vh: number, x: number, y: number) {

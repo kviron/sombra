@@ -12,6 +12,8 @@ const liveKit = process.env.SOMBRA_LIVEKIT_BIN || (windows ? 'livekit-server.exe
 const api = process.env.SOMBRA_RUST_BIN || resolve('target', 'debug', windows ? 'mines-server.exe' : 'mines-server');
 const apiUrl = 'http://127.0.0.1:38479';
 const externalUrl = process.env.SOMBRA_TEST_LIVEKIT_URL;
+if (externalUrl && process.env.SOMBRA_TEST_RUST_P2P === '1')
+ throw new Error('Signaling integration test requires localhost-only media');
 const liveKitPort = 18880;
 const liveKitUrl = externalUrl ?? `http://127.0.0.1:${liveKitPort}`;
 const temp = await realpath(tmpdir());
@@ -20,7 +22,15 @@ const processes = [];
 const secret = externalUrl ? process.env.SOMBRA_TEST_LIVEKIT_SECRET : randomBytes(32).toString('hex');
 const key = externalUrl ? process.env.SOMBRA_TEST_LIVEKIT_KEY : 'sombra-local-test';
 const env = {...process.env, MINES_DATA_DIR: dir, MINES_BIND: '127.0.0.1:38479', MINES_SECURE_COOKIE: '0'};
-for (const name of ['MINES_LIVEKIT_ROOM', 'MINES_LIVEKIT_URL', 'MINES_LIVEKIT_KEY', 'MINES_LIVEKIT_SECRET'])
+for (const name of [
+ 'MINES_TURN_SECRET',
+ 'MINES_TURN_URLS',
+ 'MINES_ICE_SERVERS',
+ 'MINES_LIVEKIT_ROOM',
+ 'MINES_LIVEKIT_URL',
+ 'MINES_LIVEKIT_KEY',
+ 'MINES_LIVEKIT_SECRET'
+])
  delete env[name];
 
 function start(bin, args, env) {
@@ -89,6 +99,25 @@ try {
   {group: state.groups[0].id, kind: 'voice', name: 'LiveKit'},
   session
  );
+ if (process.env.SOMBRA_TEST_RUST_P2P === '1') {
+  for (const mode of ['push', 'lost', 'reconnect']) {
+   const browser = spawn(process.execPath, ['scripts/check-voice-loopback.mjs'], {
+    env: {
+     ...env,
+     SOMBRA_TEST_RUST_P2P_MODE: mode,
+     SOMBRA_TEST_RUST_P2P_ROOM: channel.id,
+     SOMBRA_TEST_LIVEKIT_ROOM: '',
+     SOMBRA_TEST_LIVEKIT_API: apiUrl + '/api',
+     SOMBRA_TEST_LIVEKIT_SESSION: session,
+     SOMBRA_TEST_JOIN_TIMING: '1'
+    },
+    stdio: 'inherit',
+    windowsHide: true
+   });
+   const [code] = await once(browser, 'exit');
+   if (code !== 0) throw new Error('P2P signal fixture failed: ' + mode);
+  }
+ }
  await stop(initial);
  const backend = start(api, [], {
   ...env,
@@ -101,6 +130,7 @@ try {
  const browser = spawn(process.execPath, ['scripts/check-voice-loopback.mjs'], {
   env: {
    ...env,
+   SOMBRA_TEST_LOCAL_LIVEKIT_RECOVERY: externalUrl ? '0' : '1',
    SOMBRA_TEST_LIVEKIT_ROOM: channel.id,
    SOMBRA_TEST_LIVEKIT_API: `${apiUrl}/api`,
    SOMBRA_TEST_LIVEKIT_SESSION: session

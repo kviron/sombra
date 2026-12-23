@@ -28,10 +28,20 @@ export function draftImageMime(bytes: Uint8Array): string | undefined {
 }
 
 /** Base64 создаётся только на время отправки одного файла. */
-export function readAttachment(file: File): Promise<AttachmentDraft> {
+export function readAttachment(
+ file: File,
+ signal?: AbortSignal,
+ progress?: (loaded: number) => void
+): Promise<AttachmentDraft> {
  return new Promise((resolve, reject) => {
   if (file.size > MAX_ATTACHMENT_SIZE) throw new Error('Размер файла не должен превышать 10 МиБ.');
+  signal?.throwIfAborted();
   const reader = new FileReader();
+  const cancel = () => reader.abort();
+  const cleanup = () => signal?.removeEventListener('abort', cancel);
+  signal?.addEventListener('abort', cancel, {once: true});
+  reader.onloadend = cleanup;
+  reader.onprogress = event => progress?.(event.loaded);
   reader.onerror = () => reject(new Error('Не удалось прочитать файл.'));
   reader.onabort = () => reject(new Error('Чтение файла отменено.'));
   reader.onload = () => {

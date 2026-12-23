@@ -1,4 +1,6 @@
-import {ApiConnectionError} from '@/shared/api';
+import {createJoinPollCadence} from './join-poll-cadence';
+import {ApiConnectionError, sessionEpoch, stateEventsService} from '@/shared/api';
+import {createVoicePollLoop} from './voice-poll-loop';
 import type {VoiceAvailability, VoicePeer as Peer, VoicePoll, VoiceSignalPayload} from '@/shared/types';
 import {signalingService} from './services/signaling-service';
 import {createPeerStore} from './peer-store';
@@ -16,6 +18,7 @@ type Options = {
  preferences: () => MediaPreferences;
  onPeers: (peers: Peer[]) => void;
  onStream: (id: string, stream: MediaStream | null) => void;
+ onPresentationStream: (id: string, stream: MediaStream | null) => void;
  onConnection: (id: string, state: string | null) => void;
  onError: (error: unknown) => void;
  onSignalError: (error: unknown) => void;
@@ -30,48 +33,86 @@ export function startVoiceTransport(
   preferences,
   onPeers,
   onStream,
+  onPresentationStream,
   onConnection,
   onError,
   onSignalError,
   onPresenceDelay
  }: Options
 ) {
+ const accountSession = sessionEpoch();
+ const isCurrent = () => !c.stop && sessionEpoch() === accountSession;
  let cursor = first.cursor;
- const presence = createVoicePresence(c, availability, onPresenceDelay);
+ const cadence = createJoinPollCadence(performance.now());
+ const observePeers = (data: VoicePoll) =>
+  cadence.update(
+   data.peers.filter(p => p.client !== c.client).map(p => p.client),
+   performance.now()
+  );
+ const presence = createVoicePresence(c, availability, onPresenceDelay, () => sessionEpoch() === accountSession);
  const signal = (target: string, payload: VoiceSignalPayload) =>
-  signalingService.send({room: c.room, client: c.client, target, payload});
+  isCurrent()
+   ? signalingService.send({room: c.room, client: c.client, target, payload})
+   : Promise.reject(new Error('Voice session ended'));
  const sampling = createVoiceSampling(c, availability, availabilityRevision);
  const renewAt = (ttl?: number) => (ttl && ttl > 0 ? Date.now() + ttl * 1000 * 0.8 : Infinity);
  let renewIceAt = renewAt(first.iceTtlSeconds);
  const options = {
   stream: c.stream,
-  hardwareVideo: c.hardwareVideo,
   onRemote: c.onRemote,
   iceServers: first.iceServers,
   preferRelay: () => preferences().relay,
   signal,
   onStream,
-  onConnection,
+  onConnection: (id: string, value: string | null) => {
+   cadence.state(id, value);
+   onConnection(id, value);
+  },
   onSignalError,
   retryableSignalError: (error: unknown) => error instanceof ApiConnectionError,
   watch: sampling.watch,
   trace: c.tracePeer,
   forget: sampling.forget
  };
- const peers = createPeerStore(id => createPeerLink(c.client, id, options), onSignalError);
+ const peers = createPeerStore(
+  (id, presentationAudio) =>
+   createPeerLink(
+    c.client,
+    id,
+    presentationAudio
+     ? {
+        ...options,
+        get iceServers() {
+         return options.iceServers;
+        },
+        onPresentationStream,
+        presentationAudio: () => c.presentationAudio
+       }
+     : options
+   ),
+  onSignalError
+ );
  c.inspectTransport = sampling.inspect;
  c.iceServers = () => options.iceServers;
- let timer: ReturnType<typeof setTimeout>;
+ const polling = createVoicePollLoop({
+  poll,
+  interval: presence.interval,
+  normal: () => cadence.interval(performance.now()),
+  isCurrent
+ });
+ const unsubscribe = stateEventsService.subscribeVoiceInvalidation(polling.wake);
  function clearLinks() {
   peers.clear();
   sampling.clear();
  }
  c.stopTransport = () => {
   presence.stop();
-  clearTimeout(timer);
+  unsubscribe();
+  polling.stop();
   clearLinks();
  };
  c.replaceTransportTrack = peers.replaceTrack;
+ c.replacePresentationAudio = peers.replacePresentationAudio;
 
  function updatePresence(peers: Peer[]) {
   onPeers(peers);
@@ -84,11 +125,11 @@ export function startVoiceTransport(
  }
 
  async function poll() {
-  if (c.stop) return;
+  if (!isCurrent()) return;
   try {
    const refreshIce = Date.now() >= renewIceAt;
    const result = await presence.poll(cursor, refreshIce);
-   if (!result || c.stop) return;
+   if (!result || !isCurrent()) return;
    const {data, readmitted} = result;
    if (readmitted) clearLinks();
    if (refreshIce || readmitted) {
@@ -97,17 +138,16 @@ export function startVoiceTransport(
    }
    const lastPoll = performance.now();
    updatePresence(data.peers);
-   if (c.stop) return;
+   if (!isCurrent()) return;
+   observePeers(data);
    peers.dispatch(c.client, data);
-   sampling.sample(data.peers, lastPoll);
    cursor = data.cursor;
+   sampling.sample(data.peers, lastPoll);
   } catch (error) {
-   if (!c.stop) onError(error);
-  } finally {
-   // An empty room only polls for arrivals.
-   if (!c.stop) timer = setTimeout(poll, presence.interval(peers.size ? 700 : 1000));
+   if (isCurrent()) onError(error);
   }
  }
+ observePeers(first);
  peers.dispatch(c.client, first);
- void poll();
+ polling.start();
 }

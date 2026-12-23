@@ -1,5 +1,20 @@
-// WebCodecs only probes the GPU. WebRTC remains the sole owner of encoding and congestion control.
-export async function hardwareH264() {
+// WebCodecs only probes capabilities when an actual local video track is negotiated.
+export function createVideoCodecPolicy(probe = probeHardwareH264) {
+ let pending: Promise<boolean> | undefined,
+  confirmed = false;
+ return {
+  forFirstDescription(hasLocalVideo: boolean): boolean | Promise<boolean> {
+   if (!hasLocalVideo) return confirmed;
+   return (pending ??= probe().then(
+    supported => (confirmed = supported),
+    () => false
+   ));
+  }
+ };
+}
+export const videoCodecPolicy = createVideoCodecPolicy();
+
+async function probeHardwareH264() {
  if (typeof VideoEncoder === 'undefined') return false;
  try {
   const result = await Promise.race([

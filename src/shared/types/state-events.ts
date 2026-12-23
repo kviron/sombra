@@ -1,3 +1,3 @@
 export type StateStreamEvent = {
- kind: 'connected' | 'changed' | 'disconnected' | 'unsupported' | 'unauthorized';
+ kind: 'connected' | 'changed' | 'voice-invalidate' | 'disconnected' | 'unsupported' | 'unauthorized';
 };

@@ -14,11 +14,25 @@ export class PeerConnection {
  readonly remote = new MediaStream();
  private readonly applied = new Set<string>();
  private closed = false;
+ private shareReceiverCleanup?: () => void;
+ private readonly onPresentationStream?: (stream: MediaStream | null) => void;
 
- constructor(configuration: RTCConfiguration, onStream: (stream: MediaStream) => void) {
+ constructor(
+  configuration: RTCConfiguration,
+  onStream: (stream: MediaStream) => void,
+  onPresentationStream?: (stream: MediaStream | null) => void
+ ) {
+  this.onPresentationStream = onPresentationStream;
   this.pc = new RTCPeerConnection(configuration);
-  this.pc.ontrack = ({track}) => {
+  this.pc.ontrack = ({track, transceiver}) => {
    if (this.closed) return;
+   if (track.kind === 'audio' && transceiver) {
+    const index = this.audioTransceivers().indexOf(transceiver);
+    if (index !== 0) {
+     if (index === 1 && this.onPresentationStream) this.bindPresentation(track);
+     return;
+    }
+   }
    for (const previous of this.remote.getTracks()) {
     if (previous.kind === track.kind && previous !== track) this.remote.removeTrack(previous);
    }
@@ -27,17 +41,45 @@ export class PeerConnection {
   };
  }
 
- prepareOffer(stream: MediaStream) {
-  this.pc.addTransceiver(stream.getAudioTracks()[0] ?? 'audio', {direction: 'sendrecv'});
-  this.pc.addTransceiver(stream.getVideoTracks()[0] ?? 'video', {direction: 'sendrecv'});
+ private audioTransceivers() {
+  return this.pc.getTransceivers().filter(t => t.receiver.track.kind === 'audio');
  }
 
- async prepareAnswer(stream: MediaStream) {
+ private bindPresentation(track: MediaStreamTrack) {
+  this.shareReceiverCleanup?.();
+  const stream = new MediaStream();
+  stream.addTrack(track);
+  const update = () => {
+   if (!this.closed) this.onPresentationStream?.(track.readyState === 'live' && !track.muted ? stream : null);
+  };
+  track.addEventListener('mute', update);
+  track.addEventListener('unmute', update);
+  track.addEventListener('ended', update);
+  this.shareReceiverCleanup = () => {
+   track.removeEventListener('mute', update);
+   track.removeEventListener('unmute', update);
+   track.removeEventListener('ended', update);
+  };
+  update();
+ }
+
+ prepareOffer(stream: MediaStream, share?: MediaStreamTrack) {
+  this.pc.addTransceiver(stream.getAudioTracks()[0] ?? 'audio', {direction: 'sendrecv'});
+  this.pc.addTransceiver(stream.getVideoTracks()[0] ?? 'video', {direction: 'sendrecv'});
+  if (this.onPresentationStream) this.pc.addTransceiver(share ?? 'audio', {direction: 'sendrecv'});
+ }
+
+ async prepareAnswer(stream: MediaStream, share?: () => MediaStreamTrack | undefined) {
+  let audio = 0;
   for (const transceiver of this.pc.getTransceivers()) {
    if (this.closed) return;
    transceiver.direction = 'sendrecv';
    const kind = transceiver.receiver.track.kind;
-   await transceiver.sender.replaceTrack(stream.getTracks().find(track => track.kind === kind) ?? null);
+   if (kind === 'audio' && audio++ > 0) {
+    const enabled = audio === 2 && !!this.onPresentationStream;
+    transceiver.direction = enabled ? 'sendrecv' : 'inactive';
+    await transceiver.sender.replaceTrack(enabled ? (share?.() ?? null) : null);
+   } else await transceiver.sender.replaceTrack(stream.getTracks().find(track => track.kind === kind) ?? null);
   }
  }
 
@@ -49,6 +91,11 @@ export class PeerConnection {
   } catch (error) {
    if (!this.closed) throw error;
   }
+ }
+
+ async replacePresentationAudio(track: MediaStreamTrack | null) {
+  if (this.closed || !this.onPresentationStream) return;
+  await this.audioTransceivers()[1]?.sender.replaceTrack(track);
  }
 
  async setRemoteDescription(description: RTCSessionDescriptionInit) {
@@ -83,6 +130,8 @@ export class PeerConnection {
   if (this.closed) return;
   this.closed = true;
   this.applied.clear();
+  this.shareReceiverCleanup?.();
+  this.onPresentationStream?.(null);
   this.pc.ontrack = null;
   this.pc.onicecandidate = null;
   this.pc.onconnectionstatechange = null;

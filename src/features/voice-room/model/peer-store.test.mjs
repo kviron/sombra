@@ -106,3 +106,30 @@ test('переполнение сбрасывает только зависшу�
  await flush();
  assert.deepEqual(created[2].received, [42]);
 });
+
+test('share audio negotiated only when both peers explicitly advertise capability', async () => {
+ const decisions = [];
+ const store = createPeerStore(
+  (id, enabled) => {
+   decisions.push([id, enabled]);
+   return {async offer() {}, async receive() {}, async replaceTrack() {}, close() {}};
+  },
+  error => {
+   throw error;
+  }
+ );
+ store.dispatch('self', {peers: [{client: 'self'}, {client: 'new', presentationAudio: true}], signals: []});
+ assert.deepEqual(decisions, [['new', false]]);
+ store.clear();
+ store.dispatch('self', {
+  peers: [{client: 'self', presentationAudio: true}, {client: 'old'}, {client: 'new', presentationAudio: true}],
+  signals: []
+ });
+ assert.deepEqual(decisions, [
+  ['new', false],
+  ['old', false],
+  ['new', true]
+ ]);
+ store.clear();
+ await flush();
+});

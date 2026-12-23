@@ -147,6 +147,13 @@ export const chatMessagesActions = {
    outbox: {...current.outbox, [id]: {status: 'sending', draft, uploadedIds: []}}
   }));
  },
+ retainOutgoingFiles(id: string, expected: OutgoingDraft, files: File[], uploadedIds: string[]) {
+  chatMessagesStore.setState(current => {
+   const entry = current.outbox[id];
+   if (!entry || entry.draft !== expected) return current;
+   return {outbox: {...current.outbox, [id]: {...entry, draft: {...expected, files}, uploadedIds}}};
+  });
+ },
  updateOutgoing(id: string, patch: Partial<Omit<OutgoingEntry, 'draft'>>) {
   chatMessagesStore.setState(current => {
    const entry = current.outbox[id];
@@ -181,7 +188,8 @@ export const chatMessagesActions = {
     const message = messages.find(message => {
      if (matched.has(message.id) || message.channel !== draft.channel || message.user !== draft.user) return false;
      if (publishedId) return publishedId === message.id;
-     if (draft.files.length > 1) return matchesAlbum(uploadedIds, draft.files.length, message);
+     if (draft.files.length > 1 || uploadedIds.length > 0)
+      return matchesAlbum(uploadedIds, draft.files.length, message);
      if (previousIds.has(message.id) || (message.attachments?.length || 0) > 1) return false;
      const file = draft.files[0],
       attachment = message.attachments?.[0] || message.attachment;

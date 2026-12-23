@@ -109,6 +109,7 @@ export function OverlayVoiceControls({
  }
  const presentation: PresentationControls = {
   ...voice,
+  presentationAudioSupported: voice.presentationAudioSupported ?? false,
   preferences: {presentationQuality: voice.quality},
   startPresentation: async source => {
    try {

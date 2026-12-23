@@ -11,12 +11,12 @@ import {
 } from '@/features/message-composer';
 import {hasLiveImageActivity} from '@/features/bots';
 import {editMentionDraft, mentionSendPayload, messageService} from '@/entities/message';
-import type {MentionDraft, VerifiedMention} from '@/entities/message';
+import type {VerifiedMention} from '@/entities/message';
 import {useHumanTyping} from '@/entities/user';
 import type {ForwardDestination} from '@/features/message-actions';
 import type {Voice} from '@/features/voice-room';
-import {isTauri, sessionService} from '@/shared/api';
-import {stageAttachments} from './outgoing-attachments';
+import {sessionService} from '@/shared/api';
+import {createAttachmentBatch, hasOutgoingContent} from './outgoing-attachments';
 import {parseMusicCommand} from '@/shared/lib/music-command';
 import type {ChatMessage, ChatState, Channel, Dialog, Group, User} from '@/shared/types';
 import {chatMessagesActions, chatMessagesStore, outgoingEntries, outgoingPayload} from './chat-messages';
@@ -82,6 +82,7 @@ export function useChatMessages({
  /** Страницы старых сообщений: подмешиваются перед снапшотом, порядок и дни не меняются. */
  const history = useChatHistory({state, channel: destination});
  const meId = state?.me.id || '';
+ const ownerSession = JSON.stringify([meId, sessionService.token()]);
  const quoteRequest = useRef(0);
  useLayoutEffect(
   () => () => {
@@ -91,8 +92,16 @@ export function useChatMessages({
  );
  const busy = chatSnapshotStore.getState().busy;
  const referenceKey = referenceDraftKey(meId, channel?.id);
- const {draft, getDraft, setDraft: storeDraft, clearSent} = useChatDraft(referenceKey, isTauri() && !!meId);
- const mentionDrafts = useRef<Record<string, MentionDraft>>({});
+ const {
+  draft,
+  getMentionDraft,
+  setDraft: storeDraft,
+  setMentionDraft,
+  clearSent,
+  queueSent,
+  confirmSent
+ } = useChatDraft(referenceKey, ownerSession);
+ const pendingDrafts = useRef(new Map<string, {key: string; revision: string}>());
  const previousMessageIds = useRef(new Set<string>());
  const attachments = messages.attachments[referenceKey] || [];
  const references = referencesSupported(state);
@@ -150,10 +159,6 @@ export function useChatMessages({
 
  /** Ввод текста обновляет и черновик, и карту упоминаний: смещения живут вместе с текстом. */
  function setDraft(text: string) {
-  mentionDrafts.current[referenceKey] = editMentionDraft(
-   mentionDrafts.current[referenceKey] || {text: draft, mentions: []},
-   text
-  );
   storeDraft(text);
   humanTyping.input(!!text.trim());
  }
@@ -168,10 +173,13 @@ export function useChatMessages({
  useEffect(() => () => chatMessagesActions.reset(), []);
 
  useLayoutEffect(() => {
-  mentionDrafts.current = {};
   previousMessageIds.current = new Set();
-  return () => chatMessagesActions.resetOutgoingDrafts();
- }, [meId]);
+  const pending = pendingDrafts.current;
+  return () => {
+   pending.clear();
+   chatMessagesActions.resetOutgoingDrafts();
+  };
+ }, [ownerSession]);
 
  // Смена переписки закрывает поиск и один раз применяет отложенный переход из уведомления.
  useEffect(() => {
@@ -217,52 +225,105 @@ export function useChatMessages({
 
  /** Поле ввода сразу готово к следующему сообщению; все данные повтора принадлежат записи outbox. */
  async function deliverOutgoing(id: string, entry: OutgoingEntry) {
+  const submitted = pendingDrafts.current.get(id);
   const {draft: outgoing, uploadedIds} = entry;
   const {channel, user, files} = outgoing;
   const session = sessionService.token();
-  const transfers = files.map(file => beginTransfer(file.name, 'Отправка'));
+  const batch = createAttachmentBatch(files, uploadedIds);
+  const transfers = files.map((file, index) =>
+   beginTransfer(file.name, 'Отправка', () => {
+    if (batch.cancel(index)) transfers[index]('Отменено');
+   })
+  );
+  transfers.slice(0, uploadedIds.length).forEach(update => update('Загружено, идёт отправка', true));
   function requireCurrent() {
    if (
     sessionService.token() !== session ||
     chatSnapshotStore.getState().snapshot?.me.id !== user ||
     chatMessagesStore.getState().outbox[id]?.draft !== outgoing
    )
-    throw new Error('Сессия изменилась.');
+    throw new Error('Сессия завершена.');
   }
+  function retain() {
+   requireCurrent();
+   const kept = batch.retained();
+   chatMessagesActions.retainOutgoingFiles(id, outgoing, kept.files, kept.ids);
+   return kept;
+  }
+  let publicationStarted = false;
   try {
    const payload = outgoingPayload(outgoing);
    let media: {attachment_ids?: string[]; attachment?: Awaited<ReturnType<typeof readAttachment>>} = {};
-   if (files.length === 1) {
-    media = {attachment: await readAttachment(files[0])};
-   } else if (files.length > 1) {
-    if (!chatSnapshotStore.getState().snapshot?.features?.messageAttachments)
-     throw new Error('Для отправки нескольких вложений обновите сервер Sombra.');
-    const ids = await stageAttachments(
-     files,
-     uploadedIds,
-     async file => {
+   const supportsStaging = !!chatSnapshotStore.getState().snapshot?.features?.messageAttachments;
+   if (files.length === 1 && !supportsStaging) {
+    const signal = batch.slots[0].controller.signal;
+    transfers[0]('Чтение файла', true);
+    try {
+     const attachment = await readAttachment(files[0], signal, loaded =>
+      transfers[0](`Чтение файла: ${loaded} / ${files[0].size} байт`, true)
+     );
+     if (!signal.aborted) media = {attachment};
+    } catch (error) {
+     if (!signal.aborted) throw error;
+    }
+   } else if (files.length > 0) {
+    if (!supportsStaging) throw new Error('Для отправки нескольких вложений обновите сервер Sombra.');
+    await batch.stage(
+     async (file, index, signal) => {
       requireCurrent();
-      const attachment = await readAttachment(file);
+      const update = transfers[index];
+      update('Чтение файла', true);
+      const attachment = await readAttachment(file, signal, loaded =>
+       update(`Чтение файла: ${loaded} / ${file.size} байт`, true)
+      );
+      signal.throwIfAborted();
       requireCurrent();
+      update('Загрузка на сервер', true);
       return (await messageService.uploadAttachment<{id: string}>({channel, attachment})).id;
      },
-     ids => {
-      transfers.slice(0, ids.length).forEach(update => update('Загружено, идёт отправка', true));
-      chatMessagesActions.updateOutgoing(id, {uploadedIds: ids});
-     }
+     index => transfers[index]('Загружено, идёт отправка', true)
     );
-    media = {attachment_ids: ids};
+    const kept = batch.retained();
+    if (kept.ids.length) media = {attachment_ids: kept.ids};
    }
-   requireCurrent();
+   batch.commit();
+   const kept = retain();
+   if (!hasOutgoingContent(outgoing.text, kept.files)) {
+    chatMessagesActions.discardOutgoing(id);
+    return;
+   }
+   publicationStarted = true;
+   transfers.forEach((update, index) => {
+    if (!batch.slots[index].controller.signal.aborted) update('Публикация сообщения', true, false);
+   });
    const result = await messageService.send<{ok: boolean; id?: string}>({...payload, ...media});
    const publishedId = outgoingAcknowledgementId(result);
-   transfers.forEach(update => update('Отправлено'));
+   if (submitted) {
+    confirmSent(submitted.key, submitted);
+    pendingDrafts.current.delete(id);
+   }
+   transfers.forEach((update, index) => {
+    if (!batch.slots[index].controller.signal.aborted) update('Отправлено');
+   });
    if (publishedId) {
     chatMessagesActions.updateOutgoing(id, {publishedId});
     if (chatSnapshotStore.getState().snapshot?.messages.some(message => message.id === publishedId))
      chatMessagesActions.discardOutgoing(id);
    }
   } catch (error) {
+   batch.commit();
+   if (!publicationStarted) {
+    try {
+     const kept = retain();
+     if (!hasOutgoingContent(outgoing.text, kept.files)) {
+      chatMessagesActions.discardOutgoing(id);
+      return;
+     }
+    } catch {
+     transfers.forEach(update => update('Сессия завершена'));
+     return;
+    }
+   }
    let reason = (error as Error).message;
    if (reason.includes('MESSAGE_ATTACHMENTS_UNAVAILABLE')) {
     chatMessagesActions.updateOutgoing(id, {uploadedIds: []});
@@ -274,7 +335,9 @@ export function useChatMessages({
    } else if (reason.includes('MESSAGE_ATTACHMENTS_INVALID')) {
     reason = 'Сервер отклонил список вложений.';
    }
-   transfers.forEach(update => update(reason));
+   transfers.forEach((update, index) => {
+    if (!batch.slots[index].controller.signal.aborted) update(reason);
+   });
    chatMessagesActions.failOutgoing(id, reason);
    return;
   }
@@ -286,7 +349,8 @@ export function useChatMessages({
 
  /** Отправка: музыкальная команда уходит в комнату, остальное — сообщением с упоминаниями. */
  async function send(recording?: File) {
-  const sent = getDraft();
+  const sendingDraft = getMentionDraft();
+  const sent = sendingDraft.text;
   const attached = (chatMessagesStore.getState().attachments[referenceKey] || []).map(item => item.file);
   const files = recording ? [recording] : attached;
   const snapshot = chatSnapshotStore.getState();
@@ -309,8 +373,7 @@ export function useChatMessages({
     try {
      if (musicRoom !== destination) throw new Error('Сначала войдите в эту голосовую комнату.');
      await music.command(musicCommand.action, musicCommand.url, musicCommand.limit);
-     if (mentionDrafts.current[referenceKey]?.text === sent) delete mentionDrafts.current[referenceKey];
-     clearSent(referenceKey, sent);
+     clearSent(referenceKey, sendingDraft);
     } catch (error) {
      chatSnapshotActions.setError((error as Error).message);
     } finally {
@@ -320,11 +383,7 @@ export function useChatMessages({
    }
   }
   // Сервер обрезает текст сам; отправляем ту же обрезанную строку, чтобы смещения упоминаний сошлись.
-  const payload = mentionSendPayload(
-   mentionDrafts.current[referenceKey] || {text: sent, mentions: []},
-   sent,
-   mentionAliases(destination)
-  );
+  const payload = mentionSendPayload(sendingDraft, sent, mentionAliases(destination));
   const draftMessage: OutgoingDraft = {
    channel: destination,
    user: meId,
@@ -339,8 +398,9 @@ export function useChatMessages({
   // Поле очищается сразу, сообщение уже в переписке со статусом «отправляется».
   const id = localMessageId(crypto.randomUUID());
   chatMessagesActions.beginOutgoing(id, referenceKey, draftMessage);
-  clearSent(referenceKey, sent);
-  delete mentionDrafts.current[referenceKey];
+  if (sendingDraft.text && sendingDraft.revision)
+   pendingDrafts.current.set(id, {key: referenceKey, revision: sendingDraft.revision});
+  queueSent(referenceKey, sendingDraft);
   await deliverOutgoing(id, chatMessagesStore.getState().outbox[id]);
  }
 
@@ -373,7 +433,7 @@ export function useChatMessages({
  }
 
  async function sendExpression(content: {sticker: string} | {text: string}, replaceDraft: boolean) {
-  const sent = draft;
+  const sendingDraft = getMentionDraft();
   const snapshot = chatSnapshotStore.getState();
   if (!destination || snapshot.busy || snapshot.snapshot?.me.id !== meId) return false;
   humanTyping.stop();
@@ -382,8 +442,7 @@ export function useChatMessages({
   try {
    await messageService.send({channel: destination, ...content, ...(replyDraft ? {replyTo: replyDraft.id} : {})});
    if (replyDraft) chatMessagesActions.cancelReply(referenceKey, replyDraft);
-   if (replaceDraft) clearSent(referenceKey, sent);
-   if (replaceDraft && mentionDrafts.current[referenceKey]?.text === sent) delete mentionDrafts.current[referenceKey];
+   if (replaceDraft) clearSent(referenceKey, sendingDraft);
    void chatSnapshotActions.refresh().catch(error => chatSnapshotActions.setError((error as Error).message));
    return true;
   } catch (error) {
@@ -409,7 +468,14 @@ export function useChatMessages({
   jumpTo: chatMessagesActions.jumpTo,
   /** Повтор и отказ от временного сообщения: статус живёт в outbox, а не в общем «занято». */
   retry: retryOutgoing,
-  discard: chatMessagesActions.discardOutgoing,
+  discard(id: string) {
+   const submitted = pendingDrafts.current.get(id);
+   if (submitted) {
+    confirmSent(submitted.key, submitted);
+    pendingDrafts.current.delete(id);
+   }
+   chatMessagesActions.discardOutgoing(id);
+  },
   setSearch: chatMessagesActions.setSearch,
   clearSearch: chatMessagesActions.clearSearch,
   /** Ответ возвращает курсор в поле ввода: текст остаётся прежним. */
@@ -438,11 +504,11 @@ export function useChatMessages({
    chatMessagesActions.cancelForwardDraft(referenceKey);
   },
   insertMention(mention: VerifiedMention, text: string) {
-   const current = editMentionDraft(mentionDrafts.current[referenceKey] || {text: draft, mentions: []}, text);
-   mentionDrafts.current[referenceKey] = {
+   const current = editMentionDraft(getMentionDraft(), text);
+   setMentionDraft({
     text,
     mentions: [...current.mentions.filter(item => item.end <= mention.start || item.start >= mention.end), mention]
-   };
+   });
   },
   async jumpToQuote(id: string) {
    const request = ++quoteRequest.current;

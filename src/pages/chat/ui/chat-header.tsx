@@ -156,6 +156,8 @@ export function ChatHeader({
        <Input
         className="w-[210px] border-transparent bg-transparent pr-8 dark:bg-transparent"
         type="search"
+        title={'from:"Name Surname" after:2026-01-01 before:2026-01-31 has:file (UTC)'}
+        aria-description={'from:"Name Surname" after:2026-01-01 before:2026-01-31 has:file (UTC)'}
         onKeyDown={event => {
          if (event.key === 'Escape') {
           event.preventDefault();
@@ -164,7 +166,7 @@ export function ChatHeader({
          }
         }}
         aria-label="Поиск сообщений"
-        placeholder="Поиск"
+        placeholder="from: / after: / has:file"
         value={messages.search}
         onChange={event => {
          const query = event.target.value;

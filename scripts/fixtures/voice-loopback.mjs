@@ -10,12 +10,22 @@ import {useMediaPlayback} from '../../src/features/voice-room/model/use-media-pl
 import {useAudioDevices} from '../../src/features/voice-room/model/use-audio-devices';
 import {selectMicrophones, selectSpeakers, watchMediaDevices} from '@/shared/lib/media-devices';
 
+import {watchLoopbackSignals} from './voice-livekit-recovery.mjs';
+import {desktopPresentation} from '../../src/features/voice-room/model/services/desktop-presentation';
+import {checkAttendedConsent} from './voice-remote-consent.mjs';
+import {joinTiming} from './voice-join-timing.mjs';
+const timing = globalThis.measureJoin ? joinTiming() : undefined;
+const recoverLocalSfu = globalThis.localSfuRecovery ? watchLoopbackSignals() : undefined;
 const nativePc = globalThis.RTCPeerConnection;
 const connections = [];
 globalThis.RTCPeerConnection = class extends nativePc {
  constructor(config) {
   super(config);
   connections.push(this);
+  if (timing) {
+   this.addEventListener('icegatheringstatechange', () => timing.mark('firstGathering_' + this.iceGatheringState));
+   this.addEventListener('iceconnectionstatechange', () => timing.mark('firstIce_' + this.iceConnectionState));
+  }
  }
 };
 const peers = new Map(),
@@ -34,7 +44,8 @@ function poll({client, after = 0}) {
 }
 globalThis.voiceTestBackend = {
  async join(p) {
-  peers.set(p.client, {...p, user: p.client});
+  timing?.mark('firstAdmission');
+  peers.set(p.client, {...p, user: p.client, presentationAudio: p.supportsPresentationAudio === true});
   if (turnUrl) return {...poll(p), iceServers: [{urls: turnUrl, username: 'sombra-test', credential: 'sombra-test'}]};
   return {...poll(p), iceTtlSeconds: 1};
  },
@@ -46,16 +57,62 @@ globalThis.voiceTestBackend = {
   return {...data, iceServers: [renewedTurn], iceTtlSeconds: 43200};
  },
  async signal({client: from, target, payload}) {
+  if (payload.description) timing?.mark('sent_' + payload.description.type);
   signals.push({id: signals.length + 1, from, target, payload});
  },
  async leave({client}) {
   peers.delete(client);
  }
 };
-if (globalThis.voiceLiveKitTest) {
+let wakeCount = 0,
+ deliveredHints = 0,
+ readyCount = 0,
+ voiceReads = 0,
+ joinRequests = 0,
+ closeWake = () => {};
+if (globalThis.rustP2p) {
+ let wake;
+ const listeners = new Set();
+ globalThis.subscribeTestVoiceWake = fn => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+ };
+ const fire = () => {
+  for (const fn of listeners) fn();
+ };
+ function connect() {
+  wake = new globalThis.EventSource('/events');
+  wake.addEventListener('ready', () => {
+   readyCount++;
+   fire();
+  });
+  wake.addEventListener('voice-invalidate', event => {
+   if (event.data !== '{}') throw new Error('Expected opaque voice invalidation');
+   wakeCount++;
+   if (globalThis.rustP2p === 'reconnect' && wakeCount === 1) {
+    wake.close();
+    setTimeout(connect, 100);
+    return;
+   }
+   if (globalThis.rustP2p !== 'lost') {
+    if (listeners.size) deliveredHints++;
+    fire();
+   }
+  });
+ }
+ connect();
+ closeWake = () => wake.close();
+}
+if (globalThis.voiceLiveKitTest || globalThis.rustP2p) {
  // The SFU already routes audio through the server, even when the P2P preference is enabled.
- localStorage.setItem('mines-media', JSON.stringify({relay: true}));
+ if (globalThis.voiceLiveKitTest) localStorage.setItem('mines-media', JSON.stringify({relay: true}));
  const send = op => async params => {
+  if (op === 'voice_poll') voiceReads++;
+  if (op === 'voice_join') {
+   joinRequests++;
+   timing?.mark('firstAdmissionRequest');
+  }
+  if (params.payload?.description) timing?.mark('sent_' + params.payload.description.type);
   const response = await fetch('/voice', {method: 'POST', body: JSON.stringify({...params, op})});
   const result = await response.json();
   if (!response.ok || !result.data) throw new Error(result.error || 'Voice request failed');
@@ -65,9 +122,11 @@ if (globalThis.voiceLiveKitTest) {
   join: send('voice_join'),
   poll: send('voice_poll'),
   leave: send('voice_leave'),
-  signal: () => {
-   throw new Error('LiveKit used P2P signaling');
-  }
+  signal: globalThis.rustP2p
+   ? send('voice_signal')
+   : () => {
+      throw new Error('LiveKit used P2P signaling');
+     }
  };
 }
 const audio = new AudioContext(),
@@ -75,7 +134,77 @@ const audio = new AudioContext(),
  inputs = [],
  inputTracks = [];
 let initialProbe;
+let codecProbes = 0;
+const probe = globalThis.VideoEncoder?.isConfigSupported;
+if (probe)
+ globalThis.VideoEncoder.isConfigSupported = function (config) {
+  codecProbes++;
+  return probe.call(this, config);
+ };
+let cameraRequests = 0,
+ displayRequests = 0;
+navigator.mediaDevices.getDisplayMedia = async constraints => {
+ displayRequests++;
+ const canvas = document.createElement('canvas');
+ canvas.width = canvas.height = 32;
+ const ctx = canvas.getContext('2d');
+ const draw = () => {
+  ctx.fillStyle = ctx.fillStyle === '#ffffff' ? '#ff0000' : '#ffffff';
+  ctx.fillRect(0, 0, 32, 32);
+ };
+ draw();
+ const stream = canvas.captureStream(10);
+ const track = stream.getVideoTracks()[0];
+ const settings = track.getSettings.bind(track);
+ track.getSettings = () => ({...settings(), displaySurface: constraints.video.displaySurface});
+ const interval = setInterval(() => {
+  if (track.readyState === 'ended') clearInterval(interval);
+  else draw();
+ }, 90);
+ return stream;
+};
+async function assertAudioOnlyStart() {
+ if (calls.length !== 2 || connections.length < 2 || calls.some(call => !call.local?.getAudioTracks().length))
+  throw new Error('Missing active audio controls');
+ const reports = await Promise.all(connections.map(pc => pc.getStats()));
+ let frames = 0,
+  bytes = 0,
+  packets = 0;
+ for (const report of reports)
+  for (const e of report.values()) {
+   if (e.type === 'outbound-rtp' && (e.kind === 'video' || e.mediaType === 'video')) {
+    frames += e.framesEncoded ?? 0;
+    bytes += e.bytesSent ?? 0;
+    packets += e.packetsSent ?? 0;
+   }
+  }
+ const liveVideoSenders = connections.flatMap(pc => pc.getSenders()).filter(s => s.track?.kind === 'video').length;
+ if (
+  codecProbes ||
+  cameraRequests ||
+  displayRequests ||
+  liveVideoSenders ||
+  frames ||
+  bytes ||
+  // Chromium may count header-only RTP on a reserved sender; no video payload or frames are allowed.
+  calls.some(call => call.local.getVideoTracks().length)
+ )
+  throw new Error(
+   'Unexpected audio-only evidence: ' +
+    JSON.stringify({codecProbes, cameraRequests, displayRequests, liveVideoSenders, frames, bytes, packets})
+  );
+ return {
+  codecProbes,
+  cameraRequests,
+  displayRequests,
+  liveVideoSenders,
+  encodedVideoFrames: frames,
+  videoRtpPackets: packets,
+  videoRtpBytes: bytes
+ };
+}
 navigator.mediaDevices.getUserMedia = async constraints => {
+ if (constraints?.video) cameraRequests++;
  if (constraints?.video && !constraints.audio) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 16;
@@ -91,10 +220,14 @@ navigator.mediaDevices.getUserMedia = async constraints => {
  tone.start();
  inputs.push(gain);
  inputTracks.push(out.stream.getAudioTracks()[0]);
+ timing?.mark(inputs.length === 1 ? 'firstMic' : 'bothMics');
  return out.stream;
 };
-function Output({stream, speaker, muted, onPlayback}) {
- const {attach} = useMediaPlayback({stream, volume: 100, speaker, audioOnly: true});
+const outputVolume = [];
+function Output({stream, speaker, muted, onPlayback, id}) {
+ const [volume, setVolume] = useState(100);
+ outputVolume[id] = setVolume;
+ const {attach} = useMediaPlayback({stream, volume, speaker, audioOnly: true});
  return h('audio', {
   ref: attach,
   autoPlay: true,
@@ -116,6 +249,7 @@ function Client({id}) {
  useEffect(() => {
   if (id === 0 && !turnUrl && !globalThis.voiceLiveKitTest)
    initialProbe = voice.inspection.start('next_join', 25).probeId;
+  timing?.begin();
   void voice.join('loopback');
  }, []);
  const [peer, stream] = Object.entries(voice.streams)[0] ?? [];
@@ -125,6 +259,7 @@ function Client({id}) {
   stream?.getAudioTracks().length
    ? h(Output, {
       stream,
+      id,
       speaker: voice.speakerOutput,
       muted: voice.deaf,
       onPlayback: (phase, element) => voice.inspection.playback(peer, phase, element)
@@ -292,6 +427,65 @@ async function checkDeviceMenus() {
   menus.unmount();
   stop();
   media.enumerateDevices = original;
+ }
+}
+async function checkShareAudio() {
+ const capture = desktopPresentation.captureWithAudio;
+ const mic = calls[0].local.getAudioTracks()[0];
+ const tone = audio.createOscillator(),
+  sink = audio.createMediaStreamDestination();
+ tone.frequency.value = 1320;
+ tone.connect(sink);
+ tone.start();
+ const share = sink.stream.getAudioTracks()[0];
+ let meter, src, remoteOutput;
+ desktopPresentation.captureWithAudio = async () => ({
+  audio: share,
+  video: (await navigator.mediaDevices.getDisplayMedia({video: {displaySurface: 'monitor'}})).getVideoTracks()[0]
+ });
+ try {
+  if (!(await calls[0].startPresentation({type: 'desktop', sourceId: 'monitor:fixture', withAudio: true})))
+   throw new Error('Separate synthetic share failed: ' + calls[0].store.getState().error);
+  await until(
+   () => Object.values(calls[1].store.getState().presentationStreams).some(s => s.getAudioTracks().length),
+   'Share stream missing'
+  );
+  const stream = Object.values(calls[1].store.getState().presentationStreams)[0];
+  if (Object.values(calls[1].streams).some(s => s.getAudioTracks().some(t => stream.getAudioTracks().includes(t))))
+   throw new Error('Share confused with mic');
+  remoteOutput = document.createElement('audio');
+  remoteOutput.srcObject = stream;
+  document.body.append(remoteOutput);
+  await remoteOutput.play();
+  src = audio.createMediaStreamSource(stream);
+  meter = audio.createAnalyser();
+  src.connect(meter);
+  const hasTone = () => {
+   const bins = new Float32Array(meter.frequencyBinCount);
+   meter.getFloatFrequencyData(bins);
+   const peak = Math.max(...bins);
+   return peak > -60 && Math.abs(1320 - (bins.indexOf(peak) * audio.sampleRate) / meter.fftSize) < 35;
+  };
+  await until(hasTone, 'Distinct presentation tone never reached receiver');
+  calls[0].toggleMic();
+  await delay(350);
+  if (!hasTone() || mic.enabled) throw new Error('Share muted with microphone or microphone failed to mute');
+  calls[0].toggleMic();
+  await calls[0].stopPresentation();
+  if (share.readyState !== 'ended' || calls[0].local.getAudioTracks()[0] !== mic)
+   throw new Error('Presentation left capture live or replaced mic');
+ } finally {
+  desktopPresentation.captureWithAudio = capture;
+  tone.stop();
+  tone.disconnect();
+  src?.disconnect();
+  meter?.disconnect();
+  if (remoteOutput) {
+   remoteOutput.pause();
+   remoteOutput.srcObject = null;
+   remoteOutput.remove();
+  }
+  if (share.readyState !== 'ended') share.stop();
  }
 }
 async function checkMediaControls() {
@@ -740,7 +934,113 @@ async function checkCancelledNegotiation() {
   globalThis.voiceTestBackend = backend;
  }
 }
+async function checkOutputGain(element) {
+ const setVolume = outputVolume[0];
+ const direct = element.srcObject;
+ async function measure() {
+  const source = audio.createMediaStreamSource(element.srcObject);
+  const analyser = audio.createAnalyser();
+  source.connect(analyser);
+  try {
+   await delay(150);
+   const samples = new Float32Array(analyser.fftSize);
+   analyser.getFloatTimeDomainData(samples);
+   return {
+    rms: Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length),
+    peak: Math.max(...samples.map(Math.abs))
+   };
+  } finally {
+   source.disconnect();
+  }
+ }
+ const rms = async () => (await measure()).rms;
+ const baseline = await rms();
+ if (baseline < 0.01) throw new Error('Remote playback baseline silent');
+ const nativeContext = globalThis.AudioContext;
+ try {
+  globalThis.AudioContext = class extends nativeContext {
+   constructor() {
+    super();
+    void this.suspend();
+   }
+   resume() {
+    return new Promise(() => {});
+   }
+  };
+  setVolume(180);
+  await delay(650);
+  if (element.srcObject !== direct || (await rms()) < baseline * 0.5)
+   throw new Error('Increasing output gain while context is suspended removed audible direct playback');
+ } finally {
+  setVolume(100);
+  await delay(100);
+  globalThis.AudioContext = nativeContext;
+ }
+ setVolume(180);
+ await until(() => element.srcObject !== direct, 'No amplified stream');
+ await delay(250);
+ const boosted = await rms();
+ if (boosted < baseline * 1.35 || boosted > baseline * 2.3)
+  throw new Error('Incorrect boosted remote RMS: ' + JSON.stringify({baseline, boosted}));
+ setVolume(100);
+ await delay(250);
+ const restored = await rms();
+ if (restored < baseline * 0.65 || restored > baseline * 1.35)
+  throw new Error('Returning to normal gain changed level: ' + JSON.stringify({baseline, restored}));
+ setVolume(0);
+ await until(() => element.volume === 0 && element.srcObject === direct, 'Zero did not mute direct output');
+ setVolume(100);
+ await until(() => element.volume === 1, 'Normal playback did not resume');
+ element.muted = true;
+ setVolume(200);
+ await until(() => element.srcObject !== direct, 'No maximum amplified stream');
+ if (!element.muted) throw new Error('Gain transition cleared output mute');
+ element.muted = false;
+ await delay(250);
+ const maximum = await rms();
+ if (maximum < baseline * 1.5 || maximum > baseline * 2.3) throw new Error('Maximum gain did not amplify quiet input');
+ const previous = inputs.map(gain => gain.gain.value);
+ try {
+  for (const input of inputs) input.gain.value = 0.38;
+  await delay(450);
+  const loud = await measure();
+  if (loud.peak >= 0.995 || loud.rms <= maximum)
+   throw new Error('Maximum gain clipped or silenced loud input: ' + JSON.stringify({maximum, loud}));
+  return {baseline, boosted, restored, maximum, loud};
+ } finally {
+  inputs.forEach((gain, i) => {
+   gain.gain.value = previous[i];
+  });
+  setVolume(100);
+ }
+}
 async function check() {
+ if (timing) {
+  const result = await timing.finish(audio, connections);
+  if (result.ok) result.audioOnlyStart = await assertAudioOnlyStart();
+  if (!globalThis.rustP2p || !result.ok) return result;
+  if (globalThis.rustP2p === 'reconnect' && readyCount < 2) throw new Error('Second SSE admission missing');
+  if (
+   (globalThis.rustP2p === 'push' && deliveredHints === 0) ||
+   (globalThis.rustP2p === 'lost' && deliveredHints !== 0)
+  )
+   throw new Error('Hints did not follow test mode');
+  if (!wakeCount) throw new Error('No authenticated voice-invalidate events received');
+  for (const call of calls) call.leave();
+  await delay(350);
+  const last = voiceReads;
+  await delay(1100);
+  closeWake();
+  if (voiceReads !== last || joinRequests !== 2) throw new Error('Unexpected poll or rejoin after deliberate leave');
+  return {
+   ...result,
+   mode: globalThis.rustP2p,
+   serverWakeEvents: wakeCount,
+   deliveredHints,
+   readyEvents: readyCount,
+   readsStopped: true
+  };
+ }
  await until(
   () => calls.length === 2 && calls.every(call => call?.local?.getAudioTracks().length),
   'Microphones did not open',
@@ -776,6 +1076,8 @@ async function check() {
     return Math.round((bins.indexOf(Math.max(...bins)) * audio.sampleRate) / analyser.fftSize);
    });
    if (peaks.every(p => p > 0) && peaks.some(p => Math.abs(p - 440) < 35) && peaks.some(p => Math.abs(p - 880) < 35)) {
+    const audioOnlyStart = await assertAudioOnlyStart();
+    const outputGain = await checkOutputGain(elements[0]);
     if (turnUrl) {
      const reports = await Promise.all(connections.map(pc => pc.getStats()));
      if (
@@ -791,9 +1093,10 @@ async function check() {
      )
       throw new Error('Both clients must select a TURN relay candidate');
      root.unmount();
-     return {ok: true, turnRelay: true, receiverHz: peaks};
+     return {ok: true, turnRelay: true, receiverHz: peaks, outputGain};
     }
     if (globalThis.voiceLiveKitTest) {
+     const signalRecovery = recoverLocalSfu ? await recoverLocalSfu(audio, until) : undefined;
      if (!calls.every(call => call.audioOnly)) throw new Error('Clients did not join the audio-only pilot');
      calls[0].toggleMic();
      calls[0].toggleDeaf();
@@ -809,9 +1112,49 @@ async function check() {
      const tracks = calls.flatMap(call => call.local.getTracks());
      root.unmount();
      if (tracks.some(track => track.readyState !== 'ended')) throw new Error('LiveKit retained the capture on unmount');
-     return {ok: true, liveKit: true, receiverHz: peaks, mediaControls: true, unmountReleased: true};
+     return {
+      ok: true,
+      liveKit: true,
+      audioOnlyStart,
+      signalRecovery,
+      receiverHz: peaks,
+      outputGain,
+      mediaControls: true,
+      unmountReleased: true
+     };
     }
     await checkInitialVoiceProbe();
+    const before = displayRequests;
+    const remoteVideoFrames = async () => {
+     let n = 0;
+     for (const pc of connections)
+      for (const e of (await pc.getStats()).values()) {
+       if (e.type === 'inbound-rtp' && (e.kind === 'video' || e.mediaType === 'video')) n += e.framesDecoded ?? 0;
+      }
+     return n;
+    };
+    const senderAudio = calls[0].local.getAudioTracks()[0];
+    const originalFrames = await remoteVideoFrames();
+    const nSignals = signals.filter(x => x.payload?.description).length;
+    if (!(await calls[0].startPresentation({type: 'monitor'}))) throw new Error('Late synthetic screen share failed');
+    let decoded = false;
+    for (let i = 0; i < 60; i++) {
+     if ((await remoteVideoFrames()) > originalFrames + 1) {
+      decoded = true;
+      break;
+     }
+     await delay(60);
+    }
+    await calls[0].stopPresentation();
+    if (
+     !decoded ||
+     displayRequests !== before + 1 ||
+     signals.filter(x => x.payload?.description).length !== nSignals ||
+     senderAudio !== calls[0].local.getAudioTracks()[0]
+    )
+     throw new Error('Screen share did not reuse reserved video with uninterrupted microphone');
+    await checkShareAudio();
+    const attendedConsent = await checkAttendedConsent(nativePc, until);
     await checkDeviceMenus();
     await checkRecovery();
     await checkLostMicrophone();
@@ -832,7 +1175,12 @@ async function check() {
     return {
      ok: true,
      receiverHz: peaks,
+     outputGain,
      voiceProbe: true,
+     audioOnlyStart,
+     lateScreenShareDecoded: true,
+     separateShareAudio: true,
+     attendedConsent,
      deviceMenus: true,
      peerRecovery: true,
      lostMicrophoneRecovered: true,

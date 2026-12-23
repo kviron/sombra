@@ -402,3 +402,181 @@ fn bot_activity_expiry_and_polls_are_scoped_and_quiet() {
     assert_eq!(unrelated, backend.event_fingerprint(&peer));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+#[tokio::test]
+async fn voice_wake_is_scoped_coalesced_replayable_and_rechecked() {
+    use futures_util::StreamExt;
+    let (mut backend, token, peer, stranger, dialog) = fixture();
+    let peer_token = s(&peer, "token");
+    let peer_user = backend.authenticate(peer_token).unwrap();
+    let other_token = backend.token(&peer_user, "second device", false).unwrap();
+    let call = backend
+        .request(
+            json!({"op":"dialog_call_start","token":token,"dialog":dialog["id"],"video":false}),
+        )
+        .unwrap();
+    let room = call["id"].clone();
+    assert!(room.is_string(), "{call}");
+    let sender = id();
+    let receiver = id();
+    let join = json!({"op":"voice_join","room":room,"client":receiver,"token":peer_token});
+    backend.request(join.clone()).unwrap();
+    backend
+        .request(json!({"op":"voice_join","room":room,"client":sender,"token":token}))
+        .unwrap();
+    let path = backend.path.clone();
+    let backend = Arc::new(Mutex::new(backend));
+    let open = |token: &str| {
+        let backend = backend.clone();
+        let mut headers = HeaderMap::new();
+        headers.insert("cookie", format!("mines_session={token}").parse().unwrap());
+        async move {
+            let response = subscribe(backend, headers, "/api/events".parse().unwrap()).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let mut stream = response.into_body().into_data_stream();
+            let ready = stream.next().await.unwrap().unwrap();
+            assert!(std::str::from_utf8(&ready)
+                .unwrap()
+                .contains("event: ready"));
+            stream
+        }
+    };
+    let mut target = open(peer_token).await;
+    let mut other = open(&other_token).await;
+    let mut author = open(&token).await;
+    let mut outsider = open(s(&stranger, "token")).await;
+    let signal = |kind: &str| json!({"op":"voice_signal","room":room,"client":sender,"target":receiver,"token":token,"payload":{"test":kind}});
+    {
+        let mut b = backend.lock().unwrap();
+        let mut invalid = signal("disallowed");
+        invalid["target"] = json!(id());
+        assert!(b.request(invalid).is_err());
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), target.next())
+            .await
+            .is_err()
+    );
+    {
+        let mut b = backend.lock().unwrap();
+        b.request(signal("offer")).unwrap();
+        b.request(signal("ice")).unwrap();
+    }
+    let bytes = tokio::time::timeout(Duration::from_secs(2), target.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let frame = std::str::from_utf8(&bytes).unwrap();
+    assert!(frame.contains("event: voice-invalidate"), "{frame}");
+    assert!(frame.contains("data: {}"), "{frame}");
+    assert!(
+        !frame.contains("offer") && !frame.contains("id:") && !frame.contains(&receiver),
+        "{frame}"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), target.next())
+            .await
+            .is_err()
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), other.next())
+            .await
+            .is_err()
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), author.next())
+            .await
+            .is_err()
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), outsider.next())
+            .await
+            .is_err()
+    );
+    let saved_members = {
+        let mut b = backend.lock().unwrap();
+        let poll =
+            json!({"op":"voice_poll","room":room,"client":receiver,"token":peer_token,"after":0});
+        let read = b.request(poll.clone()).unwrap();
+        assert_eq!(read["signals"].as_array().unwrap().len(), 2);
+        assert_eq!(read["signals"][0]["payload"]["test"], "offer");
+        assert_eq!(read["signals"][1]["payload"]["test"], "ice");
+        assert_eq!(b.request(poll.clone()).unwrap()["signals"], read["signals"]);
+        let mut next = poll;
+        next["after"] = read["cursor"].clone();
+        assert_eq!(b.request(next).unwrap()["signals"], json!([]));
+        b.request(signal("membership revoked")).unwrap();
+        // Exercise the emission guard independently of the disconnect helper.
+        let row = b.db["dialogs"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == dialog["id"])
+            .unwrap();
+        let saved = row["members"].clone();
+        row["members"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|uid| *uid != peer_user["id"]);
+        saved
+    };
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), target.next())
+            .await
+            .is_err()
+    );
+    {
+        let mut b = backend.lock().unwrap();
+        b.db["dialogs"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["id"] == dialog["id"])
+            .unwrap()["members"] = saved_members;
+        b.request(signal("pending")).unwrap();
+        b.request(json!({"op":"voice_leave","token":peer_token,"room":room,"client":receiver}))
+            .unwrap();
+    }
+    // A queued wake for a departed peer must be suppressed; UI snapshot
+    // invalidation is independent and may still arrive.
+    let bytes = tokio::time::timeout(Duration::from_millis(70), target.next()).await;
+    if let Ok(Some(Ok(bytes))) = bytes {
+        assert!(!std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains("event: voice-invalidate"));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), target.next())
+                .await
+                .is_err()
+        );
+    }
+    // The remaining participant receives both the opaque topology wake
+    // and ordinary state invalidation even when the two generations coincide.
+    let mut frames = String::new();
+    for _ in 0..2 {
+        let bytes = tokio::time::timeout(Duration::from_secs(2), author.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        frames.push_str(std::str::from_utf8(&bytes).unwrap());
+    }
+    assert!(frames.contains("event: voice-invalidate"), "{frames}");
+    assert!(frames.contains("event: invalidate"), "{frames}");
+    drop(target);
+    drop(other);
+    drop(author);
+    drop(outsider);
+    assert!(backend
+        .lock()
+        .unwrap()
+        .state_events
+        .limits
+        .lock()
+        .unwrap()
+        .voice
+        .is_empty());
+    drop(backend);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

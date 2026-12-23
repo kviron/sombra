@@ -11,9 +11,11 @@ export function reconcileVoicePeers(previous: VoicePeer[], incoming: VoicePeer[]
    return (
     peer.client === old.client &&
     peer.user === old.user &&
+    peer.presentationAudio === old.presentationAudio &&
     peer.muted === old.muted &&
     peer.deaf === old.deaf &&
-    peer.kind === old.kind
+    peer.kind === old.kind &&
+    peer.presentationAudio === old.presentationAudio
    );
   })
  )

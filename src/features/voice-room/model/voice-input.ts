@@ -11,6 +11,7 @@ export type MediaPreferences = {
  camera: string;
  speaker: string;
  volume: number;
+ presentationVolume: number;
  micVolume: number;
  echo: boolean;
  noise: NoiseSuppression;
@@ -22,6 +23,7 @@ export const defaultMedia: MediaPreferences = {
  camera: '',
  speaker: '',
  volume: 100,
+ presentationVolume: 100,
  micVolume: 100,
  echo: true,
  noise: 'standard',
@@ -50,6 +52,10 @@ export function readMedia(): MediaPreferences {
    ...defaultMedia,
    ...stored,
    micVolume: normalizeMicVolume(stored.micVolume),
+   presentationVolume:
+    typeof stored.presentationVolume === 'number' && Number.isFinite(stored.presentationVolume)
+     ? Math.max(0, Math.min(100, stored.presentationVolume))
+     : 100,
    noise: noise === false || noise === 'off' ? 'off' : noise === 'enhanced' ? 'enhanced' : 'standard',
    relay: stored.relay === true,
    presentationQuality: readPresentationQuality(stored.presentationQuality)

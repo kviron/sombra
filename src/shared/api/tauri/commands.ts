@@ -148,7 +148,7 @@ export const commands = {
   reply: ({id, instance}: McpRequest, reply: McpReply) => invoke<void>('mcp_reply', {id, instance, reply})
  },
  sombraRemote: {
-  allow: (source: string) => invoke<string>('remote_allow', {source}),
+  allow: (source: string, captureId: string) => invoke<string>('remote_allow', {source, captureId}),
   stop: (token: string) => invoke<void>('remote_stop', {token}),
   waitStop: (token: string) => invoke<void>('remote_wait_stop', {token}),
   input: (token: string, action: RemoteInput) => invoke<void>('remote_input', {token, action})
@@ -159,6 +159,9 @@ export const commands = {
   start: (sourceId: string, quality: PresentationCaptureQuality) =>
    invoke<string>('start_presentation_capture', {sourceId, quality}),
   frame: (id: string) => invoke<ArrayBuffer>('read_presentation_frame', {id}),
+  startAudio: (id: string) => invoke<void>('start_presentation_audio', {id}),
+  readAudio: (id: string) => invoke<ArrayBuffer>('read_presentation_audio', {id}),
+  stopAudio: (id: string) => invoke<void>('stop_presentation_audio', {id}),
   stop: (id: string) => invoke<void>('stop_presentation_capture', {id})
  },
  /** Единственный канал к серверу: остальное — вспомогательные команды оболочки. */

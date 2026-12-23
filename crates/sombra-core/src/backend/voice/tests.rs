@@ -271,3 +271,23 @@ fn room_membership_signals_and_cleanup() {
     drop(b);
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn presentation_audio_is_opt_in_per_client() {
+    with_pair(|b, uid, mut a, other| {
+        a["supportsPresentationAudio"] = json!(true);
+        let joined = b.voice_action(&a, uid, "one").unwrap();
+        let peers = joined["peers"].as_array().unwrap();
+        assert_eq!(
+            peers.iter().find(|p| p["client"] == a["client"]).unwrap()["presentationAudio"],
+            true
+        );
+        assert_eq!(
+            peers
+                .iter()
+                .find(|p| p["client"] == other["client"])
+                .unwrap()["presentationAudio"],
+            false
+        );
+    });
+}

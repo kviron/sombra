@@ -30,6 +30,11 @@ function Transfers() {
        <span className="text-muted-foreground">
         {row.direction} · {row.status}
        </span>
+       {row.cancel && row.active && (
+        <Button size="sm" variant="ghost" onClick={row.cancel}>
+         Отменить загрузку файла
+        </Button>
+       )}
       </div>
      ))}
      <Button className="mt-3" variant="ghost" disabled={rows.every(row => row.active)} onClick={() => clearTransfers()}>

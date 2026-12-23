@@ -1,5 +1,5 @@
 import {PeerConnection} from '../../../shared/lib/peer-connection/index.ts';
-import {preferH264} from './presentation-codec.ts';
+import {preferH264, videoCodecPolicy} from './presentation-codec.ts';
 import type {VoiceSignalPayload} from '@/shared/types';
 import type {TrackKind} from './voice-call';
 
@@ -69,7 +69,7 @@ export function peerConfiguration(iceServers: RTCIceServer[] | undefined, relay:
 }
 
 type Options = {
- hardwareVideo?: Promise<boolean>;
+ codecPolicy?: typeof videoCodecPolicy;
  onRemote?: (id: string, channel: RTCDataChannel | null) => void;
  stream: MediaStream;
  iceServers: RTCIceServer[];
@@ -77,6 +77,8 @@ type Options = {
  signal: (id: string, payload: VoiceSignalPayload) => Promise<unknown>;
  onConnection: (id: string, state: RTCPeerConnectionState | null) => void;
  onStream: (id: string, stream: MediaStream | null) => void;
+ presentationAudio?: () => MediaStreamTrack | undefined;
+ onPresentationStream?: (id: string, stream: MediaStream | null) => void;
  onSignalError: (error: unknown) => void;
  retryableSignalError: (error: unknown) => boolean;
  watch: (id: string, pc: RTCPeerConnection, stream: MediaStream, onLostReceiver: () => void) => void;
@@ -135,6 +137,7 @@ export function createPeerLink(client: string, id: string, options: Options) {
   previous.close();
   options.forget(id);
   options.onStream(id, null);
+  options.onPresentationStream?.(id, null);
   options.onConnection(id, null);
  }
 
@@ -172,9 +175,17 @@ export function createPeerLink(client: string, id: string, options: Options) {
  }
 
  function open(generation?: string) {
-  const link = new PeerConnection(configuration(), stream => {
-   if (peer === link) options.onStream(id, stream);
-  });
+  const link = new PeerConnection(
+   configuration(),
+   stream => {
+    if (peer === link) options.onStream(id, stream);
+   },
+   options.onPresentationStream
+    ? stream => {
+       if (peer === link) options.onPresentationStream?.(id, stream);
+      }
+    : undefined
+  );
   peer = link;
   const connection = link.pc;
   beginExchange(generation);
@@ -222,9 +233,15 @@ export function createPeerLink(client: string, id: string, options: Options) {
 
  async function sendDescription(connection: RTCPeerConnection, restartOf?: string) {
   const sender = outgoing;
-  if (!connection.localDescription && options.hardwareVideo && (await options.hardwareVideo)) {
+  if (!connection.localDescription) {
+   // A reserved video m-line must never hold up a voice-only offer/answer.
+   // If the capability check is still cold, keep the browser's negotiated codecs.
+   const preferHardware = await (options.codecPolicy ?? videoCodecPolicy).forFirstDescription(
+    options.stream.getVideoTracks().length > 0
+   );
    if (peer?.pc !== connection) return;
-   for (const tr of connection.getTransceivers()) if (tr.receiver.track.kind === 'video') preferH264(tr);
+   if (preferHardware)
+    for (const tr of connection.getTransceivers()) if (tr.receiver.track.kind === 'video') preferH264(tr);
   }
   if (peer?.pc !== connection) return;
   await connection.setLocalDescription();
@@ -254,7 +271,7 @@ export function createPeerLink(client: string, id: string, options: Options) {
    } else {
     const link = open(crypto.randomUUID());
     connection = link.pc;
-    link.prepareOffer(options.stream);
+    link.prepareOffer(options.stream, options.presentationAudio?.());
    }
    await sendDescription(connection, restartOf);
    if (peer?.pc !== connection || connection.signalingState !== 'have-local-offer') return;
@@ -293,7 +310,7 @@ export function createPeerLink(client: string, id: string, options: Options) {
     await applyCandidate(peer, item.candidate);
   }
   if (description.type !== 'offer' || peer?.pc !== connection) return;
-  await peer.prepareAnswer(options.stream);
+  await peer.prepareAnswer(options.stream, options.presentationAudio);
   if (peer?.pc === connection) await sendDescription(connection);
  }
 
@@ -375,6 +392,9 @@ export function createPeerLink(client: string, id: string, options: Options) {
   offer,
   receive,
   replaceTrack,
+  async replacePresentationAudio(track: MediaStreamTrack | null) {
+   await peer?.replacePresentationAudio(track);
+  },
   close() {
    closed = true;
    retire();

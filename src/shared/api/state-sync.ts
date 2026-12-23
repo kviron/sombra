@@ -4,11 +4,12 @@ type Options = {
  refresh: () => Promise<unknown>;
  connect: (receive: (event: StateStreamEvent) => void) => Promise<() => void>;
  unauthorized: () => void;
+ voiceInvalidated?: () => void;
  isCurrent?: () => boolean;
 };
 
 /** One snapshot owner: healthy SSE stays silent; failures use bounded retries and fallback. */
-export function createStateSync({refresh, connect, unauthorized, isCurrent = () => true}: Options) {
+export function createStateSync({refresh, connect, unauthorized, voiceInvalidated, isCurrent = () => true}: Options) {
  let stopped = false,
   healthy = false,
   unsupported = false;
@@ -105,6 +106,9 @@ export function createStateSync({refresh, connect, unauthorized, isCurrent = () 
     healthy = true;
     failures = 0;
     requestSnapshot(); // Always catch up after any reconnect, including a server restart.
+    voiceInvalidated?.();
+   } else if (event.kind === 'voice-invalidate') {
+    if (healthy) voiceInvalidated?.();
    } else if (event.kind === 'changed') {
     requestSnapshot();
    } else if (event.kind === 'unauthorized') {

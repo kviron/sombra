@@ -23,7 +23,9 @@ import {captureDisplay} from './services/display-capture';
 import {presentationCaptureQuality} from './presentation-quality';
 
 export type PresentationSource =
- {type: 'window' | 'monitor'} | {type: 'desktop'; sourceId: string} | {type: 'camera'; deviceId: string};
+ | {type: 'window' | 'monitor'}
+ | {type: 'desktop'; sourceId: string; withAudio?: boolean}
+ | {type: 'camera'; deviceId: string};
 
 export function createVoiceMedia(
  store: VoiceStore,
@@ -97,18 +99,62 @@ export function createVoiceMedia(
     frameRate: {ideal: quality.frameRate, max: quality.frameRate}
    };
    let track: MediaStreamTrack | undefined;
+   let shareAudio: MediaStreamTrack | undefined;
+   const current = () => runtime.call === c && !c.stop;
+   if (source.type === 'desktop' && source.withAudio && (!c.presentationAudioSupported || !c.replacePresentationAudio))
+    throw new Error('Для звука демонстрации обновите сервер. Можно показать только изображение.');
    if (source.type === 'camera') {
     track = await captureTrack('video', {...preferences, camera: source.deviceId}, () => !c.stop, {videoQuality});
    } else if (source.type === 'desktop') {
-    track = await desktopPresentation.capture(source.sourceId, quality, () => runtime.call === c && !c.stop);
+    if (source.withAudio) {
+     const result = await desktopPresentation.captureWithAudio(source.sourceId, quality, current);
+     track = result.video;
+     shareAudio = result.audio;
+    } else track = await desktopPresentation.capture(source.sourceId, quality, current);
    } else {
     track = await captureDisplay(source.type, videoQuality);
     if (!track) return;
    }
    track.contentHint = preferences.presentationQuality.profile === 'motion' ? 'motion' : 'detail';
    const restoreCamera = store.getState().camera;
-   if (!(await replaceLocalTrack(c, 'video', track, setLocal))) return;
+   if (shareAudio) {
+    // Publish silence first: no application sound may leave before video is installed.
+    shareAudio.enabled = false;
+    try {
+     if (!current() || shareAudio.readyState !== 'live' || track.readyState !== 'live')
+      throw new Error('Источник демонстрации недоступен.');
+     c.presentationAudio = shareAudio;
+     await c.replacePresentationAudio!(shareAudio);
+     if (!current() || shareAudio.readyState !== 'live' || !(await replaceLocalTrack(c, 'video', track, setLocal)))
+      throw new Error('Демонстрация прервана.');
+     if (!current() || shareAudio.readyState !== 'live' || track.readyState !== 'live')
+      throw new Error('Демонстрация прервана.');
+     shareAudio.enabled = true;
+    } catch (error) {
+     shareAudio.stop();
+     track.stop();
+     if (c.presentationAudio === shareAudio) {
+      c.presentationAudio = undefined;
+      await c.replacePresentationAudio?.(null).catch(() => {});
+     }
+     if (current() && c.stream.getVideoTracks().includes(track)) {
+      await replaceLocalTrack(c, 'video', null, setLocal).catch(() => {});
+      if (current()) stateActions.setCamera(false);
+     }
+     throw error;
+    }
+   } else if (!(await replaceLocalTrack(c, 'video', track, setLocal))) return;
    c.presentation = {track, restoreCamera};
+   shareAudio?.addEventListener(
+    'ended',
+    () => {
+     if (current() && c.presentation?.track === track) {
+      track.stop();
+      void stopPresentation();
+     }
+    },
+    {once: true}
+   );
    track.addEventListener(
     'ended',
     () => {
@@ -136,7 +182,11 @@ export function createVoiceMedia(
   if (!c || !presentation) return;
   await changeMedia(c, async () => {
    // Stop sharing immediately, even when the camera needs time to reopen.
+   const audio = c.presentationAudio;
+   c.presentationAudio = undefined;
+   audio?.stop();
    stopCapturedTrack(presentation.track);
+   if (audio) await c.replacePresentationAudio?.(null).catch(() => {});
    c.presentation = undefined;
    store.setState({monitor: undefined});
    stateActions.setPresenting(false);

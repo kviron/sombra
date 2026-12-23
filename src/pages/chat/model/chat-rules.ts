@@ -169,13 +169,61 @@ export const unreadLabel = (count: number | undefined) => `Непрочитан�
 export const memberName = (users: readonly User[], id: string) =>
  users.find(user => user.id === id)?.name || 'Участник';
 
+type MessageSearch = {
+ search?: string;
+ searchAuthor?: string;
+ searchAfter?: number;
+ searchBefore?: number;
+ searchHasFile?: boolean;
+};
+
+/** Dates are UTC calendar days. Unknown or invalid tokens remain literal text. */
+export function parseMessageSearch(input: string): MessageSearch {
+ const filters: MessageSearch = {};
+ const parts: string[] = [];
+ for (const token of input.trim().match(/(?:[^\s"]|"[^"]*")+/g) ?? []) {
+  const author = /^from:(?:"([^"]+)"|([^"\s]+))$/.exec(token);
+  const date = /^(after|before):(\d{4}-\d{2}-\d{2})$/.exec(token);
+  if (author) {
+   filters.searchAuthor = author[1] ?? author[2];
+  } else if (token === 'has:file') {
+   filters.searchHasFile = true;
+  } else if (date) {
+   const utc = Date.parse(date[2] + 'T00:00:00Z');
+   if (!Number.isFinite(utc) || new Date(utc).toISOString().slice(0, 10) !== date[2]) {
+    parts.push(token);
+   } else if (date[1] === 'after') {
+    filters.searchAfter = Math.max(filters.searchAfter ?? utc / 1000, utc / 1000);
+   } else {
+    filters.searchBefore = Math.min(filters.searchBefore ?? utc / 1000, utc / 1000);
+   }
+  } else {
+   parts.push(token);
+  }
+ }
+ if (parts.length) filters.search = Object.keys(filters).length ? parts.join(' ') : input.trim();
+ return filters;
+}
+
 type FilterArgs = {messages: readonly ChatMessage[]; search: string; users: readonly User[]};
 
 /** Поиск по сообщениям учитывает и текст, и автора. */
 export function filterMessages({messages, search, users}: FilterArgs) {
  if (!search) return messages;
- const query = search.toLowerCase();
- return messages.filter(message => `${message.text} ${memberName(users, message.user)}`.toLowerCase().includes(query));
+ const filters = parseMessageSearch(search);
+ const query = (filters.search ?? '').toLowerCase();
+ return messages.filter(message => {
+  const name = users.find(user => user.id === message.user)?.name ?? '';
+  return (
+   (!filters.searchAuthor ||
+    filters.searchAuthor === message.user ||
+    filters.searchAuthor.toLowerCase() === name.toLowerCase()) &&
+   (filters.searchAfter === undefined || message.time >= filters.searchAfter) &&
+   (filters.searchBefore === undefined || message.time < filters.searchBefore) &&
+   (!filters.searchHasFile || !!message.attachment || !!message.attachments?.length) &&
+   (!query || `${message.text} ${name}`.toLowerCase().includes(query))
+  );
+ });
 }
 
 /** Нужен ли разделитель даты перед сообщением. */

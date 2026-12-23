@@ -1,6 +1,13 @@
 export type VoicePresence = {user: string; muted: boolean; deaf: boolean; kind?: 'assistant'};
 
-export type VoicePeer = {client: string; user: string; muted?: boolean; deaf?: boolean; kind?: 'assistant'};
+export type VoicePeer = {
+ presentationAudio?: boolean;
+ client: string;
+ user: string;
+ muted?: boolean;
+ deaf?: boolean;
+ kind?: 'assistant';
+};
 export type VoiceAssistant = {
  state: 'idle' | 'starting' | 'active' | 'stopping' | 'failed';
  generation?: string;

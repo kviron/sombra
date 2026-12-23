@@ -9,10 +9,14 @@ import {join, resolve} from 'node:path';
 const liveKitRoom = process.env.SOMBRA_TEST_LIVEKIT_ROOM;
 const liveKitApi = process.env.SOMBRA_TEST_LIVEKIT_API && new URL(process.env.SOMBRA_TEST_LIVEKIT_API);
 const session = process.env.SOMBRA_TEST_LIVEKIT_SESSION;
+const rustP2p = process.env.SOMBRA_TEST_RUST_P2P_MODE;
+const realRoom = liveKitRoom || process.env.SOMBRA_TEST_RUST_P2P_ROOM;
 const turnUrl = process.env.SOMBRA_TEST_TURN_URL;
 if (turnUrl && (!/^turn:127\.0\.0\.1:\d+\?transport=(udp|tcp)$/.test(turnUrl) || liveKitRoom))
  throw new Error('TURN smoke test requires a local TURN URL and P2P mode');
-if (liveKitRoom && (!liveKitApi || liveKitApi.hostname !== '127.0.0.1' || !session))
+if (rustP2p && (!['push', 'lost', 'reconnect'].includes(rustP2p) || !realRoom || liveKitRoom))
+ throw new Error('Invalid local P2P fixture mode');
+if (realRoom && (!liveKitApi || liveKitApi.hostname !== '127.0.0.1' || !session))
  throw new Error('LiveKit loopback requires a local API URL and test session');
 
 const result = await build({
@@ -29,7 +33,7 @@ const result = await build({
    },
    load(id) {
     if (id === '\0loopback:@/shared/api')
-     return `export class ApiConnectionError extends Error {}\nexport const tauri={isTauri:()=>false};\nexport const sessionEpoch=()=>0;\nexport const api={get voice(){return globalThis.voiceTestBackend}};`;
+     return `export class ApiConnectionError extends Error {}\nexport const tauri={isTauri:()=>false};\nexport const stateEventsService={subscribeVoiceInvalidation(fn){return globalThis.subscribeTestVoiceWake?.(fn)??(()=>{});}};\nexport const sessionEpoch=()=>0;\nexport const api={get voice(){return globalThis.voiceTestBackend}};`;
     if (id === '\0loopback:@/shared/api/diagnostics')
      return 'export const recordDesktopDiagnostic=()=>{}, desktopDiagnosticsAvailable=()=>false;';
    }
@@ -44,16 +48,49 @@ const outcome = new Promise(resolve => {
  finish = resolve;
 });
 const server = createServer(async (req, res) => {
- if (req.method === 'POST' && req.url === '/voice' && liveKitRoom) {
+ if (rustP2p && req.url === '/events' && req.method === 'GET') {
+  if (req.headers['sec-fetch-site'] !== 'same-origin') {
+   res.writeHead(403).end();
+   return;
+  }
+  const abort = new AbortController();
+  res.once('close', () => abort.abort());
+  try {
+   const upstream = await fetch(new URL('/api/events', liveKitApi), {
+    headers: {Cookie: session},
+    signal: abort.signal,
+    redirect: 'error'
+   });
+   if (!upstream.ok || !upstream.body) throw new Error('Local event stream unavailable');
+   res.writeHead(200, {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store'});
+   res.flushHeaders();
+   for await (const chunk of upstream.body) {
+    if (abort.signal.aborted) break;
+    res.write(chunk);
+   }
+  } catch {
+   if (!res.headersSent) res.writeHead(502);
+  } finally {
+   res.end();
+  }
+  return;
+ }
+ if (req.method === 'POST' && req.url === '/voice' && realRoom) {
+  if (req.headers['sec-fetch-site'] !== 'same-origin') {
+   res.writeHead(403).end();
+   return;
+  }
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   try {
    const {op, ...params} = JSON.parse(Buffer.concat(chunks).toString());
-   if (!['voice_join', 'voice_poll', 'voice_leave'].includes(op)) throw new Error('Unexpected voice operation');
+   if (!['voice_join', 'voice_poll', 'voice_leave', ...(rustP2p ? ['voice_signal'] : [])].includes(op))
+    throw new Error('Unexpected voice operation');
    const upstream = await fetch(liveKitApi, {
     method: 'POST',
+    redirect: 'error',
     headers: {'Content-Type': 'application/json', Cookie: session},
-    body: JSON.stringify({...params, op, room: liveKitRoom})
+    body: JSON.stringify({...params, op, room: realRoom})
    });
    res.writeHead(upstream.status, {'Content-Type': 'application/json'}).end(await upstream.text());
   } catch (error) {
@@ -62,6 +99,10 @@ const server = createServer(async (req, res) => {
   return;
  }
  if (req.method === 'POST' && req.url === '/result') {
+  if (req.headers['sec-fetch-site'] !== 'same-origin') {
+   res.writeHead(403).end();
+   return;
+  }
   let body = '';
   for await (const chunk of req) body += chunk;
   res.end();
@@ -75,7 +116,7 @@ const server = createServer(async (req, res) => {
  if (req.url === '/') {
   res.setHeader('Content-Type', 'text/html');
   res.end(
-   `<body><script>globalThis.voiceLiveKitTest = ${Boolean(liveKitRoom)}; globalThis.voiceTestTurnUrl = ${JSON.stringify(turnUrl)}</script><script type="module" src="/${entry}"></script></body>`
+   `<body><script>globalThis.localSfuRecovery = ${process.env.SOMBRA_TEST_LOCAL_LIVEKIT_RECOVERY === '1' && !!liveKitRoom}; globalThis.rustP2p = ${JSON.stringify(rustP2p ?? null)}; globalThis.measureJoin = ${process.env.SOMBRA_TEST_JOIN_TIMING === '1'}; globalThis.voiceLiveKitTest = ${Boolean(liveKitRoom)}; globalThis.voiceTestTurnUrl = ${JSON.stringify(turnUrl)}</script><script type="module" src="/${entry}"></script></body>`
   );
   return;
  }

@@ -35,6 +35,7 @@ export type OverlayVoice = {
  presenting: boolean;
  busy: boolean;
  audioOnly: boolean;
+ presentationAudioSupported?: boolean;
  quality: {profile: 'motion' | 'detail' | 'custom'; height: 480 | 720 | 1080 | 1440; frameRate: 5 | 12 | 24 | 30 | 60};
  error: string;
  participantVolumes: Record<string, number>;
@@ -87,7 +88,10 @@ export type GameOverlayIntent =
  | {
     type: 'presentation-start';
     room: string;
-    source: {type: 'window' | 'monitor'} | {type: 'desktop'; sourceId: string} | {type: 'camera'; deviceId: string};
+    source:
+     | {type: 'window' | 'monitor'}
+     | {type: 'desktop'; sourceId: string; withAudio?: boolean}
+     | {type: 'camera'; deviceId: string};
    }
  | {type: 'presentation-quality'; room: string; quality: OverlayVoice['quality']}
  | {type: 'older'; channel: string; before: string}

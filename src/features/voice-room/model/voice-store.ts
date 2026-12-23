@@ -28,6 +28,7 @@ type VoiceActions = {
  toggleDeaf: () => VoiceAvailability;
  setAssistant: (assistant?: VoiceAssistant) => void;
  setPeers: (incoming: VoicePeer[], ownClient: string) => void;
+ setPresentationStream: (id: string, stream: MediaStream | null) => void;
  setRemoteStream: (id: string, stream: MediaStream | null) => void;
  setConnection: (id: string, connection: string | null) => void;
 };
@@ -44,9 +45,11 @@ export type VoiceState = {
  camera: boolean;
  presenting: boolean;
  audioOnly: boolean;
+ presentationAudioSupported?: boolean;
  local: MediaStream | null;
  peers: VoicePeer[];
  streams: Record<string, MediaStream>;
+ presentationStreams: Record<string, MediaStream>;
  connections: Record<string, string>;
  preferences: MediaPreferences;
  availability: VoiceAvailability;
@@ -67,6 +70,7 @@ export function createVoiceStore(preferences: MediaPreferences) {
   local: null,
   peers: [],
   streams: {},
+  presentationStreams: {},
   connections: {},
   preferences: {...preferences},
   presenceDelayed: false,
@@ -78,7 +82,14 @@ export function createVoiceStore(preferences: MediaPreferences) {
    setError: error => set({error}),
    setPresenceDelayed: presenceDelayed => set({presenceDelayed}),
    connected: (room, local, camera, peers, ownClient, audioOnly = false) =>
-    set({room, local, camera, audioOnly, peers: reconcileVoicePeers([], peers, ownClient)}),
+    set({
+     room,
+     local,
+     camera,
+     audioOnly,
+     presentationAudioSupported: peers.some(p => p.client === ownClient && p.presentationAudio === true),
+     peers: reconcileVoicePeers([], peers, ownClient)
+    }),
    resetCall: micVolume =>
     set({
      room: '',
@@ -90,9 +101,11 @@ export function createVoiceStore(preferences: MediaPreferences) {
      local: null,
      peers: [],
      streams: {},
+     presentationStreams: {},
      connections: {},
      camera: false,
      presenting: false,
+     presentationAudioSupported: false,
      audioOnly: false,
      microphoneLost: false,
      micVolume
@@ -128,6 +141,14 @@ export function createVoiceStore(preferences: MediaPreferences) {
      if (stream) streams[id] = stream;
      else delete streams[id];
      return {streams};
+    }),
+   setPresentationStream: (id, stream) =>
+    set(state => {
+     if (!stream && !(id in state.presentationStreams)) return state;
+     const presentationStreams = {...state.presentationStreams};
+     if (stream) presentationStreams[id] = stream;
+     else delete presentationStreams[id];
+     return {presentationStreams};
     }),
    setConnection: (id, connection) =>
     set(state => {

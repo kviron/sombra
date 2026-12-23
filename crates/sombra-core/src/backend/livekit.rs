@@ -1,4 +1,4 @@
-use super::{id, now, s, Backend, Value, B64};
+use super::{B64, Backend, Value, id, now, s};
 use base64::Engine;
 use ring::hmac;
 use serde_json::json;
@@ -29,6 +29,41 @@ impl Backend {
         self.save()?;
         Ok(room)
     }
+}
+
+// A Twirp response may omit an empty repeated field, but an error object or a
+// malformed participant list must never be treated as an empty room.
+fn participant_rows(result: &Value) -> Option<&[Value]> {
+    let object = result.as_object()?;
+    if object.is_empty() {
+        return Some(&[]);
+    }
+    let rows = object.get("participants")?.as_array()?;
+    rows.iter()
+        .all(|participant| {
+            participant["identity"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+        })
+        .then_some(rows.as_slice())
+}
+
+async fn twirp_not_found(response: reqwest::Response) -> bool {
+    response.status() == reqwest::StatusCode::NOT_FOUND
+        && response
+            .json::<Value>()
+            .await
+            .is_ok_and(|error| error["code"] == "not_found")
+}
+
+async fn remove_confirmed(response: reqwest::Response) -> bool {
+    if response.status().is_success() {
+        return response
+            .json::<Value>()
+            .await
+            .is_ok_and(|body| body.as_object().is_some_and(|fields| fields.is_empty()));
+    }
+    twirp_not_found(response).await
 }
 
 impl Pilot {
@@ -132,10 +167,7 @@ impl Pilot {
             return false;
         };
         if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return response
-                .json::<Value>()
-                .await
-                .is_ok_and(|error| error["code"] == "not_found");
+            return twirp_not_found(response).await;
         }
         let Ok(response) = response.error_for_status() else {
             return false;
@@ -143,24 +175,30 @@ impl Pilot {
         let Ok(result) = response.json::<Value>().await else {
             return false;
         };
+        let Some(participants) = participant_rows(&result) else {
+            return false;
+        };
         endpoint.set_path(&format!(
             "{base}/twirp/livekit.RoomService/RemoveParticipant"
         ));
         let mut clean = true;
-        for participant in super::arr(&result["participants"]) {
-            let identity = s(&participant, "identity");
+        for participant in participants {
+            let identity = s(participant, "identity");
             if identity.starts_with(super::voice_assistant::PREFIX) && !active(identity) {
                 let body = json!({"room":self.room,"identity":identity});
-                clean &= http
+                // Each call receives a fresh short-lived grant; a slow list or
+                // previous removal cannot exhaust the token for a following call.
+                let token = self.sign("", 15, json!({"roomAdmin":true,"room":self.room}));
+                clean &= match http
                     .post(endpoint.clone())
-                    .bearer_auth(&token)
+                    .bearer_auth(token)
                     .json(&body)
                     .send()
                     .await
-                    .is_ok_and(|response| {
-                        response.status().is_success()
-                            || response.status() == reqwest::StatusCode::NOT_FOUND
-                    });
+                {
+                    Ok(response) => remove_confirmed(response).await,
+                    Err(_) => false,
+                };
             }
         }
         clean
@@ -170,7 +208,7 @@ impl Pilot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{extract::State, http::HeaderMap, routing::post, Json, Router};
+    use axum::{Json, Router, extract::State, http::HeaderMap, routing::post};
     use std::sync::{Arc, Mutex};
 
     #[tokio::test]
@@ -198,6 +236,64 @@ mod tests {
             *removed.lock().unwrap(),
             vec![json!("sombra-assistant-stale")]
         );
+        server.abort();
+    }
+
+    #[test]
+    fn only_valid_participant_lists_establish_room_state() {
+        assert_eq!(participant_rows(&json!({})).unwrap().len(), 0);
+        assert_eq!(
+            participant_rows(&json!({"participants":[]})).unwrap().len(),
+            0
+        );
+        assert_eq!(
+            participant_rows(&json!({"participants":[{"identity":"human"}]}))
+                .unwrap()
+                .len(),
+            1
+        );
+        for bad in [
+            json!(null),
+            json!({"error":"gateway failure"}),
+            json!({"participants":null}),
+            json!({"participants":[{"sid":"missing identity"}]}),
+            json!({"participants":[{"identity":""}]}),
+        ] {
+            assert!(participant_rows(&bad).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn generic_proxy_404_does_not_confirm_participant_removal() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        use axum::http::StatusCode;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new()
+            .route(
+                "/proxy",
+                post(|| async { (StatusCode::NOT_FOUND, "proxy") }),
+            )
+            .route(
+                "/missing",
+                post(|| async { (StatusCode::NOT_FOUND, Json(json!({"code":"not_found"}))) }),
+            )
+            .route("/bad", post(|| async { Json(json!({"error":"upstream"})) }))
+            .route("/ok", post(|| async { Json(json!({})) }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(2))
+            .build()
+            .unwrap();
+        for (route, expected) in [
+            ("/proxy", false),
+            ("/missing", true),
+            ("/bad", false),
+            ("/ok", true),
+        ] {
+            let response = http.post(format!("{base}{route}")).send().await.unwrap();
+            assert_eq!(remove_confirmed(response).await, expected, "{route}");
+        }
         server.abort();
     }
 

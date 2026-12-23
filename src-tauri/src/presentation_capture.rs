@@ -1,3 +1,4 @@
+use crate::presentation_audio::{process_creation, AudioCapture, AudioSource};
 use image::{codecs::jpeg::JpegEncoder, DynamicImage, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -42,7 +43,11 @@ fn sources() -> Result<Vec<(Source, Target)>, String> {
         }
         result.push((
             Source {
-                id: format!("window:{:x}:{pid}", window.as_raw_hwnd() as usize),
+                id: format!(
+                    "window:{:x}:{pid}:{}",
+                    window.as_raw_hwnd() as usize,
+                    process_creation(pid).unwrap_or(0)
+                ),
                 kind: "window",
                 title,
             },
@@ -213,17 +218,52 @@ fn start_target<T: TryInto<GraphicsCaptureItemType> + Send + 'static>(
     Ok((control, frames))
 }
 
-fn start(id: &str, quality: Option<CaptureQuality>) -> Result<(Control, Frames), String> {
+fn start_with_source(
+    id: &str,
+    quality: Option<CaptureQuality>,
+) -> Result<(Control, Frames, Option<AudioSource>), String> {
     let target = sources()?
         .into_iter()
         .find(|(source, _)| source.id == id)
         .map(|(_, target)| target)
         .ok_or("Источник закрыт или отключён")?;
     let kind = quality.map_or(CaptureKind::Preview, CaptureKind::Presentation);
-    match target {
+    let audio = if quality.is_some() {
+        match &target {
+            Target::Window(window) => {
+                let (_, fields) = id.split_once(':').ok_or("Invalid presentation source")?;
+                let (_, rest) = fields
+                    .split_once(':')
+                    .ok_or("Invalid presentation source")?;
+                let (pid, created) = rest.split_once(':').ok_or("Invalid presentation source")?;
+                let expected = pid
+                    .parse::<u32>()
+                    .map_err(|_| "Invalid presentation source")?;
+                let created = created
+                    .parse::<u64>()
+                    .map_err(|_| "Invalid presentation source")?;
+                if created != 0 && process_creation(expected) != Some(created) {
+                    return Err("Presentation source changed".into());
+                }
+                if window.process_id().ok() != Some(expected) {
+                    return Err("Presentation source changed".into());
+                }
+                AudioSource::window(window.as_raw_hwnd() as usize, expected, created)
+            }
+            Target::Monitor(_) => Some(AudioSource::System),
+        }
+    } else {
+        None
+    };
+    let (control, frames) = match target {
         Target::Window(window) => start_target(window, kind),
         Target::Monitor(monitor) => start_target(monitor, kind),
-    }
+    }?;
+    Ok((control, frames, audio))
+}
+fn start(id: &str, quality: Option<CaptureQuality>) -> Result<(Control, Frames), String> {
+    let (control, frames, _) = start_with_source(id, quality)?;
+    Ok((control, frames))
 }
 
 fn one_frame(
@@ -259,13 +299,17 @@ pub(crate) fn capture_game_window(
 
 struct Capture {
     id: String,
+    source_id: String,
     control: Option<Control>,
     frames: Frames,
+    audio_source: Option<AudioSource>,
+    audio: Option<AudioCapture>,
     last_read: Instant,
 }
 
 impl Drop for Capture {
     fn drop(&mut self) {
+        self.audio.take();
         if let Some(control) = self.control.take() {
             // Stopping waits for the capture thread, so never do it on the UI thread.
             tauri::async_runtime::spawn_blocking(move || {
@@ -316,15 +360,19 @@ pub async fn start_presentation_capture(
 ) -> Result<String, String> {
     main_window(&window)?;
     let quality = quality.validate()?;
-    let (control, frames) =
-        tauri::async_runtime::spawn_blocking(move || start(&source_id, Some(quality)))
+    let selected_source = source_id.clone();
+    let (control, frames, audio_source) =
+        tauri::async_runtime::spawn_blocking(move || start_with_source(&source_id, Some(quality)))
             .await
             .map_err(|error| error.to_string())??;
     let id = uuid::Uuid::new_v4().to_string();
     let capture = Capture {
         id: id.clone(),
+        source_id: selected_source,
         control: Some(control),
         frames,
+        audio_source,
+        audio: None,
         last_read: Instant::now(),
     };
     let state = window.state::<CaptureState>();
@@ -366,6 +414,118 @@ pub fn read_presentation_frame(window: WebviewWindow, id: String) -> Result<Resp
     Ok(Response::new(slot.latest.take().unwrap_or_default()))
 }
 
+fn active_video(capture: &Capture) -> bool {
+    capture
+        .control
+        .as_ref()
+        .is_some_and(|control| !control.is_finished())
+        && capture.frames.0.lock().is_ok_and(|slot| !slot.closed)
+}
+
+fn remote_monitor_matches(
+    id: &str,
+    source: &str,
+    active_id: &str,
+    active_source: &str,
+    age: Duration,
+    live: bool,
+) -> bool {
+    live && age < Duration::from_secs(5)
+        && source.starts_with("monitor:")
+        && id == active_id
+        && source == active_source
+}
+
+/// Keep the same capture generation locked through a short attended-input action.
+pub(crate) fn with_remote_monitor<T>(
+    window: &WebviewWindow,
+    id: &str,
+    source: &str,
+    work: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    main_window(window)?;
+    if !source.starts_with("monitor:") {
+        return Err("Only a native monitor presentation supports control".into());
+    }
+    let state = window.state::<CaptureState>();
+    let current = state.0.lock().map_err(|error| error.to_string())?;
+    let capture = current
+        .as_ref()
+        .filter(|capture| {
+            remote_monitor_matches(
+                id,
+                source,
+                &capture.id,
+                &capture.source_id,
+                capture.last_read.elapsed(),
+                active_video(capture),
+            )
+        })
+        .ok_or("Presentation ended or changed")?;
+    let _capture = capture;
+    work()
+}
+
+#[tauri::command]
+pub async fn start_presentation_audio(window: WebviewWindow, id: String) -> Result<(), String> {
+    main_window(&window)?;
+    let ready = {
+        let state = window.state::<CaptureState>();
+        let mut current = state.0.lock().map_err(|error| error.to_string())?;
+        let capture = current
+            .as_mut()
+            .filter(|capture| capture.id == id && active_video(capture))
+            .ok_or("Presentation ended")?;
+        if capture.audio.is_some() {
+            return Err("Presentation audio already active".into());
+        }
+        let source = capture
+            .audio_source
+            .clone()
+            .ok_or("Audio unavailable for this source")?;
+        let frames = capture.frames.clone();
+        let (audio, ready) = AudioCapture::start(source, move || {
+            frames.0.lock().is_ok_and(|slot| !slot.closed)
+        })?;
+        capture.audio = Some(audio);
+        ready
+    };
+    tauri::async_runtime::spawn_blocking(move || ready.wait())
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn read_presentation_audio(window: WebviewWindow, id: String) -> Result<Response, String> {
+    main_window(&window)?;
+    let state = window.state::<CaptureState>();
+    let mut current = state.0.lock().map_err(|error| error.to_string())?;
+    let capture = current
+        .as_mut()
+        .filter(|capture| capture.id == id)
+        .ok_or("Presentation ended")?;
+    if !active_video(capture) {
+        capture.audio.take();
+        return Err("Presentation ended".into());
+    }
+    let audio = capture
+        .audio
+        .as_ref()
+        .ok_or("Presentation audio inactive")?;
+    audio.read().map(Response::new)
+}
+
+#[tauri::command]
+pub fn stop_presentation_audio(window: WebviewWindow, id: String) -> Result<(), String> {
+    main_window(&window)?;
+    let state = window.state::<CaptureState>();
+    let mut current = state.0.lock().map_err(|error| error.to_string())?;
+    if let Some(capture) = current.as_mut().filter(|capture| capture.id == id) {
+        capture.audio.take();
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn stop_presentation_capture(window: WebviewWindow, id: String) -> Result<(), String> {
     main_window(&window)?;
@@ -380,6 +540,57 @@ pub fn stop_presentation_capture(window: WebviewWindow, id: String) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remote_binding_denies_stale_or_non_monitor_capture() {
+        let fresh = Duration::from_secs(1);
+        assert!(remote_monitor_matches(
+            "one",
+            "monitor:1",
+            "one",
+            "monitor:1",
+            fresh,
+            true
+        ));
+        assert!(!remote_monitor_matches(
+            "one",
+            "monitor:1",
+            "two",
+            "monitor:1",
+            fresh,
+            true
+        ));
+        assert!(!remote_monitor_matches(
+            "one",
+            "monitor:1",
+            "one",
+            "monitor:2",
+            fresh,
+            true
+        ));
+        assert!(!remote_monitor_matches(
+            "one",
+            "monitor:1",
+            "one",
+            "monitor:1",
+            Duration::from_secs(5),
+            true
+        ));
+        assert!(!remote_monitor_matches(
+            "one",
+            "monitor:1",
+            "one",
+            "monitor:1",
+            fresh,
+            false
+        ));
+        assert!(!remote_monitor_matches(
+            "one", "window:1", "one", "window:1", fresh, true
+        ));
+        assert!(!remote_monitor_matches(
+            "one", "system", "one", "system", fresh, true
+        ));
+    }
 
     #[test]
     #[ignore = "requires an interactive Windows desktop with a monitor"]

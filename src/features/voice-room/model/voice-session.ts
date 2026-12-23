@@ -11,7 +11,7 @@ import {startLiveKitTransport} from './livekit-transport';
 import {createVoiceMedia} from './voice-media';
 import {selectVoiceAvailability} from './voice-selectors';
 import {createVoiceStore} from './voice-store';
-import {hardwareH264, outgoingVideo} from './presentation-codec';
+import {outgoingVideo} from './presentation-codec';
 import {createVoiceProbe} from './voice-probe';
 
 export function createVoiceSession(preferences: MediaPreferences) {
@@ -66,7 +66,6 @@ export function createVoiceSession(preferences: MediaPreferences) {
  async function join(destination: string, withVideo = false, remoteUser?: string) {
   if (runtime.pending || runtime.call?.changingMedia) return false;
   leave();
-  const hardwareVideo = hardwareH264();
   const operation = new AbortController();
   runtime.pending = operation;
   const {signal} = operation;
@@ -102,7 +101,6 @@ export function createVoiceSession(preferences: MediaPreferences) {
    }
    const c: Call = {
     room: destination,
-    hardwareVideo,
     onRemote: remoteUser
      ? (id, channel) => {
         if (c.stop || runtime.call !== c) return;
@@ -145,6 +143,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
     void voiceService.leave({room: c.room, client: c.client}).catch(() => {});
     return false;
    }
+   c.presentationAudioSupported = first.peers.some(p => p.client === c.client && p.presentationAudio === true);
    inspection.trace('room_admitted');
    await media.applyMicVolume(c, runtime.preferredMicVolume).catch(() => {
     c.trace?.('microphone_gain_unavailable');
@@ -162,6 +161,7 @@ export function createVoiceSession(preferences: MediaPreferences) {
     onPresenceDelay: stateActions.setPresenceDelayed,
     onPeers: (incoming: typeof first.peers) => stateActions.setPeers(incoming, c.client),
     onStream: stateActions.setRemoteStream,
+    onPresentationStream: stateActions.setPresentationStream,
     onConnection: stateActions.setConnection,
     onSignalError: (error: unknown) => {
      if (runtime.call === c) stateActions.setError(mediaError(error));

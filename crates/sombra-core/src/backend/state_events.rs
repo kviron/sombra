@@ -34,11 +34,18 @@ impl Events {
 
 // A permit belongs to the HTTP body. Closing/cancelling the body releases it even
 // when no subsequent notification arrives.
+#[derive(Clone)]
+struct VoiceWake {
+    client: String,
+    room: String,
+}
+
 #[derive(Default)]
 struct Limits {
     total: usize,
     sessions: std::collections::HashMap<String, usize>,
     users: std::collections::HashMap<String, usize>,
+    voice: std::collections::HashMap<String, watch::Sender<Option<VoiceWake>>>,
 }
 struct Permit {
     limits: Arc<Mutex<Limits>>,
@@ -53,6 +60,7 @@ impl Drop for Permit {
                 *count -= 1;
                 if *count == 0 {
                     limits.sessions.remove(&self.session);
+                    limits.voice.remove(&self.session);
                 }
             }
             if let Some(count) = limits.users.get_mut(&self.user) {
@@ -65,7 +73,11 @@ impl Drop for Permit {
     }
 }
 impl Events {
-    fn permit(&self, token: &str, user: &str) -> Result<Permit, StatusCode> {
+    fn permit(
+        &self,
+        token: &str,
+        user: &str,
+    ) -> Result<(Permit, watch::Receiver<Option<VoiceWake>>), StatusCode> {
         let session = token_hash(token);
         let mut limits = self
             .limits
@@ -80,11 +92,32 @@ impl Events {
         limits.total += 1;
         *limits.sessions.entry(session.clone()).or_default() += 1;
         *limits.users.entry(user.to_owned()).or_default() += 1;
-        Ok(Permit {
-            limits: self.limits.clone(),
-            session,
-            user: user.into(),
-        })
+        let voice = limits
+            .voice
+            .entry(session.clone())
+            .or_insert_with(|| watch::channel(None).0)
+            .subscribe();
+        Ok((
+            Permit {
+                limits: self.limits.clone(),
+                session,
+                user: user.into(),
+            },
+            voice,
+        ))
+    }
+
+    /// The watch sender exists only while a session has a live SSE body. This
+    /// is an opaque wake, not a second signaling queue.
+    pub(super) fn notify_voice(&self, peer: &Value) {
+        if let Ok(limits) = self.limits.lock() {
+            if let Some(sender) = limits.voice.get(s(peer, "session")) {
+                sender.send_replace(Some(VoiceWake {
+                    room: s(peer, "room").to_owned(),
+                    client: s(peer, "client").to_owned(),
+                }));
+            }
+        }
     }
 }
 
@@ -284,6 +317,7 @@ struct Subscription {
     token: String,
     receiver: watch::Receiver<u64>,
     fingerprint: Vec<u8>,
+    voice: watch::Receiver<Option<VoiceWake>>,
     ready: bool,
     _permit: Permit,
 }
@@ -328,13 +362,13 @@ pub(super) async fn subscribe(
             let user = backend
                 .event_heartbeat(&token)
                 .map_err(|_| StatusCode::UNAUTHORIZED)?;
-            let permit = backend.state_events.permit(&token, s(&user, "id"))?;
+            let (permit, voice) = backend.state_events.permit(&token, s(&user, "id"))?;
             // Subscription and fingerprint happen under the same mutex as mutations.
             let receiver = backend.state_events.generation.subscribe();
             let fingerprint = backend.event_fingerprint(&user);
-            Ok((receiver, fingerprint, permit))
+            Ok((receiver, fingerprint, permit, voice))
         });
-    let (receiver, fingerprint, permit) = match initial {
+    let (receiver, fingerprint, permit, voice) = match initial {
         Ok(initial) => initial,
         Err(status) => return (status, [("cache-control", "no-store")]).into_response(),
     };
@@ -343,6 +377,7 @@ pub(super) async fn subscribe(
         token,
         receiver,
         fingerprint,
+        voice,
         ready: true,
         _permit: permit,
     };
@@ -355,19 +390,44 @@ pub(super) async fn subscribe(
             ));
         }
         loop {
-            let changed =
-                tokio::time::timeout(Duration::from_secs(10), subscription.receiver.changed())
-                    .await;
-            if matches!(changed, Ok(Err(_))) {
-                return None;
-            }
+            // Each receiver is consumed separately. A concurrent state change
+            // remains pending when a voice wake wins the select, and vice versa.
+            let (snapshot, voice) = tokio::select! {
+                result = subscription.receiver.changed() => { result.ok()?; (true, false) }
+                result = subscription.voice.changed() => { result.ok()?; (false, true) }
+                _ = tokio::time::sleep(Duration::from_secs(10)) => (false, false),
+            };
             let fingerprint = {
                 let mut backend = subscription.backend.lock().ok()?;
                 let user = backend.event_heartbeat(&subscription.token).ok()?;
                 // A heartbeat validates auth but does not build state unless a mutation
                 // or expiry actually changed the watch generation.
-                let notified = changed.is_ok() || subscription.receiver.has_changed().ok()?;
-                if notified {
+                if voice {
+                    let wake = subscription.voice.borrow_and_update().clone();
+                    let session = token_hash(&subscription.token);
+                    if wake.is_some_and(|wake| {
+                        backend.voice_room(s(&user, "id"), &wake.room).is_some()
+                            && backend.voice.iter().any(|peer| {
+                                peer["room"] == wake.room
+                                    && peer["client"] == wake.client
+                                    && peer["session"] == session
+                                    && peer["user"] == user["id"]
+                                    && peer["seen"]
+                                        .as_u64()
+                                        .unwrap_or_default()
+                                        .saturating_add(voice::PEER_TTL)
+                                        > now()
+                            })
+                    }) {
+                        drop(backend);
+                        // Never send room, client, cursor or signal data on SSE.
+                        return Some((
+                            Ok(Event::default().event("voice-invalidate").data("{}")),
+                            subscription,
+                        ));
+                    }
+                }
+                if snapshot {
                     subscription.receiver.borrow_and_update();
                     Some(backend.event_fingerprint(&user))
                 } else {

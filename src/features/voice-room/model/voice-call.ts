@@ -8,7 +8,6 @@ type MicrophoneGain = {
 };
 export type Call = {
  room: string;
- hardwareVideo?: Promise<boolean>;
  onRemote?: (id: string, channel: RTCDataChannel | null) => void;
  client: string;
  stream: MediaStream;
@@ -16,8 +15,11 @@ export type Call = {
  changingMedia?: boolean;
  stopTransport?: () => void;
  refreshAssistant?: () => void;
+ presentationAudio?: MediaStreamTrack;
+ replacePresentationAudio?: (track: MediaStreamTrack | null) => Promise<void>;
  replaceTransportTrack?: (kind: TrackKind, track: MediaStreamTrack | null) => Promise<void>;
  setTransportMuted?: (muted: boolean) => void;
+ presentationAudioSupported?: boolean;
  audioOnly?: boolean;
  presentation?: {track: MediaStreamTrack; restoreCamera: boolean};
  microphone?: MediaStreamTrack;
@@ -95,6 +97,8 @@ export function stopCall(c: Call) {
   .getTracks()
   .filter(track => track !== c.microphone && track !== c.micGain?.track)
   .forEach(stopCapturedTrack);
+ if (c.presentationAudio) stopCapturedTrack(c.presentationAudio);
+ c.presentationAudio = undefined;
  if (c.microphone) stopCapturedTrack(c.microphone);
  if (c.micGain) stopMicrophoneGain(c.micGain);
 }

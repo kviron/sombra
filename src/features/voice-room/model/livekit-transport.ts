@@ -1,5 +1,6 @@
 import type {VoiceAvailability, VoicePeer, VoicePoll} from '@/shared/types';
 import {liveKitRemoteTracks} from './livekit-remote-tracks';
+import {createLiveKitLocalAudio} from './livekit-local-audio';
 import {createVoicePresence} from './voice-presence';
 import type {Call} from './voice-call';
 import type {StatsSource} from './voice-inspection';
@@ -78,29 +79,49 @@ export async function startLiveKitTransport(
   .on(RoomEvent.TrackUnmuted, sync)
   .on(RoomEvent.ConnectionStateChanged, state => call.trace?.('livekit_connection_state', {state}))
   .on(RoomEvent.Reconnecting, () => {
-   for (const id of streams.keys()) onConnection(id, 'connecting');
+   for (const id of connectedPeers) onConnection(id, 'connecting');
   })
-  .on(RoomEvent.Reconnected, sync)
+  .on(RoomEvent.Reconnected, () => {
+   call.setTransportMuted?.(availability().muted || availability().deaf);
+   sync();
+  })
   .on(RoomEvent.Disconnected, () => {
    if (joined && !call.stop) onError(new Error('Соединение LiveKit потеряно. Присоединитесь к комнате снова.'));
   });
 
  await room.connect(first.liveKit.url, first.liveKit.token);
- if (call.stop) return;
- let microphone: InstanceType<typeof LocalAudioTrack> | undefined;
- async function publish(input: MediaStreamTrack) {
-  const local = new LocalAudioTrack(input, undefined, true);
-  if (!input.enabled) await local.mute();
-  if (call.stop) return;
-  await room.localParticipant.publishTrack(local, {source: Track.Source.Microphone, dtx: false});
-  microphone = local;
-  call.trace?.('livekit_audio_published');
+ if (call.stop) {
+  await room.disconnect(false).catch(() => {});
+  return;
  }
+ const audio = createLiveKitLocalAudio({
+  stopped: () => call.stop,
+  muted: () => {
+   const state = availability();
+   return state.muted || state.deaf;
+  },
+  publish: async (input: MediaStreamTrack) => {
+   const local = new LocalAudioTrack(input, undefined, true);
+   if (!input.enabled) await local.mute();
+   if (call.stop) return local;
+   await room.localParticipant.publishTrack(local, {source: Track.Source.Microphone, dtx: false});
+   call.trace?.('livekit_audio_published');
+   return local;
+  },
+  unpublish: local => room.localParticipant.unpublishTrack(local, false)
+ });
+ call.replaceTransportTrack = (kind, track) => (kind === 'audio' ? audio.replace(track) : Promise.resolve());
+ call.setTransportMuted = () => {
+  void audio.syncMute().catch(error => {
+   if (!call.stop) onError(error);
+  });
+ };
  const input = call.stream.getAudioTracks()[0];
- if (input) await publish(input);
+ if (input) await audio.replace(input);
  if (call.stop) return;
  call.inspectTransport = async () => {
   const state = {connection: room.state};
+  const microphone = audio.publication;
   const inputs = [
    ...(microphone ? [{key: 'publisher', track: microphone}] : []),
    ...[...room.remoteParticipants].slice(0, 7).flatMap(([key, participant]) => {
@@ -116,18 +137,6 @@ export async function startLiveKitTransport(
    }))
   );
  };
- call.replaceTransportTrack = async (kind, track) => {
-  if (kind !== 'audio' || !track) return;
-  if (!microphone) return publish(track);
-  if (track !== microphone.mediaStreamTrack) await microphone.replaceTrack(track, {userProvidedTrack: true});
- };
- call.setTransportMuted = muted => {
-  if (!microphone) return;
-  void (muted ? microphone.mute() : microphone.unmute()).catch(error => {
-   if (!call.stop) onError(error);
-  });
- };
-
  let polling = false;
  let refreshPending = false;
  call.refreshAssistant = () => {

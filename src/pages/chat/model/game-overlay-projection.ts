@@ -28,6 +28,7 @@ export function overlayProjection(
   presenting: voice.presenting,
   busy: voice.busy,
   audioOnly: voice.audioOnly,
+  presentationAudioSupported: voice.presentationAudioSupported,
   quality: voice.preferences.presentationQuality,
   error: voice.error,
   participantVolumes: Object.fromEntries(

@@ -36,7 +36,11 @@ mod game_overlay;
 #[cfg(windows)]
 mod presentation_capture;
 #[cfg(windows)]
+mod presentation_audio;
+#[cfg(windows)]
 mod sombra_remote;
+#[cfg(windows)]
+mod remote_status;
 #[cfg(windows)]
 mod tray;
 fn data_path() -> std::path::PathBuf {
@@ -111,6 +115,9 @@ fn main() {
             #[cfg(windows)] presentation_capture::start_presentation_capture,
             #[cfg(windows)] presentation_capture::read_presentation_frame,
             #[cfg(windows)] presentation_capture::stop_presentation_capture,
+            #[cfg(windows)] presentation_capture::start_presentation_audio,
+            #[cfg(windows)] presentation_capture::read_presentation_audio,
+            #[cfg(windows)] presentation_capture::stop_presentation_audio,
             #[cfg(windows)] game_overlay::ipc::game_overlay_status,
             #[cfg(windows)] game_overlay::ipc::game_overlay_set_enabled,
             #[cfg(windows)] game_overlay::ipc::game_overlay_register_current,

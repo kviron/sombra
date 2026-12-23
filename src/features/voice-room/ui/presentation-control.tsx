@@ -20,7 +20,14 @@ const tabs = [
 
 export type PresentationControls = Pick<
  Voice,
- 'room' | 'presenting' | 'busy' | 'audioOnly' | 'error' | 'startPresentation' | 'stopPresentation'
+ | 'room'
+ | 'presenting'
+ | 'busy'
+ | 'audioOnly'
+ | 'presentationAudioSupported'
+ | 'error'
+ | 'startPresentation'
+ | 'stopPresentation'
 > & {
  savePreferences: (key: 'presentationQuality', value: Voice['preferences']['presentationQuality']) => void;
  preferences: Pick<Voice['preferences'], 'presentationQuality'>;
@@ -43,7 +50,9 @@ function PresentationPicker({
  const canCaptureDisplay =
   desktop === desktopPresentation && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
  const [compatibility, setCompatibility] = useState(false);
- const useDesktop = native && (!canCaptureDisplay || compatibility);
+ const audioAvailable = native && Boolean(voice.presentationAudioSupported) && /Windows/i.test(navigator.userAgent);
+ const [withAudio, setWithAudio] = useState(audioAvailable);
+ const useDesktop = native && (withAudio || !canCaptureDisplay || compatibility);
  const [tab, setTab] = useState('window');
  const [desktopSources, setDesktopSources] = useState<DesktopPresentationSource[] | null>();
  const sources = useMemo(
@@ -122,7 +131,24 @@ function PresentationPicker({
      const isWindow = id === 'window';
      return (
       <Tabs.Content key={id} value={id} className="mt-4 min-h-0 overflow-y-auto">
-       {native && canCaptureDisplay && (
+       {audioAvailable ? (
+        <label className="mb-3 flex items-start gap-2 text-sm">
+         <input
+          type="checkbox"
+          checked={withAudio}
+          disabled={voice.busy}
+          onChange={event => setWithAudio(event.target.checked)}
+         />
+         <span>
+          {isWindow
+           ? 'Передавать звук приложения (включая другие его окна)'
+           : 'Передавать звук компьютера, кроме самой Sombra'}
+         </span>
+        </label>
+       ) : (
+        <p className="mb-3 text-xs">В этом режиме доступно только изображение.</p>
+       )}
+       {native && canCaptureDisplay && !withAudio && (
         <Button
          type="button"
          className="mb-3"
@@ -146,7 +172,7 @@ function PresentationPicker({
          sources={sources[isWindow ? 'window' : 'monitor']}
          previewSource={desktop.preview}
          busy={voice.busy}
-         onSelect={sourceId => void start({type: 'desktop', sourceId})}
+         onSelect={sourceId => void start({type: 'desktop', sourceId, ...(withAudio && {withAudio: true})})}
         />
        ) : (
         <div className="rounded-xl border border-white/10 p-4">

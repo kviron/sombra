@@ -1,8 +1,9 @@
 import {test} from 'node:test';
+import {createVideoCodecPolicy} from './presentation-codec.ts';
 import assert from 'node:assert/strict';
 import {createPeerLink, peerConfiguration} from './peer-signaling.ts';
 
-function fixture(t, ownClient = 'z', deliver = () => {}) {
+function fixture(t, ownClient = 'z', deliver = () => {}, hardwareVideo, video = false) {
  const connections = [],
   signals = [],
   errors = [];
@@ -53,9 +54,10 @@ function fixture(t, ownClient = 'z', deliver = () => {}) {
  });
  const link = createPeerLink(ownClient, 'm', {
   iceServers: [],
+  codecPolicy: hardwareVideo ? createVideoCodecPolicy(() => hardwareVideo) : undefined,
   preferRelay: () => false,
   retryableSignalError: error => error.message === 'lost ack',
-  stream: {getTracks: () => [], getAudioTracks: () => [{}], getVideoTracks: () => []},
+  stream: {getTracks: () => [], getAudioTracks: () => [{}], getVideoTracks: () => (video ? [{kind: 'video'}] : [])},
   signal: async (_, payload) => {
    signals.push(payload);
    await deliver(payload);
@@ -389,4 +391,28 @@ test('closing during local SDP delivery drops buffered candidates and the answer
  t.mock.timers.tick(30000);
  assert.equal(signals.length, 1);
  assert.deepEqual(errors, []);
+});
+
+for (const [name, client] of [
+ ['offer', 'a'],
+ ['answer', 'z']
+]) {
+ test('voice-only ' + name + ' never waits for a pending video probe', async t => {
+  const {link, signals} = fixture(t, client, () => {}, new Promise(() => {}));
+  const pending = name === 'offer' ? link.offer() : link.receive(offer('audio-only'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(signals.some(s => s.description?.type === name));
+  await pending;
+ });
+}
+test('explicit video consults capability before first SDP', async t => {
+ let release;
+ const probe = new Promise(resolve => (release = resolve));
+ const {link, signals} = fixture(t, 'z', () => {}, probe, true);
+ const pending = link.receive(offer('video'));
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(signals.length, 0);
+ release(true);
+ await pending;
+ assert.ok(signals.some(s => s.description?.type === 'answer'));
 });

@@ -1,7 +1,7 @@
 import {useEffect, useState, useRef} from 'react';
 import {conversationMaterials, messageService} from '@/entities/message';
 import type {ChatMessage, User} from '@/shared/types';
-import {filterMessages} from './chat-rules';
+import {filterMessages, parseMessageSearch} from './chat-rules';
 import {HISTORY_PAGE_LIMIT_MAX} from './chat-history-rules';
 
 type Matches = {key: string; rows: ChatMessage[]; status: 'loading' | 'done' | 'error'};
@@ -38,7 +38,7 @@ export function useHistoryMatches(
       channel,
       before: cursor,
       limit: HISTORY_PAGE_LIMIT_MAX,
-      ...(search ? {search} : {materials: true})
+      ...(search ? parseMessageSearch(search) : {materials: true})
      });
      if (stopped) return;
      // A pre-filter server returns an ordinary page. Check each result locally as well.

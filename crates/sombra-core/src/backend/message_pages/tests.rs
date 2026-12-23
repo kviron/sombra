@@ -193,3 +193,21 @@ fn filtered_pages_keep_visible_cursors_and_do_not_skip_old_matches() {
     assert_eq!(links["messages"][0]["id"], "m0002");
     assert!(f.b.request(json!({"op":"messages_page","token":f.outsider_token,"channel":f.channel,"search":"сообщение"})).is_err());
 }
+
+#[test]
+fn structured_search_combines_filters_before_pagination() {
+    let mut f = Fixture::with_history(10);
+    f.b.db["messages"][1]["attachment"] = json!({"id":"attachment"});
+    f.b.db["messages"][3]["attachments"] = json!([{"id":"album-file"}]);
+    f.b.db["messages"][5]["attachments"] = json!([]);
+    let filters = json!({"searchAuthor":f.owner["id"],"searchAfter":1700000000,"searchBefore":1700000005,"searchHasFile":true,"limit":1});
+    let first = f.page(filters.clone()).unwrap();
+    assert_eq!(first["messages"][0]["id"], "m0003");
+    assert_eq!(first["hasMore"], true);
+    let mut next = filters;
+    next["before"] = first["nextBefore"].clone();
+    let second = f.page(next).unwrap();
+    assert_eq!(second["messages"][0]["id"], "m0001");
+    assert_eq!(second["hasMore"], false);
+    assert!(f.b.request(json!({"op":"messages_page","token":f.outsider_token,"channel":f.channel,"searchHasFile":true})).is_err());
+}

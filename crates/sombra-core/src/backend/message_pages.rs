@@ -87,7 +87,11 @@ impl Backend {
         let query = s(request, "search").trim().to_lowercase();
         let materials = request["materials"].as_bool().unwrap_or(false);
         let mut names = HashMap::new();
-        if !query.is_empty() {
+        let author = request["searchAuthor"].as_str().unwrap_or("");
+        let after = request["searchAfter"].as_f64();
+        let before_time = request["searchBefore"].as_f64();
+        let has_file = request["searchHasFile"].as_bool().unwrap_or(false);
+        if !query.is_empty() || !author.is_empty() {
             for user in self.db["users"].as_array().into_iter().flatten() {
                 names.insert(s(user, "id"), s(user, "name"));
             }
@@ -102,6 +106,22 @@ impl Backend {
                     && message["attachment"].is_null()
                     && message["attachments"].is_null()
                     && !text.contains([':', '.'])
+                {
+                    return false;
+                }
+                let user = s(message, "user");
+                let name = names.get(user).copied().unwrap_or("");
+                let time = message["time"].as_f64();
+                if (!author.is_empty()
+                    && author != user
+                    && author.to_lowercase() != name.to_lowercase())
+                    || after.is_some_and(|start| time.is_none_or(|value| value < start))
+                    || before_time.is_some_and(|end| time.is_none_or(|value| value >= end))
+                    || (has_file
+                        && message["attachment"].is_null()
+                        && !message["attachments"]
+                            .as_array()
+                            .is_some_and(|items| !items.is_empty()))
                 {
                     return false;
                 }

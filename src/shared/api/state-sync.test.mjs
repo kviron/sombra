@@ -216,3 +216,49 @@ test('queued unauthorized event from an earlier session epoch cannot invalidate 
  assert.equal(closed, 1);
  sync.stop();
 });
+
+test('voice invalidate bypasses chat refresh and reconnect wakes only current account', async t => {
+ t.mock.timers.enable({apis: ['setTimeout']});
+ let epoch = 0,
+  wakes = 0,
+  loads = 0;
+ const handlers = [];
+ const sync = createStateSync({
+  refresh: async () => {
+   loads++;
+  },
+  connect: async cb => {
+   handlers.push(cb);
+   return () => {};
+  },
+  unauthorized() {},
+  voiceInvalidated: () => {
+   wakes++;
+  },
+  isCurrent: () => epoch === 0
+ });
+ await settle();
+ const first = handlers[0];
+ first({kind: 'voice-invalidate'});
+ assert.equal(wakes, 0);
+ first({kind: 'connected'});
+ await settle();
+ assert.equal(wakes, 1);
+ assert.equal(loads, 2);
+ first({kind: 'voice-invalidate'});
+ await settle();
+ assert.equal(wakes, 2);
+ assert.equal(loads, 2);
+ first({kind: 'disconnected'});
+ t.mock.timers.tick(1000);
+ await settle();
+ first({kind: 'voice-invalidate'});
+ assert.equal(wakes, 2);
+ handlers[1]({kind: 'connected'});
+ await settle();
+ assert.equal(wakes, 3);
+ epoch++;
+ handlers[1]({kind: 'voice-invalidate'});
+ assert.equal(wakes, 3);
+ sync.stop();
+});

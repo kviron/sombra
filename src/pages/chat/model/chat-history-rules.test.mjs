@@ -145,3 +145,22 @@ test('история догружается за три экрана до нач
  assert.equal(shouldPreloadHistory({...viewport, scrollHeight: 550, scrollTop: 0}), true);
  assert.equal(shouldPreloadHistory({...viewport, clientHeight: 0, scrollTop: 0}), false);
 });
+
+test('search combines author, UTC date range and file filters', () => {
+ const rows = [
+  {...message('a'), user: 'u1', time: 1704067200, attachments: [{}]},
+  {...message('b'), user: 'u2', time: 1704067200, attachment: {}},
+  {...message('c'), user: 'u1', time: 1704067199, attachment: {}},
+  {...message('d'), user: 'u1', time: 1704067200, attachments: []},
+  {...message('e'), user: 'u1', time: 1704153600, attachment: {}}
+ ];
+ assert.deepEqual(
+  filterMessages({
+   messages: rows,
+   users: [{id: 'u1', name: 'User One'}],
+   search: 'from:"User One" after:2024-01-01 before:2024-01-02 has:file'
+  }).map(m => m.id),
+  ['a']
+ );
+ assert.deepEqual(filterMessages({messages: rows, users: [], search: 'after:2024-02-31'}), []);
+});
