@@ -51,7 +51,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          ./tools/workshop-helper/build.ps1 -SourceArchive 'src-tauri/resources/workshop-helper/DepotDownloader-source.zip'
+          ./tools/workshop-helper/build.ps1 -SourceArchive (Join-Path $PWD 'src-tauri/resources/workshop-helper/DepotDownloader-source.zip')
           if ($LASTEXITCODE -ne 0) { throw 'Downloader build failed' }
           $cfg = Join-Path $env:RUNNER_TEMP 'qa-nsis.json'
           '{"bundle":{"targets":["nsis"],"active":true,"createUpdaterArtifacts":false}}' | Set-Content -LiteralPath $cfg -Encoding utf8 -NoNewline
