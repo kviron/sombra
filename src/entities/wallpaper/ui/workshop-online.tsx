@@ -60,7 +60,7 @@ export function WorkshopOnline({
   visible,
   items: listed,
   pendingFirstPage,
-  cursor,
+  pagePending,
   submit,
   selectKind,
   selectSort,
@@ -187,7 +187,9 @@ export function WorkshopOnline({
     </p>
    )}
    {visible && !visible.error && visible.items.length === 0 && (
-    <p className="text-muted-foreground text-xs">Ничего не найдено.</p>
+    <p className="text-muted-foreground text-xs">
+     {visible.cursor ? 'На загруженных страницах нет обоев. Можно смотреть дальше.' : 'Ничего не найдено.'}
+    </p>
    )}
    {shown.length > 0 && (
     <WorkshopGrid columns={columns}>
@@ -224,16 +226,16 @@ export function WorkshopOnline({
      })}
     </WorkshopGrid>
    )}
-   {visible?.cursor && (
+   {(visible?.cursor || visible?.error) && (
     <Button
      type="button"
      variant="outline"
      size="sm"
      className="justify-self-center"
-     disabled={!visible.error && cursor === visible.cursor}
+     disabled={pagePending}
      onClick={nextPage}
     >
-     {visible.error ? 'Повторить' : cursor === visible.cursor ? 'Загружаю…' : 'Показать ещё'}
+     {visible.error ? 'Повторить' : pagePending ? 'Загружаю…' : 'Показать ещё'}
     </Button>
    )}
   </div>
